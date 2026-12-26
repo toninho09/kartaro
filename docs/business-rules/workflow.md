@@ -216,6 +216,7 @@ An agent can work in a conversation through the Agent Client Protocol (P-80). `c
   - Command Code sends a question as a permission. A permission with 2 or more options, all `allow_once`, is a question.
 - **Thoughts** (P-83). Kartaro sets `CLAUDE_CODE_THINKING_DISPLAY=summarized` for Claude Code, when the user did not set it. Claude Code sends a thought only when the model thinks.
 - Kartaro sets the model and the effort with the options of the agent. Junie puts the provider before the model (`v1:12:jetbrains-ai:<model>`), so Kartaro finds the value that ends with the name. A profile does not work in a conversation: the start fails.
+- At each start, also when a conversation continues, Kartaro writes the event `{"kind": "setup", "model": "…", "effort": "…"}` in the file of events (`runs/acp-<id>.jsonl`). Each value is the current value of the option of the agent with the category `model` or `thought_level`. Without the option, it is the choice of the human. With no value, the event does not have the key. A later change comes from the agent as `config_option_update`, in an event `update`.
 - Claude Code, Codex, OpenCode, Command Code, Antigravity CLI and Junie use the same conversations in a terminal and through ACP, so "Continue" can change the mode. The other agents continue only in the mode of the start.
 - Claude Code, Codex and Pi need one more program: `claude-agent-acp`, `codex-acp` and `pi-acp`. Kartaro installs it only when the human clicks "Install" in Settings → Agents (P-81). The error of a start shows the command.
 

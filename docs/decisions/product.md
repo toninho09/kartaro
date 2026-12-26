@@ -759,3 +759,10 @@
 - **Decision**: The process of the agent of a conversation of a project closes 1 hour after the end of its last answer. The time is fixed, with no setting. It stays open while the agent works, while a request or a message is open, while a plan of the conversation is open, and when the agent cannot continue a conversation.
 - **Reason**: Request of the human (2026-12-25). One idle agent uses about 350 MB of memory, and Kartaro can continue the conversation.
 - **Consequence**: The close also stops a program that the agent left in the background. The next message starts the agent again. A message at the moment of the close gets an error, and the human sends it again. Cards, plans and schedules do not change.
+
+## P-115 — The file of events has the model and the effort in use
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: At each start of an ACP conversation, Kartaro writes the event `setup` with the model and the effort in use. The value of the agent has priority over the choice of the human. A start with a chosen model or effort still fails when the agent has no option for it.
+- **Reason**: The GUI will show them. Request of the human (2026-12-26).
+- **Consequence**: No database migration. Old conversations do not have the event.

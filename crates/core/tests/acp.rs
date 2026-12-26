@@ -11,6 +11,7 @@ use kartaro_core::{
     AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, Answer, CostKind, NewTask, PlanItem, PlanState,
     Question, QuestionOption, RunState, Service, SessionOwner, Status, TalkAnswer, TalkQuestion, acp, dispatch,
 };
+use serde_json::json;
 
 /// The agent. The text of the prompt selects what it does. Kartaro writes the ID first in a request.
 const AGENT: &str = r#"
@@ -23,9 +24,11 @@ while IFS= read -r line; do
   case "$line" in
     *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}" ;;
     *'"method":"session/new"'*'"--talk"'*) talk=${line#*\"--talk\",\"}; talk=${talk%%\"*}; say "{\"id\":$id,\"result\":{\"sessionId\":\"talk-1\",\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"a\"}]}}" ;;
-    *'"method":"session/load"'*'"--talk"'*) talk=${line#*\"--talk\",\"}; talk=${talk%%\"*}; chunk 'an old message'; say "{\"id\":$id,\"result\":{}}" ;;
+    *'"method":"session/load"'*'"--talk"'*) talk=${line#*\"--talk\",\"}; talk=${talk%%\"*}; chunk 'an old message'; o=; [ -f "${0%/*}/load-model" ] && o="\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"z\"}]"; say "{\"id\":$id,\"result\":{$o}}" ;;
     *'"method":"session/new"'*) say "{\"id\":$id,\"result\":{\"sessionId\":\"talk-1\",\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"a\"}]}}" ;;
     *'"method":"session/load"'*) chunk 'an old message'; say "{\"id\":$id,\"result\":{}}" ;;
+    *'"method":"session/set_config_option"'*'"value":"full"'*) say "{\"id\":$id,\"result\":{\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"full-1\"},{\"id\":\"e\",\"category\":\"thought_level\",\"currentValue\":\"low\"}]}}" ;;
+    *'"method":"session/set_config_option"'*'"value":"high"'*) say "{\"id\":$id,\"result\":{\"configOptions\":[{\"id\":\"e\",\"category\":\"thought_level\",\"currentValue\":\"high\"}]}}" ;;
     *'"method":"session/set_config_option"'*'"value":"b"'*) say "{\"id\":$id,\"result\":{\"configOptions\":[]}}" ;;
     *'"method":"session/set_config_option"'*) say "{\"id\":$id,\"error\":{\"code\":-32602,\"message\":\"no such model\"}}" ;;
     *'"method":"session/cancel"'*) end "$turn" cancelled ;;
@@ -255,6 +258,45 @@ fn the_model_goes_to_the_agent() {
     let id = b.start(&effort, "hi", false).unwrap();
     b.exec(id).join().unwrap();
     assert!(b.events(id).contains("cannot take the effort high"), "{}", b.events(id));
+}
+
+/// The `setup` events of a conversation.
+fn setups(b: &Board, id: i64) -> Vec<serde_json::Value> {
+    let events = b.events(id);
+    let events = events.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok());
+    let setups = events.filter(|e| e["kind"] == "setup");
+    // Without the time of the event.
+    setups.filter_map(|mut e| e.as_object_mut()?.remove("at").map(|_| e)).collect()
+}
+
+#[test]
+fn each_start_saves_the_model_and_the_effort_in_use() {
+    let mut b = Board::new("setup");
+    let mut setup = |model: &str, effort: &str| {
+        let choice = AgentChoice { model: model.into(), effort: effort.into(), ..AgentChoice::of("fake") };
+        let id = b.start(&choice, "hi", false).unwrap();
+        let process = b.exec(id);
+        b.wait_text(id, "hello");
+        b.close(id, process);
+        setups(&b, id)
+    };
+    // The values of the agent. It has no effort option.
+    assert_eq!(setup("", ""), [json!({"kind": "setup", "model": "a"})]);
+    assert_eq!(setup("full", ""), [json!({"kind": "setup", "model": "full-1", "effort": "low"})]);
+    // The answer has no list: the applied value stays.
+    assert_eq!(setup("b", ""), [json!({"kind": "setup", "model": "b"})]);
+    // The last answer has no model option: the chosen model.
+    assert_eq!(setup("full", "high"), [json!({"kind": "setup", "model": "full", "effort": "high"})]);
+
+    let (id, process) = b.talk("first", false);
+    b.wait_text(id, "hello");
+    b.close(id, process);
+    // `session/load` of this agent has the options only with this file.
+    std::fs::write(b.dir.join("load-model"), "").unwrap();
+    let (next, process) = b.talk("", true);
+    b.wait_text(next, "\"setup\"");
+    b.close(next, process);
+    assert_eq!(setups(&b, next).last(), Some(&json!({"kind": "setup", "model": "z"})));
 }
 
 #[test]

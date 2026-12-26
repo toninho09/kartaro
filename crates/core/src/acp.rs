@@ -200,7 +200,7 @@ impl<'a> Talk<'a> {
             servers.push(json!({"name": form::SERVER, "command": exe, "args": args, "env": env}));
         }
         let mut params = json!({"cwd": folder, "mcpServers": servers});
-        let mut opened = if old.is_empty() {
+        let opened = if old.is_empty() {
             let new = self.call("session/new", params)?;
             self.session = new["sessionId"].as_str().unwrap_or_default().to_string();
             new
@@ -220,25 +220,40 @@ impl<'a> Talk<'a> {
             return Err(End::Failed("the agent gave no session ID".into()));
         }
         self.svc.save_talk_id(self.row, &self.session).map_err(failed)?;
-        for (category, name, value) in [("model", "model", &choice.model), ("thought_level", "effort", &choice.effort)]
-        {
+        // The answer of `session/set_config_option` has all the options with their current values.
+        let mut options = opened["configOptions"].as_array().cloned().unwrap_or_default();
+        let chosen = [("model", "model", &choice.model), ("thought_level", "effort", &choice.effort)];
+        for (category, name, value) in chosen {
             if value.is_empty() {
                 continue;
             }
-            let options = opened["configOptions"].as_array().cloned().unwrap_or_default();
-            let Some(option) = options.iter().find(|o| o["category"] == category) else {
+            let Some(at) = options.iter().position(|o| o["category"] == category) else {
                 return Err(End::Failed(format!("the agent cannot take the {name} {value}")));
             };
-            let value = full_value(&option["options"], value);
-            if option["currentValue"] == value {
+            let value = full_value(&options[at]["options"], value).to_string();
+            if options[at]["currentValue"] == value {
                 continue;
             }
-            let params = json!({"sessionId": self.session, "configId": option["id"], "value": value});
-            opened = self.call("session/set_config_option", params).map_err(|end| match end {
+            let params = json!({"sessionId": self.session, "configId": options[at]["id"], "value": value});
+            let mut answer = self.call("session/set_config_option", params).map_err(|end| match end {
                 End::Failed(e) => End::Failed(format!("the agent cannot take the {name} {value}: {e}")),
                 end => end,
             })?;
+            match answer["configOptions"].take() {
+                Value::Array(all) if !all.is_empty() => options = all,
+                // No list: the value that Kartaro applied stays.
+                _ => options[at]["currentValue"] = value.into(),
+            }
         }
+        // The model and the effort in use. A later change comes as an `update` of the agent.
+        let mut setup = json!({"kind": "setup"});
+        for (category, key, value) in chosen {
+            let current = options.iter().find(|o| o["category"] == category).and_then(|o| o["currentValue"].as_str());
+            if let Some(value) = current.or(Some(value.as_str())).filter(|v| !v.is_empty()) {
+                setup[key] = value.into();
+            }
+        }
+        self.event(setup);
         Ok(())
     }
 
