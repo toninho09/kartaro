@@ -172,8 +172,9 @@ impl Conversation {
                 }
             }))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| this.choose_selected(window, cx)))
-            .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+            .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 if !this.menu_items(cx).is_empty() {
+                    this.leave_quotes(window, cx);
                     this.menu.closed = true;
                     this.sync_mentions(cx);
                     cx.stop_propagation();

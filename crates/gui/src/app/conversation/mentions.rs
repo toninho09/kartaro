@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui::{Context, Task};
+use gpui::{Context, Task, Window};
 use gpui_component::IconName;
 use kartaro_core::files;
 
@@ -30,7 +30,9 @@ pub(super) fn word_at(text: &str, cursor: usize) -> Option<Word> {
         && !typed.contains(['"', '\n'])
     {
         let line = text[cursor..].split('\n').next().unwrap_or_default();
-        let (more, quote) = line.find('"').map_or((0, 0), |end| (end, 1));
+        // A quote with text after it is not the end of this word.
+        let closes = line.find('"').filter(|end| line[end + 1..].chars().next().is_none_or(char::is_whitespace));
+        let (more, quote) = closes.map_or((0, 0), |end| (end, 1));
         let query = text[at + 2..cursor + more].to_string();
         return Some(Word { range: at..cursor + more + quote, query });
     }
@@ -51,6 +53,17 @@ pub(super) fn insert(text: &str, range: Range<usize>, path: &str) -> (String, us
         if folder { (quote.to_string(), start.len()) } else { (format!("{quote} "), start.len() + quote.len() + 1) };
     let rest = if folder { rest } else { rest.strip_prefix(' ').unwrap_or(rest) };
     (start + &middle + rest, cursor)
+}
+
+/// The new text and the new cursor when the human closes the menu with the cursor before the quote that
+/// closes the word: the cursor goes after the quote and a space, thus more text is not in the path.
+fn after_quotes(text: &str, cursor: usize, word: &Word) -> Option<(String, usize)> {
+    let end = word.range.end;
+    if cursor + 1 != end || !text[cursor..].starts_with('"') {
+        return None;
+    }
+    let space = if text[end..].starts_with(char::is_whitespace) { "" } else { " " };
+    Some((format!("{}{space}{}", &text[..end], &text[end..]), end + 1))
 }
 
 /// What the menu of `@` knows. The default is a closed menu.
@@ -77,18 +90,30 @@ impl Conversation {
         word_at(&text, cursor)
     }
 
+    /// Moves the cursor out of the quotes of the word of `@`.
+    pub(super) fn leave_quotes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(word), Some(input)) = (self.mention(cx), self.input.clone()) else { return };
+        input.update(cx, |input, cx| {
+            let Some((text, cursor)) = after_quotes(&input.value(), input.cursor(), &word) else { return };
+            input.replace_all(text, window, cx);
+            let position = gpui_component::input::RopeExt::offset_to_position(input.text(), cursor);
+            input.set_cursor_position(position, window, cx);
+        });
+    }
+
     /// The rows for the word at the cursor.
     pub(super) fn mention_items(&self, cx: &gpui::App) -> Vec<MenuItem> {
-        if self.mention(cx).is_none_or(|w| w.range.start != self.mentions.at) {
+        let Some(word) = self.mention(cx).filter(|w| w.range.start == self.mentions.at) else {
             return Vec::new();
-        }
-        let item = |path: &String| {
+        };
+        let item = |path: &str| {
             let folder = path.ends_with('/');
             let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
             let icon = Some(if folder { IconName::Folder } else { IconName::File });
-            MenuItem { icon, label: name.into(), detail: path.clone() }
+            MenuItem { icon, label: name.into(), detail: path.into() }
         };
-        self.mentions.found.iter().map(item).collect()
+        // During a search, the rows of the text before stay only if they agree with the text of now.
+        files::search(&self.mentions.found, &word.query).into_iter().map(item).collect()
     }
 
     /// Follows the text and the cursor of the field. The list is read when the menu opens.

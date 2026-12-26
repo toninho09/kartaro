@@ -17,6 +17,8 @@ fn the_menu_is_for_a_word_that_starts_with_the_at_sign() {
     assert_eq!(word_at("a\n@relatório", 4), word(2..13, "relatório"));
     assert_eq!(word_at("@\"my dir/\" x", 9), word(0..10, "my dir/"));
     assert_eq!(word_at("see @\"my no", 11), word(4..11, "my no"));
+    // A quote with text after it does not close the word.
+    assert_eq!(word_at("@\" he said \"x\"", 2), word(0..2, ""));
     assert_eq!(word_at("name@email.com", 14), None);
     assert_eq!(word_at("@a b", 4), None);
     assert_eq!(word_at("@a", 0), None);
@@ -69,5 +71,27 @@ fn a_folder_shows_its_content_and_a_file_ends_the_word(cx: &mut TestAppContext) 
     cx.run_until_parked();
     talk.update(cx, |t, cx| t.show_mentions("n", vec!["old".into()], cx));
     assert_eq!(rows(cx), ["notes.md"]);
+
+    // Rows of the text before that do not agree with the text of now do not show.
+    talk.update(cx, |t, cx| t.show_mentions("no", vec!["src/".into(), "notes.md".into()], cx));
+    assert_eq!(rows(cx), ["notes.md"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui::test]
+fn esc_leaves_the_quotes_of_a_folder(cx: &mut TestAppContext) {
+    let dir = repo("quotes");
+    std::fs::create_dir(dir.join("my dir")).unwrap();
+    std::fs::write(dir.join("my dir/a.rs"), "a").unwrap();
+    let (talk, input, sent, cx) = talk(cx);
+    talk.update(cx, |t, _| t.session.folder = dir.clone());
+    cx.simulate_input("@myd");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.simulate_input("and");
+    cx.run_until_parked();
+    assert_eq!((input.read_with(cx, |i, _| i.value().to_string()), sent.get()), ("@\"my dir/\" and".into(), 0));
     std::fs::remove_dir_all(&dir).unwrap();
 }

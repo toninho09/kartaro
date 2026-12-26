@@ -856,6 +856,6 @@
 ## P-128 — The menu of `@` uses the menu of the commands
 
 - **Date**: 2026-12-26. **Status**: Accepted.
-- **Decision**: A word with `@` at the cursor shows the files of the core in the menu of P-126. The GUI reads the list and searches it out of the thread of the interface, and drops a late result. During a search, the rows of the text before stay. A folder with a space in its path keeps both quotes, with the cursor before the last one.
+- **Decision**: A word with `@` at the cursor shows the files of the core in the menu of P-126. The GUI reads the list and searches it out of the thread of the interface, and drops a late result. During a search, the rows of the text before stay, if they agree with the new text. A folder with a space in its path keeps both quotes, with the cursor before the last one. `esc` moves the cursor after the quote and a space.
 - **Reason**: The rows do not flicker, and the mention of a folder stays valid after `esc`.
 - **Consequence**: A change of the files shows at the next opening of the menu.
