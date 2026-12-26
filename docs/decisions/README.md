@@ -131,6 +131,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-111 | 2026-12-25 | Accepted | The newest conversation is first, and the context of the project is on by default. |
 | P-112 | 2026-12-25 | Accepted | A conversation of a project has unread answers. |
 | P-113 | 2026-12-25 | Accepted | The human can pin a conversation of a project. |
+| P-114 | 2026-12-25 | Accepted | An idle conversation of a project closes after 1 hour. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

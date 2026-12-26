@@ -752,3 +752,10 @@
 - **Decision**: The human can pin and unpin a conversation of a project. An agent cannot. Both groups have the order of creation.
 - **Reason**: Request of the human (2026-12-25).
 - **Consequence**: Migration 62 adds `agent_sessions.pinned`, so all windows show the same state. There is no MCP tool or CLI command to pin.
+
+## P-114 — An idle conversation of a project closes after 1 hour
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes P-89)
+- **Decision**: The process of the agent of a conversation of a project closes 1 hour after the end of its last answer. The time is fixed, with no setting. It stays open while the agent works, while a request or a message is open, while a plan of the conversation is open, and when the agent cannot continue a conversation.
+- **Reason**: Request of the human (2026-12-25). One idle agent uses about 350 MB of memory, and Kartaro can continue the conversation.
+- **Consequence**: The close also stops a program that the agent left in the background. The next message starts the agent again. A message at the moment of the close gets an error, and the human sends it again. Cards, plans and schedules do not change.

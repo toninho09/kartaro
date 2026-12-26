@@ -130,6 +130,11 @@ impl Service {
         }
         let tx = self.write()?;
         check_open(&tx, session)?;
+        // `close_idle_chat` started: the process does not read the message anymore.
+        let closing = "SELECT turn = '' FROM agent_sessions WHERE id = ?1";
+        if kind == AcpRequestKind::Message && tx.query_row(closing, [session], |r| r.get(0))? {
+            return Err(Error::Invalid("the agent closes because it was idle; send the message again".into()));
+        }
         add(&tx, session, kind, text)?;
         tx.commit()?;
         Ok(())

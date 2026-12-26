@@ -18,7 +18,7 @@ pub(crate) use form::Asks;
 use form::Form;
 pub use form::TalkTools;
 
-use crate::journal::OrLog;
+use crate::journal::{self, OrLog};
 use crate::{AcpRequest, AcpRequestKind, AgentChoice, Answer, Error, Service, TalkQuestion, connect, db, platform};
 
 /// The time between two looks at the database.
@@ -90,6 +90,9 @@ pub(crate) struct Limits<'a> {
     pub fail: bool,
     /// The time that a finished conversation stays open.
     pub grace: Duration,
+    /// A conversation of a project (P-114): after `grace` with no work, `close_idle_chat` decides, not
+    /// `finished`. An agent that cannot continue stays open.
+    pub idle_chat: bool,
 }
 
 impl Limits<'_> {
@@ -114,6 +117,8 @@ pub(crate) struct Talk<'a> {
     /// `session/load` sends the old messages again.
     replay: bool,
     prompting: bool,
+    /// The agent can continue this conversation in a new process.
+    resumes: bool,
     /// The agent closed its input or its output.
     died: bool,
     polled: Instant,
@@ -153,6 +158,7 @@ impl<'a> Talk<'a> {
             asked: HashMap::new(),
             replay: false,
             prompting: false,
+            resumes: false,
             died: false,
             polled: Instant::now(),
         })
@@ -181,6 +187,9 @@ impl<'a> Talk<'a> {
         if agent["protocolVersion"] != 1 {
             return Err(End::Failed(format!("the agent has version {} of ACP, not 1", agent["protocolVersion"])));
         }
+        let able = &agent["agentCapabilities"];
+        let resume = able["sessionCapabilities"]["resume"].is_object();
+        self.resumes = resume || able["loadSession"] == true;
         // The agent has the MCP server of Kartaro in its own settings. This one has only the tools of the conversation.
         let mut servers = Vec::new();
         let tools = TalkTools::of(&self.svc.session(self.row).map_err(failed)?);
@@ -196,14 +205,10 @@ impl<'a> Talk<'a> {
             self.session = new["sessionId"].as_str().unwrap_or_default().to_string();
             new
         } else {
-            let able = &agent["agentCapabilities"];
-            let method = if able["sessionCapabilities"]["resume"].is_object() {
-                "session/resume"
-            } else if able["loadSession"] == true {
-                "session/load"
-            } else {
+            if !self.resumes {
                 return Err(End::Failed("the agent cannot continue its conversation; start over".into()));
-            };
+            }
+            let method = if resume { "session/resume" } else { "session/load" };
             self.session = old.to_string();
             params["sessionId"] = old.into();
             self.replay = true;
@@ -277,12 +282,23 @@ impl<'a> Talk<'a> {
                 return Ok(End::Closed);
             }
             if message.is_none() {
-                if (self.limits.finished)(self.svc) && idle.elapsed() >= self.limits.grace {
+                if idle.elapsed() >= self.limits.grace && self.may_close() {
                     return Ok(End::Closed);
                 }
                 self.wait(POLL)?;
             }
         }
+    }
+
+    fn may_close(&mut self) -> bool {
+        if !self.limits.idle_chat {
+            return (self.limits.finished)(self.svc);
+        }
+        let close = self.resumes && self.svc.close_idle_chat(self.row).or_log("acp.idle").unwrap_or_default();
+        if close {
+            journal::info("agent.idle", "", format!("conversation {}: closed because it was idle", self.row));
+        }
+        close
     }
 
     /// One prompt and its answer. The agent gets `context` before `text` and `hint` after it. The

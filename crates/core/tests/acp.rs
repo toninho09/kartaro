@@ -58,6 +58,8 @@ while IFS= read -r line; do
 done
 "#;
 
+const SHORT_IDLE: Duration = Duration::from_millis(300);
+
 struct Board {
     dir: PathBuf,
     svc: Service,
@@ -104,6 +106,15 @@ impl Board {
         std::thread::spawn(move || {
             let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
             dispatch::exec_talk(&mut svc, &dir, id).unwrap();
+        })
+    }
+
+    /// Like `exec`, with a short time for the idle close.
+    fn exec_idle(&self, id: i64) -> JoinHandle<()> {
+        let dir = self.dir.clone();
+        std::thread::spawn(move || {
+            let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+            dispatch::exec_talk_with(&mut svc, &dir, id, SHORT_IDLE).unwrap();
         })
     }
 
@@ -1025,4 +1036,86 @@ fn only_the_human_pins_a_chat_and_the_order_stays() {
         let error = b.svc.pin_chat(&Actor::Human, id, true).unwrap_err();
         assert!(matches!(error, kartaro_core::Error::NotFound(_)), "{error}");
     }
+}
+
+/// Fails when the process of `id` closes in some times of `SHORT_IDLE`.
+fn stays_open(b: &Board, id: i64) {
+    std::thread::sleep(SHORT_IDLE * 4);
+    assert!(b.svc.session(id).unwrap().running, "{}", b.events(id));
+}
+
+#[test]
+fn an_idle_chat_closes_and_a_message_continues_it() {
+    let mut b = Board::new("chat-idle");
+    let id = b.start_chat(&AgentChoice::of("fake"), "one").unwrap();
+    b.exec_idle(id).join().unwrap();
+    let s = b.svc.session(id).unwrap();
+    // The answer stays unread, and the close adds no error.
+    assert!(!s.running && s.unread && s.session == "talk-1", "{}", b.events(id));
+    assert!(!b.events(id).contains(r#""kind":"error""#), "{}", b.events(id));
+
+    b.svc.mark_chat_seen(id).unwrap();
+    b.restart_chat(id, "two");
+    b.exec_idle(id).join().unwrap();
+    assert!(b.events(id).contains(r#""text":"two""#));
+    assert_eq!(b.svc.session(id).unwrap().session, "talk-1");
+}
+
+#[test]
+fn a_chat_stays_open_during_a_turn_and_with_an_open_plan() {
+    let mut b = Board::new("chat-busy");
+    let id = b.start_chat(&AgentChoice::of("fake"), "slow").unwrap();
+    let process = b.exec_idle(id);
+    b.wait_text(id, "slow");
+    stays_open(&b, id);
+
+    // The plan starts during the turn, so the conversation is never idle without it.
+    let agent = Actor::agent("fake").unwrap();
+    let plan = b.svc.start_chat_plan(&agent, id, "Goal").unwrap();
+    b.svc.send_acp(id, AcpRequestKind::Cancel, "").unwrap();
+    idle(&b, id);
+    stays_open(&b, id);
+    let items = [PlanItem { title: "one".into(), ..Default::default() }];
+    b.svc.propose_plan(&agent, plan.id, None, &items).unwrap();
+    stays_open(&b, id);
+    b.svc.discard_plan(&Actor::Human, plan.id).unwrap();
+    process.join().unwrap();
+    assert!(!b.svc.session(id).unwrap().running);
+}
+
+#[test]
+fn a_chat_that_cannot_continue_and_a_card_stay_open() {
+    let mut b = Board::new("chat-no-resume");
+    let agent = b.dir.join("no-resume.sh");
+    std::fs::write(&agent, AGENT.replace(r#"\"loadSession\":true"#, r#"\"loadSession\":false"#)).unwrap();
+    let command = config::AgentCommands { acp: format!("/bin/sh {}", agent.display()), ..Default::default() };
+    b.config.agent_commands.insert("codex".into(), command);
+    let id = b.start_chat(&AgentChoice::of("codex"), "one").unwrap();
+    let process = b.exec_idle(id);
+    idle(&b, id);
+    stays_open(&b, id);
+    b.close(id, process);
+
+    let id = b.start(&AgentChoice::of("fake"), "hi", false).unwrap();
+    let process = b.exec_idle(id);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    stays_open(&b, id);
+    b.close(id, process);
+}
+
+#[test]
+fn a_message_at_the_close_is_not_lost() {
+    let mut b = Board::new("chat-close-race");
+    // No process: the test takes its place.
+    let id = b.start_chat(&AgentChoice::of("fake"), "one").unwrap();
+    let db = rusqlite::Connection::open(b.dir.join("kartaro.db")).unwrap();
+    db.execute("UPDATE agent_sessions SET session = 'talk-1', turn = 'idle' WHERE id = ?1", [id]).unwrap();
+    // A message that comes first keeps the conversation open.
+    b.svc.send_acp(id, AcpRequestKind::Message, "first").unwrap();
+    assert!(!b.svc.close_idle_chat(id).unwrap());
+    db.execute("UPDATE acp_requests SET state = 'done'", []).unwrap();
+    assert!(b.svc.close_idle_chat(id).unwrap());
+    // A message that comes after it gets an error.
+    let error = b.svc.send_acp(id, AcpRequestKind::Message, "late").unwrap_err().to_string();
+    assert!(error.contains("send the message again"), "{error}");
 }

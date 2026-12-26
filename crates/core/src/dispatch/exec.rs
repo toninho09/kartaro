@@ -143,7 +143,14 @@ fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -
             }
     };
     let finished = |svc: &Service| svc.run_finished(id).unwrap_or(false);
-    let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: true, grace: Limits::GRACE };
+    let limits = Limits {
+        stop: &stop,
+        finished: &finished,
+        one_turn: false,
+        fail: true,
+        grace: Limits::GRACE,
+        idle_chat: false,
+    };
     let owner = SessionOwner::Run(id);
     let (end, output) = talk(svc, home, owner, limits);
     let reason = match &end {
@@ -378,7 +385,14 @@ fn exec_talk_schedule(svc: &mut Service, home: &Path, run: &ScheduleRun, timer: 
     let id = run.id;
     journal::info("agent.start", &run.project, format!("{} (schedule run {id})", run.choice.text()));
     let stop = |svc: &Service, waits: bool| timer.tick(|| waits) || schedule_stopped(svc, id);
-    let limits = Limits { stop: &stop, finished: &|_| true, one_turn: true, fail: true, grace: Duration::ZERO };
+    let limits = Limits {
+        stop: &stop,
+        finished: &|_| true,
+        one_turn: true,
+        fail: true,
+        grace: Duration::ZERO,
+        idle_chat: false,
+    };
     let owner = SessionOwner::Schedule(id);
     let (end, output) = talk(svc, home, owner, limits);
     journal::info("agent.end", &run.project, format!("schedule run {id}: {end:?}"));

@@ -3,6 +3,9 @@
 use super::*;
 use crate::acp::{self, Asks, End, Job, Limits, Talk};
 
+/// The process of a conversation of a project closes after this time with no work (P-114).
+const CHAT_IDLE: Duration = Duration::from_secs(60 * 60);
+
 /// The variable of `claude-agent-acp` for the text of the thinking.
 const THINKING: &str = "CLAUDE_CODE_THINKING_DISPLAY";
 
@@ -320,6 +323,12 @@ pub(super) fn finish(svc: &mut Service, home: &Path, s: &AgentSession, end: Opti
 
 /// The process of a conversation with no run (`kartaro acp-exec <id>`).
 pub fn exec_talk(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
+    exec_talk_with(svc, home, id, CHAT_IDLE)
+}
+
+/// `exec_talk` with another time than `CHAT_IDLE`. Only the tests use it.
+#[doc(hidden)]
+pub fn exec_talk_with(svc: &mut Service, home: &Path, id: i64, idle: Duration) -> Result<(), Error> {
     let io = |e: std::io::Error| Error::Invalid(format!("cannot run the agent: {e}"));
     let lock = lock_file(&runs_dir(home), &talk_stem(id)).map_err(io)?;
     // A dispatcher can hold the shared lock for a moment (`alive`), so wait for it.
@@ -337,7 +346,9 @@ pub fn exec_talk(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
     };
     // A new start or a deleted owner closes the conversation.
     let stop = |svc: &Service, _: bool| !svc.last_session(owner).is_ok_and(|l| l.is_some_and(|l| l.id == id));
-    let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: false, grace: Duration::ZERO };
+    let idle_chat = matches!(owner, SessionOwner::Chat(_));
+    let grace = if idle_chat { idle } else { Duration::ZERO };
+    let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: false, grace, idle_chat };
     let (end, _) = talk(svc, home, owner, limits);
     journal::info("agent.end", "", format!("conversation {id}: {end:?}"));
     finish(svc, home, &svc.session(id)?, Some(crate::now()))?;

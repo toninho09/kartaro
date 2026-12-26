@@ -1,6 +1,7 @@
 //! The conversations of a project with no card (P-89). The row in `agent_sessions` is its own owner.
 
 use super::service_memory::memory_text;
+use super::service_plan::load_plans;
 use super::service_session::record_session;
 use super::service_storage::chat_files;
 use super::*;
@@ -99,6 +100,27 @@ impl Service {
         record_session(&tx, id)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Starts the close of the idle conversation `id` (P-114). `false`: it must stay open, because a request or
+    /// a plan is open, or the agent has no ID to continue it. The caller ends the process after `true`. From
+    /// then on, `send_acp` refuses a message, so no message goes away with the process.
+    pub fn close_idle_chat(&mut self, id: i64) -> Result<bool, Error> {
+        let tx = self.write()?;
+        let quiet: bool = tx.query_row(
+            "SELECT session <> '' AND NOT EXISTS (SELECT 1 FROM acp_requests r WHERE r.session_id = s.id \
+             AND r.state <> 'done') FROM agent_sessions s WHERE s.id = ?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        if !quiet || load_plans(&tx, "l.chat_id = ?1", id)?.iter().any(|p| p.state.open()) {
+            return Ok(false);
+        }
+        // No turn and not `idle`: the process is on its way out.
+        tx.execute("UPDATE agent_sessions SET turn = '' WHERE id = ?1", [id])?;
+        record_session(&tx, id)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Deletes the text of the ended conversation `id`. Its cost stays in the project. Only the human can
