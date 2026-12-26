@@ -787,3 +787,10 @@
 - **Decision**: The table `alerts` has the event, and `alert_deliveries` has the state, the attempts and the result of each destination. Migration 63 moves the pending alerts to a delivery of `command`. `alert-exec` sends to the destinations at the same time, one send for each. The wait before another attempt is at least 60 s, also when the service asks for less.
 - **Reason**: A failure of one destination must not send again to another one, and a slow one must not hold the others. Request of the human (2026-12-26).
 - **Consequence**: The writes of `alert_deliveries` record no event, as in P-109. The last result of a destination goes away with its alert.
+
+## P-119 — How Kartaro connects and sends to Telegram
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The user connects a chat with a link that has a random code, and Kartaro reads `getUpdates` in polls of 2 s for 5 minutes at most. It accepts only the message with this code. The messages use the parse mode HTML.
+- **Reason**: The user does not look for the chat ID, and another person who finds the bot cannot become the destination. HTML needs only 3 escaped characters.
+- **Consequence**: During the connection, Kartaro reads and confirms the other messages that wait for the bot. A cancel can take the time of one poll.

@@ -7,6 +7,8 @@ use super::*;
 use crate::alert::Alert;
 use crate::config::{AlertWhen, Destination};
 use crate::gui_client::{self, Reply};
+use crate::integrations::telegram;
+use crate::secrets::Secret;
 use crate::{AlertSettings, QueuedAlert, SendResult};
 
 /// The name of the lock file of the process.
@@ -99,9 +101,20 @@ fn send(home: &Path, settings: &AlertSettings, destination: Destination, alert: 
             Ok(()) => SendResult::Sent,
             Err(error) => SendResult::Retry { error, wait: None },
         },
-        Destination::Telegram | Destination::Slack | Destination::Ntfy => {
+        Destination::Telegram => send_telegram(settings, alert),
+        Destination::Slack | Destination::Ntfy => {
             SendResult::Failed { error: format!("this version cannot send to {} yet", destination.as_str()) }
         }
+    }
+}
+
+fn send_telegram(settings: &AlertSettings, alert: &Alert) -> SendResult {
+    let token = settings.secrets.get(Secret::TelegramToken).unwrap_or_default();
+    let chat = &settings.config.integrations.telegram.chat_id;
+    match telegram::Bot::new(telegram::API, token).and_then(|bot| bot.send_alert(chat, alert)) {
+        Ok(()) => SendResult::Sent,
+        Err(e) if e.can_try_again() => SendResult::Retry { error: e.to_string(), wait: e.wait() },
+        Err(e) => SendResult::Failed { error: e.to_string() },
     }
 }
 

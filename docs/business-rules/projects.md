@@ -134,12 +134,19 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 The core has the settings, the send of one alert (`crates/core/src/alert.rs`), the queue (`service_alert.rs`) and the process that sends (`dispatch/alerts.rs`).
 
-- The alerts are off by default: no destination is ready (P-108, P-118). A destination is `command`, `telegram`, `slack` or `ntfy`. `architecture.md` says when each one is ready. This version sends only to `command`: a send to another one fails at once.
+- The alerts are off by default: no destination is ready (P-108, P-118). A destination is `command`, `telegram`, `slack` or `ntfy`. `architecture.md` says when each one is ready. This version sends only to `command` and `telegram`: a send to another one fails at once.
 - The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. Each destination has its own `muted` list, which turns off an event for it; `[alerts] muted` is for the command. It is independent of the local notifications. `when` and `delay_minutes` apply to all destinations.
 - The command runs with the shell of the platform in the data folder. The time limit is 30 s, and then the whole process tree ends.
 - The command gets the alert only in variables: `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD` (empty with no card), `_TITLE`, `_BODY`, `_TEXT` (title, new line, body) and `_SLACK` (`{"text": ...}` with `&`, `<` and `>` escaped). Each value has no NUL and a maximum of 1000 characters. The text passes through the service that the user selects.
 - A failure gives only `exit code N`, `timed out` or `no exit code`, also in the service log. The command and its output can have tokens. The command is plain text in `config.toml`.
 - `alert::TEMPLATES` has commands for ntfy, Telegram and Slack, for a POSIX shell.
+
+Telegram (`integrations/telegram.rs`, P-119):
+
+- To connect, `Bot::link` checks the token with `getMe` and makes a random code and the link `https://t.me/<bot>?start=<code>`. `Bot::wait_chat` reads `getUpdates` until a message `/start <code>` comes (in a group also `/start@<bot> <code>`) and returns the ID and the name of its chat. It accepts only this code. It waits 5 minutes at most, and the caller can cancel it.
+- A message is the title in bold, the text and the card, or the project with no card. It is HTML with `&`, `<` and `>` escaped. The title and the text have 1000 characters together, below the 4096 of Telegram.
+- The errors say: the token is not valid, the bot is blocked or not in the chat, the chat does not exist, Telegram refuses the request, another program or a webhook reads the updates of the bot (409). No error has the token, a URL or a text of the service.
+- A send with status 400, 401, 403 or 404 has no other attempt. A status 429 waits the time that Telegram gives.
 
 The queue (`Service::collect_alerts`, P-109):
 

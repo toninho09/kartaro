@@ -11,7 +11,7 @@ use crate::{check, journal};
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The maximum number of characters of each value.
-const MAX_CHARS: usize = 1000;
+pub(crate) const MAX_CHARS: usize = 1000;
 
 /// The commands that Settings offers, for a POSIX shell. The user fills the parts in `<>`. The text
 /// goes on stdin, so that curl does not read a file for a text that starts with `@`.
@@ -161,7 +161,7 @@ fn send_within(dir: &Path, command: &str, alert: &Alert, timeout: Duration) -> R
 }
 
 /// A variable cannot have a NUL.
-fn clean(value: &str) -> String {
+pub(crate) fn clean(value: &str) -> String {
     value.chars().filter(|c| *c != '\0').take(MAX_CHARS).collect()
 }
 

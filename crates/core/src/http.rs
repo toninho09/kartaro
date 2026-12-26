@@ -60,6 +60,12 @@ impl Client {
         Self::with(TIMEOUT, ureq::Proxy::try_from_env())
     }
 
+    /// Without the proxy of the environment, which is not for a local server.
+    #[cfg(test)]
+    pub(crate) fn direct() -> Self {
+        Self::with(TIMEOUT, None)
+    }
+
     fn with(timeout: Duration, proxy: Option<ureq::Proxy>) -> Self {
         let tls = TlsConfig::builder()
             .root_certs(RootCerts::PlatformVerifier)

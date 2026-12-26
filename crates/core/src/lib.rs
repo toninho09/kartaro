@@ -17,6 +17,7 @@ pub mod first_commit;
 pub mod forge;
 pub mod gui_client;
 pub mod http;
+pub mod integrations;
 pub mod journal;
 pub mod merge;
 pub mod merge_check;
