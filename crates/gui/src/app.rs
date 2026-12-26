@@ -358,6 +358,10 @@ pub struct KartaroApp {
     plan_timelines: std::collections::HashMap<i64, kartaro_core::timeline::CardTimeline>,
     /// The tab "Plans", when it is open.
     plans_view: Option<plan::PlansView>,
+    /// The list of the plans shows the chart "Timeline".
+    plans_roadmap: bool,
+    /// The plans that show their cards on that chart.
+    expanded_plans: std::collections::HashSet<i64>,
     /// The section "Archived" of the tab "Plans" is open. It is not saved.
     archived_plans_open: bool,
     /// The plan of the dialog "Archive plan".

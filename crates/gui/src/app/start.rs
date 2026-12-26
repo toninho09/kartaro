@@ -349,6 +349,8 @@ impl KartaroApp {
             project_plans: Vec::new(),
             plan_timelines: Default::default(),
             plans_view: None,
+            plans_roadmap: false,
+            expanded_plans: Default::default(),
             archived_plans_open: false,
             archive_confirm: None,
             plan_finishing: Vec::new(),
@@ -690,6 +692,16 @@ impl KartaroApp {
                         if target == "plan-timeline" {
                             this.show_timeline(true, cx);
                         }
+                    }
+                }
+                "plans-timeline" => {
+                    this.show_plans(None, cx);
+                    this.plans_roadmap = true;
+                    let first = kartaro_core::timeline::roadmap(&this.project_plans, &this.plan_timelines)
+                        .first()
+                        .map(|(p, _)| p.plan.id);
+                    if let Some(id) = first {
+                        this.toggle_roadmap_plan(id, cx);
                     }
                 }
                 // The revert dialog of the first plan that can revert.

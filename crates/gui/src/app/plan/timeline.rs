@@ -34,6 +34,10 @@ pub(super) struct ChartRow {
     pub milestone: Option<i64>,
     pub faint: bool,
     pub on_click: Option<Click>,
+    /// One color for all the bars, in place of the colors of the phases.
+    pub color: Option<Hsla>,
+    /// The arrow of a row that expands: `true` when it is open, and the action of the arrow.
+    pub toggle: Option<(bool, Click)>,
 }
 
 impl ChartRow {
@@ -62,11 +66,13 @@ fn bar(from: i64, to: i64, period: (i64, i64)) -> (f32, f32) {
     (left, place(to, period) - left)
 }
 
-fn span_text(span: &Span, now: i64) -> String {
+/// The tooltip of a bar. `phase`: the bar has the color of its phase.
+fn span_text(span: &Span, phase: bool, now: i64) -> String {
     let end = span.to.map_or_else(|| "now".to_string(), time_label);
     let secs = (span.to.unwrap_or(now) - span.from).max(0);
     let length = Spent { secs: Some(secs), ..Default::default() }.time_text().unwrap_or_default();
-    format!("{} · {} – {end} · {length}", span.status.label(), time_label(span.from))
+    let phase = if phase { format!("{} · ", span.status.label()) } else { String::new() };
+    format!("{phase}{} – {end} · {length}", time_label(span.from))
 }
 
 /// A mark that has its center at `left`.
@@ -145,6 +151,21 @@ pub(super) fn chart(rows: Vec<ChartRow>, period: Option<(i64, i64)>, now: i64, c
             .px_4()
             .overflow_hidden()
             .when(row.header, |d| d.font_weight(FontWeight::SEMIBOLD))
+            .children(row.toggle.map(|(open, click)| {
+                let arrow = if open { Lucide::ChevronDown } else { Lucide::ChevronRight };
+                div()
+                    .id(("timeline-toggle", i))
+                    .flex_none()
+                    .p_0p5()
+                    .rounded(px(3.))
+                    .hover(move |d| d.bg(border))
+                    .child(Icon::new(arrow).xsmall().text_color(muted))
+                    .on_click(move |event, window, cx| {
+                        // The row does not open.
+                        cx.stop_propagation();
+                        click(event, window, cx);
+                    })
+            }))
             .children(row.icon.map(|status| theme::status_icon(status, cx).xsmall()))
             .child(div().min_w_0().truncate().child(row.label))
             .children(row.note.map(|note| div().flex_none().text_xs().text_color(muted).child(note)));
@@ -161,8 +182,8 @@ pub(super) fn chart(rows: Vec<ChartRow>, period: Option<(i64, i64)>, now: i64, c
                     .w(relative(width))
                     .min_w(px(2.))
                     .rounded(px(2.))
-                    .bg(theme::status_color(span.status, cx))
-                    .tooltip(tooltip_text(span_text(span, now)))
+                    .bg(row.color.unwrap_or_else(|| theme::status_color(span.status, cx)))
+                    .tooltip(tooltip_text(span_text(span, row.color.is_none(), now)))
             });
             plot = plot
                 .children(bars)
@@ -206,6 +227,8 @@ mod tests {
             milestone,
             faint: false,
             on_click: None,
+            color: None,
+            toggle: None,
         }
     }
 

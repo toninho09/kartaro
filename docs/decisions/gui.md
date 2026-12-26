@@ -1229,3 +1229,10 @@
 - **Decision**: The progress page has the selector "Stages | Timeline". "Stages" is the default and Kartaro does not save the selection. The chart is a component with rows, made of `div`s, that does not know the plans. The core calculates the marks of the axis in the local time, at most 7.
 - **Reason**: Decision of the human (plan of kartaro#97). The tab of all the plans uses the same component, and the GUI has no `jiff`.
 - **Consequence**: See [gui/agents.md](../gui/agents.md).
+
+## G-186 — The tab "Plans" has a chart of all the plans
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The tab has the selector "List | Timeline". The chart uses the component of G-185, with one violet bar for each plan and the card rows of the chart of one plan. The core gives the plans, their order and their bars. The selection and the open plans stay only in memory. The axis also has a step of 4 days.
+- **Reason**: Decision of the human (plan of kartaro#98). Violet is not the color of a phase, and the accent is only for the interaction (G-131). Without the step of 4 days, a period of two weeks had one mark.
+- **Consequence**: See [gui/agents.md](../gui/agents.md).

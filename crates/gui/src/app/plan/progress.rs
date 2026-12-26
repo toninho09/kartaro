@@ -146,18 +146,8 @@ impl KartaroApp {
                 }))
         });
         let timeline = self.plans_view.is_some_and(|v| v.timeline);
-        let tab = |id, label, chart: bool, cx: &mut Context<Self>| {
-            segment(id, label, timeline == chart, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.show_timeline(chart, cx)))
-        };
-        let tabs = h_flex().flex_none().px_3().pt_2().child(
-            h_flex()
-                .p(px(2.))
-                .rounded(cx.theme().radius)
-                .bg(cx.theme().muted)
-                .child(tab("plan-tab-stages", "Stages", false, cx))
-                .child(tab("plan-tab-timeline", "Timeline", true, cx)),
-        );
+        let options = [("plan-tab-stages", "Stages"), ("plan-tab-timeline", "Timeline")];
+        let tabs = h_flex().flex_none().px_3().pt_2().child(self.selector(options, timeline, Self::show_timeline, cx));
         if timeline {
             let chart = self.render_plan_timeline(p, cx);
             return v_flex()
@@ -243,6 +233,22 @@ impl KartaroApp {
         v_flex().size_full().child(top).children(needs).child(tabs).child(stages).into_any_element()
     }
 
+    /// A segmented control with two options. `second`: the second one is selected.
+    pub(super) fn selector(
+        &self,
+        options: [(&'static str, &'static str); 2],
+        second: bool,
+        select: fn(&mut Self, bool, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let buttons = [false, true].into_iter().zip(options).map(|(value, (id, label))| {
+            segment(id, label, second == value, cx).on_click(cx.listener(move |this, _, _, cx| select(this, value, cx)))
+        });
+        let buttons: Vec<_> = buttons.collect();
+        let theme = cx.theme();
+        h_flex().flex_none().p(px(2.)).rounded(theme.radius).bg(theme.muted).children(buttons)
+    }
+
     /// The cards of each stage on a time axis, with the milestone of the stage (G-185).
     fn render_plan_timeline(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
         let numbers = stages(&p.plan.agent_draft().items);
@@ -265,31 +271,38 @@ impl KartaroApp {
                 milestone: (lines.len() == cards.len()).then(|| milestone(lines)).flatten(),
                 faint: false,
                 on_click: None,
+                color: None,
+                toggle: None,
             });
-            rows.extend(cards.into_iter().map(|t| {
-                let line = self.plan_timelines.get(&t.id);
-                let spans = line.map(|l| l.spans.clone()).unwrap_or_default();
-                let delivered = line.is_some_and(|l| l.delivered);
-                let reference = t.reference.clone();
-                let click: Click = Box::new(cx.listener(move |this, _, window, cx| {
-                    let _ = this.open_reference(&reference, window, cx);
-                }));
-                ChartRow {
-                    header: false,
-                    label: format!("{} {}", t.reference, crate::app::widgets::plain_title(&t.title)),
-                    icon: Some(t.status),
-                    note: (spans.is_empty() && !delivered).then(|| t.status.label().to_string()),
-                    check: line.filter(|l| l.delivered).and_then(|l| l.end),
-                    milestone: None,
-                    faint: t.status == Status::Archived && !delivered,
-                    on_click: Some(click),
-                    spans,
-                }
-            }));
+            rows.extend(cards.into_iter().map(|t| self.card_row(t, cx)));
         }
         let now = now();
         let period = period(&rows, now);
         chart(rows, period, now, cx)
+    }
+
+    /// The row of a card on a chart.
+    pub(super) fn card_row(&self, t: &Task, cx: &mut Context<Self>) -> ChartRow {
+        let line = self.plan_timelines.get(&t.id);
+        let spans = line.map(|l| l.spans.clone()).unwrap_or_default();
+        let delivered = line.is_some_and(|l| l.delivered);
+        let reference = t.reference.clone();
+        let click: Click = Box::new(cx.listener(move |this, _, window, cx| {
+            let _ = this.open_reference(&reference, window, cx);
+        }));
+        ChartRow {
+            header: false,
+            label: format!("{} {}", t.reference, crate::app::widgets::plain_title(&t.title)),
+            icon: Some(t.status),
+            note: (spans.is_empty() && !delivered).then(|| t.status.label().to_string()),
+            check: line.filter(|l| l.delivered).and_then(|l| l.end),
+            milestone: None,
+            faint: t.status == Status::Archived && !delivered,
+            on_click: Some(click),
+            color: None,
+            toggle: None,
+            spans,
+        }
     }
 
     fn render_progress_card(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {

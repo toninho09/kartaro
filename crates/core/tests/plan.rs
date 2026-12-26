@@ -655,3 +655,29 @@ fn the_timelines_come_from_the_history_of_the_cards() {
     assert!(lines[&tasks[1].id].spans.is_empty());
     assert_eq!(kartaro_core::timeline::milestone(lines.values()), None);
 }
+
+#[test]
+fn the_roadmap_has_the_approved_plans_that_started_with_the_latest_start_first() {
+    let mut s = setup();
+    let approve = |s: &mut Service, goal: &str| {
+        let plan = s.start_plan(&Actor::Human, "api", goal, AgentChoice::of("claude")).unwrap();
+        let items = [item("a", &[])];
+        s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+        (plan.id, s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap().remove(0))
+    };
+    let (old, first) = approve(&mut s, "old");
+    let (new, second) = approve(&mut s, "new");
+    approve(&mut s, "not started");
+    s.start_plan(&Actor::Human, "api", "draft", AgentChoice::of("claude")).unwrap();
+    for card in [&first, &second] {
+        let update = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+        s.update_task(&Actor::Human, &card.reference, update).unwrap();
+    }
+    s.archive_plan(&Actor::Human, old).unwrap();
+
+    let plans = s.project_plans(first.project_id).unwrap();
+    let lines = s.plan_timelines(first.project_id).unwrap();
+    let rows = kartaro_core::timeline::roadmap(&plans, &lines);
+    assert_eq!(rows.iter().map(|(p, _)| p.plan.id).collect::<Vec<_>>(), [new, old]);
+    assert!(rows[0].1.to.is_none() && rows[1].0.plan.archived);
+}

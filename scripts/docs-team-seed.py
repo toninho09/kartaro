@@ -229,7 +229,7 @@ for n, deps in {3: [1, 2], 4: [2], 5: [3], 6: [3, 4], 7: [3], 8: [3], 9: [5], 10
         cur.execute("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", (T[n], T[d]))
 
 def history(n, *moves):
-    """The status changes of the card `n` of plan A from `todo`: each move is (status, time)."""
+    """The status changes of the card `n` from `todo`: each move is (status, time)."""
     old = "todo"
     for status, at in moves:
         cur.execute("INSERT INTO task_changes (task_id, field, old_value, new_value, actor_kind, actor_name, created_at) \
@@ -252,6 +252,16 @@ history(9, ("doing", ago(minutes=6)))
 # Plan C: finished 12 days ago. Plan D: in progress in the project "web".
 for i, it in enumerate(PLAN_C_ITEMS, 1):
     T[25 + i] = card(P, 25 + i, it["title"], "done", owner="claude-code" if i % 2 else "codex", tags=it["tags"], plan=(PLAN_C, i), created=ago(days=12), status_at=ago(days=11, hours=20 - i * 2))
+    history(25 + i, ("doing", ago(days=11, hours=26 - i * 2)), ("review", ago(days=11, hours=22 - i * 2)), ("done", ago(days=11, hours=20 - i * 2)))
+
+# An archived plan, for the chart of all the plans. Its second card was dropped with no `done`.
+ARCHIVED_ITEMS = [item("Add the coupon table"), item("Import the coupons of the old shop")]
+ARCHIVED = insert_plan(P, "Move the coupons out of the old shop", ARCHIVED_ITEMS, "codex", "approved", ago(days=7), ago(days=7))
+cur.execute("UPDATE plans SET archived_at = ? WHERE id = ?", (ago(days=4), ARCHIVED))
+for i, it in enumerate(ARCHIVED_ITEMS, 1):
+    T[30 + i] = card(P, 30 + i, it["title"], "archived", owner="codex", plan=(ARCHIVED, i), created=ago(days=7), status_at=ago(days=4))
+history(31, ("doing", ago(days=6, hours=20)), ("review", ago(days=6, hours=6)), ("done", ago(days=6)), ("archived", ago(days=4)))
+history(32, ("doing", ago(days=6)), ("archived", ago(days=4)))
 WEB = project_id("web")
 for i, it in enumerate(PLAN_D_ITEMS, 1):
     status = "done" if i <= 3 else "todo" if i <= 5 else "backlog"

@@ -135,7 +135,7 @@ and `code-image` (an image of a code round large).
 
 The names of the team are `team-board` (a project with plans and a workflow at work), `agents` (the view Agents),
 `workflow` (the page Workflow), `plan-goal` (the dialog of the goal), `plan` (the page of a draft), `plans` (the tab
-Plans), `plan-progress` (the progress of a plan), `plan-timeline` (the chart of that plan), `costs` (the tab Costs), `schedules`, `schedules-month` (the
+Plans), `plan-progress` (the progress of a plan), `plan-timeline` (the chart of that plan), `plans-timeline` (the chart of all the plans), `costs` (the tab Costs), `schedules`, `schedules-month` (the
 calendar), `team-task` (a card at work in the workflow) and `team-code` (the code panel with the notes of a reviewer).
 
 The images of `docs/images` have a width of 1400 px. `scripts/docs-shots.sh` resamples them with `sips` after the capture:

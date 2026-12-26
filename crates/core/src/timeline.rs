@@ -1,10 +1,14 @@
 //! When each card of a plan was in each phase (P-129).
 
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
 use jiff::civil::{DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 
 use crate::model::Status;
+use crate::plan::{PlanProgress, PlanState};
 
 /// One phase of a card: `doing`, `awaiting_human` or `review`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +88,41 @@ pub fn milestone<'a>(cards: impl IntoIterator<Item = &'a CardTimeline>) -> Optio
     end.filter(|_| delivered)
 }
 
+/// The bar of a plan on the chart of all the plans (G-186).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanBar {
+    /// The first start of its cards.
+    pub from: i64,
+    /// `None`: a phase of a card is open.
+    pub to: Option<i64>,
+    pub milestone: Option<i64>,
+}
+
+/// The bar of the plan with these cards. It ends at the milestone, else at the end of the last phase.
+/// `None`: no card started.
+pub fn plan_bar(cards: &[&CardTimeline]) -> Option<PlanBar> {
+    let spans = || cards.iter().flat_map(|c| &c.spans);
+    let from = spans().map(|s| s.from).min()?;
+    let milestone = milestone(cards.iter().copied());
+    let open = spans().any(|s| s.to.is_none());
+    let to = if open { None } else { milestone.or_else(|| spans().filter_map(|s| s.to).max()) };
+    Some(PlanBar { from, to, milestone })
+}
+
+/// The plans of the chart of all the plans: the approved plans with a card that started, also the
+/// archived ones. The latest start is first. `lines` has the timelines by card ID.
+pub fn roadmap<'a>(plans: &'a [PlanProgress], lines: &HashMap<i64, CardTimeline>) -> Vec<(&'a PlanProgress, PlanBar)> {
+    let approved = plans.iter().filter(|p| p.plan.state == PlanState::Approved);
+    let mut rows: Vec<_> = approved
+        .filter_map(|p| {
+            let cards: Vec<_> = p.cards.iter().flatten().filter_map(|t| lines.get(&t.id)).collect();
+            Some((p, plan_bar(&cards)?))
+        })
+        .collect();
+    rows.sort_by_key(|(p, bar)| Reverse((bar.from, p.plan.id)));
+    rows
+}
+
 /// One mark of a time axis.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tick {
@@ -94,7 +133,7 @@ pub struct Tick {
 /// The steps of an axis that are shorter than one day, in minutes.
 const MINUTE_STEPS: [i64; 11] = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720];
 /// The other steps, in days.
-const DAY_STEPS: [i64; 8] = [1, 2, 7, 14, 28, 91, 182, 364];
+const DAY_STEPS: [i64; 9] = [1, 2, 4, 7, 14, 28, 91, 182, 364];
 
 /// The marks of the axis from `from` to `to`, at most `max` (2 or more), in the local time.
 pub fn ticks(from: i64, to: i64, max: usize) -> Vec<Tick> {
@@ -254,6 +293,20 @@ mod tests {
         // A deleted card is not in the group.
         assert_eq!(milestone([&done]), Some(2));
         assert_eq!(milestone([]), None);
+    }
+
+    #[test]
+    fn the_bar_of_a_plan_goes_from_the_first_start_to_its_milestone_or_last_phase() {
+        let bar = |from, to, milestone| Some(PlanBar { from, to, milestone });
+        let done = card(Todo, &[(Doing, 3), (Done, 8)]);
+        let dropped = card(Todo, &[(Doing, 1), (Todo, 2), (Archived, 20)]);
+        let open = card(Todo, &[(Doing, 4)]);
+        let waits = card(Todo, &[]);
+        assert_eq!(plan_bar(&[&done, &dropped]), bar(1, Some(20), Some(20)));
+        assert_eq!(plan_bar(&[&done, &open]), bar(3, None, None));
+        assert_eq!(plan_bar(&[&done, &waits]), bar(3, Some(8), None));
+        assert_eq!(plan_bar(&[&waits]), None);
+        assert_eq!(plan_bar(&[]), None);
     }
 
     /// 2026-12-21 00:00 UTC, a Monday.

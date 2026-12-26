@@ -9,6 +9,7 @@ mod list;
 mod page;
 mod panel;
 mod progress;
+mod roadmap;
 mod stages;
 mod timeline;
 mod waits;

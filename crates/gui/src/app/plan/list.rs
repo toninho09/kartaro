@@ -178,7 +178,23 @@ impl KartaroApp {
             .small()
             .prefix(Icon::new(Lucide::Search).xsmall().text_color(muted))
             .cleanable(true);
-        let mut list = v_flex().w_full().max_w(px(860.)).gap_5().child(div().flex_none().child(search));
+        let options = [("plans-tab-list", "List"), ("plans-tab-timeline", "Timeline")];
+        let toolbar = h_flex()
+            .flex_none()
+            .w_full()
+            .max_w(px(860.))
+            .gap_2()
+            .child(div().flex_1().child(search))
+            .child(self.selector(options, self.plans_roadmap, Self::show_roadmap, cx));
+        if self.plans_roadmap {
+            // The chart has the full width.
+            return v_flex()
+                .size_full()
+                .child(h_flex().flex_none().justify_center().p_4().pb_0().child(toolbar))
+                .child(div().flex_1().min_h_0().child(self.render_roadmap(&query, cx)))
+                .into_any_element();
+        }
+        let mut list = v_flex().w_full().max_w(px(860.)).gap_5().child(toolbar);
         if found.is_empty() {
             list = list.child(h_flex().justify_center().text_sm().text_color(muted).child("No plans match"));
         }
