@@ -42,25 +42,31 @@ fn load_notes(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Note>, Error
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Checks the text of a note against the notes of its project. `id` is the note that changes.
-fn check_note(notes: &[Note], id: Option<i64>, body: &str, pending: bool) -> Result<(), Error> {
+/// The ID, the text and `pending` of each note.
+fn texts(notes: &[Note]) -> Vec<(i64, &str, bool)> {
+    notes.iter().map(|n| (n.id, n.body.as_str(), n.pending)).collect()
+}
+
+/// Checks the text of a note against the other notes of its memory: the memory of a project, or the one of
+/// a member of a team (P-131). `id` is the note that changes.
+pub(super) fn check_note(notes: &[(i64, &str, bool)], id: Option<i64>, body: &str, pending: bool) -> Result<(), Error> {
     if body.is_empty() {
         return Err(Error::Invalid("the note is empty".into()));
     }
     if body.chars().count() > MAX_NOTE_CHARS {
         return Err(Error::Invalid(format!("a note has at most {MAX_NOTE_CHARS} characters")));
     }
-    let others = || notes.iter().filter(|n| Some(n.id) != id);
-    if others().any(|n| n.body == body) {
+    let others = || notes.iter().filter(|n| Some(n.0) != id);
+    if others().any(|n| n.1 == body) {
         return Err(Error::Invalid("the memory has this note already".into()));
     }
     if pending {
-        if others().filter(|n| n.pending).count() >= MAX_PENDING_NOTES {
+        if others().filter(|n| n.2).count() >= MAX_PENDING_NOTES {
             return Err(Error::Invalid(format!(
                 "{MAX_PENDING_NOTES} notes wait for the human; do not suggest more now"
             )));
         }
-    } else if others().filter(|n| !n.pending).map(|n| n.body.len()).sum::<usize>() + body.len() > MAX_MEMORY_BYTES {
+    } else if others().filter(|n| !n.2).map(|n| n.1.len()).sum::<usize>() + body.len() > MAX_MEMORY_BYTES {
         return Err(Error::Invalid("the memory is full (8 KiB); delete or shorten a note".into()));
     }
     Ok(())
@@ -118,7 +124,7 @@ impl Service {
         let body = body.trim();
         let tx = self.write()?;
         let project = find_project(&tx, key)?;
-        check_note(&load_notes(&tx, "n.project_id = ?1", project.id)?, None, body, pending)?;
+        check_note(&texts(&load_notes(&tx, "n.project_id = ?1", project.id)?), None, body, pending)?;
         if pending && discarded(&tx, project.id)?.iter().any(|old| old == body) {
             return Err(Error::Invalid("the human discarded this note; do not suggest it again".into()));
         }
@@ -137,7 +143,7 @@ impl Service {
         let body = body.trim();
         let tx = self.write()?;
         let project = note_project(&tx, id)?;
-        check_note(&load_notes(&tx, "n.project_id = ?1", project)?, Some(id), body, false)?;
+        check_note(&texts(&load_notes(&tx, "n.project_id = ?1", project)?), Some(id), body, false)?;
         tx.execute("UPDATE project_notes SET body = ?1, pending = 0 WHERE id = ?2", params![body, id])?;
         record(&tx, "project.memory", project, None)?;
         tx.commit()?;

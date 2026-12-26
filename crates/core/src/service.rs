@@ -79,6 +79,8 @@ mod service_session;
 mod service_storage;
 #[path = "service_team.rs"]
 mod service_team;
+#[path = "service_team_memory.rs"]
+mod service_team_memory;
 #[path = "service_timeline.rs"]
 mod service_timeline;
 #[path = "service_workflow.rs"]
@@ -108,6 +110,7 @@ pub use service_revert::{CardRevert, PlanRevert};
 use service_scope::*;
 pub use service_storage::{Cleanup, StorageUse};
 pub use service_team::{MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_USE_FOR_CHARS, Member, MemberDraft};
+pub use service_team_memory::{MemberNote, NoteAction, NoteChange};
 pub(crate) use service_workflow::limit_text;
 pub(crate) use service_workflow::{SHOWN_RUN_SQL, run_number_line};
 

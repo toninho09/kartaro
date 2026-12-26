@@ -753,6 +753,30 @@ CREATE TABLE team_members (
 );
 CREATE INDEX team_members_project ON team_members(project_id);
 "#,
+    // 67: the memory of each member and its history (P-131). `note_id` has no reference, because the
+    // history stays when a note goes away.
+    r#"
+CREATE TABLE member_notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id  INTEGER NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
+    body       TEXT NOT NULL,
+    author     TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX member_notes_member ON member_notes(member_id);
+CREATE TABLE member_note_changes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id  INTEGER NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
+    note_id    INTEGER NOT NULL,
+    actor      TEXT NOT NULL,
+    action     TEXT NOT NULL,
+    old_body   TEXT,
+    new_body   TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX member_note_changes_member ON member_note_changes(member_id);
+"#,
 ];
 
 /// The version of the schema that this program writes.

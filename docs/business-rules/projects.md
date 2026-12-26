@@ -201,7 +201,7 @@ The send (P-110):
 
 ## 30. Team of a project
 
-The team is a list of members. A member is a preset of an agent of one project (P-130). Nothing uses the members now. `crates/core/src/service_team.rs` has the rules.
+The team is a list of members. A member is a preset of an agent of one project (P-130). Nothing uses the members now. `crates/core/src/service_team.rs` and `service_team_memory.rs` have the rules.
 
 - A member has a name, the text "when to use", an agent, a model, an effort, a profile and a guideline. The core removes the spaces at the ends of the texts.
 - Only the human creates, changes, archives and restores a member. All can read the team.
@@ -221,3 +221,20 @@ The team is a list of members. A member is a preset of an agent of one project (
 | An active member of the project has the name, in any case of the letters | `the team has an active member with the name '…'` |
 | An agent writes | `only the human can change the team` |
 | The member does not exist | `this member does not exist anymore` |
+
+### Memory of a member
+
+Each member has its own list of notes, apart from the memory of the project (P-131).
+
+- The human writes in the list of each member. An agent writes only for the member that it speaks as. It adds, changes and deletes all the notes of that list, also the notes of the human, with no approval.
+- A write for one member refuses a note of another member.
+- An archived member keeps the notes and takes no write. All can read them.
+- Each write adds one line to the history of the member, with the actor, the action, the old text and the new text, and records the event `project.team`. The history shows the newest line first.
+- The limits are the ones of the memory of a project (rule 22): 1000 characters for one note, 8 KiB for all the notes of the member, and no two notes with the same text.
+
+| Cause | Error text |
+|---|---|
+| The text is empty, too long or a copy, or the memory is full | The texts of rule 22 |
+| The member is archived | `the member is archived; restore it first` |
+| The note is of another member | `this note is of another member` |
+| The note does not exist | `this note does not exist anymore` |

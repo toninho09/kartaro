@@ -873,3 +873,10 @@
 - **Decision**: A member of a team belongs to one project. It is a preset of an agent with a name, the text "when to use" and a guideline. Only the human changes the team. An archive keeps the member. The name is unique among the active members, in any case of the letters.
 - **Reason**: Decision of the human. The team is the base to give cards and plans to a member.
 - **Consequence**: The rules are in [business-rules/projects.md](../business-rules/projects.md) (rule 30). Migration 66 adds `team_members`. The core compares the names in Rust, because `NOCASE` of SQLite knows only ASCII.
+
+## P-131 — A member of a team writes its own memory
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: Each member has a list of notes. The member adds, changes and deletes them with no approval, also the notes of the human. The human can do the same in all the lists. The history is in its own table.
+- **Reason**: Decision of the human. The human must see each change, and Kartaro deletes the old rows of `events`.
+- **Consequence**: The rules are in [business-rules/projects.md](../business-rules/projects.md) (rule 30). The core takes the ID of the member that the agent speaks as, and the caller must give the correct one. Migration 67 adds `member_notes` and `member_note_changes`.

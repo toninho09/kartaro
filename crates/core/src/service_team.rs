@@ -59,7 +59,7 @@ fn load_members(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Member>, E
 }
 
 /// The member `id` and the ID of its project.
-fn find_member(conn: &Connection, id: i64) -> Result<(Member, i64), Error> {
+pub(super) fn find_member(conn: &Connection, id: i64) -> Result<(Member, i64), Error> {
     let member = load_members(conn, "m.id = ?1", id)?
         .pop()
         .ok_or_else(|| Error::NotFound("this member does not exist anymore".into()))?;
