@@ -1187,3 +1187,10 @@
 - **Decision**: A card of a plan has a mark on its last line: the plan icon and the number of the plan. The tooltip has the goal. A click opens the progress page of the plan with the function of G-178. The mark does not shrink and stays outside the part of the line that is cut.
 - **Reason**: Request of the human: see the plan of a card on the board and go to it.
 - **Consequence**: `Task.plan` has the plan. It is not in the JSON of the CLI and of MCP. A card with a plan shows at most one tag.
+
+## G-180 — The external alerts and the git servers have the page Integrations
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The general settings have the page "Integrations", after Notifications. Each destination of the alerts has one row with its state, its last send and a switch. The switch of "Custom command" writes `[alerts] command_off` and keeps the command. The page also shows the login of `gh` and `glab`.
+- **Reason**: Request of the human. The switch must not delete the command of the user.
+- **Consequence**: The page Notifications has only a line that opens Integrations. A present command stays on.

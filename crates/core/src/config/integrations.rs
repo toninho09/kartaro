@@ -96,29 +96,46 @@ impl Default for NtfyConfig {
 }
 
 impl Config {
-    /// The destinations that are ready: on, with all that a send needs. With a `kind`, only the ones
-    /// that get this event. The command is on when it is not empty. A chat or channel name is not
-    /// necessary, and the ntfy token is optional, because a public topic has none.
-    pub fn ready_destinations(&self, secrets: &Secrets, kind: Option<AlertKind>) -> Vec<Destination> {
+    /// `true` when the destination has all that a send needs, also when it is off. A chat or channel name
+    /// is not necessary, and the ntfy token is optional, because a public topic has none.
+    pub fn is_connected(&self, secrets: &Secrets, destination: Destination) -> bool {
         let filled = |text: &str| !text.trim().is_empty();
         let has = |secret| secrets.get(secret).is_some();
         let IntegrationsConfig { telegram, slack, ntfy } = &self.integrations;
+        match destination {
+            Destination::Command => filled(&self.alerts.command),
+            Destination::Telegram => filled(&telegram.chat_id) && has(Secret::TelegramToken),
+            Destination::Slack => match slack.mode {
+                SlackMode::Webhook => has(Secret::SlackWebhook),
+                SlackMode::Bot => filled(&slack.channel_id) && has(Secret::SlackBotToken),
+            },
+            Destination::Ntfy => filled(&ntfy.server) && has(Secret::NtfyTopic),
+        }
+    }
+
+    /// The switch of the destination.
+    pub fn is_on(&self, destination: Destination) -> bool {
+        match destination {
+            Destination::Command => !self.alerts.command_off,
+            Destination::Telegram => self.integrations.telegram.enabled,
+            Destination::Slack => self.integrations.slack.enabled,
+            Destination::Ntfy => self.integrations.ntfy.enabled,
+        }
+    }
+
+    /// The destinations that are ready: on and connected. With a `kind`, only the ones that get this event.
+    pub fn ready_destinations(&self, secrets: &Secrets, kind: Option<AlertKind>) -> Vec<Destination> {
+        let muted = |destination| match destination {
+            Destination::Command => &self.alerts.muted,
+            Destination::Telegram => &self.integrations.telegram.muted,
+            Destination::Slack => &self.integrations.slack.muted,
+            Destination::Ntfy => &self.integrations.ntfy.muted,
+        };
         let ready = |destination: &Destination| {
-            let (ready, muted) = match destination {
-                Destination::Command => (filled(&self.alerts.command), &self.alerts.muted),
-                Destination::Telegram => {
-                    (telegram.enabled && filled(&telegram.chat_id) && has(Secret::TelegramToken), &telegram.muted)
-                }
-                Destination::Slack => {
-                    let complete = match slack.mode {
-                        SlackMode::Webhook => has(Secret::SlackWebhook),
-                        SlackMode::Bot => filled(&slack.channel_id) && has(Secret::SlackBotToken),
-                    };
-                    (slack.enabled && complete, &slack.muted)
-                }
-                Destination::Ntfy => (ntfy.enabled && filled(&ntfy.server) && has(Secret::NtfyTopic), &ntfy.muted),
-            };
-            ready && kind.is_none_or(|kind| !muted.contains(&kind))
+            let destination = *destination;
+            self.is_on(destination)
+                && self.is_connected(secrets, destination)
+                && kind.is_none_or(|kind| !muted(destination).contains(&kind))
         };
         Destination::ALL.into_iter().filter(ready).collect()
     }
@@ -209,6 +226,15 @@ enabled = true
         cfg.integrations.slack.mode = SlackMode::Webhook;
         assert_eq!(cfg.ready_destinations(&tokens, None), [Command]);
         assert_eq!(cfg.ready_destinations(&secrets(&[Secret::SlackWebhook]), None), [Command, Slack]);
+    }
+
+    #[test]
+    fn a_command_that_is_off_stays_connected() {
+        let cfg: Config = toml::from_str("[alerts]\ncommand = \"true\"\ncommand_off = true\n").unwrap();
+        let none = Secrets::default();
+        assert!(cfg.is_connected(&none, Destination::Command) && !cfg.is_on(Destination::Command));
+        assert!(cfg.ready_destinations(&none, None).is_empty());
+        assert!(!cfg.alerts.sends(AlertKind::Question));
     }
 
     #[test]

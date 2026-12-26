@@ -58,6 +58,11 @@ impl ForgeKind {
     }
 
     /// The CLI that Kartaro calls.
+    /// The command that the user runs to log in.
+    pub fn login_command(self) -> String {
+        format!("{} auth login", self.bin())
+    }
+
     pub fn bin(self) -> &'static str {
         match self {
             Self::GitHub => "gh",
@@ -386,9 +391,47 @@ pub struct FailedJob {
     pub url: String,
 }
 
+/// The login of the CLI of a git server, as `auth status` says it. Kartaro keeps no token of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CliLogin {
+    NotInstalled,
+    NoLogin,
+    /// The account and the host of each login.
+    LoggedIn(Vec<(String, String)>),
+    /// The CLI did not run, or did not end in time.
+    Unknown,
+}
+
+/// Runs `auth status` of the CLI that `path` has. It waits for the network: never call it on the thread
+/// of the interface.
+pub fn cli_login(kind: ForgeKind, path: &str) -> CliLogin {
+    let Some(program) = connect::find_on_path(kind.bin(), path) else { return CliLogin::NotInstalled };
+    let mut command = Command::new(program);
+    command
+        .args(["auth", "status"])
+        .env("PATH", path)
+        .env("GH_NO_UPDATE_NOTIFIER", "1")
+        .env("GLAB_CHECK_UPDATE", "false")
+        .env("NO_PROMPT", "1")
+        .env("NO_COLOR", "1")
+        .current_dir(platform::root_dir());
+    let Ok(Some((_, stdout, stderr))) = output(command, None, LIMIT) else { return CliLogin::Unknown };
+    // The versions of the CLIs write to different streams. One host that fails gives a failed exit, also
+    // when another one has a login.
+    let accounts: Vec<_> = stdout.lines().chain(stderr.lines()).filter_map(account).collect();
+    if accounts.is_empty() { CliLogin::NoLogin } else { CliLogin::LoggedIn(accounts) }
+}
+
+/// The account and the host of a line `Logged in to <host> as <user>`, or `... account <user>`.
+fn account(line: &str) -> Option<(String, String)> {
+    let mut words = line.split_once("Logged in to ")?.1.split_whitespace();
+    let host = words.next()?;
+    let user = words.find(|word| !matches!(*word, "as" | "account"))?;
+    Some((user.into(), host.into()))
+}
+
 /// The connection to one repository on a git server. Each method waits for the network: do not call it
 /// on the thread of the GUI.
-#[derive(Clone, Debug)]
 pub struct Client {
     kind: ForgeKind,
     host: String,

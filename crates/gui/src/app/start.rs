@@ -383,6 +383,10 @@ impl KartaroApp {
             alert_delay_input,
             alert_template: None,
             alert_testing: false,
+            alert_last: Vec::new(),
+            secrets: Default::default(),
+            integration_open: None,
+            git_logins: None,
             prompt_inputs: Vec::new(),
             default_prompt_inputs: Vec::new(),
             command_inputs: Vec::new(),
@@ -503,6 +507,11 @@ impl KartaroApp {
                 "settings-agents" => this.open_settings_agents(window, cx),
                 "settings-storage" => {
                     this.settings_page = settings::SettingsPage::Storage;
+                    this.open_settings(window, cx);
+                }
+                "settings-integrations" => {
+                    this.settings_page = settings::SettingsPage::Integrations;
+                    this.integration_open = Some(kartaro_core::config::Destination::Command);
                     this.open_settings(window, cx);
                 }
                 "settings-log" => {

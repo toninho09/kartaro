@@ -326,7 +326,7 @@ muted = []
 server = "https://ntfy.sh"
 ```
 
-A destination is ready when it is on and has all that a send needs: `telegram` needs `chat_id` and the token; `slack` needs the webhook URL, or `channel_id` and the bot token; `ntfy` needs `server` and the topic (the token is optional). `command` is ready when it is not empty.
+A destination is ready when it is on and has all that a send needs: `telegram` needs `chat_id` and the token; `slack` needs the webhook URL, or `channel_id` and the bot token; `ntfy` needs `server` and the topic (the token is optional). `command` is ready when it is not empty. Each destination is ready only when its switch is on: `enabled` for the services, and not `command_off` for the command.
 
 ## Secrets file
 

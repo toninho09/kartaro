@@ -504,3 +504,17 @@ fn a_destination_turned_on_later_gets_only_new_events_and_one_off_drops_its_own(
     assert!(collect(&mut s, &AlertSettings::default()).is_empty());
     assert_eq!(count(&s), 0);
 }
+
+#[test]
+fn the_state_of_a_destination() {
+    use DestinationState::{Error, NotConnected, Off, On};
+    let mut config = Config::default();
+    let none = Secrets::default();
+    let failed = [LastDelivery { destination: Destination::Command, at: 1, error: Some("exit code 1".into()) }];
+    let state = |config: &Config, last: &[LastDelivery]| config.destination_state(&none, Destination::Command, last);
+    assert_eq!(state(&config, &failed), NotConnected);
+    config.alerts.command = "true".into();
+    assert_eq!((state(&config, &[]), state(&config, &failed)), (On, Error));
+    config.alerts.command_off = true;
+    assert_eq!(state(&config, &failed), Off);
+}

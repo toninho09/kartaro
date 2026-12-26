@@ -1,11 +1,11 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
-//! `agents`, `budget`, `server` (Git server), `sandbox`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
+//! `integrations`, `agents`, `budget`, `server` (Git server), `sandbox`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
-mod away_alerts;
 mod budget;
 mod general;
+mod integrations;
 mod lists;
 mod log;
 mod memory;
@@ -46,6 +46,7 @@ pub(in crate::app) enum SettingsPage {
     General,
     Appearance,
     Notifications,
+    Integrations,
     Agents,
     Prompts,
     Terminals,
@@ -68,6 +69,7 @@ impl SettingsPage {
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Notifications => "Notifications",
+            Self::Integrations => "Integrations",
             Self::Agents => "Agents",
             Self::Prompts => "Prompts",
             Self::Terminals => "Terminals",
@@ -90,6 +92,7 @@ impl SettingsPage {
             Self::General => IconName::Settings.into(),
             Self::Appearance => IconName::Palette.into(),
             Self::Notifications => IconName::Bell.into(),
+            Self::Integrations => IconName::Globe.into(),
             Self::Agents => IconName::Bot.into(),
             Self::Prompts => gpui_kit_assets::IconName::MessageSquare.into(),
             Self::Terminals => Icon::new(gpui_kit_assets::IconName::SquareTerminal),
@@ -116,7 +119,8 @@ impl KartaroApp {
         if self.project_edit_key.is_some() {
             return vec![Project, Workflow, Budget, Server, Sandbox, Memory, Columns];
         }
-        let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Log, Sidebar];
+        let mut pages =
+            vec![General, Appearance, Notifications, Integrations, Agents, Prompts, Terminals, Storage, Log, Sidebar];
         if !self.archived_projects.is_empty() {
             pages.push(Archived);
         }
@@ -133,6 +137,7 @@ impl KartaroApp {
             SettingsPage::General => self.render_general_page(cx),
             SettingsPage::Appearance => self.render_appearance_page(cx),
             SettingsPage::Notifications => self.render_notifications_page(cx),
+            SettingsPage::Integrations => self.render_integrations_page(cx),
             SettingsPage::Agents => self.render_agents_page(cx),
             SettingsPage::Prompts => self.render_prompts_page(cx),
             SettingsPage::Terminals => self.render_terminals_page(cx),
@@ -184,6 +189,10 @@ impl KartaroApp {
                             this.save_limits(window, cx);
                         }
                         this.settings_page = p;
+                        if p == SettingsPage::Integrations {
+                            this.reload_integrations();
+                            this.check_git_logins(cx);
+                        }
                         if p == SettingsPage::Storage {
                             this.refresh_storage(cx);
                         }
@@ -256,6 +265,7 @@ impl KartaroApp {
             self.svc.list_archived_projects().or_log("read.list_archived_projects").unwrap_or_default();
         self.reload_workflow();
         self.reload_memory();
+        self.reload_integrations();
     }
 
     /// Closes the dialog after a save. When a Settings page opened the dialog, Settings opens

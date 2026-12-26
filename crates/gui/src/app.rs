@@ -273,6 +273,13 @@ pub struct KartaroApp {
     alert_template: Option<usize>,
     /// `true` while the test of the alert command runs.
     alert_testing: bool,
+    /// The last send of each destination, for the page Integrations.
+    alert_last: Vec<kartaro_core::LastDelivery>,
+    secrets: kartaro_core::secrets::Secrets,
+    /// The destination of the page Integrations that is open.
+    integration_open: Option<kartaro_core::config::Destination>,
+    /// The logins of `gh` and `glab`. `None`: the check runs.
+    git_logins: Option<Vec<(kartaro_core::forge::ForgeKind, kartaro_core::forge::CliLogin)>>,
     wip_limit_input: Entity<InputState>,
     /// The check command of the project and its time limit in Settings (P-29).
     check_command_input: Entity<InputState>,

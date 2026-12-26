@@ -351,9 +351,9 @@ The reflog is not sufficient when the branch was deleted (git removes its reflog
 
 ### Alerts away from the computer
 
-Kartaro can send an alert to your phone or to a chat. The alerts are off until you save a command. Kartaro has no server for this: your command sends each alert.
+Kartaro can send an alert to your phone or to a chat. The alerts are off until you save a command in the page Integrations. Kartaro has no server for this: your command sends each alert.
 
-1. Open Settings → Notifications → "Away from the computer".
+1. Open Settings → Integrations and open the row "Custom command".
 2. Click a template, replace the parts in `<>` and click "Save":
    - **ntfy**: replace `<topic>`, then subscribe to the same topic in the ntfy app. **Anyone who knows the name of a public topic can read it.** Use a long name that nobody can guess.
    - **Slack**: make an incoming webhook for a channel and replace `<webhook url>`.

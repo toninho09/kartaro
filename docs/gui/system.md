@@ -51,7 +51,7 @@ The GUI must be open. Its first read of the board sends nothing.
 
 A click on the notification does not open the task (G-26). The binary has no app bundle; `UNUserNotificationCenter` needs a bundle identifier and aborts without one. Use the menu bar item to open a task.
 
-The external alerts go to a command of the user, and they have their own events and switches ([settings.md](settings.md), "Away from the computer", P-108).
+The external alerts go to a command of the user, and they have their own events and switches ([settings.md](settings.md), page "Integrations", P-108).
 
 ## Sounds and celebration
 

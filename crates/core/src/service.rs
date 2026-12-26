@@ -81,7 +81,7 @@ mod service_storage;
 mod service_workflow;
 pub(crate) use service_acp::check_message;
 pub use service_acp::{AcpRequest, AcpRequestKind, TalkAnswer, TalkQuestion};
-pub use service_alert::{AlertSettings, LastDelivery, QueuedAlert, SendResult};
+pub use service_alert::{AlertSettings, DestinationState, LastDelivery, QueuedAlert, SendResult};
 pub(crate) use service_approval::PlanMerge;
 pub(crate) use service_attachment::guess_mime;
 use service_attachment::*;

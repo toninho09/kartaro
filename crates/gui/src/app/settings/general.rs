@@ -12,7 +12,7 @@ use kartaro_core::config::{
 };
 use kartaro_core::{Status, backup, db};
 
-use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
+use super::{SettingsPage, choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::KartaroApp;
 use crate::theme::px;
 use crate::{notify, theme};
@@ -386,6 +386,14 @@ impl KartaroApp {
         );
         let menubar =
             crate::platform::HAS_MENU_BAR.then(|| settings_group(IconName::Menu.into(), "Menu bar", menubar, cx));
+        let open = Button::new("open-integrations").label("Open Integrations").outline().small();
+        let open = open.on_click(cx.listener(|this, _, _, cx| {
+            this.settings_page = SettingsPage::Integrations;
+            this.reload_integrations();
+            this.check_git_logins(cx);
+        }));
+        let away =
+            setting_row("External alerts", Some("Send alerts to a service, in the page Integrations."), open, cx);
         page(
             [
                 Some(settings_group(IconName::Inbox.into(), "Waiting for me", waiting, cx)),
@@ -404,12 +412,7 @@ impl KartaroApp {
                     cx,
                 )),
                 menubar,
-                Some(settings_group(
-                    Icon::new(IconName::Globe),
-                    "Away from the computer",
-                    self.render_away_alerts(cx),
-                    cx,
-                )),
+                Some(settings_group(Icon::new(IconName::Globe), "Away from the computer", away, cx)),
             ]
             .into_iter()
             .flatten(),

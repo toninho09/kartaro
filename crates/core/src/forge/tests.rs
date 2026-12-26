@@ -80,3 +80,29 @@ fn an_error_says_the_reason_and_the_next_step() {
     assert!(Client::new(&ForgeSettings::default()).is_err());
     assert!(github.get("user").unwrap_err().to_string().starts_with("cannot run gh"));
 }
+
+#[cfg(unix)]
+#[test]
+fn the_login_state_comes_from_the_cli() {
+    let dir = std::env::temp_dir().join(format!("kartaro-login-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.display().to_string();
+    assert_eq!(cli_login(ForgeKind::GitHub, &path), CliLogin::NotInstalled);
+    let fake = |name: &str, script: &str| {
+        // A child writes the file. A fork of another test could keep a file of this process open, and then
+        // the script does not start ("Text file busy").
+        let text = dir.join(format!("{name}.text"));
+        std::fs::write(&text, format!("#!/bin/sh\n[ \"$1 $2\" = 'auth status' ] || exit 2\n{script}\n")).unwrap();
+        assert!(Command::new("cp").arg(&text).arg(dir.join(name)).status().unwrap().success());
+        platform::make_executable(&dir.join(name)).unwrap();
+    };
+    fake("gh", "echo '  ✓ Logged in to github.com account ana (keyring)'\necho '  - Token: gho_***'");
+    fake("glab", "echo '  ✓ Logged in to git.acme.com as bia (/home/x)' >&2\nexit 1");
+    let logged = |user: &str, host: &str| CliLogin::LoggedIn(vec![(user.into(), host.into())]);
+    assert_eq!(cli_login(ForgeKind::GitHub, &path), logged("ana", "github.com"));
+    assert_eq!(cli_login(ForgeKind::GitLab, &path), logged("bia", "git.acme.com"));
+    fake("glab", "echo 'x gitlab.com: api call failed' >&2\nexit 1");
+    assert_eq!(cli_login(ForgeKind::GitLab, &path), CliLogin::NoLogin);
+    assert_eq!(ForgeKind::GitHub.login_command(), "gh auth login");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -99,6 +99,8 @@ fn default_delay_minutes() -> u32 {
 pub struct AlertsConfig {
     /// The shell command of the user that sends an alert. Empty: the alerts are off.
     pub command: String,
+    /// The user turned the command off and kept its text.
+    pub command_off: bool,
     pub when: AlertWhen,
     /// Only for `AlertWhen::Unanswered`. `delay()` clamps it.
     pub delay_minutes: u32,
@@ -110,6 +112,7 @@ impl Default for AlertsConfig {
     fn default() -> Self {
         Self {
             command: String::new(),
+            command_off: false,
             when: AlertWhen::default(),
             delay_minutes: default_delay_minutes(),
             muted: Vec::new(),
@@ -124,7 +127,7 @@ impl AlertsConfig {
 
     /// `true` when an event of this kind goes out.
     pub fn sends(&self, kind: AlertKind) -> bool {
-        !self.command.trim().is_empty() && !self.muted.contains(&kind)
+        !self.command_off && !self.command.trim().is_empty() && !self.muted.contains(&kind)
     }
 
     /// The time of `AlertWhen::Unanswered`, in `ALERT_DELAY_MINUTES`.

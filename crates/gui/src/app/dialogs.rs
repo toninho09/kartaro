@@ -760,6 +760,9 @@ impl KartaroApp {
             self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));
         }
         self.refresh_alert_inputs(window, cx);
+        if self.settings_page == super::settings::SettingsPage::Integrations {
+            self.check_git_logins(cx);
+        }
         let q = self.config.gui.my_tasks_query.clone();
         self.my_tasks_input.update(cx, |s, cx| s.set_value(q, window, cx));
         let (font, idle) =

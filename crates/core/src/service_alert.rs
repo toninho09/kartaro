@@ -107,6 +107,37 @@ pub struct LastDelivery {
     pub error: Option<String>,
 }
 
+/// What Settings shows for a destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DestinationState {
+    NotConnected,
+    Off,
+    On,
+    /// On, and the last send failed.
+    Error,
+}
+
+impl Config {
+    /// `last` is the result of `Service::last_deliveries`.
+    pub fn destination_state(
+        &self,
+        secrets: &Secrets,
+        destination: Destination,
+        last: &[LastDelivery],
+    ) -> DestinationState {
+        let failed = || last.iter().any(|d| d.destination == destination && d.error.is_some());
+        if !self.is_connected(secrets, destination) {
+            DestinationState::NotConnected
+        } else if !self.is_on(destination) {
+            DestinationState::Off
+        } else if failed() {
+            DestinationState::Error
+        } else {
+            DestinationState::On
+        }
+    }
+}
+
 /// One event or state of the board that can send an alert.
 struct Found {
     key: String,
