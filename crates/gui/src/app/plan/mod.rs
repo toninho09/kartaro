@@ -26,7 +26,7 @@ use kartaro_core::config::{NotificationKind, RunMode};
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
-use kartaro_core::{AcpRequestKind, Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, plan, run};
+use kartaro_core::{AcpRequestKind, Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, run};
 
 use super::KartaroApp;
 use crate::theme;
@@ -84,7 +84,10 @@ impl KartaroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
+        let text = match self.svc.plan_prompt(&self.config, prompt, plan) {
+            Ok(text) => text,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         let running = self.svc.session(chat).or_log("read.session").is_some_and(|s| s.running);
         if running {
             self.write(cx, |svc| svc.send_acp(chat, AcpRequestKind::Message, &text));
@@ -108,8 +111,8 @@ impl KartaroApp {
         let agent = &plan.choice.agent;
         let mode = RunMode::Kartaro;
         let exe = connect::kartaro_exe().map_err(|e| e.to_string())?;
+        let text = self.svc.plan_prompt(&self.config, prompt, plan).map_err(|e| e.to_string())?;
         if self.config.run_mode(&plan.choice, None) == RunMode::Acp {
-            let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
             let owner = SessionOwner::Plan(plan.id);
             let home = db::home_dir();
             let id = dispatch::start_talk(
@@ -131,9 +134,13 @@ impl KartaroApp {
         let template =
             session::with_choice(&self.config.command_for(agent, mode), &plan.choice).map_err(|e| e.to_string())?;
         let owner = SessionOwner::Plan(plan.id);
-        let template = session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume, None)
-            .map_err(|e| e.to_string())?;
-        let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
+        let template =
+            session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume, plan.choice.member)
+                .map_err(|e| e.to_string())?;
+        // Only a new conversation gets the context of the member (P-135). A conversation keeps its member.
+        let text =
+            if resume { text } else { self.svc.member_prompt(plan.choice.member, &text).map_err(|e| e.to_string())? };
+        let member = self.svc.last_session(owner).map_err(|e| e.to_string())?.and_then(|s| s.member);
         let request = run::RunRequest {
             reference: &format!("{}-plan-{}", plan.project, plan.id),
             bin: agent,
@@ -146,7 +153,7 @@ impl KartaroApp {
             terminal: self.config.gui.terminal_app,
             session: None,
             sandbox: sandbox.as_ref(),
-            member: None,
+            member,
         };
         let started = run::start(&request).map_err(|e| e.to_string())?;
         let program = kartaro_core::platform::script_program(&started.script);

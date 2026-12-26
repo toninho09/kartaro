@@ -193,6 +193,13 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
   - The approval and the discard do not end the conversation. Its use does not enter the cost of the plan.
   - When the conversation ends before the first draft, the plan is `failed`.
 
+**Members of the team in a plan** (P-135)
+- A draft card can have a member (`PlanItem.member`). The agent suggests it with `propose_plan`, and the human can change it. A change of the member is a change of the card. The member is an active member of the project of the plan.
+- The prompt "Plan" ends with the team: the name, "when to use", the CLI and the model of each active member. It asks for a member only when the member fits the card. A project with no team has the same prompt as before. A prompt that the user changed gets the list too. The guideline and the notes of the members are not in the list.
+- The approval creates each card with its member. A member that the human archived after the draft does not stop the approval: the card has no member.
+- The planner can be a member. The plan saves the member and its preset at the start. A new conversation of the planner gets the context of the member, and a continued conversation does not get it again.
+- A plan of a conversation of the project has the member of the conversation.
+
 | Cause | Error text |
 |---|---|
 | The conversation has a plan with a draft | `plan <n> of this conversation has a draft: call propose_plan with plan <n> to change it` |

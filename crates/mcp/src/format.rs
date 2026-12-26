@@ -1,8 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    Answer, CodeRound, Comment, CommentKind, Draft, MemberNote, Note, Plan, ReviewHistory, Status, TalkAnswer, Task,
-    TaskDetail, age, lease_expired, memory_text, now, size_text,
+    Answer, CodeRound, Comment, CommentKind, Draft, Member, MemberNote, Note, Plan, ReviewHistory, Status, TalkAnswer,
+    Task, TaskDetail, age, lease_expired, memory_text, now, size_text,
 };
 use std::fmt::Write;
 
@@ -368,6 +368,11 @@ pub fn sent_draft(p: &Plan) -> Draft {
     p.asked.clone().unwrap_or_else(|| p.agent_draft())
 }
 
+/// The name of the member of a draft card. An archived member has no name here: the card gets no member.
+pub fn member_name(team: &[Member], id: Option<i64>) -> Option<&str> {
+    team.iter().find(|m| Some(m.id) == id).map(|m| m.name.as_str())
+}
+
 /// `true` when the human has changes that they did not send.
 pub fn unsent_changes(p: &Plan) -> bool {
     p.asked.is_none() && p.edits.is_some()
@@ -379,7 +384,7 @@ pub fn plan_started(id: i64, instructions: &str) -> String {
 }
 
 /// The draft of a plan for its agent. The numbers are the positions for `was`.
-pub fn plan(p: &Plan) -> String {
+pub fn plan(p: &Plan, team: &[Member]) -> String {
     let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
     if let Some(plans) = p.held_by() {
         let _ = write!(s, "\nwaits for plans: {plans}");
@@ -406,6 +411,9 @@ pub fn plan(p: &Plan) -> String {
         if !item.waits_on.is_empty() {
             let list: Vec<_> = item.waits_on.iter().map(usize::to_string).collect();
             let _ = write!(s, " waits_on:{}", list.join(","));
+        }
+        if let Some(member) = member_name(team, item.member) {
+            let _ = write!(s, " member:{member}");
         }
         if d.skip {
             s.push_str(" (the human left this task out: it will not be created)");

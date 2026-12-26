@@ -1679,3 +1679,25 @@ async fn with_no_active_member_the_tools_are_as_before() {
     svc.archive_member(&Actor::Human, ana).unwrap();
     assert_eq!(names(Some(ana)).await, plain);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plan_draft_names_the_suggested_members() {
+    let db = temp_db("plan-member");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let draft = MemberDraft { name: "Ana".into(), choice: AgentChoice::of("claude"), ..Default::default() };
+    let ana = svc.create_member(&Actor::Human, "api", draft).unwrap();
+    let plan = svc.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let client = member_client(&db, None).await;
+
+    let bad = json!({"plan": plan, "tasks": [{"title": "A", "member": "Zed"}]});
+    let (e, out) = call(&client, "propose_plan", bad).await;
+    assert!(e && out.contains("The members are: Ana"), "{out}");
+    let tasks = json!([{"title": "A", "member": "ana"}, {"title": "B"}]);
+    assert!(!call(&client, "propose_plan", json!({"plan": plan, "tasks": tasks})).await.0);
+    assert_eq!(svc.plan(plan).unwrap().items[0].member, Some(ana));
+    let (_, out, data) = call_full(&client, "get_plan", json!({"plan": plan})).await;
+    assert_eq!(out.matches("member:Ana").count(), 1, "{out}");
+    assert_eq!(data["tasks"][0]["member"], "Ana");
+    assert!(data["tasks"][1].get("member").is_none(), "{data}");
+}

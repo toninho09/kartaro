@@ -787,6 +787,10 @@ ALTER TABLE schedule_runs ADD COLUMN member_id INTEGER REFERENCES team_members(i
     r#"
 ALTER TABLE agent_sessions ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
 "#,
+    // 70: the suggestion of members in a plan and the member that plans (P-135).
+    r#"
+ALTER TABLE plans ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
+"#,
 ];
 
 /// The version of the schema that this program writes.

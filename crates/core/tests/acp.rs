@@ -1485,3 +1485,22 @@ fn run_agent_of_a_card_with_a_member_uses_the_member_for_its_cli() {
     b.svc.archive_member(&Actor::Human, ana).unwrap();
     assert_eq!(b.svc.member_prompt(Some(ana), "go").unwrap(), "go");
 }
+
+#[test]
+fn a_member_that_plans_gets_its_context() {
+    let mut b = Board::new("member-plan");
+    let ana = member(&mut b, "claude");
+    let choice = AgentChoice { member: Some(ana), ..Default::default() };
+    let plan = b.svc.start_plan(&Actor::Human, "api", "goal", choice).unwrap();
+    let owner = SessionOwner::Plan(plan.id);
+    let (dir, exe) = (b.dir.clone(), Path::new("true"));
+    let id = dispatch::start_talk(&mut b.svc, &dir, exe, &b.config, owner, &plan.choice, &dir, "hi", false).unwrap();
+    let process = b.exec(id);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    let (env, prompts) = b.seen();
+    assert_eq!((env, has_context(&prompts)), (format!("{ana}\n"), 1));
+    // A plan of this conversation gets the member.
+    let chat = b.start_chat(&of(ana, "fake"), "hello").unwrap();
+    assert_eq!(b.svc.start_chat_plan(&Actor::Human, chat, "goal").unwrap().choice.member, Some(ana));
+}

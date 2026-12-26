@@ -60,6 +60,9 @@ pub struct PlanItem {
     /// The position of this card in the draft before (`Plan::base`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub was: Option<usize>,
+    /// The member of the team that does the card: a suggestion of the agent, or the choice of the human (P-135).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<i64>,
 }
 
 /// A card of the draft that the human changes.
@@ -347,6 +350,7 @@ fn same_card(before: &PlanItem, after: &PlanItem, old: &[Option<usize>]) -> bool
         && before.tags == after.tags
         && before.priority == after.priority
         && before.steps == after.steps
+        && before.member == after.member
 }
 
 /// The stage of each card, from 1. A card of stage 1 waits for no card. Another card is one stage

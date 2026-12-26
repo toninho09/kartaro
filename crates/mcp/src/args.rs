@@ -192,6 +192,8 @@ pub struct PlanTaskArg {
     pub waits_on: Option<Vec<usize>>,
     /// The position of this task in the last draft or in get_plan. Absent for a new task.
     pub was: Option<usize>,
+    /// The name of a member of the team that fits this task. Only with a team.
+    pub member: Option<String>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -231,6 +233,7 @@ pub(super) fn plan_item(arg: PlanTaskArg) -> Result<PlanItem, String> {
         steps: arg.steps.unwrap_or_default(),
         waits_on: arg.waits_on.unwrap_or_default(),
         was: arg.was,
+        member: None,
     })
 }
 

@@ -15,7 +15,6 @@ use kartaro_core::plan::{Change, stages};
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::{
     AcpRequestKind, Actor, Concurrency, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status,
-    plan,
 };
 
 use super::super::{Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, section_label, split_list};
@@ -465,11 +464,10 @@ impl KartaroApp {
         if plan.chat.is_some() {
             self.run_plan(&plan, PromptKind::PlanChanges, true, window, cx);
         } else if self.plan_agent_runs(id, cx) {
-            let text = plan::prompt(
-                self.config.prompt(PromptKind::PlanChanges),
-                &plan,
-                self.project_instructions(&plan.project),
-            );
+            let text = match self.svc.plan_prompt(&self.config, PromptKind::PlanChanges, &plan) {
+                Ok(text) => text,
+                Err(e) => return self.error(e.to_string(), cx),
+            };
             let session = self.terminal_of_plan(id, cx).and_then(|id| self.terminal(id, cx));
             if let Some(talk) = talk {
                 self.write(cx, |svc| svc.send_acp(talk, AcpRequestKind::Message, &text));

@@ -5,8 +5,8 @@
 //! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
 
 use kartaro_core::{
-    Answer, Comment, CommentKind, MemberNote, Note, Plan, Project, Question, ReviewHistory, Status, Step, TalkAnswer,
-    Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry, now,
+    Answer, Comment, CommentKind, Member, MemberNote, Note, Plan, Project, Question, ReviewHistory, Status, Step,
+    TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -678,6 +678,10 @@ pub struct PlanTaskOut {
     #[schemars(with = "i64")]
     pub position: usize,
     pub title: String,
+    /// The name of the member of the team that does the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub member: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub priority: Option<String>,
@@ -727,8 +731,8 @@ pub struct PlanOut {
     pub unsent_changes: bool,
 }
 
-impl From<&Plan> for PlanOut {
-    fn from(p: &Plan) -> Self {
+impl PlanOut {
+    pub fn new(p: &Plan, team: &[Member]) -> Self {
         let draft = format::sent_draft(p);
         let decisions = filled(&draft.summary);
         let tasks = draft.items.iter().enumerate();
@@ -745,6 +749,7 @@ impl From<&Plan> for PlanOut {
                 .map(|(i, d)| PlanTaskOut {
                     position: i + 1,
                     title: d.item.title.clone(),
+                    member: format::member_name(team, d.item.member).map(str::to_string),
                     priority: priority(d.item.priority),
                     tags: d.item.tags.clone(),
                     waits_on: d.item.waits_on.clone(),

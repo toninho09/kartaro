@@ -208,7 +208,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - A run that waits in the queue with its values keeps them.
 - A new run can take the choice of an old run: a `changes` run that continues a conversation, and the next card of a plan with one agent. When the member of that choice is archived, the run keeps the CLI and the options and has no member.
 - A member on a card is a choice of the human on the card (point 1 above). The rule `review` uses only its reviewers.
-- The reserve agent is a standalone agent, but its run keeps the member of the card (P-134). A plan cannot have a member.
+- The reserve agent is a standalone agent, but its run keeps the member of the card (P-134). A plan can have a member (rule 21 in [code.md](code.md), P-135).
 
 | CLI | Profile | Model | Effort |
 |---|---|---|---|

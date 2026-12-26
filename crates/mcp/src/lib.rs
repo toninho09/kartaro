@@ -655,8 +655,14 @@ impl KartaroMcp {
         Parameters(args): Parameters<PlanArgs>,
     ) -> ToolResult<PlanSent> {
         let actor = Actor::Agent(agent_name(&peer)?);
-        let items = args.tasks.into_iter().map(plan_item).collect::<Result<Vec<_>, _>>()?;
+        let names: Vec<Option<String>> = args.tasks.iter().map(|t| t.member.clone()).collect();
+        let mut items = args.tasks.into_iter().map(plan_item).collect::<Result<Vec<_>, _>>()?;
         self.with(|svc| {
+            for (item, name) in items.iter_mut().zip(&names) {
+                if let Some(name) = name.as_deref().filter(|n| !n.trim().is_empty()) {
+                    item.member = Some(svc.plan_member(args.plan, name)?);
+                }
+            }
             let plan = svc.propose_plan(&actor, args.plan, args.summary.as_deref(), &items)?;
             let task_count = plan.items.len();
             let text = format!("plan {} has {task_count} tasks and waits for the human", plan.id);
@@ -671,7 +677,8 @@ impl KartaroMcp {
     async fn get_plan(&self, Parameters(args): Parameters<GetPlanArgs>) -> ToolResult<PlanOut> {
         self.with(|svc| {
             let plan = svc.plan(args.plan)?;
-            Ok(Reply::new(format::plan(&plan), PlanOut::from(&plan)))
+            let team = svc.team(&plan.project)?;
+            Ok(Reply::new(format::plan(&plan, &team), PlanOut::new(&plan, &team)))
         })
     }
 

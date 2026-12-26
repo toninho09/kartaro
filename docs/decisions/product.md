@@ -899,3 +899,8 @@
 - **Decision** (2026-12-26): The `changes` of a card continue a conversation only with the same member. In a plan with one agent, each member continues its own conversation. A card has a member when the card, "Agents by card" or the rule gives one (decision of the human). The reserve agent takes the CLI, the model and the effort, and the run keeps the member.
 - **Reason**: Two members with the same CLI must not share a conversation. The identity and the memory belong to the work, not to the CLI.
 - **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md).
+
+## P-135 — A plan suggests members, and a member can plan
+- **Decision** (2026-12-26): The agent of a plan can give a member to each draft card, by name. The human changes it and approves. The list of the team goes at the end of the prompt "Plan", also when the user changed the prompt. The planner can be a member, and a plan of a conversation has the member of the conversation.
+- **Reason**: The planner knows the work of each card. Only the approval of the human assigns a member.
+- **Consequence**: The rules are in [business-rules/code.md](../business-rules/code.md), rule 21. Migration 70 adds `plans.member_id`. `create_task` and `update_task` have no field for a member.

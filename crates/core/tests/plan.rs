@@ -681,3 +681,88 @@ fn the_roadmap_has_the_approved_plans_that_started_with_the_latest_start_first()
     assert_eq!(rows.iter().map(|(p, _)| p.plan.id).collect::<Vec<_>>(), [new, old]);
     assert!(rows[0].1.to.is_none() && rows[1].0.plan.archived);
 }
+
+fn member(s: &mut Service, name: &str, use_for: &str) -> i64 {
+    let choice = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
+    let draft =
+        MemberDraft { name: name.into(), use_for: use_for.into(), choice, guideline: "Secret guideline.".into() };
+    s.create_member(&Actor::Human, "api", draft).unwrap()
+}
+
+fn suggested(title: &str, member: i64) -> PlanItem {
+    PlanItem { member: Some(member), ..item(title, &[]) }
+}
+
+#[test]
+fn the_instructions_of_a_plan_list_the_team() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap();
+    let without = prompt(PromptKind::Plan.builtin(), &plan, "");
+    assert_eq!(s.plan_instructions(&plan).unwrap(), without);
+
+    let ana = member(&mut s, "Ana", "database work");
+    s.add_member_note(&Actor::Human, ana, "Secret note.").unwrap();
+    let with = s.plan_instructions(&plan).unwrap();
+    assert!(
+        with.starts_with(&without) && with.ends_with("\n- Ana: database work (CLI: claude, model: opus)"),
+        "{with}"
+    );
+    assert!(!with.contains("Secret"), "{with}");
+    let changes = s.plan_prompt(&Default::default(), PromptKind::PlanChanges, &plan).unwrap();
+    assert!(!changes.contains("Ana"), "{changes}");
+    // A prompt that the user changed gets the list too.
+    let mut config = kartaro_core::config::Config::default();
+    config.prompts.insert(PromptKind::Plan.as_str().into(), "My plan {plan}".into());
+    let own = s.plan_prompt(&config, PromptKind::Plan, &plan).unwrap();
+    assert!(own.starts_with("My plan") && own.contains("- Ana"), "{own}");
+
+    s.archive_member(&Actor::Human, ana).unwrap();
+    assert_eq!(s.plan_instructions(&plan).unwrap(), without);
+}
+
+#[test]
+fn a_plan_suggests_members_and_the_approval_keeps_them() {
+    let mut s = setup();
+    let ana = member(&mut s, "Ana", "");
+    let bia = member(&mut s, "Bia", "");
+    let plan = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap();
+    assert_eq!(s.plan_member(plan.id, " ana ").unwrap(), ana);
+    let error = s.plan_member(plan.id, "Zed").unwrap_err().to_string();
+    assert!(error.contains("The members are: Ana, Bia"), "{error}");
+
+    s.create_project("web", "Web").unwrap();
+    let web = s.start_plan(&Actor::Human, "web", "goal", AgentChoice::of("claude")).unwrap();
+    assert!(s.propose_plan(&agent(), web.id, None, &[suggested("a", ana)]).is_err());
+    assert!(s.plan_member(web.id, "Ana").unwrap_err().to_string().contains("no team"));
+
+    let items = vec![suggested("a", ana), suggested("b", bia), item("c", &[])];
+    let ready = s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    // The change of the member by the human is a change of the card.
+    let mut draft = ready.agent_draft();
+    assert!(!draft.edited(&ready, 0));
+    draft.items[0].item.member = Some(bia);
+    assert!(draft.edited(&ready, 0) && ready.has_news(&draft));
+
+    s.archive_member(&Actor::Human, bia).unwrap();
+    let approved = [suggested("a", ana), suggested("b", bia), item("c", &[])];
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &approved, Status::Todo, false).unwrap();
+    let members: Vec<Option<i64>> = tasks.iter().map(|t| t.agent.as_ref().and_then(|a| a.member)).collect();
+    assert_eq!(members, [Some(ana), None, None]);
+    assert!(tasks[1].agent.is_none());
+}
+
+#[test]
+fn a_member_makes_a_plan_with_its_preset() {
+    let mut s = setup();
+    let ana = member(&mut s, "Ana", "");
+    let choice = AgentChoice { member: Some(ana), ..Default::default() };
+    let plan = s.start_plan(&Actor::Human, "api", "goal", choice.clone()).unwrap();
+    assert_eq!(
+        (plan.choice.agent.as_str(), plan.choice.model.as_str(), plan.choice.member),
+        ("claude", "opus", Some(ana))
+    );
+    s.create_project("web", "Web").unwrap();
+    assert!(s.start_plan(&Actor::Human, "web", "goal", choice.clone()).is_err());
+    s.archive_member(&Actor::Human, ana).unwrap();
+    assert!(s.start_plan(&Actor::Human, "api", "goal", choice).is_err());
+}
