@@ -1158,3 +1158,10 @@
 - **Decision**: The item "Conversations" of the sidebar shows no count. It shows a dot when the project has an unread conversation (P-112). A row of an unread one has a semibold title and a dot. The icon of an open and idle conversation is green, and of an ended one is faint.
 - **Reason**: Request of the human (2026-12-25). The human wants to know if a message is not seen, not how many agents run. The two message icons looked almost the same.
 - **Consequence**: The sidebar does not tell how many agents run.
+
+## G-176 — A section for the pinned conversations
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes G-160)
+- **Decision**: The list of the page "Conversations" shows the section PINNED and then CONVERSATIONS. With no pin, it has no section labels. "Pin" and "Unpin" are in the right click menu of a row.
+- **Reason**: Request of the human (2026-12-25). The important conversations stay at the top, independent of their age.
+- **Consequence**: There is no manual order and no limit of pins (P-113).

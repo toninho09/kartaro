@@ -993,3 +993,36 @@ fn the_end_of_an_answer_of_a_chat_is_unread_until_the_human_sees_it() {
     assert!(!b.svc.session(card).unwrap().unread);
     b.close(card, process);
 }
+
+#[test]
+fn only_the_human_pins_a_chat_and_the_order_stays() {
+    let mut b = Board::new("chat-pin");
+    let (old, one) = b.chat("one");
+    let (new, two) = b.chat("two");
+    for id in [old, new] {
+        b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    }
+    b.svc.pin_chat(&Actor::Human, old, true).unwrap();
+    assert!(b.svc.session(old).unwrap().pinned && !b.svc.session(new).unwrap().pinned);
+    assert_eq!(b.chat_ids(), [new, old]);
+    let error = b.svc.pin_chat(&Actor::Agent("fake".into()), old, false).unwrap_err();
+    assert!(matches!(error, kartaro_core::Error::Forbidden(_)), "{error}");
+    b.close(old, one);
+    b.restart_chat(old, "again");
+    let process = b.exec(old);
+    b.wait_text(old, r#""text":"again""#);
+    assert!(b.svc.session(old).unwrap().pinned);
+    b.svc.pin_chat(&Actor::Human, old, false).unwrap();
+    assert!(!b.svc.session(old).unwrap().pinned);
+    b.close(old, process);
+    b.close(new, two);
+
+    b.svc.delete_chat(&Actor::Human, new).unwrap();
+    let (card, process) = b.talk("card", false);
+    b.wait(card, "end of the turn", |_, s| s.turn == "idle");
+    b.close(card, process);
+    for id in [new, card, 999] {
+        let error = b.svc.pin_chat(&Actor::Human, id, true).unwrap_err();
+        assert!(matches!(error, kartaro_core::Error::NotFound(_)), "{error}");
+    }
+}

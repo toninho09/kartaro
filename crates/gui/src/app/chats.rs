@@ -14,7 +14,7 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, AgentChoice, AgentSession, age, connect, db, dispatch, now};
 
 use super::terminals::{TerminalState, state_icon};
-use super::{AgentMenu, AgentPicker, KartaroApp, Scope, tooltip_text};
+use super::{AgentMenu, AgentPicker, KartaroApp, Scope, section_label, tooltip_text};
 use crate::theme;
 use crate::theme::px;
 
@@ -214,6 +214,13 @@ impl KartaroApp {
         self.ask_delete(heading, note, "Delete", run, window, cx);
     }
 
+    fn pin_chat(&mut self, id: i64, pinned: bool, cx: &mut Context<Self>) {
+        if self.write(cx, |svc| svc.pin_chat(&Actor::Human, id, pinned)) {
+            self.reload_chats();
+            cx.notify();
+        }
+    }
+
     fn delete_chat(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.write(cx, |svc| svc.delete_chat(&Actor::Human, id)) {
             self.talks.retain(|t| t.read(cx).session.id != id);
@@ -228,7 +235,17 @@ impl KartaroApp {
             return None;
         }
         let header = self.render_header(cx);
-        let rows: Vec<AnyElement> = self.chats.list.iter().map(|s| self.render_chat_row(s, cx)).collect();
+        // Each section keeps the order by creation. With no pin, the list has no labels.
+        let (pinned, others): (Vec<_>, Vec<_>) = self.chats.list.iter().partition(|s| s.pinned);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (label, chats) in [("PINNED", &pinned), ("CONVERSATIONS", &others)] {
+            if !pinned.is_empty() && !chats.is_empty() {
+                rows.push(div().px_2().pt_2().pb_1().child(section_label(label, cx)).into_any_element());
+            }
+            for s in chats {
+                rows.push(self.render_chat_row(s, cx));
+            }
+        }
         let talk = self.chat_talk(cx).and_then(|id| self.talk(id, cx));
         let content = match talk {
             Some(talk) => {
@@ -297,7 +314,7 @@ impl KartaroApp {
     }
 
     fn render_chat_row(&self, s: &AgentSession, cx: &mut Context<Self>) -> AnyElement {
-        let (id, key, running) = (s.id, s.id as u64, s.running);
+        let (id, key, running, pinned) = (s.id, s.id as u64, s.running, s.pinned);
         let talk = self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == id && t.running());
         let (state, text) = match talk {
             Some(talk) => (talk.state(), talk.state_text()),
@@ -340,10 +357,17 @@ impl KartaroApp {
             })
             .context_menu(move |menu, _, _| {
                 let app = app.clone();
-                // The agent must end first.
-                menu.item(PopupMenuItem::new("Delete…").disabled(running).on_click(move |_, window, cx| {
-                    let _ = app.update(cx, |this, cx| this.ask_delete_chat(id, window, cx));
+                let pin = app.clone();
+                let label = if pinned { "Unpin" } else { "Pin" };
+                menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    let _ = pin.update(cx, |this, cx| this.pin_chat(id, !pinned, cx));
                 }))
+                // The agent must end first.
+                .item(PopupMenuItem::new("Delete…").disabled(running).on_click(
+                    move |_, window, cx| {
+                        let _ = app.update(cx, |this, cx| this.ask_delete_chat(id, window, cx));
+                    },
+                ))
             })
             .into_any_element()
     }

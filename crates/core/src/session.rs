@@ -51,6 +51,8 @@ pub struct AgentSession {
     pub turn: String,
     /// A conversation of a project has an answer that the human did not see.
     pub unread: bool,
+    /// The human keeps this conversation of a project at the top of the list.
+    pub pinned: bool,
 }
 
 impl AgentSession {

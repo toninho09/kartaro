@@ -745,3 +745,10 @@
 - **Decision**: A conversation of a project is unread when the agent finished an answer, or its process ended during an answer, and the human did not see it after that. It is seen when it shows in an active window. This does not count in "Waiting for me" and does not change the notifications.
 - **Reason**: Request of the human (2026-12-25).
 - **Consequence**: Migration 61 adds `agent_sessions.unread`, so all windows show the same state. Old conversations stay seen. Cards, plans and schedules have no unread mark.
+
+## P-113 — The human can pin a conversation of a project
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes P-89)
+- **Decision**: The human can pin and unpin a conversation of a project. An agent cannot. Both groups have the order of creation.
+- **Reason**: Request of the human (2026-12-25).
+- **Consequence**: Migration 62 adds `agent_sessions.pinned`, so all windows show the same state. There is no MCP tool or CLI command to pin.

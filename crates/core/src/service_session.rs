@@ -11,7 +11,7 @@ use jiff::tz::TimeZone;
 use std::collections::BTreeMap;
 
 const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id, s.acp, s.turn, \
-     s.kind, s.title, (SELECT key FROM projects WHERE id = s.project_id), s.unread \
+     s.kind, s.title, (SELECT key FROM projects WHERE id = s.project_id), s.unread, s.pinned \
      FROM agent_sessions s";
 
 const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
@@ -55,6 +55,7 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
         acp: r.get(11)?,
         turn: r.get(12)?,
         unread: r.get(16)?,
+        pinned: r.get(17)?,
     })
 }
 

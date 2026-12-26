@@ -86,6 +86,21 @@ impl Service {
         Ok(())
     }
 
+    /// Puts the conversation `id` in the pinned ones, or takes it out. Only the human can do it.
+    pub fn pin_chat(&mut self, actor: &Actor, id: i64, pinned: bool) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot pin a conversation".into()));
+        }
+        let s = self.last_session(SessionOwner::Chat(id))?.filter(|s| s.owner == SessionOwner::Chat(id));
+        s.ok_or_else(|| Error::NotFound(format!("no conversation {id}")))?;
+        let tx = self.write()?;
+        tx.execute("UPDATE agent_sessions SET pinned = ?1 WHERE id = ?2", rusqlite::params![pinned, id])?;
+        record_session(&tx, id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Deletes the text of the ended conversation `id`. Its cost stays in the project. Only the human can
     /// do it.
     pub fn delete_chat(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {

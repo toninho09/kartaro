@@ -703,6 +703,8 @@ CREATE TABLE alert_cursor (
 "#,
     // The answer of a conversation of a project that the human did not see (P-112).
     "ALTER TABLE agent_sessions ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;",
+    // The human keeps a conversation of a project at the top of the list (P-113).
+    "ALTER TABLE agent_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The version of the schema that this program writes.

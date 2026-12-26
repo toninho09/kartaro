@@ -230,6 +230,7 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 - A project can have more than one open conversation at the same time.
 - The list has the newest conversation first, by the time of its creation. A message or a new start does not change the order (P-111).
 - A conversation is unread when the agent finished an answer, or its process ended during an answer, and the human did not see it after that (P-112). The end of an idle conversation does not make it unread. Only conversations of a project can be unread. This does not count in "Waiting for me" and does not change the notifications.
+- The human can pin a conversation, to keep it at the top of the list (P-113). An agent cannot. The pinned ones also have the order of their creation.
 - The process stays open until the human ends the conversation. It does not need the board.
 - When the process of a conversation fails, the conversation shows the error (P-107). The state of the conversation can stay "Working" for 30 seconds more.
 - A message to an ended conversation starts the agent again, with the same conversation, model and effort.
