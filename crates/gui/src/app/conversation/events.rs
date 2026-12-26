@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use kartaro_core::config::TalkDetail;
+use kartaro_core::schedule::{TimeZone, local_text};
 use kartaro_core::usage::count;
 use kartaro_core::{Answer, Question};
 use serde_json::Value;
@@ -65,6 +66,8 @@ pub(super) struct Log {
     real_model: Option<String>,
     /// The cost of the whole conversation in US dollars, from the agent.
     cost: Option<f64>,
+    /// The use and the reset time of each window of the limit of the plan, as in `LIMITS` (only Claude).
+    limits: [Option<(f64, i64)>; 2],
     /// The place of each tool call in `items`, by its ID.
     tools: HashMap<String, usize>,
 }
@@ -119,6 +122,18 @@ impl Log {
     pub fn cost_text(&self) -> Option<String> {
         let cost = self.cost.filter(|c| *c > 0.)?;
         Some(if cost < 0.01 { "<$0.01".into() } else { format!("${cost:.2}") })
+    }
+
+    /// The use of the limit of the plan and, for the tooltip, the time when each window starts again.
+    /// A window that started again after the last update has an old number, so it does not show.
+    pub fn limit_text(&self, now: i64, tz: &TimeZone) -> Option<(String, String)> {
+        let windows = LIMITS.iter().zip(self.limits).filter_map(|((_, name), window)| {
+            let (used, resets) = window.filter(|(_, resets)| *resets > now)?;
+            let text = format!("{name}: {:.0}%", used * 100.);
+            Some((text, format!("{name} limit starts again at {}", local_text(resets, tz))))
+        });
+        let (text, times): (Vec<_>, Vec<_>) = windows.unzip();
+        (!text.is_empty()).then(|| (text.join(" · "), times.join("\n")))
     }
 
     /// The items around `ix` that are tool calls or thoughts with nothing between them.
@@ -212,6 +227,13 @@ impl Log {
                 if let Some(model) = text_of(&update["_meta"]["_claude/model"]) {
                     self.real_model = Some(model);
                 }
+                let windows = &update["_meta"]["_claude/rateLimit"]["unifiedWindows"];
+                for (last, (key, _)) in self.limits.iter_mut().zip(LIMITS) {
+                    let window = &windows[key];
+                    if let (Some(used), Some(resets)) = (window["utilization"].as_f64(), window["resetsAt"].as_i64()) {
+                        *last = Some((used, resets));
+                    }
+                }
                 None
             }
             "config_option_update" => {
@@ -225,6 +247,9 @@ impl Log {
         }
     }
 }
+
+/// The windows of the limit of the plan: the key of the Claude adapter and the name on the screen.
+const LIMITS: [(&str, &str); 2] = [("five_hour", "5h"), ("seven_day", "Week")];
 
 fn text_of(value: &Value) -> Option<String> {
     value.as_str().filter(|t| !t.is_empty()).map(Into::into)
@@ -547,6 +572,29 @@ mod tests {
         assert_eq!(self::log(&[usage(json!({"amount": 1.0, "currency": "EUR"}))]).cost_text(), None);
         // An agent with no cost, for example Codex.
         assert_eq!(self::log(&[usage(Value::Null)]).cost_text(), None);
+    }
+
+    #[test]
+    fn the_limit_of_the_plan_shows_until_its_window_starts_again() {
+        let limit = |windows: Value| json!({"sessionUpdate": "usage_update", "_meta": {"_claude/rateLimit": {"unifiedWindows": windows}}});
+        let example = limit(json!({
+            "five_hour": {"utilization": 0.79, "resetsAt": 1_798_251_600, "status": "allowed"},
+            "seven_day": {"utilization": 0.29, "resetsAt": 1_798_466_400, "status": "allowed"},
+        }));
+        let text = |log: &Log, now| log.limit_text(now, &TimeZone::UTC).map(|(text, _)| text);
+        let mut log = log(&[example]);
+        let (line, tooltip) = log.limit_text(1_798_000_000, &TimeZone::UTC).unwrap();
+        assert_eq!(line, "5h: 79% · Week: 29%");
+        assert_eq!(tooltip, "5h limit starts again at 2026-12-26 02:20\nWeek limit starts again at 2026-12-28 14:00");
+
+        // No data, or bad data, keeps the last windows.
+        for update in [usd(0.1), limit(json!("bad")), limit(json!({"five_hour": {"utilization": "high"}}))] {
+            log.apply(&json!({"kind": "update", "update": update}));
+            assert_eq!(text(&log, 1_798_000_000).as_deref(), Some("5h: 79% · Week: 29%"));
+        }
+        assert_eq!(text(&log, 1_798_251_600).as_deref(), Some("Week: 29%"));
+        assert_eq!(text(&log, 1_798_466_400), None);
+        assert_eq!(text(&self::log(&[usd(0.1)]), 0), None);
     }
 
     #[test]

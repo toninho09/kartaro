@@ -10,7 +10,8 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::acp;
-use kartaro_core::{AcpRequest, AcpRequestKind, TalkQuestion};
+use kartaro_core::schedule::local_zone;
+use kartaro_core::{AcpRequest, AcpRequestKind, TalkQuestion, now};
 
 use super::Conversation;
 use super::events::{Item, Part, Tool, summary};
@@ -322,7 +323,7 @@ impl Conversation {
         div().flex_none().px_4().py_2().child(column).into_any_element()
     }
 
-    /// The line below the field: the agent, the model, the effort, the context and the cost.
+    /// The line below the field: the agent, the model, the effort, the context, the cost and the limit.
     fn render_facts(&self, cx: &App) -> Div {
         let agent = &self.session.agent;
         let name = self.app.read_with(cx, |app, _| app.agent_label(agent)).unwrap_or_else(|_| agent.clone());
@@ -333,6 +334,10 @@ impl Conversation {
                 "Total of this conversation, reported by the agent. With a subscription, it is not a charge.",
             ))
         });
+        let limits = self
+            .log
+            .limit_text(now(), &local_zone())
+            .map(|(text, times)| item(text).id("talk-limits").tooltip(tooltip_text(times)));
         h_flex()
             .flex_wrap()
             .gap_x_1()
@@ -341,6 +346,7 @@ impl Conversation {
             .child(div().child(name))
             .children(self.log.facts().into_iter().map(item))
             .children(cost)
+            .children(limits)
     }
 }
 

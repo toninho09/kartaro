@@ -2,7 +2,7 @@
 //! `service_schedule.rs` has the rules.
 
 pub use jiff::civil::{Date, DateTime, Time, Weekday};
-use jiff::tz::TimeZone;
+pub use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 

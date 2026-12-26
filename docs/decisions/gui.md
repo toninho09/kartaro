@@ -1171,5 +1171,5 @@
 - **Date**: 2026-12-26 · **Status**: Accepted
 - **Decision**: Each ACP conversation has a line below the field: agent, model, effort, context and cost, only when known. The model that the agent says it uses has priority over the chosen one. The cost is the last total in US dollars from the agent. Kartaro does not calculate prices.
 - **Reason**: Request of the human (2026-12-26).
-- **Consequence**: The data comes from the file of events. No database change. An agent with no cost has a line with no cost.
+- **Consequence**: The data comes from the file of events. No database change. An agent with no cost has a line with no cost. The line also ends with the use of the 5 hour and week limits of the Claude plan, from the `_meta` data of its adapter. A window whose reset time passed does not show. Other agents do not send this data to Kartaro.
 
