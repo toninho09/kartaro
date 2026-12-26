@@ -30,7 +30,13 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
             id: r.get(0)?,
             project: r.get(1)?,
             goal: r.get(2)?,
-            choice: AgentChoice { agent: r.get(3)?, model: r.get(13)?, effort: r.get(14)?, profile: r.get(15)? },
+            choice: AgentChoice {
+                agent: r.get(3)?,
+                model: r.get(13)?,
+                effort: r.get(14)?,
+                profile: r.get(15)?,
+                member: None,
+            },
             state: PlanState::parse(&r.get::<_, String>(4)?),
             items: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
             revision: r.get(6)?,
@@ -231,7 +237,8 @@ impl Service {
         choice: AgentChoice,
     ) -> Result<Plan, Error> {
         need_human(actor)?;
-        let choice = choice.checked()?;
+        // A plan cannot have a member (P-132).
+        let choice = AgentChoice { member: None, ..choice }.checked()?;
         let goal = check_goal(goal)?;
         let tx = self.write()?;
         let plan = insert_plan(&tx, project_key, goal, &choice, None)?;

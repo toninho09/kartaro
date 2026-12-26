@@ -60,6 +60,10 @@ pub struct AgentChoice {
     pub effort: String,
     /// An agent that the user made in the CLI, for example the agent `review` of OpenCode.
     pub profile: String,
+    /// A member of the team of the project, in place of an agent (P-132). A saved choice of a member has the
+    /// other fields empty. A run has the preset of the member and this ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<i64>,
 }
 
 impl AgentChoice {
@@ -70,18 +74,22 @@ impl AgentChoice {
 
     /// The choice with clean texts. The agent can be empty.
     pub(crate) fn cleaned(self) -> Result<Self, Error> {
+        if self.member.is_some() {
+            return Ok(Self { member: self.member, ..Default::default() });
+        }
         Ok(Self {
             agent: self.agent.trim().into(),
             model: check_word(&self.model, "a model name")?,
             effort: check_word(&self.effort, "an effort")?,
             profile: check_word(&self.profile, "an agent profile")?,
+            member: None,
         })
     }
 
     /// The choice with clean texts, or an error.
     pub fn checked(self) -> Result<Self, Error> {
         let choice = self.cleaned()?;
-        if choice.agent.is_empty() {
+        if choice.agent.is_empty() && choice.member.is_none() {
             return Err(Error::Invalid("select an agent".into()));
         }
         Ok(choice)
@@ -400,6 +408,7 @@ impl Workflow {
         self.max_runs = self.max_runs.max(4 * runs_of_a_round + PRESET_SPARE_RUNS);
         // A second CLI gives a second opinion. With one CLI, the default agent does the two stages.
         if self.review.choice.agent.is_empty()
+            && self.review.choice.member.is_none()
             && let Some(other) = setup.installed.iter().find(|bin| **bin != setup.author)
         {
             self.review.choice = AgentChoice::of(other.clone());

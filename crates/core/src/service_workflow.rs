@@ -17,7 +17,7 @@ const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.
      r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
      EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
      AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile, r.resume_at, r.sandbox, \
-     r.reviewer, r.round \
+     r.reviewer, r.round, r.member_id \
      FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
 
 fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
@@ -32,7 +32,13 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         entry: r.get(5)?,
         reviewer: r.get(23)?,
         round: r.get(24)?,
-        choice: AgentChoice { agent: r.get(6)?, model: r.get(18)?, effort: r.get(19)?, profile: r.get(20)? },
+        choice: AgentChoice {
+            agent: r.get(6)?,
+            model: r.get(18)?,
+            effort: r.get(19)?,
+            profile: r.get(20)?,
+            member: r.get(25)?,
+        },
         mode: RunMode::parse(&r.get::<_, String>(7)?),
         prompt: r.get(8)?,
         state: RunState::parse(&r.get::<_, String>(9)?).map_err(bad)?,
@@ -105,7 +111,7 @@ fn number_reviewers(old: &Workflow, wf: &mut Workflow) -> Result<(), Error> {
     Ok(())
 }
 
-fn save_workflow(tx: &Transaction, project_id: i64, mut wf: Workflow) -> Result<(), Error> {
+pub(super) fn save_workflow(tx: &Transaction, project_id: i64, mut wf: Workflow) -> Result<(), Error> {
     let old = load_workflow(tx, project_id)?;
     wf.review_since = if wf.review.enabled && !old.review.enabled { now() } else { old.review_since };
     let text = serde_json::to_string(&wf).map_err(|e| Error::Invalid(e.to_string()))?;
@@ -224,7 +230,13 @@ fn approved(runs: &[&Run], reviewer: i64) -> bool {
 }
 
 /// `runs` has the runs of one card. A reviewer without a name is the first one.
-fn reviewer_progress(wf: &Workflow, runs: &[Run], entry: i64, status_at: i64) -> Vec<ReviewerProgress> {
+fn reviewer_progress(
+    conn: &Connection,
+    wf: &Workflow,
+    runs: &[Run],
+    entry: i64,
+    status_at: i64,
+) -> Result<Vec<ReviewerProgress>, Error> {
     let done = present_round(runs, entry).1;
     let progress = |r: Reviewer| {
         let own = || done.iter().filter(|run| run.reviewer == r.id);
@@ -242,8 +254,11 @@ fn reviewer_progress(wf: &Workflow, runs: &[Run], entry: i64, status_at: i64) ->
             }
         };
         let name = if r.name.is_empty() { "Reviewer".into() } else { r.name };
-        let agent = last.map_or(r.choice.agent, |run| run.choice.agent.clone());
-        ReviewerProgress { name, agent, state }
+        let agent = match last {
+            Some(run) => run.choice.agent.clone(),
+            None => expand(conn, r.choice)?.agent,
+        };
+        Ok(ReviewerProgress { name, agent, state })
     };
     required_reviewers(wf, &done, status_at).into_iter().map(progress).collect()
 }
@@ -424,6 +439,8 @@ fn candidates(
                 }
                 (kind, entry, id, mode, choice)
             };
+            // The preset of a member, before all the reads of the agent (P-132).
+            choice = expand(conn, choice)?;
             // Two runs that hold the folder must not wait for each other: the first one that starts is busy.
             let holds = resume.is_some_and(|r| r.holds_folder(task.status));
             let full = if holds { busy } else { used } >= wf.slots();
@@ -565,8 +582,8 @@ fn replace_agent(tx: &Transaction, run: &Run, candidate: &Candidate, config: &Co
     let mode = config.run_mode(&candidate.choice, candidate.mode);
     let choice = config.resolve(candidate.choice.clone(), mode);
     tx.execute(
-        "UPDATE runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, mode = ?5 WHERE id = ?6",
-        params![choice.agent, choice.model, choice.effort, choice.profile, mode.as_str(), run.id],
+        "UPDATE runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, mode = ?5, member_id = ?6 WHERE id = ?7",
+        params![choice.agent, choice.model, choice.effort, choice.profile, mode.as_str(), choice.member, run.id],
     )?;
     service_session::close_sessions(tx, SessionOwner::Run(run.id))?;
     if run.rule != RuleKind::Review {
@@ -600,9 +617,10 @@ fn kept_conversation(
     if worktree != (wf.concurrency == Concurrency::Worktree) || (s.session.is_empty() && !s.running) {
         return Ok(None);
     }
-    let choice = match &task.agent {
+    let own = task.agent.clone().map(|own| expand(conn, own)).transpose()?;
+    let choice = match own {
         Some(own) if own.agent != s.agent => return Ok(None),
-        Some(own) => own.clone(),
+        Some(own) => own,
         None => run.map_or_else(|| AgentChoice::of(&s.agent), |r| r.choice.clone()),
     };
     Ok(Some((s, choice)))
@@ -677,9 +695,10 @@ fn plan_agent(
 ) -> Result<Option<(Option<AgentSession>, AgentChoice)>, Error> {
     let first = load_runs(conn, "WHERE t.plan_id = ?1 AND r.rule <> 'review' ORDER BY r.id LIMIT 1", plan_id)?.pop();
     let Some(first) = first else { return Ok(None) };
-    let choice = match &task.agent {
+    let own = task.agent.clone().map(|own| expand(conn, own)).transpose()?;
+    let choice = match own {
         Some(own) if own.agent != first.choice.agent => return Ok(None),
-        Some(own) => own.clone(),
+        Some(own) => own,
         None => first.choice,
     };
     let mut session = service_session::plan_session(conn, plan_id, &choice.agent)?;
@@ -742,12 +761,13 @@ fn queue_run(conn: &Connection, wf: &Workflow, run: NewRun, agent: AgentChoice, 
     let ts = now();
     let NewRun { task_id, rule, entry, reviewer, round } = run;
     let (mode, prompt) = run_setup(wf, rule, reviewer);
+    let agent = expand(conn, agent)?;
     let mode = config.run_mode(&agent, mode);
     let choice = config.resolve(agent, mode);
     conn.execute(
         "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at,
-           effort, profile, reviewer, round)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8, ?9, ?10, ?11, ?12)",
+           effort, profile, reviewer, round, member_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             task_id,
             rule.as_str(),
@@ -760,7 +780,8 @@ fn queue_run(conn: &Connection, wf: &Workflow, run: NewRun, agent: AgentChoice, 
             choice.effort,
             choice.profile,
             reviewer,
-            round
+            round,
+            choice.member
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -923,6 +944,9 @@ impl Service {
                 return Err(Error::Invalid("give a tag or a priority".into()));
             }
         }
+        if wf.reserve.member.is_some() {
+            return Err(Error::Invalid("the reserve agent cannot be a member of the team".into()));
+        }
         wf.reserve = std::mem::take(&mut wf.reserve).cleaned()?;
         if wf.reserve.agent.is_empty() {
             wf.reserve = AgentChoice::default();
@@ -930,6 +954,11 @@ impl Service {
         wf.base_branch = wf.base_branch.trim().into();
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
+        let rules = RuleKind::ALL.into_iter().map(|k| &wf.rule(k).choice);
+        let routes = wf.routes.iter().map(|r| &r.choice);
+        for choice in rules.chain(routes).chain(wf.extra_reviewers.iter().map(|r| &r.choice)) {
+            check_member(&tx, p.id, choice)?;
+        }
         number_reviewers(&load_workflow(&tx, p.id)?, &mut wf)?;
         save_workflow(&tx, p.id, wf)?;
         tx.commit()?;
@@ -1011,7 +1040,7 @@ impl Service {
                 Entry::Occupied(wf) => wf.into_mut(),
                 Entry::Vacant(slot) => slot.insert(load_workflow(&self.conn, project_id)?),
             };
-            let reviewers = reviewer_progress(wf, runs, entry, status_at);
+            let reviewers = reviewer_progress(&self.conn, wf, runs, entry, status_at)?;
             if reviewers.len() > 1 {
                 found.insert(task_id, reviewers);
             }

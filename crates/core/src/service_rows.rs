@@ -22,7 +22,7 @@ pub(super) const TASK_COLUMNS: &str = concat!(
         WHERE d.plan_id = t.plan_id AND ",
     open_plan_sql!(),
     " ORDER BY l.id)), \
-     t.plan_id"
+     t.plan_id, t.member_id"
 );
 
 /// The SQL that gives the board order: status, then position.
@@ -99,7 +99,13 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         children: (r.get(23)?, r.get(22)?),
         last_log: r.get(24)?,
         agent: match r.get(25)? {
-            Some(agent) => Some(AgentChoice { agent, model: r.get(26)?, effort: r.get(27)?, profile: r.get(28)? }),
+            Some(agent) => Some(AgentChoice {
+                agent,
+                model: r.get(26)?,
+                effort: r.get(27)?,
+                profile: r.get(28)?,
+                member: r.get(31)?,
+            }),
             None => None,
         },
     })
@@ -126,7 +132,7 @@ pub(super) fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
 
 pub(super) fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(31)?;
+    t.waiting = r.get(32)?;
     Ok(t)
 }
 

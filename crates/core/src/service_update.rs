@@ -229,6 +229,9 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         return Err(Error::Forbidden("agents cannot change the agent of a card".into()));
     }
     let agent = up.agent.clone().map(|a| a.map(AgentChoice::checked).transpose()).transpose()?;
+    if let Some(Some(choice)) = &agent {
+        check_member(tx, task.project_id, choice)?;
+    }
     let dep_ids = match &up.waits_on {
         Some(refs) => {
             let ids = refs.iter().map(|r| find_task_id(tx, r)).collect::<Result<Vec<_>, _>>()?;
@@ -433,8 +436,7 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     if let Some(choice) = agent
         && choice != task.agent
     {
-        let text = |c: &Option<AgentChoice>| c.as_ref().map_or("by the workflow".into(), AgentChoice::text);
-        changes.push(("agent", text(&task.agent), text(&choice)));
+        changes.push(("agent", choice_text(tx, task.agent.as_ref())?, choice_text(tx, choice.as_ref())?));
     }
     if new_title != task.title {
         changes.push(("title", task.title.clone(), new_title));

@@ -777,6 +777,12 @@ CREATE TABLE member_note_changes (
 );
 CREATE INDEX member_note_changes_member ON member_note_changes(member_id);
 "#,
+    // 68: a choice of an agent can be a member of the team (P-132).
+    r#"
+ALTER TABLE tasks ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
+ALTER TABLE runs ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
+ALTER TABLE schedule_runs ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
+"#,
 ];
 
 /// The version of the schema that this program writes.

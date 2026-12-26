@@ -22,8 +22,13 @@ fn names(members: &[Member]) -> Vec<&str> {
 #[test]
 fn the_human_creates_and_changes_a_member() {
     let mut s = setup();
-    let choice =
-        AgentChoice { agent: " claude ".into(), model: "opus ".into(), effort: "high".into(), profile: "rev".into() };
+    let choice = AgentChoice {
+        agent: " claude ".into(),
+        model: "opus ".into(),
+        effort: "high".into(),
+        profile: "rev".into(),
+        ..Default::default()
+    };
     let new =
         MemberDraft { name: " Ana ".into(), use_for: " Backend ".into(), choice, guideline: " Write tests. ".into() };
     let id = s.create_member(&Actor::Human, "api", new).unwrap();
@@ -261,4 +266,230 @@ fn a_limited_connection_has_no_memory_of_another_project() {
     ] {
         assert!(matches!(result, Err(Error::Forbidden(_))));
     }
+}
+
+/// A member with the CLI `codex` and the model `model`.
+fn coder(s: &mut Service, project: &str, name: &str, model: &str) -> i64 {
+    let choice = AgentChoice { model: model.into(), ..AgentChoice::of("codex") };
+    s.create_member(&Actor::Human, project, MemberDraft { choice, ..draft(name) }).unwrap()
+}
+
+/// The choice of a member, as a caller saves it. The core empties the other fields.
+fn of_member(id: i64) -> AgentChoice {
+    AgentChoice { model: "lost".into(), member: Some(id), ..AgentChoice::of("claude") }
+}
+
+fn saved(id: i64) -> AgentChoice {
+    AgentChoice { member: Some(id), ..Default::default() }
+}
+
+/// A project with a folder, all the rules on and many slots.
+fn board(edit: impl FnOnce(&mut Workflow)) -> Service {
+    let mut s = setup();
+    s.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let mut wf = workflow(edit);
+    wf.concurrency = Concurrency::Worktree;
+    wf.max_parallel = 8;
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    s
+}
+
+fn workflow(edit: impl FnOnce(&mut Workflow)) -> Workflow {
+    let rule = Rule { enabled: true, mode: Some(config::RunMode::Headless), ..Default::default() };
+    let mut wf = Workflow { work: rule.clone(), changes: rule.clone(), review: rule, ..Default::default() };
+    edit(&mut wf);
+    wf
+}
+
+fn card(s: &mut Service, tags: &[&str], member: Option<i64>) -> String {
+    let new =
+        NewTask { title: "Work".into(), tags: tags.iter().map(|t| t.to_string()).collect(), ..Default::default() };
+    let reference = s.create_task(&Actor::Human, "api", new).unwrap().reference;
+    if let Some(id) = member {
+        let up = TaskUpdate { agent: Some(Some(of_member(id))), ..Default::default() };
+        s.update_task(&Actor::Human, &reference, up).unwrap();
+    }
+    reference
+}
+
+fn move_to(s: &mut Service, reference: &str, status: Status) {
+    let code = (status == Status::Review).then_some(CodeChange::None);
+    s.update_task(&Actor::Human, reference, TaskUpdate { status: Some(status), code, ..Default::default() }).unwrap();
+}
+
+fn claim(s: &mut Service, reference: &str) -> Run {
+    let found = s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == reference).unwrap();
+    s.claim_run(&found, &config::Config::default()).unwrap().unwrap()
+}
+
+fn preset(member: i64, model: &str) -> AgentChoice {
+    AgentChoice { model: model.into(), member: Some(member), ..AgentChoice::of("codex") }
+}
+
+#[test]
+fn a_run_has_the_preset_of_the_member_of_each_source() {
+    let mut s = board(|_| ());
+    let (own, rule, route, reviewer) = (
+        coder(&mut s, "api", "Own", "m1"),
+        coder(&mut s, "api", "Rule", "m2"),
+        coder(&mut s, "api", "Route", "m3"),
+        coder(&mut s, "api", "Reviewer", "m4"),
+    );
+    let wf = workflow(|wf| {
+        wf.concurrency = Concurrency::Worktree;
+        wf.max_parallel = 8;
+        wf.work.choice = of_member(rule);
+        wf.review.choice = of_member(reviewer);
+        wf.routes = vec![Route { tag: "ui".into(), choice: of_member(route), ..Default::default() }];
+    });
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let wf = s.workflow("api").unwrap();
+    assert_eq!((wf.work.choice, wf.routes[0].choice.clone()), (saved(rule), saved(route)));
+
+    let with_member = card(&mut s, &["ui"], Some(own));
+    let by_rule = card(&mut s, &[], None);
+    let by_route = card(&mut s, &["ui"], None);
+    let in_review = card(&mut s, &[], Some(own));
+    move_to(&mut s, &in_review, Status::Review);
+    assert_eq!(s.task(&with_member).unwrap().agent, Some(saved(own)));
+
+    assert_eq!(claim(&mut s, &with_member).choice, preset(own, "m1"));
+    assert_eq!(claim(&mut s, &by_rule).choice, preset(rule, "m2"));
+    assert_eq!(claim(&mut s, &by_route).choice, preset(route, "m3"));
+    // The member of the card does not review.
+    assert_eq!(claim(&mut s, &in_review).choice, preset(reviewer, "m4"));
+}
+
+#[test]
+fn a_change_of_the_preset_reaches_only_the_next_runs() {
+    let mut s = board(|_| ());
+    let ana = coder(&mut s, "api", "Ana", "old");
+    let first = card(&mut s, &[], Some(ana));
+    let second = card(&mut s, &[], Some(ana));
+    let run = claim(&mut s, &first);
+    let choice = AgentChoice::of("claude");
+    s.update_member(&Actor::Human, ana, MemberDraft { choice, ..draft("Ana") }).unwrap();
+    assert_eq!(claim(&mut s, &second).choice, AgentChoice { member: Some(ana), ..AgentChoice::of("claude") });
+    assert_eq!(s.run(run.id).unwrap().choice, preset(ana, "old"));
+}
+
+fn schedule(s: &mut Service, action: ScheduleAction) -> Schedule {
+    let timing = Timing::Every { hours: 1, start: 0 };
+    let draft = ScheduleDraft { name: "Hourly".into(), action, timing, catch_up: false, overlap: false };
+    s.save_schedule(&Actor::Human, "api", None, draft, &schedule::local_zone()).unwrap()
+}
+
+fn agent_action(id: i64) -> ScheduleAction {
+    ScheduleAction::Agent { choice: of_member(id), prompt: "Look".into(), mode: Some(config::RunMode::Headless) }
+}
+
+fn card_action(id: i64) -> ScheduleAction {
+    ScheduleAction::Card(CardTemplate { title: "Update".into(), choice: of_member(id), ..Default::default() })
+}
+
+#[test]
+fn a_schedule_starts_with_the_preset_of_the_member() {
+    let mut s = board(|_| ());
+    let ana = coder(&mut s, "api", "Ana", "m1");
+    let agent = schedule(&mut s, agent_action(ana));
+    let cards = schedule(&mut s, card_action(ana));
+    s.run_schedule_now(&Actor::Human, agent.id).unwrap();
+    s.run_schedule_now(&Actor::Human, cards.id).unwrap();
+    let reference = s.schedule_runs(cards.id).unwrap()[0].reference.clone().unwrap();
+    assert_eq!(s.task(&reference).unwrap().agent, Some(saved(ana)));
+    let run = s.claim_schedule_run("api", &config::Config::default()).unwrap().unwrap();
+    assert_eq!(run.choice, preset(ana, "m1"));
+}
+
+#[test]
+fn a_saved_choice_refuses_a_member_that_the_project_cannot_use() {
+    let mut s = board(|_| ());
+    let other = coder(&mut s, "web", "Web", "m1");
+    let old = coder(&mut s, "api", "Old", "m1");
+    s.archive_member(&Actor::Human, old).unwrap();
+    let reference = card(&mut s, &[], None);
+    for (id, part) in [(other, "another project"), (old, "archived"), (old + 9, "does not exist")] {
+        let up = TaskUpdate { agent: Some(Some(of_member(id))), ..Default::default() };
+        let mut results = vec![s.update_task(&Actor::Human, &reference, up).map(|_| ())];
+        for edit in [
+            (|wf: &mut Workflow, c| wf.changes.choice = c) as fn(&mut Workflow, AgentChoice),
+            |wf, c| wf.extra_reviewers = vec![Reviewer { name: "Two".into(), choice: c, ..Default::default() }],
+            |wf, c| wf.routes = vec![Route { tag: "ui".into(), choice: c, ..Default::default() }],
+        ] {
+            let wf = workflow(|wf| edit(wf, of_member(id)));
+            results.push(s.set_workflow(&Actor::Human, "api", wf));
+        }
+        for action in [agent_action(id), card_action(id)] {
+            let timing = Timing::Every { hours: 1, start: 0 };
+            let draft = ScheduleDraft { name: "No".into(), action, timing, catch_up: false, overlap: false };
+            let zone = schedule::local_zone();
+            results.push(s.save_schedule(&Actor::Human, "api", None, draft, &zone).map(|_| ()));
+        }
+        for result in results {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains(part), "{error}");
+        }
+    }
+    let ana = coder(&mut s, "api", "Ana", "m1");
+    let wf = workflow(|wf| wf.reserve = of_member(ana));
+    let error = s.set_workflow(&Actor::Human, "api", wf).unwrap_err().to_string();
+    assert!(error.contains("reserve agent cannot be a member"), "{error}");
+}
+
+#[test]
+fn an_archive_removes_all_the_uses_of_the_member() {
+    let mut s = board(|_| ());
+    let ana = coder(&mut s, "api", "Ana", "m1");
+    let bo = coder(&mut s, "api", "Bo", "m2");
+    let wf = workflow(|wf| {
+        wf.work.choice = of_member(ana);
+        wf.changes.choice = of_member(bo);
+        wf.extra_reviewers = vec![Reviewer { name: "Two".into(), choice: of_member(ana), ..Default::default() }];
+        wf.routes = vec![
+            Route { tag: "ui".into(), choice: of_member(bo), ..Default::default() },
+            Route { tag: "db".into(), choice: of_member(ana), ..Default::default() },
+        ];
+    });
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let open = card(&mut s, &[], Some(ana));
+    let done = card(&mut s, &[], Some(ana));
+    move_to(&mut s, &done, Status::Done);
+    let agent = schedule(&mut s, agent_action(ana));
+    let cards = schedule(&mut s, card_action(ana));
+    s.run_schedule_now(&Actor::Human, agent.id).unwrap();
+
+    let uses = s.member_uses(ana).unwrap();
+    assert_eq!(
+        uses,
+        MemberUses {
+            cards: vec![open.clone()],
+            rules: vec![RuleKind::Work],
+            routes: vec![1],
+            reviewers: vec!["Two".into()],
+            schedules: vec![(agent.id, "Hourly".into()), (cards.id, "Hourly".into())],
+        }
+    );
+
+    s.archive_member(&Actor::Human, ana).unwrap();
+    assert_eq!(s.member_uses(ana).unwrap(), MemberUses::default());
+    assert_eq!((s.task(&open).unwrap().agent, s.task(&done).unwrap().agent), (None, None));
+    let wf = s.workflow("api").unwrap();
+    assert_eq!((wf.work.choice, wf.changes.choice), (AgentChoice::default(), saved(bo)));
+    assert_eq!(wf.extra_reviewers[0].choice, AgentChoice::default());
+    assert_eq!(wf.routes.iter().map(|r| r.tag.as_str()).collect::<Vec<_>>(), ["ui"]);
+    for schedule in s.schedules("api").unwrap() {
+        let choice = match schedule.draft.action {
+            ScheduleAction::Card(card) => card.choice,
+            ScheduleAction::Agent { choice, .. } => choice,
+        };
+        assert_eq!(choice, AgentChoice::default());
+    }
+    assert_eq!(s.schedule_runs(agent.id).unwrap()[0].choice, AgentChoice::default());
+}
+
+#[test]
+fn an_old_saved_choice_has_no_member() {
+    let choice: AgentChoice = serde_json::from_str(r#"{"agent":"claude","model":"opus"}"#).unwrap();
+    assert_eq!(choice, AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") });
+    assert!(!serde_json::to_string(&choice).unwrap().contains("member"));
 }

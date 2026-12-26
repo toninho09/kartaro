@@ -95,6 +95,7 @@ Migration 61 adds `agent_sessions.unread` (P-112).
 Migration 62 adds `agent_sessions.pinned` (P-113).
 Migration 66 adds the table `team_members` (P-130).
 Migration 67 adds the tables `member_notes` and `member_note_changes` (P-131).
+Migration 68 adds `member_id` (NULL = no member) to `tasks`, `runs` and `schedule_runs` (P-132). A card with a member has an empty `agent`. The workflow and the action of a schedule keep the member in their JSON (`member`, not there = no member).
 Migration 44 adds `project_notes.discarded_at` (NULL = not discarded, P-65).
 Migration 43 adds `projects.setup_command` (empty = no setup) and `projects.setup_timeout_s` (default 600, P-64).
 Migration 23 adds `project_repos.path`, `projects.check_command`, `projects.check_timeout_s`, `code_rounds.check_secs` and `tasks.parent_id`.

@@ -1,6 +1,8 @@
 //! The team of a project (P-130): the members are presets of an agent. Only the human changes them.
 
+use super::service_workflow::{load_workflow, save_workflow};
 use super::*;
+use crate::{RuleKind, ScheduleAction, Workflow};
 
 /// The limit of the name of a member, in characters.
 pub const MAX_MEMBER_NAME_CHARS: usize = 40;
@@ -48,7 +50,13 @@ fn load_members(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Member>, E
             project: r.get(1)?,
             name: r.get(2)?,
             use_for: r.get(3)?,
-            choice: AgentChoice { agent: r.get(4)?, model: r.get(5)?, effort: r.get(6)?, profile: r.get(7)? },
+            choice: AgentChoice {
+                agent: r.get(4)?,
+                model: r.get(5)?,
+                effort: r.get(6)?,
+                profile: r.get(7)?,
+                member: None,
+            },
             guideline: r.get(8)?,
             created_at: r.get(9)?,
             updated_at: r.get(10)?,
@@ -84,7 +92,9 @@ fn clean(draft: MemberDraft) -> Result<MemberDraft, Error> {
     if guideline.len() > MAX_GUIDELINE_BYTES {
         return Err(Error::Invalid("a guideline has at most 8 KiB".into()));
     }
-    Ok(MemberDraft { name, use_for, choice: draft.choice.checked()?, guideline })
+    // A member cannot be a preset of another member.
+    let choice = AgentChoice { member: None, ..draft.choice }.checked()?;
+    Ok(MemberDraft { name, use_for, choice, guideline })
 }
 
 /// Refuses a name that another active member of the project has. The case of the letters does not count.
@@ -97,6 +107,108 @@ fn check_name(conn: &Connection, project: i64, id: Option<i64>, name: &str) -> R
     if taken {
         return Err(Error::Invalid(format!("the team has an active member with the name '{name}'")));
     }
+    Ok(())
+}
+
+/// The choice with the preset of its member, and the ID of the member. A choice with no member, or with the
+/// preset of a run, does not change. Call it before each read of `agent` of a saved choice (P-132).
+pub(crate) fn expand(conn: &Connection, choice: AgentChoice) -> Result<AgentChoice, Error> {
+    match choice.member {
+        Some(id) if choice.agent.is_empty() => Ok(AgentChoice { member: Some(id), ..find_member(conn, id)?.0.choice }),
+        _ => Ok(choice),
+    }
+}
+
+/// Refuses a choice of a member that is not an active member of the project `project`.
+pub(super) fn check_member(conn: &Connection, project: i64, choice: &AgentChoice) -> Result<(), Error> {
+    let Some(id) = choice.member else { return Ok(()) };
+    let (member, own) = find_member(conn, id)?;
+    if own != project {
+        return Err(Error::Invalid(format!("{} is a member of another project", member.name)));
+    }
+    if member.archived_at.is_some() {
+        return Err(Error::Invalid("the member is archived; restore it first".into()));
+    }
+    Ok(())
+}
+
+/// The text of the agent of a card for its history.
+pub(super) fn choice_text(conn: &Connection, choice: Option<&AgentChoice>) -> Result<String, Error> {
+    Ok(match choice {
+        None => "by the workflow".into(),
+        Some(AgentChoice { member: Some(id), .. }) => format!("member {}", find_member(conn, *id)?.0.name),
+        Some(choice) => choice.text(),
+    })
+}
+
+/// Where the project uses a member.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberUses {
+    /// The cards that are not `done` or `archived`, for example `api#3`.
+    pub cards: Vec<String>,
+    /// The rules of the workflow. The rule `review` is the first reviewer.
+    pub rules: Vec<RuleKind>,
+    /// The places in `Workflow::routes`.
+    pub routes: Vec<usize>,
+    /// The names of the other reviewers.
+    pub reviewers: Vec<String>,
+    /// The ID and the name of each schedule.
+    pub schedules: Vec<(i64, String)>,
+}
+
+fn workflow_uses(wf: &Workflow, id: i64, uses: &mut MemberUses) {
+    let used = |c: &AgentChoice| c.member == Some(id);
+    uses.rules = RuleKind::ALL.into_iter().filter(|k| used(&wf.rule(*k).choice)).collect();
+    uses.routes = wf.routes.iter().enumerate().filter(|(_, r)| used(&r.choice)).map(|(i, _)| i).collect();
+    uses.reviewers = wf.extra_reviewers.iter().filter(|r| used(&r.choice)).map(|r| r.name.clone()).collect();
+}
+
+/// The schedules of the project that use the member, with their actions.
+fn member_schedules(conn: &Connection, project: i64, id: i64) -> Result<Vec<(i64, String, ScheduleAction)>, Error> {
+    let mut stmt = conn.prepare_cached("SELECT id, name, action FROM schedules WHERE project_id = ?1 ORDER BY id")?;
+    let rows = stmt.query_map([project], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?)))?;
+    let mut found = Vec::new();
+    for row in rows {
+        let (schedule, name, text) = row?;
+        let action: ScheduleAction = serde_json::from_str(&text).map_err(|e| Error::Invalid(e.to_string()))?;
+        if action.choice().member == Some(id) {
+            found.push((schedule, name, action));
+        }
+    }
+    Ok(found)
+}
+
+/// Removes all the uses of a member: each one goes back to the default choice. Also the finished cards lose
+/// it, so a card that opens again never has an archived member.
+fn clear_uses(tx: &Transaction, actor: &Actor, project: i64, member: &Member) -> Result<(), Error> {
+    let id = member.id;
+    let cards: Vec<i64> = column(tx, "SELECT id FROM tasks WHERE member_id = ?1 ORDER BY id", id)?;
+    let old = format!("member {}", member.name);
+    for card in cards {
+        set_task_agent(tx, card, None)?;
+        record_change(tx, card, "agent", &old, "by the workflow", actor, now())?;
+    }
+    let mut wf = load_workflow(tx, project)?;
+    let mut uses = MemberUses::default();
+    workflow_uses(&wf, id, &mut uses);
+    if uses != MemberUses::default() {
+        for kind in uses.rules {
+            wf.rule_mut(kind).choice = AgentChoice::default();
+        }
+        // A route with no agent has no use.
+        wf.routes.retain(|r| r.choice.member != Some(id));
+        for reviewer in wf.extra_reviewers.iter_mut().filter(|r| r.choice.member == Some(id)) {
+            reviewer.choice = AgentChoice::default();
+        }
+        save_workflow(tx, project, wf)?;
+    }
+    for (schedule, _, mut action) in member_schedules(tx, project, id)? {
+        *action.choice_mut() = AgentChoice::default();
+        let text = serde_json::to_string(&action).map_err(|e| Error::Invalid(e.to_string()))?;
+        tx.execute("UPDATE schedules SET action = ?1, updated_at = ?2 WHERE id = ?3", params![text, now(), schedule])?;
+    }
+    // A run of a schedule that waits for its first start has no preset yet.
+    tx.execute("UPDATE schedule_runs SET member_id = NULL WHERE member_id = ?1 AND agent = ''", [id])?;
     Ok(())
 }
 
@@ -123,6 +235,22 @@ impl Service {
     /// One member, active or archived.
     pub fn member(&self, id: i64) -> Result<Member, Error> {
         Ok(find_member(&self.conn, id)?.0)
+    }
+
+    /// The choice with the preset of its member (`expand`).
+    pub fn expand_choice(&self, choice: AgentChoice) -> Result<AgentChoice, Error> {
+        expand(&self.conn, choice)
+    }
+
+    /// The cards, rules, routes, reviewers and schedules that use a member.
+    pub fn member_uses(&self, id: i64) -> Result<MemberUses, Error> {
+        let (_, project) = find_member(&self.conn, id)?;
+        let sql = "SELECT p.key || '#' || t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
+                   WHERE t.member_id = ?1 AND t.status NOT IN ('done', 'archived') ORDER BY t.number";
+        let mut uses = MemberUses { cards: column(&self.conn, sql, id)?, ..Default::default() };
+        workflow_uses(&load_workflow(&self.conn, project)?, id, &mut uses);
+        uses.schedules = member_schedules(&self.conn, project, id)?.into_iter().map(|(i, name, _)| (i, name)).collect();
+        Ok(uses)
     }
 
     /// Adds a member to the team of a project. Returns its ID.
@@ -174,11 +302,12 @@ impl Service {
         Ok(())
     }
 
-    /// Removes a member from the active team. Kartaro keeps it.
+    /// Removes a member from the active team and from all its uses (`clear_uses`). Kartaro keeps it.
     pub fn archive_member(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         need_human(actor)?;
         let tx = self.write()?;
-        let (_, project) = find_member(&tx, id)?;
+        let (member, project) = find_member(&tx, id)?;
+        clear_uses(&tx, actor, project, &member)?;
         let sql = "UPDATE team_members SET archived_at = ?1, updated_at = ?1 WHERE id = ?2 AND archived_at IS NULL";
         tx.execute(sql, params![now(), id])?;
         record(&tx, "project.team", project, None)?;

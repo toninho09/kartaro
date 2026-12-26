@@ -201,13 +201,16 @@ The send (P-110):
 
 ## 30. Team of a project
 
-The team is a list of members. A member is a preset of an agent of one project (P-130). Nothing uses the members now. `crates/core/src/service_team.rs` and `service_team_memory.rs` have the rules.
+The team is a list of members. A member is a preset of an agent of one project (P-130). A saved choice of an agent can name a member ("A member as the choice" in [workflow.md](workflow.md), P-132). `crates/core/src/service_team.rs` and `service_team_memory.rs` have the rules.
 
 - A member has a name, the text "when to use", an agent, a model, an effort, a profile and a guideline. The core removes the spaces at the ends of the texts.
 - Only the human creates, changes, archives and restores a member. All can read the team.
 - An archived member stays in the database. It shows only in the list of the archived members. The human can restore it.
 - The name of an archived member is free: an active member can use it. Then the restore fails.
 - Each write records the event `project.team`.
+- A saved choice refuses a member of another project and an archived member.
+- `member_uses(id)` gives the open cards, the rules, the rows of "Agents by card", the reviewers and the schedules that use a member.
+- The archive of a member removes all its uses in the same transaction. A card goes back to the choice of the workflow, also a `done` or `archived` card, so a card that opens again never has an archived member. A rule, a reviewer and a schedule get the default agent. A row of "Agents by card" goes away. The runs keep the member. A restore does not bring the uses back.
 - A connection with a limit of one project (M-42) reads only the team of its project.
 
 | Cause | Error text |
@@ -221,6 +224,9 @@ The team is a list of members. A member is a preset of an agent of one project (
 | An active member of the project has the name, in any case of the letters | `the team has an active member with the name '…'` |
 | An agent writes | `only the human can change the team` |
 | The member does not exist | `this member does not exist anymore` |
+| A choice has a member of another project | `… is a member of another project` |
+| A choice has an archived member | `the member is archived; restore it first` |
+| The reserve agent is a member | `the reserve agent cannot be a member of the team` |
 
 ### Memory of a member
 

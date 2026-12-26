@@ -256,7 +256,8 @@ fn projects(conn: &Connection, config: &Config, path: &str, list: &mut Vec<Findi
             if !rule.enabled {
                 continue;
             }
-            let choice = &wf.rule(wf.agent_rule(kind)).choice;
+            let saved = wf.rule(wf.agent_rule(kind)).choice.clone();
+            let choice = &crate::service::expand(conn, saved.clone()).unwrap_or(saved);
             let mode = config.run_mode(choice, rule.mode);
             let agent = config.resolve(choice.clone(), mode).agent;
             let command = config.command_for(&agent, mode);

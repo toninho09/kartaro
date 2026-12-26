@@ -299,6 +299,23 @@ pub enum ScheduleAction {
     },
 }
 
+impl ScheduleAction {
+    /// The choice of the agent: of the card or of the agent.
+    pub(crate) fn choice(&self) -> &AgentChoice {
+        match self {
+            Self::Card(card) => &card.choice,
+            Self::Agent { choice, .. } => choice,
+        }
+    }
+
+    pub(crate) fn choice_mut(&mut self) -> &mut AgentChoice {
+        match self {
+            Self::Card(card) => &mut card.choice,
+            Self::Agent { choice, .. } => choice,
+        }
+    }
+}
+
 /// The values of a schedule that the human writes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduleDraft {

@@ -109,7 +109,11 @@ pub use service_request::{CardRequest, RequestOf, RequestStart};
 pub use service_revert::{CardRevert, PlanRevert};
 use service_scope::*;
 pub use service_storage::{Cleanup, StorageUse};
-pub use service_team::{MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_USE_FOR_CHARS, Member, MemberDraft};
+pub(crate) use service_team::expand;
+pub use service_team::{
+    MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_USE_FOR_CHARS, Member, MemberDraft, MemberUses,
+};
+use service_team::{check_member, choice_text};
 pub use service_team_memory::{MemberNote, NoteAction, NoteChange};
 pub(crate) use service_workflow::limit_text;
 pub(crate) use service_workflow::{SHOWN_RUN_SQL, run_number_line};
@@ -185,8 +189,8 @@ fn check_new_task(new: &NewTask) -> Result<(), Error> {
 fn set_task_agent(tx: &Transaction, id: i64, choice: Option<&AgentChoice>) -> Result<(), Error> {
     let c = choice.cloned().unwrap_or_default();
     tx.execute(
-        "UPDATE tasks SET agent = ?1, model = ?2, effort = ?3, profile = ?4 WHERE id = ?5",
-        params![choice.map(|c| &c.agent), c.model, c.effort, c.profile, id],
+        "UPDATE tasks SET agent = ?1, model = ?2, effort = ?3, profile = ?4, member_id = ?5 WHERE id = ?6",
+        params![choice.map(|c| &c.agent), c.model, c.effort, c.profile, c.member, id],
     )?;
     Ok(())
 }

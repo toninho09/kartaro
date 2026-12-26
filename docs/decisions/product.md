@@ -880,3 +880,10 @@
 - **Decision**: Each member has a list of notes. The member adds, changes and deletes them with no approval, also the notes of the human. The human can do the same in all the lists. The history is in its own table.
 - **Reason**: Decision of the human. The human must see each change, and Kartaro deletes the old rows of `events`.
 - **Consequence**: The rules are in [business-rules/projects.md](../business-rules/projects.md) (rule 30). The core takes the ID of the member that the agent speaks as, and the caller must give the correct one. Migration 67 adds `member_notes` and `member_note_changes`.
+
+## P-132 — A choice of an agent can be a member
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: `AgentChoice` has `member`. A choice is a member or a standalone agent. The core fills the preset at the start of each run. The reserve agent and a plan cannot have a member. The archive of a member removes all its uses, also from the finished cards, and removes its rows of "Agents by card".
+- **Reason**: One path for all the choices. The human decided that the finished cards also lose the member, so an archived member never works again. A row of "Agents by card" with no agent is not valid.
+- **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md) and [business-rules/projects.md](../business-rules/projects.md) (rule 30). Migration 68 adds `member_id`.

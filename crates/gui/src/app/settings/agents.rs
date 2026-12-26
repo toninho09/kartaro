@@ -356,7 +356,8 @@ impl KartaroApp {
                 continue;
             }
             let d = self.config.agent_defaults.get(bin).cloned().unwrap_or_default();
-            let saved = AgentChoice { agent: bin.clone(), model: d.model, effort: d.effort, profile: d.profile };
+            let saved =
+                AgentChoice { agent: bin.clone(), model: d.model, effort: d.effort, profile: d.profile, member: None };
             picker.update(cx, |p, cx| p.sync(&saved, None, None, cx));
             let takes = [AgentOption::Profile, AgentOption::Model, AgentOption::Effort]
                 .into_iter()

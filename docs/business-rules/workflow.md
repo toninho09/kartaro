@@ -189,6 +189,14 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 `with_choice` in `crates/core/src/session.rs` puts the options in the command. An option replaces the same option of the command.
 
+**A member as the choice** (P-132). A choice is a member of the team (rule 30) or a standalone agent. A card, a rule, a row of "Agents by card", a reviewer and a schedule can have a member.
+
+- A saved choice of a member has only the ID. The core empties the agent, the model, the effort and the profile. A card with a member has no adjustment of the model or of the effort.
+- At the start of a run, the core fills the choice with the present preset of the member. Then `Config::resolve` applies the defaults. The run saves the result and the member. A change of the preset applies only to the next runs.
+- A run that waits in the queue with its values keeps them.
+- A member on a card is a choice of the human on the card (point 1 above). The rule `review` uses only its reviewers.
+- The reserve agent is a standalone agent. A plan cannot have a member.
+
 | CLI | Profile | Model | Effort |
 |---|---|---|---|
 | Claude Code, Antigravity CLI, Junie | `--agent` | `--model` | `--effort` |

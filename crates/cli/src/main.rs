@@ -468,7 +468,7 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             }
         }
         ProjectCmd::Autonomy { key, mode } => {
-            let setup = autonomy_setup(mode, &svc.workflow(&key)?.work.choice)?;
+            let setup = autonomy_setup(mode, &svc.expand_choice(svc.workflow(&key)?.work.choice)?)?;
             svc.set_autonomy(&Actor::Human, &key, &setup)?;
             out!("ok");
         }
