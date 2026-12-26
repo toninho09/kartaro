@@ -37,6 +37,8 @@ pub(super) fn profile(policy: &Policy, temp: &[PathBuf]) -> Result<String, Strin
         }
         for path in policy.writable.iter().filter(inside) {
             rules.push(format!("(allow file-read* file-write* (subpath {}))", text(path)?));
+            // For example the socket of a test database of the agent.
+            rules.push(format!("(allow network-outbound (remote unix-socket (subpath {})))", text(path)?));
         }
         // git and the shell read the folders above an allowed path.
         let above: BTreeSet<&Path> = policy
@@ -145,6 +147,7 @@ mod tests {
             r#"(deny file-read* file-write* (subpath "/d"))"#,
             r#"(deny network-outbound (remote unix-socket (subpath "/d")))"#,
             r#"(allow file-read* file-write* (subpath "/d/worktrees/a"))"#,
+            r#"(allow network-outbound (remote unix-socket (subpath "/d/worktrees/a")))"#,
             r#"(allow file-read-metadata (literal "/d/worktrees"))"#,
             r#"(deny file-write* (subpath "/d/worktrees/a/.git"))"#,
             r##"(deny file-read* file-write* (regex #"^/private/tmp/kartaro-mcp-"))"##,
