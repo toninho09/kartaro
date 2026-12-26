@@ -720,7 +720,7 @@
 
 ## P-109 — The queue of the external alerts is in SQLite and records no event
 
-- **Date**: 2026-12-25 · **Status**: Accepted
+- **Date**: 2026-12-25 · **Status**: Accepted (P-118 adds `alert_deliveries`)
 - **Decision**: The table `alerts`, with a unique key, holds the alerts, and `alert_cursor` holds the last event read. Writes of these tables are internal control: they record **no event**. This is an exception to rule 2 of `AGENTS.md`.
 - **Reason**: The GUI and `kartaro work` can collect at the same time, and each event must give one alert. An event for a write of the queue would wake another collect.
 - **Consequence**: A board that only watches events does not see a change of the queue.
@@ -780,3 +780,10 @@
 - **Decision**: The core sends HTTP with `ureq` 3, `rustls` with the provider `aws-lc-rs`, and the certificates of the system. The feature `socks-proxy` of `ureq` is on, so a SOCKS proxy of the environment applies. It does not call `curl` for the integrations. On Windows, `aws-lc-rs` can use its prebuilt NASM objects. `deny.toml` does not change: no new license needs it.
 - **Reason**: Request of the human (2026-12-26). The certificates of the system let the server of a company work. `rustls` and `ureq` use `aws-lc-rs` by default, and `rustls` marks `ring` as deprecated.
 - **Consequence**: The build compiles the C code of `aws-lc-rs`, so it needs a C compiler. The release binary for Linux x86-64 is 3.7 MB larger when it uses the client (54.4 MB to 58.1 MB, `make release`, 2026-12-26).
+
+## P-118 — Each destination of an alert has its own delivery
+
+- **Date**: 2026-12-26 · **Status**: Accepted (changes P-109 and P-110)
+- **Decision**: The table `alerts` has the event, and `alert_deliveries` has the state, the attempts and the result of each destination. Migration 63 moves the pending alerts to a delivery of `command`. `alert-exec` sends to the destinations at the same time, one send for each. The wait before another attempt is at least 60 s, also when the service asks for less.
+- **Reason**: A failure of one destination must not send again to another one, and a slow one must not hold the others. Request of the human (2026-12-26).
+- **Consequence**: The writes of `alert_deliveries` record no event, as in P-109. The last result of a destination goes away with its alert.

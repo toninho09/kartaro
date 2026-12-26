@@ -705,6 +705,26 @@ CREATE TABLE alert_cursor (
     "ALTER TABLE agent_sessions ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;",
     // The human keeps a conversation of a project at the top of the list (P-113).
     "ALTER TABLE agent_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
+    // 63: each destination of an alert has its own delivery (P-118). The pending alerts go to the command,
+    // which was the only destination. `alerts` then has only the event.
+    r#"
+CREATE TABLE alert_deliveries (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    alert_id    INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+    destination TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    next_try_at INTEGER NOT NULL DEFAULT 0,
+    ended_at    INTEGER,
+    error       TEXT NOT NULL DEFAULT '',
+    UNIQUE (alert_id, destination)
+);
+INSERT INTO alert_deliveries (alert_id, destination, state, attempts, next_try_at)
+    SELECT id, 'command', state, attempts, next_try_at FROM alerts WHERE state = 'pending';
+ALTER TABLE alerts DROP COLUMN attempts;
+ALTER TABLE alerts DROP COLUMN next_try_at;
+ALTER TABLE alerts DROP COLUMN state;
+"#,
 ];
 
 /// The version of the schema that this program writes.

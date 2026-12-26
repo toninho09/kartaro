@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use kartaro_core::alert::{TEMPLATES, unfilled_placeholder};
 use kartaro_core::config::{self, AlertKind, AlertWhen, Config, RunMode};
-use kartaro_core::{AcpRequestKind, Actor, AgentChoice, Concurrency, Rule, RunState, Service, SessionOwner, Workflow};
+use kartaro_core::{
+    AcpRequestKind, Actor, AgentChoice, AlertSettings, Concurrency, Rule, RunState, Service, SessionOwner, Workflow,
+};
 
 /// The headless agent. The prompt selects what it does.
 const HEADLESS_AGENT: &str = r#"#!/bin/sh
@@ -192,7 +194,7 @@ fn work_with_no_board_sends_each_alert_one_time() {
     kartaro(&dir, &repo, &["project", "add", "api"]);
     let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
     // The first collect only marks the present state. Do it before the first event, so no event is lost.
-    svc.collect_alerts(&config.alerts).unwrap();
+    svc.collect_alerts(&AlertSettings { config: config.clone(), ..Default::default() }).unwrap();
 
     let work = Command::new(env!("CARGO_BIN_EXE_kartaro"))
         .args(["work", "-p", "api"])

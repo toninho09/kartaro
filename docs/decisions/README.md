@@ -135,6 +135,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-115 | 2026-12-26 | Accepted | The file of events of an ACP conversation has the model and the effort in use. |
 | P-116 | 2026-12-26 | Accepted | The secrets of the integrations are in a private file of the data folder, not in the keyring. |
 | P-117 | 2026-12-26 | Accepted | The core sends HTTP with `ureq` and `rustls`; no `curl`. |
+| P-118 | 2026-12-26 | Accepted | Each destination of an alert has its own delivery, attempts and result. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

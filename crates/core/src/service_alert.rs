@@ -2,22 +2,23 @@
 //! events in it. The table is internal: its writes record no event, else each collect would wake another.
 
 use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::time::Duration;
 
 use super::service_plan::load_plans;
 use super::*;
 use crate::alert::{Alert, notice};
-use crate::config::{AlertKind, AlertWhen, AlertsConfig};
+use crate::config::{self, AlertKind, AlertWhen, Config, Destination};
 use crate::schedule::{local_date, local_zone};
+use crate::secrets::{self, Secrets};
 use crate::{PlanState, RunState, ScheduleState, SessionOwner};
 
 /// The seconds that a finished alert stays.
 const RETENTION_SECS: i64 = 7 * 24 * 3600;
 
 const PENDING: &str = "pending";
-/// The alert goes to no place: the state was there before, or its event is off.
-const SEEN: &str = "seen";
 const SENT: &str = "sent";
-/// The alert was not valid at its time, or the board was open.
+/// The delivery was not valid at its time, its destination was off, or the board was open.
 const DROPPED: &str = "dropped";
 const FAILED: &str = "failed";
 
@@ -26,11 +27,36 @@ const FAILED: &str = "failed";
 const CLAIM_SECS: i64 = 90;
 const RETRY_SECS: i64 = 60;
 const MAX_ATTEMPTS: u32 = 3;
+/// The most characters of a stored error.
+const MAX_ERROR_CHARS: usize = 200;
 
-/// An alert that waits for its send.
+/// What the queue and the sends read: `config.toml` and `secrets.toml`.
+#[derive(Debug, Default, Clone)]
+pub struct AlertSettings {
+    pub config: Config,
+    pub secrets: Secrets,
+}
+
+impl AlertSettings {
+    /// Reads the files of the data folder. A broken secrets file leaves the services that need a secret
+    /// not ready, so that the command continues to work.
+    pub fn read(dir: &Path) -> Result<Self, String> {
+        let config = config::read(dir)?;
+        Ok(Self { config, secrets: secrets::read(dir).unwrap_or_default() })
+    }
+
+    /// The destinations that are ready. With a `kind`, only those that get this event.
+    fn destinations(&self, kind: Option<AlertKind>) -> Vec<Destination> {
+        self.config.ready_destinations(&self.secrets, kind)
+    }
+}
+
+/// The delivery of an alert to one destination that waits for its send.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueuedAlert {
+    /// The ID of the delivery.
     pub id: i64,
+    pub destination: Destination,
     /// The identity of the event. One event has one alert.
     pub key: String,
     pub alert: Alert,
@@ -42,18 +68,43 @@ pub struct QueuedAlert {
 }
 
 impl QueuedAlert {
-    /// The time of the next step of the alert: its send or its removal.
-    fn due_at(&self, config: &AlertsConfig) -> i64 {
-        // An event that is off goes away at once, so that it does not go out when it is on again.
-        if !config.sends(self.alert.kind) {
+    /// The time of the next step of the delivery: its send or its removal.
+    fn due_at(&self, settings: &AlertSettings) -> i64 {
+        // A destination that is off goes away at once, so that nothing old goes out when it is on again.
+        if !settings.destinations(Some(self.alert.kind)).contains(&self.destination) {
             return 0;
         }
-        let wait = match config.when {
-            AlertWhen::Unanswered => self.created_at + config.delay().as_secs() as i64,
+        let alerts = &settings.config.alerts;
+        let wait = match alerts.when {
+            AlertWhen::Unanswered => self.created_at + alerts.delay().as_secs() as i64,
             AlertWhen::Always | AlertWhen::BoardClosed => 0,
         };
         wait.max(self.next_try_at)
     }
+}
+
+/// The result of one send. An error has no secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SendResult {
+    Sent,
+    /// It can work later. `wait` is the time that the service asks for.
+    Retry {
+        error: String,
+        wait: Option<Duration>,
+    },
+    /// Another attempt cannot work.
+    Failed {
+        error: String,
+    },
+}
+
+/// The last send to a destination that ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastDelivery {
+    pub destination: Destination,
+    pub at: i64,
+    /// `None`: it was sent.
+    pub error: Option<String>,
 }
 
 /// One event or state of the board that can send an alert.
@@ -70,11 +121,11 @@ struct Found {
 /// What one collect writes.
 #[derive(Default)]
 struct Changes {
-    /// Each with `true` when it goes out.
-    add: Vec<(Found, bool)>,
+    /// Each with its destinations. None: the alert goes to no place.
+    add: Vec<(Found, Vec<Destination>)>,
     delete: Vec<i64>,
     cursor: Option<i64>,
-    /// The alerts are off: the queue and the cursor go away.
+    /// No destination is ready: the queue and the cursor go away.
     clear: bool,
 }
 
@@ -85,26 +136,27 @@ impl Changes {
 }
 
 impl Service {
-    /// Puts the new events of the board in the queue. The first collect, also after the alerts were off,
-    /// only marks the present state as seen. It reads with no lock and writes only when there is news.
-    pub fn collect_alerts(&mut self, config: &AlertsConfig) -> Result<(), Error> {
-        if self.alert_changes(config)?.is_empty() {
+    /// Puts the new events of the board in the queue, with one delivery for each destination that gets the
+    /// event. The first collect, also after all destinations were off, only marks the present state as
+    /// seen. It reads with no lock and writes only when there is news.
+    pub fn collect_alerts(&mut self, settings: &AlertSettings) -> Result<(), Error> {
+        if self.alert_changes(settings)?.is_empty() {
             return Ok(());
         }
         // The methods that read the board use `self.conn`, so they are in this transaction too.
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         // Another process can collect between the first read and the lock.
-        let changes = self.alert_changes(config)?;
+        let changes = self.alert_changes(settings)?;
         if changes.clear {
             tx.execute_batch("DELETE FROM alerts; DELETE FROM alert_cursor;")?;
         }
         for id in changes.delete {
             tx.execute("DELETE FROM alerts WHERE id = ?1", [id])?;
         }
-        for (found, send) in changes.add {
-            tx.execute(
-                "INSERT OR IGNORE INTO alerts (key, kind, project, task_id, title, body, mark, created_at, state) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        for (found, destinations) in changes.add {
+            let added = tx.execute(
+                "INSERT OR IGNORE INTO alerts (key, kind, project, task_id, title, body, mark, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     found.key,
                     found.kind.as_str(),
@@ -114,9 +166,18 @@ impl Service {
                     found.body,
                     found.mark,
                     now(),
-                    if send { PENDING } else { SEEN },
                 ],
             )?;
+            if added == 0 {
+                continue;
+            }
+            let alert = tx.last_insert_rowid();
+            for destination in destinations {
+                tx.execute(
+                    "INSERT INTO alert_deliveries (alert_id, destination, state) VALUES (?1, ?2, ?3)",
+                    params![alert, destination.as_str(), PENDING],
+                )?;
+            }
         }
         if let Some(seq) = changes.cursor {
             tx.execute("INSERT OR REPLACE INTO alert_cursor (id, seq) VALUES (1, ?1)", [seq])?;
@@ -125,19 +186,22 @@ impl Service {
         Ok(())
     }
 
-    /// The alerts that wait for their send, the oldest first.
+    /// The deliveries that wait for their send, the oldest first.
     pub fn pending_alerts(&self) -> Result<Vec<QueuedAlert>, Error> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT a.id, a.key, a.kind, a.project, p.key || '#' || t.number, a.title, a.body, a.task_id, a.mark, \
-             a.attempts, a.next_try_at, a.created_at FROM alerts a LEFT JOIN tasks t ON t.id = a.task_id \
-             LEFT JOIN projects p ON p.id = t.project_id WHERE a.state = ?1 ORDER BY a.id",
+            "SELECT d.id, a.key, a.kind, a.project, p.key || '#' || t.number, a.title, a.body, a.task_id, a.mark, \
+             d.attempts, d.next_try_at, a.created_at, d.destination FROM alert_deliveries d \
+             JOIN alerts a ON a.id = d.alert_id LEFT JOIN tasks t ON t.id = a.task_id \
+             LEFT JOIN projects p ON p.id = t.project_id WHERE d.state = ?1 ORDER BY d.id",
         )?;
         let rows = stmt.query_map([PENDING], |r| {
-            let name: String = r.get(2)?;
-            // A newer Kartaro can have more kinds.
+            let (name, destination): (String, String) = (r.get(2)?, r.get(12)?);
+            // A newer Kartaro can have more kinds and destinations.
             let Some(kind) = AlertKind::ALL.into_iter().find(|k| k.as_str() == name) else { return Ok(None) };
+            let Some(destination) = destination_of(&destination) else { return Ok(None) };
             Ok(Some(QueuedAlert {
                 id: r.get(0)?,
+                destination,
                 key: r.get(1)?,
                 alert: Alert { kind, project: r.get(3)?, card: r.get(4)?, title: r.get(5)?, body: r.get(6)? },
                 task_id: r.get(7)?,
@@ -151,26 +215,36 @@ impl Service {
     }
 
     /// The time of the next send or removal in the queue. `None`: the queue is empty.
-    pub fn next_alert_at(&self, config: &AlertsConfig) -> Result<Option<i64>, Error> {
-        Ok(self.pending_alerts()?.iter().map(|a| a.due_at(config)).min())
+    pub fn next_alert_at(&self, settings: &AlertSettings) -> Result<Option<i64>, Error> {
+        Ok(self.pending_alerts()?.iter().map(|a| a.due_at(settings)).min())
     }
 
-    /// Takes the oldest alert that must go out now, so that no other process sends it. It removes the
-    /// alerts that are due and not valid anymore and, with `when = board_closed`, those of an open board.
-    pub fn claim_alert(&mut self, config: &AlertsConfig, board_open: bool) -> Result<Option<QueuedAlert>, Error> {
+    /// Takes the oldest delivery that must go out now and whose destination is not in `busy`, so that no
+    /// other process sends it. It removes the deliveries that are due and not valid anymore and, with
+    /// `when = board_closed`, those of an open board.
+    pub fn claim_alert(
+        &mut self,
+        settings: &AlertSettings,
+        board_open: bool,
+        busy: &[Destination],
+    ) -> Result<Option<QueuedAlert>, Error> {
         let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
         let now = now();
         let mut claimed = None;
         for queued in self.pending_alerts()? {
-            if queued.due_at(config) > now {
+            if busy.contains(&queued.destination) || queued.due_at(settings) > now {
                 continue;
             }
-            let covered = config.when == AlertWhen::BoardClosed && board_open;
-            if covered || !self.alert_is_current(config, &queued)? {
-                tx.execute("UPDATE alerts SET state = ?1 WHERE id = ?2", params![DROPPED, queued.id])?;
+            let covered = settings.config.alerts.when == AlertWhen::BoardClosed && board_open;
+            let wanted = settings.destinations(Some(queued.alert.kind)).contains(&queued.destination);
+            if covered || !wanted || !self.alert_is_current(&queued)? {
+                tx.execute("UPDATE alert_deliveries SET state = ?1 WHERE id = ?2", params![DROPPED, queued.id])?;
                 continue;
             }
-            tx.execute("UPDATE alerts SET next_try_at = ?1 WHERE id = ?2", params![now + CLAIM_SECS, queued.id])?;
+            tx.execute(
+                "UPDATE alert_deliveries SET next_try_at = ?1 WHERE id = ?2",
+                params![now + CLAIM_SECS, queued.id],
+            )?;
             claimed = Some(queued);
             break;
         }
@@ -178,33 +252,66 @@ impl Service {
         Ok(claimed)
     }
 
-    /// Writes the result of the send of a claimed alert. `true`: it failed for the last time.
-    pub fn finish_alert(&mut self, id: i64, sent: bool) -> Result<bool, Error> {
+    /// Writes the result of the send of a claimed delivery. `true`: it failed for the last time.
+    pub fn finish_alert(&mut self, id: i64, result: &SendResult) -> Result<bool, Error> {
         let tx = self.write()?;
         let attempts: Option<u32> = tx
-            .query_row("SELECT attempts FROM alerts WHERE id = ?1 AND state = ?2", params![id, PENDING], |r| r.get(0))
+            .query_row(
+                "SELECT attempts FROM alert_deliveries WHERE id = ?1 AND state = ?2",
+                params![id, PENDING],
+                |r| r.get(0),
+            )
             .optional()?;
         // The human turned the alerts off during the send.
         let Some(attempts) = attempts.map(|a| a + 1) else { return Ok(false) };
-        let state = match sent {
-            true => SENT,
-            false if attempts >= MAX_ATTEMPTS => FAILED,
-            false => PENDING,
+        let (state, error, wait) = match result {
+            SendResult::Sent => (SENT, "", None),
+            SendResult::Retry { error, .. } if attempts >= MAX_ATTEMPTS => (FAILED, error.as_str(), None),
+            SendResult::Retry { error, wait } => (PENDING, error.as_str(), *wait),
+            SendResult::Failed { error } => (FAILED, error.as_str(), None),
         };
+        // The service can ask for a longer wait, not for a shorter one.
+        let wait = wait.map_or(0, |w| i64::try_from(w.as_secs()).unwrap_or(i64::MAX)).max(RETRY_SECS);
+        let now = now();
         tx.execute(
-            "UPDATE alerts SET state = ?1, attempts = ?2, next_try_at = ?3 WHERE id = ?4",
-            params![state, attempts, now() + RETRY_SECS, id],
+            "UPDATE alert_deliveries SET state = ?1, attempts = ?2, next_try_at = ?3, ended_at = ?4, error = ?5 \
+             WHERE id = ?6",
+            params![
+                state,
+                attempts,
+                now.saturating_add(wait),
+                (state != PENDING).then_some(now),
+                error.chars().take(MAX_ERROR_CHARS).collect::<String>(),
+                id
+            ],
         )?;
         tx.commit()?;
         Ok(state == FAILED)
     }
 
-    /// `true` while the alert still tells the truth and its event is on.
-    pub fn alert_is_current(&self, config: &AlertsConfig, queued: &QueuedAlert) -> Result<bool, Error> {
-        let kind = queued.alert.kind;
-        if !config.sends(kind) {
-            return Ok(false);
+    /// The last send of each destination that ended, while its alert is in the queue (7 days).
+    pub fn last_deliveries(&self) -> Result<Vec<LastDelivery>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT destination, ended_at, state, error FROM alert_deliveries WHERE state IN (?1, ?2) \
+             ORDER BY ended_at, id",
+        )?;
+        let rows = stmt.query_map([SENT, FAILED], |r| {
+            let (name, state): (String, String) = (r.get(0)?, r.get(2)?);
+            let Some(destination) = destination_of(&name) else { return Ok(None) };
+            let error = (state == FAILED).then(|| r.get(3)).transpose()?;
+            Ok(Some(LastDelivery { destination, at: r.get(1)?, error }))
+        })?;
+        let mut last = BTreeMap::new();
+        for delivery in rows.filter_map(Result::transpose) {
+            let delivery = delivery?;
+            last.insert(delivery.destination.as_str(), delivery);
         }
+        Ok(last.into_values().collect())
+    }
+
+    /// `true` while the alert still tells the truth.
+    pub fn alert_is_current(&self, queued: &QueuedAlert) -> Result<bool, Error> {
+        let kind = queued.alert.kind;
         let exists = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> Result<bool, Error> {
             Ok(self.conn.query_row(&format!("SELECT EXISTS ({sql})"), params, |r| r.get(0))?)
         };
@@ -235,10 +342,10 @@ impl Service {
         }
     }
 
-    fn alert_changes(&self, config: &AlertsConfig) -> Result<Changes, Error> {
+    fn alert_changes(&self, settings: &AlertSettings) -> Result<Changes, Error> {
         let mut changes = Changes::default();
         let cursor: Option<i64> = self.conn.query_row("SELECT seq FROM alert_cursor", [], |r| r.get(0)).optional()?;
-        if config.command.trim().is_empty() {
+        if settings.destinations(None).is_empty() {
             changes.clear = cursor.is_some();
             return Ok(changes);
         }
@@ -259,18 +366,21 @@ impl Service {
         states.extend(self.failed_schedules()?);
         let current: HashSet<String> = states.iter().map(|f| f.key.clone()).collect();
 
-        let mut stmt = self.conn.prepare_cached("SELECT id, key, kind, state, created_at FROM alerts")?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, key, kind, EXISTS (SELECT 1 FROM alert_deliveries d WHERE d.alert_id = alerts.id \
+             AND d.state = 'pending'), created_at FROM alerts",
+        )?;
         let rows = stmt.query_map([], |r| {
-            Ok((r.get(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get(4)?))
+            Ok((r.get(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?, r.get(4)?))
         })?;
         let mut known = HashSet::new();
         let old = now() - RETENTION_SECS;
         for row in rows {
-            let (id, key, kind, state, created_at): (i64, _, _, _, i64) = row?;
+            let (id, key, kind, pending, created_at): (i64, _, _, _, i64) = row?;
             // A card or a plan that goes on and stops again gives a new alert.
             let again = [AlertKind::CardStopped, AlertKind::PlanFailed].iter().any(|k| kind == k.as_str());
             let recovered = again && !current.contains(&key);
-            let expired = state != PENDING && created_at < old && !current.contains(&key);
+            let expired = !pending && created_at < old && !current.contains(&key);
             if recovered || expired {
                 changes.delete.push(id);
             } else {
@@ -283,8 +393,9 @@ impl Service {
             if known.contains(&found.key) {
                 continue;
             }
-            let send = !first && !config.muted.contains(&found.kind) && !archived.contains(&found.project);
-            changes.add.push((found, send));
+            let send = !first && !archived.contains(&found.project);
+            let destinations = if send { settings.destinations(Some(found.kind)) } else { Vec::new() };
+            changes.add.push((found, destinations));
         }
         Ok(changes)
     }
@@ -533,6 +644,10 @@ impl Service {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+}
+
+fn destination_of(name: &str) -> Option<Destination> {
+    Destination::ALL.into_iter().find(|d| d.as_str() == name)
 }
 
 /// The question, or what the agent wants to do.

@@ -1,13 +1,24 @@
 use super::*;
+use std::time::Duration;
+
 use crate::PlanItem;
-use crate::config::AlertWhen;
+use crate::config::{AlertWhen, AlertsConfig};
+use crate::secrets::Secret;
 
 fn agent() -> Actor {
     Actor::Agent("claude-code".into())
 }
 
-fn on() -> AlertsConfig {
+fn with(alerts: AlertsConfig) -> AlertSettings {
+    AlertSettings { config: Config { alerts, ..Default::default() }, ..Default::default() }
+}
+
+fn command() -> AlertsConfig {
     AlertsConfig { command: "true".into(), ..Default::default() }
+}
+
+fn on() -> AlertSettings {
+    with(command())
 }
 
 fn setup() -> Service {
@@ -32,7 +43,7 @@ fn to_review(s: &mut Service, reference: &str) {
     s.update_task(&agent(), reference, update).unwrap();
 }
 
-fn collect(s: &mut Service, config: &AlertsConfig) -> Vec<QueuedAlert> {
+fn collect(s: &mut Service, config: &AlertSettings) -> Vec<QueuedAlert> {
     s.collect_alerts(config).unwrap();
     s.pending_alerts().unwrap()
 }
@@ -76,18 +87,16 @@ fn a_question_and_a_review_of_an_agent_send_one_alert_each() {
         (alert.title.as_str(), alert.body.as_str(), alert.card.as_deref()),
         ("api#1 asks you", "Auth: Which one?", Some("api#1"))
     );
-    assert!(s.alert_is_current(&on(), &alerts[0]).unwrap());
+    assert!(s.alert_is_current(&alerts[0]).unwrap());
     assert_eq!(collect(&mut s, &on()).len(), 1);
 
     s.answer(&card, &[Answer { other: Some("a".into()), ..Default::default() }]).unwrap();
-    assert!(!s.alert_is_current(&on(), &alerts[0]).unwrap());
+    assert!(!s.alert_is_current(&alerts[0]).unwrap());
     to_review(&mut s, &card);
     let alerts = collect(&mut s, &on());
     assert_eq!(kinds(&alerts), [AlertKind::Question, AlertKind::Review]);
     assert_eq!((alerts[1].alert.title.as_str(), alerts[1].alert.body.as_str()), ("api#1 is ready for review", "Login"));
-    assert!(s.alert_is_current(&on(), &alerts[1]).unwrap());
-    let muted = AlertsConfig { muted: vec![AlertKind::Review], ..on() };
-    assert!(!s.alert_is_current(&muted, &alerts[1]).unwrap());
+    assert!(s.alert_is_current(&alerts[1]).unwrap());
 }
 
 #[test]
@@ -114,12 +123,12 @@ fn the_first_collect_and_a_turn_on_send_nothing_old() {
     assert!(collect(&mut s, &on()).is_empty());
 
     // Off: nothing stays. Then on again.
-    assert!(collect(&mut s, &AlertsConfig::default()).is_empty());
+    assert!(collect(&mut s, &AlertSettings::default()).is_empty());
     assert_eq!(count(&s), 0);
     let other = claim(&mut s, "b");
     to_review(&mut s, &other);
     run(&s, &other, RunState::Failed, None);
-    assert!(collect(&mut s, &AlertsConfig::default()).is_empty());
+    assert!(collect(&mut s, &AlertSettings::default()).is_empty());
     assert!(collect(&mut s, &on()).is_empty());
 }
 
@@ -127,7 +136,7 @@ fn the_first_collect_and_a_turn_on_send_nothing_old() {
 fn a_muted_event_stays_silent_when_it_is_on_again() {
     let mut s = setup();
     let card = claim(&mut s, "a");
-    let muted = AlertsConfig { muted: AlertKind::ALL.to_vec(), ..on() };
+    let muted = with(AlertsConfig { muted: AlertKind::ALL.to_vec(), ..command() });
     collect(&mut s, &muted);
     run(&s, &card, RunState::Failed, None);
     to_review(&mut s, &card);
@@ -144,9 +153,9 @@ fn a_failed_run_sends_again_only_after_a_new_end() {
     let alerts = collect(&mut s, &on());
     assert_eq!(kinds(&alerts), [AlertKind::AgentFailed]);
     assert_eq!((alerts[0].alert.title.as_str(), alerts[0].alert.body.as_str()), ("claude failed on api#1", "boom"));
-    assert!(s.alert_is_current(&on(), &alerts[0]).unwrap());
+    assert!(s.alert_is_current(&alerts[0]).unwrap());
     s.conn.execute("UPDATE runs SET state = 'running' WHERE id = ?1", [id]).unwrap();
-    assert!(!s.alert_is_current(&on(), &alerts[0]).unwrap());
+    assert!(!s.alert_is_current(&alerts[0]).unwrap());
     s.conn.execute("UPDATE runs SET state = 'failed', ended_at = 9 WHERE id = ?1", [id]).unwrap();
     assert_eq!(collect(&mut s, &on()).len(), 2);
 }
@@ -161,10 +170,10 @@ fn a_card_that_stops_again_sends_again() {
     let alerts = collect(&mut s, &on());
     let stopped = alerts.iter().find(|a| a.alert.kind == AlertKind::CardStopped).unwrap().clone();
     assert_eq!((stopped.alert.title.as_str(), stopped.alert.body.as_str()), ("api#1 stopped", "a: boom"));
-    assert!(s.alert_is_current(&on(), &stopped).unwrap());
+    assert!(s.alert_is_current(&stopped).unwrap());
 
     s.conn.execute("UPDATE runs SET state = 'done' WHERE id = ?1", [id]).unwrap();
-    assert!(!s.alert_is_current(&on(), &stopped).unwrap());
+    assert!(!s.alert_is_current(&stopped).unwrap());
     assert!(!kinds(&collect(&mut s, &on())).contains(&AlertKind::CardStopped));
     s.conn.execute("UPDATE runs SET state = 'failed' WHERE id = ?1", [id]).unwrap();
     assert!(kinds(&collect(&mut s, &on())).contains(&AlertKind::CardStopped));
@@ -192,7 +201,7 @@ fn a_spent_budget_and_a_usage_limit_send_one_alert() {
     let alerts = collect(&mut s, &on());
     assert_eq!(kinds(&alerts), [AlertKind::DayBudget, AlertKind::UsageLimit]);
     assert_eq!(alerts[0].alert.title, "api reached its budget of today");
-    assert!(alerts.iter().all(|a| s.alert_is_current(&on(), a).unwrap()));
+    assert!(alerts.iter().all(|a| s.alert_is_current(a).unwrap()));
     assert_eq!(collect(&mut s, &on()).len(), 2);
 }
 
@@ -210,9 +219,9 @@ fn a_failed_merge_sends_an_alert() {
     let alerts = collect(&mut s, &on());
     assert_eq!(kinds(&alerts), [AlertKind::MergeFailed, AlertKind::MergeFailed]);
     assert_eq!(alerts[0].alert.title, "api#1 did not merge");
-    assert!(s.alert_is_current(&on(), &alerts[0]).unwrap());
+    assert!(s.alert_is_current(&alerts[0]).unwrap());
     // No plan of the project has a reason.
-    assert!(!s.alert_is_current(&on(), &alerts[1]).unwrap());
+    assert!(!s.alert_is_current(&alerts[1]).unwrap());
 }
 
 #[test]
@@ -223,7 +232,8 @@ fn an_old_finished_alert_goes_away_and_its_state_stays_silent() {
     to_review(&mut s, &card);
     run(&s, &card, RunState::Failed, None);
     collect(&mut s, &on());
-    s.conn.execute("UPDATE alerts SET state = 'sent', created_at = 0", []).unwrap();
+    s.conn.execute("UPDATE alert_deliveries SET state = 'sent'", []).unwrap();
+    s.conn.execute("UPDATE alerts SET created_at = 0", []).unwrap();
     assert!(collect(&mut s, &on()).is_empty());
     // The run is still failed, so its row stays. The row of the event goes.
     assert_eq!(count(&s), 1);
@@ -265,15 +275,15 @@ fn each_draft_and_each_failure_of_a_plan_sends_an_alert() {
         (alerts[0].alert.title.as_str(), alerts[0].alert.body.as_str()),
         ("The plan for api is ready", "1 cards to review")
     );
-    assert!(s.alert_is_current(&on(), &alerts[0]).unwrap());
+    assert!(s.alert_is_current(&alerts[0]).unwrap());
 
     s.propose_plan(&agent(), plan, None, &[item]).unwrap();
     let alerts = collect(&mut s, &on());
     assert_eq!(kinds(&alerts), [AlertKind::PlanReady, AlertKind::PlanReady]);
-    assert!(!s.alert_is_current(&on(), &alerts[0]).unwrap());
-    assert!(s.alert_is_current(&on(), &alerts[1]).unwrap());
+    assert!(!s.alert_is_current(&alerts[0]).unwrap());
+    assert!(s.alert_is_current(&alerts[1]).unwrap());
     s.discard_plan(&Actor::Human, plan).unwrap();
-    assert!(!s.alert_is_current(&on(), &alerts[1]).unwrap());
+    assert!(!s.alert_is_current(&alerts[1]).unwrap());
 
     let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;
     s.fail_plan(plan, "no credits").unwrap();
@@ -282,9 +292,9 @@ fn each_draft_and_each_failure_of_a_plan_sends_an_alert() {
         (failed.alert.title.as_str(), failed.alert.body.as_str()),
         ("The planning for api failed", "no credits")
     );
-    assert!(s.alert_is_current(&on(), &failed).unwrap());
+    assert!(s.alert_is_current(&failed).unwrap());
     s.retry_plan(&Actor::Human, plan).unwrap();
-    assert!(!s.alert_is_current(&on(), &failed).unwrap());
+    assert!(!s.alert_is_current(&failed).unwrap());
     assert!(!kinds(&collect(&mut s, &on())).contains(&AlertKind::PlanFailed));
     s.fail_plan(plan, "no credits").unwrap();
     assert!(kinds(&collect(&mut s, &on())).contains(&AlertKind::PlanFailed));
@@ -318,14 +328,14 @@ fn a_failed_schedule_sends_one_alert() {
         (alerts[0].alert.title.as_str(), alerts[0].alert.body.as_str()),
         ("The schedule Nightly failed", "boom")
     );
-    assert!(s.alert_is_current(&on(), &alerts[0]).unwrap());
+    assert!(s.alert_is_current(&alerts[0]).unwrap());
     s.conn.execute("DELETE FROM schedule_runs", []).unwrap();
-    assert!(!s.alert_is_current(&on(), &alerts[0]).unwrap());
+    assert!(!s.alert_is_current(&alerts[0]).unwrap());
     assert_eq!(collect(&mut s, &on()).len(), 1);
 }
 
-fn due(s: &mut Service, config: &AlertsConfig, board_open: bool) -> Option<QueuedAlert> {
-    s.claim_alert(config, board_open).unwrap()
+fn due(s: &mut Service, config: &AlertSettings, board_open: bool) -> Option<QueuedAlert> {
+    s.claim_alert(config, board_open, &[]).unwrap()
 }
 
 /// A queue with one question.
@@ -337,12 +347,12 @@ fn one_question(s: &mut Service) {
 }
 
 fn state(s: &Service) -> String {
-    s.conn.query_row("SELECT state FROM alerts", [], |r| r.get(0)).unwrap()
+    s.conn.query_row("SELECT state FROM alert_deliveries", [], |r| r.get(0)).unwrap()
 }
 
 /// The claim and the retry end.
 fn pass_time(s: &Service) {
-    s.conn.execute("UPDATE alerts SET next_try_at = 0", []).unwrap();
+    s.conn.execute("UPDATE alert_deliveries SET next_try_at = 0", []).unwrap();
 }
 
 #[test]
@@ -352,13 +362,13 @@ fn when_says_the_time_of_the_send() {
     {
         let mut s = setup();
         one_question(&mut s);
-        let config = AlertsConfig { when, ..on() };
+        let config = with(AlertsConfig { when, ..command() });
         assert_eq!(due(&mut s, &config, board_open).is_some(), sends, "{when:?} {board_open}");
         assert_eq!(state(&s), if sends { "pending" } else { "dropped" });
     }
     let mut s = setup();
     one_question(&mut s);
-    let config = AlertsConfig { when: AlertWhen::Unanswered, ..on() };
+    let config = with(AlertsConfig { when: AlertWhen::Unanswered, ..command() });
     assert_eq!(due(&mut s, &config, true), None);
     assert!(s.next_alert_at(&config).unwrap().unwrap() >= now() + 299);
     s.conn.execute("UPDATE alerts SET created_at = created_at - 300", []).unwrap();
@@ -376,7 +386,7 @@ fn an_answer_or_an_event_that_is_off_drops_the_alert() {
     // Off with an alert that still waits for its time.
     let mut s = setup();
     one_question(&mut s);
-    let config = AlertsConfig { when: AlertWhen::Unanswered, muted: vec![AlertKind::Question], ..on() };
+    let config = with(AlertsConfig { when: AlertWhen::Unanswered, muted: vec![AlertKind::Question], ..command() });
     assert_eq!(s.next_alert_at(&config).unwrap(), Some(0));
     assert_eq!(due(&mut s, &config, false), None);
     assert_eq!(state(&s), "dropped");
@@ -391,7 +401,7 @@ fn a_claim_keeps_other_processes_out_until_it_ends() {
     // The process died.
     pass_time(&s);
     assert_eq!(due(&mut s, &on(), false).unwrap().id, first.id);
-    assert!(!s.finish_alert(first.id, true).unwrap());
+    assert!(!s.finish_alert(first.id, &SendResult::Sent).unwrap());
     pass_time(&s);
     assert_eq!((due(&mut s, &on(), false), state(&s).as_str()), (None, "sent"));
 }
@@ -402,7 +412,7 @@ fn an_alert_fails_after_three_attempts() {
     one_question(&mut s);
     for attempt in 1..=3 {
         let id = due(&mut s, &on(), false).unwrap().id;
-        assert_eq!(s.finish_alert(id, false).unwrap(), attempt == 3);
+        assert_eq!(s.finish_alert(id, &retry(None)).unwrap(), attempt == 3);
         if attempt < 3 {
             assert!(s.next_alert_at(&on()).unwrap().unwrap() >= now() + 59);
             assert_eq!(due(&mut s, &on(), false), None);
@@ -410,4 +420,87 @@ fn an_alert_fails_after_three_attempts() {
         }
     }
     assert_eq!((state(&s).as_str(), s.next_alert_at(&on()).unwrap()), ("failed", None));
+}
+
+fn retry(wait: Option<u64>) -> SendResult {
+    SendResult::Retry { error: "exit code 7".into(), wait: wait.map(Duration::from_secs) }
+}
+
+/// The command and ntfy, both ready.
+fn two() -> AlertSettings {
+    let mut settings = on();
+    settings.config.integrations.ntfy.enabled = true;
+    settings.secrets.put(Secret::NtfyTopic, "topic");
+    settings
+}
+
+fn destinations(alerts: &[QueuedAlert]) -> Vec<Destination> {
+    alerts.iter().map(|a| a.destination).collect()
+}
+
+#[test]
+fn a_failure_of_one_destination_does_not_send_to_the_other_again() {
+    let mut s = setup();
+    collect(&mut s, &two());
+    claim(&mut s, "a");
+    ask(&mut s, "api#1");
+    assert_eq!(destinations(&collect(&mut s, &two())), [Destination::Command, Destination::Ntfy]);
+    let command = due(&mut s, &two(), false).unwrap();
+    let ntfy = s.claim_alert(&two(), false, &[Destination::Command]).unwrap().unwrap();
+    assert_eq!((command.destination, ntfy.destination), (Destination::Command, Destination::Ntfy));
+    assert!(!s.finish_alert(command.id, &SendResult::Sent).unwrap());
+    assert!(!s.finish_alert(ntfy.id, &retry(Some(600))).unwrap());
+    assert!(s.next_alert_at(&two()).unwrap().unwrap() >= now() + 599);
+    assert_eq!(destinations(&s.pending_alerts().unwrap()), [Destination::Ntfy]);
+    pass_time(&s);
+    assert_eq!(due(&mut s, &two(), false).unwrap().destination, Destination::Ntfy);
+    let error = "é".repeat(300);
+    assert!(s.finish_alert(ntfy.id, &SendResult::Failed { error }).unwrap());
+    assert!(s.pending_alerts().unwrap().is_empty());
+
+    let last = s.last_deliveries().unwrap();
+    let results: Vec<_> = last.iter().map(|l| (l.destination, l.error.as_ref().map(|e| e.chars().count()))).collect();
+    assert_eq!(results, [(Destination::Command, None), (Destination::Ntfy, Some(200))]);
+    assert!(last.iter().all(|l| l.at >= now() - 5));
+}
+
+#[test]
+fn each_destination_gets_its_own_events() {
+    let mut s = setup();
+    let mut settings = two();
+    settings.config.integrations.ntfy.muted = vec![AlertKind::Question];
+    settings.config.alerts.muted = vec![AlertKind::Review];
+    collect(&mut s, &settings);
+    let card = claim(&mut s, "a");
+    ask(&mut s, &card);
+    assert_eq!(destinations(&collect(&mut s, &settings)), [Destination::Command]);
+    s.answer(&card, &[Answer { other: Some("a".into()), ..Default::default() }]).unwrap();
+    to_review(&mut s, &card);
+    assert_eq!(destinations(&collect(&mut s, &settings)), [Destination::Command, Destination::Ntfy]);
+    assert_eq!(s.pending_alerts().unwrap()[1].alert.kind, AlertKind::Review);
+}
+
+#[test]
+fn a_destination_turned_on_later_gets_only_new_events_and_one_off_drops_its_own() {
+    let mut s = setup();
+    collect(&mut s, &on());
+    let card = claim(&mut s, "a");
+    ask(&mut s, &card);
+    collect(&mut s, &on());
+    // Ntfy is on now. The question is old for it.
+    assert_eq!(destinations(&collect(&mut s, &two())), [Destination::Command]);
+    s.answer(&card, &[Answer { other: Some("a".into()), ..Default::default() }]).unwrap();
+    to_review(&mut s, &card);
+    let alerts = collect(&mut s, &two());
+    assert_eq!(destinations(&alerts), [Destination::Command, Destination::Command, Destination::Ntfy]);
+
+    // Off again: its delivery goes away, and it does not come back.
+    assert_eq!(s.next_alert_at(&on()).unwrap(), Some(0));
+    while due(&mut s, &on(), false).is_some() {}
+    assert_eq!(destinations(&s.pending_alerts().unwrap()), [Destination::Command]);
+    assert_eq!(destinations(&collect(&mut s, &two())), [Destination::Command]);
+
+    // All off.
+    assert!(collect(&mut s, &AlertSettings::default()).is_empty());
+    assert_eq!(count(&s), 0);
 }

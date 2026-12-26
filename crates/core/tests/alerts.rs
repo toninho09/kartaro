@@ -7,12 +7,16 @@ use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kartaro_core::config::{self, AlertWhen, Config};
+use kartaro_core::config::{self, AlertWhen, Config, Destination};
 use kartaro_core::journal::{self, Level};
-use kartaro_core::{Actor, Question, Service, dispatch};
+use kartaro_core::{Actor, AlertSettings, Question, Service, dispatch, secrets};
 
 fn open(dir: &Path) -> Service {
     Service::open(&dir.join("kartaro.db")).unwrap()
+}
+
+fn settings(config: &Config) -> AlertSettings {
+    AlertSettings { config: config.clone(), ..Default::default() }
 }
 
 /// A data folder with `command` and one question in the queue.
@@ -25,14 +29,14 @@ fn board(name: &str, command: &str) -> (PathBuf, Service) {
     config::save(&dir, &config).unwrap();
     let mut svc = open(&dir);
     svc.create_project("api", "API").unwrap();
-    svc.collect_alerts(&config.alerts).unwrap();
+    svc.collect_alerts(&settings(&config)).unwrap();
     let project = svc.project("api").unwrap().id;
     let task = kartaro_core::NewTask { title: "a".into(), ..Default::default() };
     svc.create_task(&Actor::Human, "api", task).unwrap();
     svc.next_task("claude-code", project, "").unwrap().unwrap();
     let question = Question { question: "Which one?".into(), ..Default::default() };
     svc.ask_human("claude-code", "api#1", &[question]).unwrap();
-    svc.collect_alerts(&config.alerts).unwrap();
+    svc.collect_alerts(&settings(&config)).unwrap();
     (dir, svc)
 }
 
@@ -122,11 +126,56 @@ fn the_last_failure_goes_to_the_service_log_without_the_command() {
     let db = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
     for _ in 0..3 {
         dispatch::exec_alerts(&mut svc, &dir).unwrap();
-        db.execute("UPDATE alerts SET next_try_at = 0", []).unwrap();
+        db.execute("UPDATE alert_deliveries SET next_try_at = 0", []).unwrap();
     }
     let lines = journal::read_last(&dir, Level::Error, "alert.send", 10).unwrap();
-    assert_eq!(lines.len(), 1);
-    let line = format!("{:?}", lines[0]);
-    assert!(line.contains("question: exit code 7") && !line.contains("secret-token"), "{line}");
+    // The log of the process is one: it also has the errors of the other tests.
+    let lines: Vec<_> = lines.iter().map(|line| format!("{line:?}")).filter(|l| l.contains("to command")).collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    let line = &lines[0];
+    assert!(line.contains("question to command: exit code 7") && !line.contains("secret-token"), "{line}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Turns ntfy on, which this version cannot send to, and asks a second question.
+fn add_ntfy(dir: &Path, svc: &mut Service) {
+    let mut config = config::read(dir).unwrap();
+    config.integrations.ntfy.enabled = true;
+    config::save(dir, &config).unwrap();
+    secrets::set(dir, secrets::Secret::NtfyTopic, "topic").unwrap();
+    let settings = AlertSettings::read(dir).unwrap();
+    let project = svc.project("api").unwrap().id;
+    let task = kartaro_core::NewTask { title: "b".into(), ..Default::default() };
+    svc.create_task(&Actor::Human, "api", task).unwrap();
+    svc.next_task("claude-code", project, "").unwrap().unwrap();
+    let question = Question { question: "And now?".into(), ..Default::default() };
+    svc.ask_human("claude-code", "api#2", &[question]).unwrap();
+    svc.collect_alerts(&settings).unwrap();
+}
+
+#[test]
+fn a_destination_that_fails_does_not_stop_the_other() {
+    let (dir, mut svc) = board("two-destinations", "echo $KARTARO_ALERT_CARD >> out");
+    add_ntfy(&dir, &mut svc);
+    dispatch::exec_alerts(&mut svc, &dir).unwrap();
+    // The first alert is from before ntfy was on.
+    assert_eq!(std::fs::read_to_string(dir.join("out")).unwrap(), "api#1\napi#2\n");
+    assert!(svc.pending_alerts().unwrap().is_empty());
+    let last = svc.last_deliveries().unwrap();
+    assert_eq!(last.len(), 2);
+    assert_eq!((last[0].destination, &last[0].error), (Destination::Command, &None));
+    assert_eq!(last[1].destination, Destination::Ntfy);
+    assert!(last[1].error.as_deref().unwrap().contains("ntfy"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_broken_secrets_file_does_not_stop_the_command() {
+    let (dir, mut svc) = board("broken", "echo x >> out");
+    add_ntfy(&dir, &mut svc);
+    std::fs::write(secrets::path(&dir), "broken =").unwrap();
+    dispatch::exec_alerts(&mut svc, &dir).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("out")).unwrap(), "x\nx\n");
+    assert!(svc.pending_alerts().unwrap().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }

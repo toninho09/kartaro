@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use kartaro_core::config::{self, RunMode};
 use kartaro_core::{
-    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, Answer, CostKind, NewTask, PlanItem, PlanState,
-    Question, QuestionOption, RunState, Service, SessionOwner, Status, TalkAnswer, TalkQuestion, acp, dispatch,
+    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, AlertSettings, Answer, CostKind, NewTask, PlanItem,
+    PlanState, Question, QuestionOption, RunState, Service, SessionOwner, Status, TalkAnswer, TalkQuestion, acp,
+    dispatch,
 };
 use serde_json::json;
 
@@ -945,8 +946,10 @@ fn only_the_agent_of_a_chat_starts_a_plan() {
     b.close(card, process);
 }
 
-fn alerts_on() -> config::AlertsConfig {
-    config::AlertsConfig { command: "true".into(), ..Default::default() }
+fn alerts_on() -> AlertSettings {
+    let mut settings = AlertSettings::default();
+    settings.config.alerts.command = "true".into();
+    settings
 }
 
 /// Collects and gives the key, the title and the text of each alert of a conversation.
@@ -959,7 +962,7 @@ fn talk_alerts(b: &mut Board) -> Vec<(String, String, String)> {
 
 fn current(b: &Board, key: &str) -> bool {
     let queued = b.svc.pending_alerts().unwrap().into_iter().find(|a| a.key == key).unwrap();
-    b.svc.alert_is_current(&alerts_on(), &queued).unwrap()
+    b.svc.alert_is_current(&queued).unwrap()
 }
 
 #[test]

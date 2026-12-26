@@ -1,9 +1,13 @@
 //! The process that sends the alerts: `kartaro alert-exec` (P-110). A command can take 30 s, so the sends
 //! do not run in a step of the dispatcher.
 
+use std::sync::mpsc;
+
 use super::*;
-use crate::config::{AlertWhen, AlertsConfig};
+use crate::alert::Alert;
+use crate::config::{AlertWhen, Destination};
 use crate::gui_client::{self, Reply};
+use crate::{AlertSettings, QueuedAlert, SendResult};
 
 /// The name of the lock file of the process.
 const STEM: &str = "alerts";
@@ -12,9 +16,9 @@ impl Dispatcher {
     /// Puts the new events in the queue and starts the process when an alert is due and none works.
     pub(super) fn start_alerts(&self, svc: &mut Service) -> Result<(), Error> {
         // The user can be in the middle of an edit. An error here comes again in each step of the board.
-        let Ok(config) = alerts_config(&self.home) else { return Ok(()) };
-        svc.collect_alerts(&config)?;
-        let due = svc.next_alert_at(&config)?.is_some_and(|at| at <= crate::now());
+        let Ok(settings) = AlertSettings::read(&self.home) else { return Ok(()) };
+        svc.collect_alerts(&settings)?;
+        let due = svc.next_alert_at(&settings)?.is_some_and(|at| at <= crate::now());
         if !due || alive(&runs_dir(&self.home), STEM) {
             return Ok(());
         }
@@ -24,23 +28,18 @@ impl Dispatcher {
 
     /// The time until the next alert is due.
     pub(super) fn alert_pause(&self, svc: &Service) -> Result<Option<Duration>, Error> {
-        let Ok(config) = alerts_config(&self.home) else { return Ok(None) };
+        let Ok(settings) = AlertSettings::read(&self.home) else { return Ok(None) };
         let pause = |at: i64| match at - crate::now() {
             // The process works, or it did not start.
             ..=0 => BUSY_PAUSE,
             secs => Duration::from_secs(secs as u64),
         };
-        Ok(svc.next_alert_at(&config)?.map(pause))
+        Ok(svc.next_alert_at(&settings)?.map(pause))
     }
 }
 
-/// The file, not the config of the caller: an old empty command in an open board empties the queue.
-fn alerts_config(home: &Path) -> Result<AlertsConfig, Error> {
-    let config = crate::config::read(home).map_err(|e| Error::Invalid(format!("cannot read config.toml: {e}")))?;
-    Ok(config.alerts)
-}
-
-/// Sends the alerts that are due, one after the other. Only one process works; a second one ends at once.
+/// Sends the deliveries that are due. Only one process works; a second one ends at once. Each destination
+/// has one send at a time, apart from the others, so a slow one does not hold them.
 pub fn exec_alerts(svc: &mut Service, home: &Path) -> Result<(), Error> {
     let io = |e: std::io::Error| Error::Invalid(format!("cannot send the alerts: {e}"));
     let runs = runs_dir(home);
@@ -49,17 +48,70 @@ pub fn exec_alerts(svc: &mut Service, home: &Path) -> Result<(), Error> {
     if lock.try_lock().is_err() {
         return Ok(());
     }
-    loop {
-        // The human can change the settings during a send.
-        let config = alerts_config(home)?;
-        let board_open = config.when == AlertWhen::BoardClosed
-            && gui_client::request(&home.join("gui.sock"), "focus") != Reply::NoGui;
-        let Some(queued) = svc.claim_alert(&config, board_open)? else { return Ok(()) };
-        let result = crate::alert::send(home, &config.command, &queued.alert);
-        if svc.finish_alert(queued.id, result.is_ok())? {
-            let subject = queued.alert.card.as_deref().unwrap_or(&queued.alert.project);
-            let error = result.err().unwrap_or_default();
-            journal::error("alert.send", subject, format!("{}: {error}", queued.alert.kind.as_str()));
+    std::thread::scope(|scope| {
+        let (done, results) = mpsc::channel();
+        let mut busy = Vec::new();
+        let mut failure = None;
+        loop {
+            // After an error, no new send starts. The sends that work still write their results.
+            while failure.is_none() {
+                match claim(svc, home, &busy) {
+                    Ok(Some((settings, queued))) => {
+                        busy.push(queued.destination);
+                        let done = done.clone();
+                        scope.spawn(move || {
+                            let result = send(home, &settings, queued.destination, &queued.alert);
+                            // The receiver lives until all the sends end.
+                            let _ = done.send((queued, result));
+                        });
+                    }
+                    Ok(None) => break,
+                    Err(e) => failure = Some(e),
+                }
+            }
+            if busy.is_empty() {
+                break;
+            }
+            let Ok((queued, result)) = results.recv() else { break };
+            busy.retain(|d| *d != queued.destination);
+            if let Err(e) = finish(svc, &queued, result) {
+                failure = Some(e);
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    })
+}
+
+/// The next delivery to send, with the settings of this moment: the human can change them during a send.
+/// They come from the file, not from the config of the caller: an old empty command in an open board
+/// empties the queue.
+fn claim(svc: &mut Service, home: &Path, busy: &[Destination]) -> Result<Option<(AlertSettings, QueuedAlert)>, Error> {
+    let settings = AlertSettings::read(home).map_err(|e| Error::Invalid(format!("cannot read config.toml: {e}")))?;
+    let board_open = settings.config.alerts.when == AlertWhen::BoardClosed
+        && gui_client::request(&home.join("gui.sock"), "focus") != Reply::NoGui;
+    let queued = svc.claim_alert(&settings, board_open, busy)?;
+    Ok(queued.map(|queued| (settings, queued)))
+}
+
+fn send(home: &Path, settings: &AlertSettings, destination: Destination, alert: &Alert) -> SendResult {
+    match destination {
+        Destination::Command => match crate::alert::send(home, &settings.config.alerts.command, alert) {
+            Ok(()) => SendResult::Sent,
+            Err(error) => SendResult::Retry { error, wait: None },
+        },
+        Destination::Telegram | Destination::Slack | Destination::Ntfy => {
+            SendResult::Failed { error: format!("this version cannot send to {} yet", destination.as_str()) }
         }
     }
+}
+
+fn finish(svc: &mut Service, queued: &QueuedAlert, result: SendResult) -> Result<(), Error> {
+    if !svc.finish_alert(queued.id, &result)? {
+        return Ok(());
+    }
+    let subject = queued.alert.card.as_deref().unwrap_or(&queued.alert.project);
+    let (SendResult::Retry { error, .. } | SendResult::Failed { error }) = result else { return Ok(()) };
+    let (kind, destination) = (queued.alert.kind.as_str(), queued.destination.as_str());
+    journal::error("alert.send", subject, format!("{kind} to {destination}: {error}"));
+    Ok(())
 }

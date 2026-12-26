@@ -369,3 +369,27 @@ fn migration_58_keeps_the_sandbox_off() {
     let text: String = conn.query_row("SELECT sandbox FROM projects", [], |r| r.get(0)).unwrap();
     assert_eq!(serde_json::from_str::<crate::SandboxSettings>(&text).unwrap(), Default::default());
 }
+
+#[test]
+fn migration_63_keeps_a_pending_alert_for_the_command() {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(&MIGRATIONS[..62].join("\n")).unwrap();
+    conn.execute_batch(
+        "INSERT INTO alerts (key, kind, project, title, body, mark, created_at, attempts, next_try_at, state) VALUES \
+         ('a', 'review', 'api', '', '', 0, 1, 2, 50, 'pending'), ('b', 'review', 'api', '', '', 0, 1, 1, 0, 'sent'), \
+         ('c', 'review', 'api', '', '', 0, 1, 0, 0, 'seen')",
+    )
+    .unwrap();
+    conn.execute_batch(MIGRATIONS[62]).unwrap();
+    let deliveries: Vec<(i64, String, String, i64, i64)> = conn
+        .prepare("SELECT alert_id, destination, state, attempts, next_try_at FROM alert_deliveries")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(deliveries, [(1, "command".into(), "pending".into(), 2, 50)]);
+    // The other alerts stay, so their events do not send again.
+    let alerts: i64 = conn.query_row("SELECT COUNT(*) FROM alerts", [], |r| r.get(0)).unwrap();
+    assert_eq!(alerts, 3);
+}

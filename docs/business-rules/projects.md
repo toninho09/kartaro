@@ -134,8 +134,8 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 The core has the settings, the send of one alert (`crates/core/src/alert.rs`), the queue (`service_alert.rs`) and the process that sends (`dispatch/alerts.rs`).
 
-- The alerts are off by default: an empty `command` in `[alerts]` sends nothing (P-108).
-- The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. `muted` turns off an event. It is independent of the local notifications.
+- The alerts are off by default: no destination is ready (P-108, P-118). A destination is `command`, `telegram`, `slack` or `ntfy`. `architecture.md` says when each one is ready. This version sends only to `command`: a send to another one fails at once.
+- The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. Each destination has its own `muted` list, which turns off an event for it; `[alerts] muted` is for the command. It is independent of the local notifications. `when` and `delay_minutes` apply to all destinations.
 - The command runs with the shell of the platform in the data folder. The time limit is 30 s, and then the whole process tree ends.
 - The command gets the alert only in variables: `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD` (empty with no card), `_TITLE`, `_BODY`, `_TEXT` (title, new line, body) and `_SLACK` (`{"text": ...}` with `&`, `<` and `>` escaped). Each value has no NUL and a maximum of 1000 characters. The text passes through the service that the user selects.
 - A failure gives only `exit code N`, `timed out` or `no exit code`, also in the service log. The command and its output can have tokens. The command is plain text in `config.toml`.
@@ -160,17 +160,20 @@ The queue (`Service::collect_alerts`, P-109):
 - A chat of a project sends no `agent_waiting`. A card in `awaiting_human` or `review` sends none for its conversation: `question` or `review` covers it. A permission that "Skip permissions" or Kartaro answers is not a request, so it sends none.
 
 - The titles are the titles of the local notifications (`alert::notice`).
-- The first collect, also after the alerts were off, marks the present state as seen. With an empty command, the queue is empty.
-- An event in `muted`, or of an archived project, is marked as seen. To turn it on again sends nothing old.
+- The first collect, also after all destinations were off, marks the present state as seen. With no ready destination, the queue is empty.
+- A new event gets one delivery for each destination that is ready and wants it. An event with no such destination, or of an archived project, is only marked as seen. A destination that the human turns on later gets only new events. One that is off or not ready drops its pending deliveries.
+- A `secrets.toml` that is broken leaves the services that need a secret not ready. The command continues to work.
 - When the cursor is older than the events, the collect goes on from the last event.
 - A collect reads with no lock. It writes only for news, in one `IMMEDIATE` transaction. A unique key gives one alert for each event, also with two processes.
-- `alert_is_current` tells if a waiting alert is still true: the event is on, and the card, the run, the budget, the limit, the request, the conversation, the draft or the failure did not change.
+- `alert_is_current` tells if a waiting alert is still true: the card, the run, the budget, the limit, the request, the conversation, the draft or the failure did not change.
 - A finished alert goes away after 7 days, when its state is not there.
 
 The send (P-110):
 
-- Each step of the dispatcher reads `[alerts]` from `config.toml`, collects, and starts `kartaro alert-exec` when an alert is due. Only one of these processes works. An error here does not stop the cards.
-- Before a send, `alert-exec` claims the alert in one transaction for 90 s. When the process dies, another one sends the alert after this time.
+- Each step of the dispatcher reads `config.toml` and `secrets.toml`, collects, and starts `kartaro alert-exec` when a delivery is due. Only one of these processes works. An error here does not stop the cards.
+- Before a send, `alert-exec` claims the delivery in one transaction for 90 s. When the process dies, another one sends it after this time.
+- Each destination has one send at a time, apart from the others. A slow destination does not hold the others.
 - `when = always`: the alert is due at once. `board_closed`: the same, but with a GUI that listens on the socket, the alert is dropped. `unanswered`: the alert is due `delay_minutes` after its creation.
-- An alert that is due and not current is dropped, in all modes. An alert of an event that is off is due at once.
-- A command that fails has 3 attempts, 1 minute apart. Then the alert is failed, and the service log has an error with no part of the command.
+- An alert that is due and not current is dropped, in all modes. A delivery whose destination is off, or does not want the event, is due at once and dropped.
+- A send that fails has 3 attempts, 1 minute apart. A service can ask for a longer wait. Some failures allow no other attempt. Then the delivery is failed, and the service log has an error with the destination and no part of the command or of a secret. The failure of one destination does not send again to another one.
+- `last_deliveries` gives the last send of each destination: the time, sent or failed, and a short error. It reads only the alerts that are still in the queue.
