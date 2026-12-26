@@ -23,8 +23,8 @@ use kartaro_core::{
 };
 use kartaro_core::{gui_client, journal};
 use output::{
-    ChatOut, DecisionOut, DetailOut, FocusOut, MemoryOut, NoteSent, PlanOut, PlanSent, PlanStarted, ProjectOut,
-    ProjectsOut, Reply, TaskDone, TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
+    ChatOut, DecisionOut, DetailOut, FocusOut, MemoryOut, MyMemoryOut, NoteSent, PlanOut, PlanSent, PlanStarted,
+    ProjectOut, ProjectsOut, Reply, TaskDone, TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
 };
 use rmcp::handler::server::common::schema_for_output;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -45,8 +45,8 @@ mod share;
 
 pub use args::{
     AskArgs, AskChatArgs, CodeArg, CreateArgs, CreateStatusArg, GetPlanArgs, IdArg, ListArgs, LogArgs, MemoryArgs,
-    NextArgs, OptionArg, PlanArgs, PlanTaskArg, QuestionArg, RememberArgs, ReviewArgs, StartPlanArgs, StepArg,
-    UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
+    MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanTaskArg, QuestionArg, RememberArgs, ReviewArgs,
+    StartPlanArgs, StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
 };
 use args::{FileArg, plan_item};
 use share::Copies;
@@ -76,11 +76,13 @@ pub struct KartaroMcp {
     /// The projects whose memory this connection got already (P-43).
     remembered: Arc<Mutex<HashSet<i64>>>,
     chat: Option<Talk>,
+    /// The member of the team of the agent, and the tools with `my_memory` (M-44).
+    member: Option<(i64, Arc<ToolRouter<KartaroMcp>>)>,
     /// The agent is in a sandbox, and this server is not: it opens no path that the agent sends.
     remote: bool,
     /// The only project of an agent in a sandbox (M-42).
     scope: Option<String>,
-    /// The folder of the copies of the attachments, and its path in the sandbox (M-43).
+    /// The folder of the copies of the attachments, and its path in the sandbox (M-44).
     copies: Option<Copies>,
 }
 
@@ -164,6 +166,7 @@ impl KartaroMcp {
             svc: Arc::new(Mutex::new(svc)),
             remembered: Arc::default(),
             chat: None,
+            member: None,
             remote: false,
             scope: None,
             copies: None,
@@ -178,6 +181,21 @@ impl KartaroMcp {
         let tools = TalkTools::of(&session);
         let router = Arc::new(schema::talk_router(matches!(chat, Chat::Also(_)), tools));
         Ok(KartaroMcp { chat: Some(Talk { chat, tools, router }), ..self })
+    }
+
+    /// The same server with `my_memory`, when `member` is a member of a team that is not archived (M-44).
+    /// A server with only the tools of a conversation does not get it: the agent has a board server too.
+    pub fn with_member(self, member: Option<i64>) -> KartaroMcp {
+        if matches!(&self.chat, Some(Talk { chat: Chat::Only(_), .. })) {
+            return self;
+        }
+        let member = member.filter(|&id| {
+            let svc = self.svc.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            svc.member(id).is_ok_and(|member| member.archived_at.is_none())
+        });
+        let Some(id) = member else { return self };
+        let router = Arc::new(schema::with_member_tools(self.router().clone()));
+        KartaroMcp { member: Some((id, router)), ..self }
     }
 
     /// The server for an agent in a sandbox (M-41), limited to `project`, else to the project of the
@@ -210,7 +228,8 @@ impl KartaroMcp {
     }
 
     fn router(&self) -> &ToolRouter<KartaroMcp> {
-        self.chat.as_ref().map_or(&schema::ROUTER, |talk| &talk.router)
+        let tools = self.chat.as_ref().map_or(&*schema::ROUTER, |talk| &talk.router);
+        self.member.as_ref().map_or(tools, |(_, router)| router)
     }
 
     fn chat_id(&self) -> Result<i64, String> {
@@ -757,6 +776,45 @@ impl KartaroMcp {
     }
 }
 
+/// The tool of a member of a team (M-44). The member comes from `KARTARO_MEMBER`, never from an argument.
+#[tool_router(router = member_router, vis = "pub(crate)")]
+impl KartaroMcp {
+    #[tool(
+        description = "Your own memory as a member of the team: short notes for your future work. You change it with no approval. With no argument, it lists the notes with their IDs. Give add, change or delete to make one change. For a note for the whole project, use remember: it waits for the human.",
+        output_schema = schema_for_output::<MyMemoryOut>()
+    )]
+    async fn my_memory(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<MyMemoryArgs>,
+    ) -> ToolResult<MyMemoryOut> {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let (member, _) = self.member.as_ref().ok_or("error: this server has no member")?;
+        let member = *member;
+        self.with(|svc| {
+            if svc.member(member)?.archived_at.is_some() {
+                return Err(Error::Invalid("the member is archived".into()));
+            }
+            match (args.add, args.change, args.delete) {
+                (None, None, None) => {}
+                (Some(note), None, None) => {
+                    svc.add_member_note(&actor, member, &note)?;
+                }
+                (None, Some(change), None) => svc.update_member_note(&actor, member, change.id, &change.note)?,
+                (None, None, Some(id)) => svc.delete_member_note(&actor, member, id)?,
+                _ => return Err(Error::Invalid("give only one of add, change or delete".into())),
+            }
+            let notes = svc.member_notes(member)?;
+            Ok(Reply::new(format::my_memory(&notes), MyMemoryOut::new(&notes)))
+        })
+    }
+}
+
+/// The member of the team that `KARTARO_MEMBER` names.
+pub fn member_from_env() -> Option<i64> {
+    std::env::var("KARTARO_MEMBER").ok()?.parse().ok()
+}
+
 /// Sends `focus` on the GUI socket `path` and reads the reply line (G-47).
 /// `None` when the GUI is closed, the socket is absent or no card dialog is open.
 fn gui_focus_at(path: &std::path::Path) -> Option<String> {
@@ -841,9 +899,9 @@ fn call_target(args: Option<&JsonObject>) -> (String, String) {
 }
 
 /// Runs the MCP server on stdin/stdout until the client closes it.
-pub fn serve_stdio(db_path: PathBuf, chat: Option<Chat>) -> anyhow::Result<()> {
+pub fn serve_stdio(db_path: PathBuf, chat: Option<Chat>, member: Option<i64>) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
-    let server = KartaroMcp::new(db_path, cwd)?.with_chat(chat)?;
+    let server = KartaroMcp::new(db_path, cwd)?.with_chat(chat)?.with_member(member);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let result = rt.block_on(async move {
         let running = server.serve(rmcp::transport::stdio()).await?;

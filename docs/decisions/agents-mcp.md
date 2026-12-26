@@ -277,3 +277,9 @@
 2026-12-25. Accepted.
 
 `Policy::private` is the data folder. It has the database, the commands, the scripts and the GUI socket, which run or are read outside the sandbox. The agent sees only its worktree there. The attachments were paths in this folder, so the MCP server outside copies each one that a reply names to its own folder. A bind of the files at the start does not show a file that the human adds during the run. `mcp-serve` gets the hidden folder as `KARTARO_HOME`, so it uses the same database also when the start lost the variable.
+
+## M-44 — A member of a team has one tool for its memory
+
+2026-12-26. Accepted.
+
+`my_memory` reads, adds, changes and deletes the notes of the member, with one optional argument for each change. One tool keeps the schema small (M-30). The server reads `KARTARO_MEMBER` at its start, as `KARTARO_TALK`, and has the tool only for a member that is not archived. So the tools of an agent with no member do not change, and an agent cannot select a member.

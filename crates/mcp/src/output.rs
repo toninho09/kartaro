@@ -5,8 +5,8 @@
 //! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
 
 use kartaro_core::{
-    Answer, Comment, CommentKind, Note, Plan, Project, Question, ReviewHistory, Status, Step, TalkAnswer, Task,
-    TaskChange, TaskDetail, WaitEnd, WorkLogEntry, now,
+    Answer, Comment, CommentKind, MemberNote, Note, Plan, Project, Question, ReviewHistory, Status, Step, TalkAnswer,
+    Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -593,6 +593,24 @@ impl MemoryOut {
             notes: notes.iter().map(|n| n.body.clone()).collect(),
             message: (!notes.is_empty()).then(|| kartaro_core::MEMORY_RULE.into()),
         }
+    }
+}
+
+/// The memory of a member of a team.
+#[derive(Serialize, JsonSchema)]
+pub struct MyMemoryOut {
+    pub notes: Vec<MyNoteOut>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct MyNoteOut {
+    pub id: i64,
+    pub note: String,
+}
+
+impl MyMemoryOut {
+    pub fn new(notes: &[MemberNote]) -> Self {
+        MyMemoryOut { notes: notes.iter().map(|n| MyNoteOut { id: n.id, note: n.body.clone() }).collect() }
     }
 }
 

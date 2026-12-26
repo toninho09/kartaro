@@ -176,6 +176,8 @@ struct Identity {
     talk: Option<i64>,
     /// The agent also gets the question tools on its board server (`KARTARO_TALK`).
     also: Option<i64>,
+    /// The member of the team of the agent (`KARTARO_MEMBER`, M-44).
+    member: Option<i64>,
     project: Option<String>,
     copies: (PathBuf, PathBuf),
 }
@@ -226,7 +228,8 @@ fn serve_in(
     let listener = ipc::bind(&socket).with_context(|| format!("cannot listen on {}", socket.display()))?;
     let also = std::env::var("KARTARO_TALK").ok().and_then(|id| id.parse().ok());
     let Sandbox { pid, talk, project } = sandbox;
-    let identity = Identity { db, cwd: std::env::current_dir()?, talk, also, project, copies: (copies, shown) };
+    let (member, cwd) = (crate::member_from_env(), std::env::current_dir()?);
+    let identity = Identity { db, cwd, talk, also, member, project, copies: (copies, shown) };
     writeln!(ready, "{}", socket.display())?;
     ready.flush()?;
 
@@ -290,6 +293,8 @@ fn serve_connection(mut stream: Stream, identity: &Identity) -> anyhow::Result<(
     let server = KartaroMcp::new(identity.db.clone(), identity.cwd.clone())?
         .with_chat(chat)?
         .sandboxed(identity.project.as_deref())?
+        // After the limit: a member of another project is not valid.
+        .with_member(identity.member)
         .sharing(identity.copies.0.clone(), identity.copies.1.clone());
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let (ours, theirs) = tokio::io::duplex(64 * 1024);

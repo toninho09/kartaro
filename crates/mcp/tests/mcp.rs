@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, AgentChoice, Answer, LineNote, LineRef, NewTask, Rule, Service, Side, Status, Step, TaskUpdate, Workflow,
+    Actor, AgentChoice, Answer, LineNote, LineRef, MemberDraft, NewTask, Rule, Service, Side, Status, Step, TaskUpdate,
+    Workflow,
 };
 use kartaro_mcp::{Chat, KartaroMcp};
 use rmcp::ServiceExt;
@@ -1605,4 +1606,76 @@ async fn review_task_takes_the_run_of_a_parallel_reviewer() {
     let (_, out, data) = get().await;
     assert!(out.contains("workflow: review by claude failed"), "{out}");
     assert_eq!(data["task"]["workflow"]["state"], "failed");
+}
+
+/// A client of a server with the member `member`.
+async fn member_client(db: &std::path::Path, member: Option<i64>) -> Client {
+    let server = KartaroMcp::new(db.to_path_buf(), std::env::temp_dir()).unwrap().with_member(member);
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    info.serve(b).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_reads_and_changes_only_its_own_memory() {
+    let db = temp_db("member");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let mut add = |name: &str| {
+        let draft = MemberDraft { name: name.into(), choice: AgentChoice::of("claude"), ..Default::default() };
+        svc.create_member(&Actor::Human, "api", draft).unwrap()
+    };
+    let (ana, bia) = (add("Ana"), add("Bia"));
+    let foreign = svc.add_member_note(&Actor::Human, bia, "Not for Ana.").unwrap();
+
+    let client = member_client(&db, Some(ana)).await;
+    let (error, text) = call(&client, "my_memory", json!({})).await;
+    assert!(!error && text == "your memory is empty", "{text}");
+    let (error, text, data) = call_full(&client, "my_memory", json!({"add": "Tests are slow."})).await;
+    let id = data["notes"][0]["id"].as_i64().unwrap();
+    assert!(!error && text == format!("your memory:\n- [{id}] Tests are slow."), "{text}");
+    let change = json!({"change": {"id": id, "note": "Tests are fast."}});
+    let (error, _, data) = call_full(&client, "my_memory", change).await;
+    assert!(!error && data["notes"] == json!([{"id": id, "note": "Tests are fast."}]), "{data}");
+
+    for args in [json!({"delete": foreign}), json!({"change": {"id": foreign, "note": "x"}})] {
+        let (error, text) = call(&client, "my_memory", args).await;
+        assert!(error, "{text}");
+    }
+    let (error, text) = call(&client, "my_memory", json!({"add": "a", "delete": id})).await;
+    assert!(error && text.contains("only one of"), "{text}");
+    assert_eq!(svc.member_notes(bia).unwrap()[0].body, "Not for Ana.");
+
+    let (error, _, data) = call_full(&client, "my_memory", json!({"delete": id})).await;
+    assert!(!error && data["notes"] == json!([]), "{data}");
+    // 8 KiB in total: the ninth note of 1000 characters does not go in.
+    for n in 0..9 {
+        let (error, text) = call(&client, "my_memory", json!({"add": format!("{n}{}", "x".repeat(999))})).await;
+        assert_eq!(error, n == 8, "{n}: {text}");
+    }
+    assert_eq!(svc.member_notes(ana).unwrap().len(), 8);
+
+    svc.archive_member(&Actor::Human, ana).unwrap();
+    let (error, text) = call(&client, "my_memory", json!({})).await;
+    assert!(error && text.contains("archived"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_active_member_the_tools_are_as_before() {
+    let db = temp_db("no-member");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let draft = MemberDraft { name: "Ana".into(), choice: AgentChoice::of("claude"), ..Default::default() };
+    let ana = svc.create_member(&Actor::Human, "api", draft).unwrap();
+    let names = async |member| {
+        let tools = member_client(&db, member).await.list_all_tools().await.unwrap();
+        tools.iter().map(|t| serde_json::to_string(t).unwrap()).collect::<Vec<_>>()
+    };
+    let plain = names(None).await;
+    assert!(!plain.iter().any(|t| t.contains("my_memory")));
+    assert_eq!(names(Some(ana + 1)).await, plain);
+    assert_eq!(names(Some(ana)).await.len(), plain.len() + 1);
+    svc.archive_member(&Actor::Human, ana).unwrap();
+    assert_eq!(names(Some(ana)).await, plain);
 }

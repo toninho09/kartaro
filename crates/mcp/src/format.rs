@@ -1,8 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    Answer, CodeRound, Comment, CommentKind, Draft, Note, Plan, ReviewHistory, Status, TalkAnswer, Task, TaskDetail,
-    age, lease_expired, memory_text, now, size_text,
+    Answer, CodeRound, Comment, CommentKind, Draft, MemberNote, Note, Plan, ReviewHistory, Status, TalkAnswer, Task,
+    TaskDetail, age, lease_expired, memory_text, now, size_text,
 };
 use std::fmt::Write;
 
@@ -37,6 +37,14 @@ pub fn memory(key: &str, notes: &[Note]) -> String {
         return format!("the memory of {key} is empty");
     }
     memory_text(key, notes)
+}
+
+/// The memory of a member of a team, with the IDs of the notes.
+pub fn my_memory(notes: &[MemberNote]) -> String {
+    if notes.is_empty() {
+        return "your memory is empty".into();
+    }
+    notes.iter().fold("your memory:".into(), |text, note| format!("{text}\n- [{}] {}", note.id, note.body))
 }
 
 /// What the reviewer does with the notes of the earlier reviews (P-65).

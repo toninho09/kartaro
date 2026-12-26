@@ -14,7 +14,7 @@ use kartaro_core::config::RunMode;
 use kartaro_core::platform::sandbox_ready;
 use kartaro_core::sandbox::{Policy, policy_with};
 use kartaro_core::session;
-use kartaro_core::{Actor, Answer, NewTask, Service, SessionOwner, Status};
+use kartaro_core::{Actor, AgentChoice, Answer, MemberDraft, NewTask, Service, SessionOwner, Status};
 use kartaro_mcp::SOCKET_VAR;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
@@ -74,13 +74,17 @@ impl Setup {
     }
 
     /// `kartaro mcp-serve` for the process `sandbox`, and the path of its socket.
-    fn server(&self, sandbox: u32, talk: Option<i64>) -> (Child, PathBuf) {
+    fn server(&self, sandbox: u32, talk: Option<i64>, member: Option<i64>) -> (Child, PathBuf) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
         command.args(["mcp-serve", "--sandbox", &sandbox.to_string()]);
         if let Some(talk) = talk {
             command.args(["--talk", &talk.to_string()]);
         }
         command.current_dir(self.path("repo")).env("KARTARO_HOME", self.path("board")).env_remove("KARTARO_TALK");
+        match member {
+            Some(id) => command.env("KARTARO_MEMBER", id.to_string()),
+            None => command.env_remove("KARTARO_MEMBER"),
+        };
         let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut socket = String::new();
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut socket).unwrap();
@@ -194,6 +198,33 @@ fn talk_to(socket: &Path, hello: &str, requests: &[Value]) -> Vec<Value> {
 }
 
 #[test]
+fn the_server_has_my_memory_only_for_a_member_of_its_project() {
+    let setup = Setup::new("member");
+    let mut svc = setup.svc();
+    svc.create_project("web", "Web").unwrap();
+    let draft = || MemberDraft { name: "Ana".into(), choice: AgentChoice::of("claude"), ..Default::default() };
+    let own = svc.create_member(&Actor::Human, "api", draft()).unwrap();
+    let other = svc.create_member(&Actor::Human, "web", draft()).unwrap();
+    let add = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "my_memory", "arguments": {"add": "a trap"}}});
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    for (member, has) in [(None, false), (Some(other), false), (Some(own), true)] {
+        let mut sandbox = sleeper();
+        let (mut server, socket) = setup.server(sandbox.id(), None, member);
+        let tools = talk_to(&socket, "board", std::slice::from_ref(&list))[0].to_string();
+        assert_eq!(tools.contains("my_memory"), has, "{member:?}");
+        if has {
+            let reply = talk_to(&socket, "board", std::slice::from_ref(&add))[0].to_string();
+            assert!(reply.contains("a trap"), "{reply}");
+        }
+        sandbox.kill().unwrap();
+        sandbox.wait().unwrap();
+        server.wait().unwrap();
+    }
+    assert_eq!(svc.member_notes(own).unwrap().len(), 1);
+    assert!(svc.member_notes(other).unwrap().is_empty());
+}
+
+#[test]
 fn the_server_opens_no_path_and_ends_with_the_sandbox() {
     let setup = Setup::new("server");
     let mut svc = setup.svc();
@@ -202,7 +233,7 @@ fn the_server_opens_no_path_and_ends_with_the_sandbox() {
     session::prepare(&mut svc, owner, "claude", "claude", RunMode::Kartaro, &repo, false, None).unwrap();
     let session = svc.last_session(owner).unwrap().unwrap().id;
     let mut sandbox = sleeper();
-    let (mut server, socket) = setup.server(sandbox.id(), Some(session));
+    let (mut server, socket) = setup.server(sandbox.id(), Some(session), None);
     let folder = socket.parent().unwrap().to_path_buf();
     assert_eq!(std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&folder).unwrap().permissions()) & 0o777, 0o700);
 
@@ -288,7 +319,7 @@ fn a_sandbox_that_cannot_start_says_why() {
 fn the_relay_ends_with_an_error_when_the_server_stops() {
     let setup = Setup::new("lost");
     let mut sandbox = sleeper();
-    let (mut server, socket) = setup.server(sandbox.id(), None);
+    let (mut server, socket) = setup.server(sandbox.id(), None, None);
     let mut relay = Command::new(env!("CARGO_BIN_EXE_kartaro"));
     relay.arg("mcp").env("KARTARO_HOME", setup.path("board")).env(SOCKET_VAR, &socket);
     let mut relay = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
@@ -316,7 +347,7 @@ fn the_relay_ends_with_an_error_when_the_server_stops() {
 fn mcp_with_another_data_folder_does_not_use_the_server() {
     let setup = Setup::new("other");
     let mut sandbox = sleeper();
-    let (mut server, socket) = setup.server(sandbox.id(), None);
+    let (mut server, socket) = setup.server(sandbox.id(), None, None);
     let mut own = Command::new(env!("CARGO_BIN_EXE_kartaro"));
     own.arg("mcp").current_dir(setup.path("repo")).env("KARTARO_HOME", setup.path("own")).env(SOCKET_VAR, &socket);
     let mut own = own.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();

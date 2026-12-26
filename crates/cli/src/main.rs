@@ -175,7 +175,8 @@ fn start(cli: Cli, started: Instant) -> Result<()> {
             start_backups(path.clone());
             // Pi gets no server from ACP. Its own server knows the conversation from the variable.
             let env = || std::env::var("KARTARO_TALK").ok()?.parse().ok().map(kartaro_mcp::Chat::Also);
-            kartaro_mcp::serve_stdio(path, talk.map(kartaro_mcp::Chat::Only).or_else(env))?
+            let chat = talk.map(kartaro_mcp::Chat::Only).or_else(env);
+            kartaro_mcp::serve_stdio(path, chat, kartaro_mcp::member_from_env())?
         }
         // The restore does not open the database first: the database can be damaged.
         Some(Cmd::Restore { name }) => restore(&path, name.as_deref())?,

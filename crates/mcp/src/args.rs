@@ -81,6 +81,26 @@ pub struct MemoryArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct MyMemoryArgs {
+    /// The text of a new note.
+    #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
+    pub add: Option<String>,
+    /// The new text of a note.
+    pub change: Option<NoteChangeArg>,
+    /// The ID of the note to delete.
+    pub delete: Option<i64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoteChangeArg {
+    pub id: i64,
+    #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
+    pub note: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NextArgs {
     /// Limits the claim, with the search of list_tasks.
     pub query: Option<String>,
