@@ -95,3 +95,10 @@ fn esc_leaves_the_quotes_of_a_folder(cx: &mut TestAppContext) {
     assert_eq!((input.read_with(cx, |i, _| i.value().to_string()), sent.get()), ("@\"my dir/\" and".into(), 0));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_cursor_leaves_the_quotes_on_the_same_line() {
+    let after = |text: &str| after_quotes(text, 9, &word_at(text, 9).unwrap());
+    assert_eq!(after("@\"my dir/\"\nfoo"), Some(("@\"my dir/\" \nfoo".into(), 11)));
+    assert_eq!(after("@\"my dir/\" foo"), Some(("@\"my dir/\" foo".into(), 11)));
+}

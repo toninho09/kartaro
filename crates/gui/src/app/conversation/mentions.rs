@@ -62,7 +62,7 @@ fn after_quotes(text: &str, cursor: usize, word: &Word) -> Option<(String, usize
     if cursor + 1 != end || !text[cursor..].starts_with('"') {
         return None;
     }
-    let space = if text[end..].starts_with(char::is_whitespace) { "" } else { " " };
+    let space = if text[end..].starts_with(' ') { "" } else { " " };
     Some((format!("{}{space}{}", &text[..end], &text[end..]), end + 1))
 }
 
