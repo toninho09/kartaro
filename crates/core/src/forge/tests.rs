@@ -103,6 +103,10 @@ fn the_login_state_comes_from_the_cli() {
     assert_eq!(cli_login(ForgeKind::GitLab, &path), logged("bia", "git.acme.com"));
     fake("glab", "echo 'x gitlab.com: api call failed' >&2\nexit 1");
     assert_eq!(cli_login(ForgeKind::GitLab, &path), CliLogin::NoLogin);
+    fake("glab", "echo 'x gitlab.com: api call failed: dial tcp: no such host' >&2\nexit 1");
+    assert_eq!(cli_login(ForgeKind::GitLab, &path), CliLogin::Unknown);
+    fake("gh", "echo '  X Timeout trying to log in to github.com account ana (keyring)' >&2\nexit 1");
+    assert_eq!(cli_login(ForgeKind::GitHub, &path), CliLogin::Unknown);
     assert_eq!(ForgeKind::GitHub.login_command(), "gh auth login");
     std::fs::remove_dir_all(&dir).unwrap();
 }

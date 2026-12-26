@@ -300,7 +300,13 @@ impl KartaroApp {
 
     pub(in crate::app) fn save_alert_command(&mut self, cx: &mut Context<Self>) {
         let Some(command) = self.typed_alert_command(cx) else { return };
-        let notice = if command.is_empty() { "The external alerts are off" } else { "Saved the alert command" };
+        let notice = if command.is_empty() {
+            "The external alerts are off"
+        } else if self.config.alerts.command_off {
+            "Saved the alert command. It is off."
+        } else {
+            "Saved the alert command"
+        };
         self.config.alerts.command = command;
         self.save_config(cx);
         self.notice(notice, cx);

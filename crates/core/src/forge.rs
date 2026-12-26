@@ -58,16 +58,16 @@ impl ForgeKind {
     }
 
     /// The CLI that Kartaro calls.
-    /// The command that the user runs to log in.
-    pub fn login_command(self) -> String {
-        format!("{} auth login", self.bin())
-    }
-
     pub fn bin(self) -> &'static str {
         match self {
             Self::GitHub => "gh",
             Self::GitLab => "glab",
         }
+    }
+
+    /// The command that the user runs to log in.
+    pub fn login_command(self) -> String {
+        format!("{} auth login", self.bin())
     }
 }
 
@@ -418,9 +418,19 @@ pub fn cli_login(kind: ForgeKind, path: &str) -> CliLogin {
     let Ok(Some((_, stdout, stderr))) = output(command, None, LIMIT) else { return CliLogin::Unknown };
     // The versions of the CLIs write to different streams. One host that fails gives a failed exit, also
     // when another one has a login.
-    let accounts: Vec<_> = stdout.lines().chain(stderr.lines()).filter_map(account).collect();
-    if accounts.is_empty() { CliLogin::NoLogin } else { CliLogin::LoggedIn(accounts) }
+    let lines = || stdout.lines().chain(stderr.lines());
+    let accounts: Vec<_> = lines().filter_map(account).collect();
+    if !accounts.is_empty() {
+        CliLogin::LoggedIn(accounts)
+    } else if lines().any(|line| NO_ANSWER.iter().any(|sign| line.contains(sign))) {
+        CliLogin::Unknown
+    } else {
+        CliLogin::NoLogin
+    }
 }
+
+/// The text of `auth status` when the server did not answer: `gh`, then the network errors of Go.
+const NO_ANSWER: [&str; 3] = ["Timeout trying to log in", "dial tcp", "error connecting to"];
 
 /// The account and the host of a line `Logged in to <host> as <user>`, or `... account <user>`.
 fn account(line: &str) -> Option<(String, String)> {
@@ -432,6 +442,7 @@ fn account(line: &str) -> Option<(String, String)> {
 
 /// The connection to one repository on a git server. Each method waits for the network: do not call it
 /// on the thread of the GUI.
+#[derive(Clone, Debug)]
 pub struct Client {
     kind: ForgeKind,
     host: String,
