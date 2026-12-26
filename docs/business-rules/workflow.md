@@ -216,6 +216,9 @@ An agent can work in a conversation through the Agent Client Protocol (P-80). `c
 - When a turn ends and the card is not complete, the run waits for a message. A schedule ends with its first turn.
 - When the card is complete, the process ends after 30 s with no turn.
 - The time limit does not count the time that the agent waits for a permission, an answer or a message.
+- **Commands** (P-125). The agent gives the list of its commands in `available_commands_update`, also during `session/load`. A process that has no list yet uses the last list in the file of events of the conversation. A message is a command when it starts with `/` and the first word, without the `/`, is a name in the list. `/home/x is wrong` is a normal message. With no list, each message is normal.
+  - A command goes alone: with no context, no news about the plans and no text about questions. The next normal message gets them.
+  - Limit: the first context is only in the memory of the process. When the process ends after a command and before a normal message, the agent does not get it.
 - An answer to a permission is valid one time. With "Skip permissions", Kartaro selects the option `allow_once`, never `allow_always`. When there is no such option, it asks the human.
 - **Questions** (P-83). The agent can ask the human in the conversation. The question does not go to the card and does not change its status. Decisions about the task use `ask_human`.
   - "Skip permissions" never answers a question. The first answer is the only valid one. The human can also skip the question. "Stop turn" and the end of the conversation cancel it.

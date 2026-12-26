@@ -114,6 +114,8 @@ pub(crate) struct Talk<'a> {
     asks: Asks,
     /// The open requests of the agent: the row and the ID of the JSON-RPC request.
     asked: HashMap<i64, (Value, Asked)>,
+    /// The names of the commands of the agent, from the last `available_commands_update`.
+    commands: Vec<String>,
     /// `session/load` sends the old messages again.
     replay: bool,
     prompting: bool,
@@ -144,7 +146,10 @@ impl<'a> Talk<'a> {
                 line.clear();
             }
         });
+        // Before the agent sends its list, the list of the conversation is the last one in the events.
+        let commands = last_commands(events);
         Ok(Self {
+            commands,
             svc,
             row,
             session: String::new(),
@@ -263,7 +268,11 @@ impl<'a> Talk<'a> {
         let mut message = Some(prompt.to_string()).filter(|p| !p.is_empty());
         let mut idle = Instant::now();
         loop {
-            if let Some(text) = message.take() {
+            if let Some(text) = message.take_if(|m| self.is_command(m)) {
+                // A command goes alone. The context, the news and the hint wait for a normal message.
+                self.turn("", &text, "")?;
+                idle = Instant::now();
+            } else if let Some(text) = message.take() {
                 let news = self.svc.take_chat_news(self.row).map_err(failed)?;
                 if !news.is_empty() {
                     context = if context.is_empty() { news } else { format!("{context}\n\n{news}") };
@@ -303,6 +312,12 @@ impl<'a> Talk<'a> {
                 self.wait(POLL)?;
             }
         }
+    }
+
+    /// The message starts with `/` and the name of a command that the agent has.
+    fn is_command(&self, text: &str) -> bool {
+        let name = text.strip_prefix('/').and_then(|t| t.split(char::is_whitespace).next());
+        name.is_some_and(|name| self.commands.iter().any(|c| c == name))
     }
 
     fn may_close(&mut self) -> bool {
@@ -406,8 +421,16 @@ impl<'a> Talk<'a> {
         let Ok(message) = serde_json::from_str::<Value>(&line) else { return Ok(None) };
         let Some(method) = message["method"].as_str() else { return Ok(Some(message)) };
         match (method, message.get("id")) {
-            ("session/update", _) if !self.replay => {
-                self.event(json!({"kind": "update", "update": message["params"]["update"]}));
+            ("session/update", _) => {
+                let update = &message["params"]["update"];
+                let commands = command_names(update);
+                // A replay sends the old messages again, but the list of commands is the current one.
+                if !self.replay || commands.is_some() {
+                    self.event(json!({"kind": "update", "update": update}));
+                }
+                if let Some(commands) = commands {
+                    self.commands = commands;
+                }
             }
             ("session/request_permission", Some(id)) => self.ask(id.clone(), &message["params"])?,
             ("elicitation/create", Some(id)) if self.asks == Asks::Form => {
@@ -607,6 +630,24 @@ fn full_value<'a>(options: &'a Value, name: &'a str) -> &'a str {
         (Some(value), None) => value,
         _ => name,
     }
+}
+
+/// The names in an `available_commands_update`. `None` for another update.
+fn command_names(update: &Value) -> Option<Vec<String>> {
+    if update["sessionUpdate"] != "available_commands_update" {
+        return None;
+    }
+    let list = update["availableCommands"].as_array().into_iter().flatten();
+    Some(list.filter_map(|c| c["name"].as_str()).map(String::from).collect())
+}
+
+/// The names in the last list of commands of the events. Empty when there is none.
+fn last_commands(events: &Path) -> Vec<String> {
+    let Ok(file) = File::open(events) else { return Vec::new() };
+    let lines = BufReader::new(file).lines().map_while(Result::ok);
+    let names = |line: String| command_names(&serde_json::from_str::<Value>(&line).ok()?["update"]);
+    // Only the lines with a list are parsed: the file can be large.
+    lines.filter(|l| l.contains("\"available_commands_update\"")).filter_map(names).last().unwrap_or_default()
 }
 
 /// The cost in the last usage update of the events, in US dollars. It counts from the start of the conversation.

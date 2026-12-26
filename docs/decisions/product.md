@@ -831,3 +831,10 @@
 - **Reason**: The review ends sooner (decision of the human for P-122).
 - **Consequence**: The reviewers of a card share its folder.
 
+
+## P-125 — A `/` command in a conversation goes alone
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: A message that starts with `/` and the name of a command of the agent goes to the agent with no context, no news and no text about questions. The next normal message gets them. Kartaro does not save the first context for another process.
+- **Reason**: The agent can fail to see the command, or read the added text as an argument (decision of the human).
+- **Consequence**: When the process ends after a command and before a normal message, the first context is lost.

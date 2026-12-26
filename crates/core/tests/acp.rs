@@ -19,9 +19,12 @@ const AGENT: &str = r#"
 say() { printf '%s\n' "$1"; }
 chunk() { say "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"$1\"}}}}"; }
 end() { say "{\"id\":$1,\"result\":{\"stopReason\":\"$2\"}}"; }
+commands() { [ -f "${0%/*}/commands" ] && say '{"method":"session/update","params":{"update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"d"}]}}}'; }
 say 'this is not JSON'
 while IFS= read -r line; do
   id=${line#*\"id\":}; id=${id%%,*}
+  case "$line" in *'"method":"session/new"'*|*'"method":"session/load"'*) commands ;; esac
+  case "$line" in *'"method":"session/prompt"'*) printf '%s\n' "$line" >> "${0%/*}/prompts" ;; esac
   case "$line" in
     *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}" ;;
     *'"method":"session/new"'*'"--talk"'*) talk=${line#*\"--talk\",\"}; talk=${talk%%\"*}; say "{\"id\":$id,\"result\":{\"sessionId\":\"talk-1\",\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"a\"}]}}" ;;
@@ -36,6 +39,8 @@ while IFS= read -r line; do
     *'"method":"session/prompt"'*)
       turn=$id
       case "$line" in
+        # Before `ask`: the text about questions has this word.
+        *compact*|*'is wrong'*) end "$id" end_turn ;;
         *ask*) say '{"id":"p1","method":"session/request_permission","params":{"toolCall":{"title":"touch x"},"options":[{"optionId":"yes","name":"Allow","kind":"allow_once"},{"optionId":"no","name":"Deny","kind":"reject_once"}]}}' ;;
         *pick*) say '{"id":"c1","method":"session/request_permission","params":{"toolCall":{"title":"Color: Which?"},"options":[{"optionId":"option_0","name":"Red","kind":"allow_once"},{"optionId":"option_1","name":"Blue","kind":"allow_once"}]}}' ;;
         *odd*) say '{"id":"e2","method":"elicitation/create","params":{"mode":"form","message":"How many?","requestedSchema":{"properties":{"n":{"type":"integer"}}}}}' ;;
@@ -1163,4 +1168,86 @@ fn a_message_at_the_close_is_not_lost() {
     // A message that comes after it gets an error.
     let error = b.svc.send_acp(id, AcpRequestKind::Message, "late").unwrap_err().to_string();
     assert!(error.contains("send the message again"), "{error}");
+}
+
+impl Board {
+    /// Sends `text` and gives the prompt that the agent got for it.
+    fn prompt(&mut self, id: i64, text: &str) -> String {
+        self.svc.send_acp(id, AcpRequestKind::Message, text).unwrap();
+        self.got(id, text)
+    }
+
+    /// The prompt with `text`, when its turn ended.
+    fn got(&self, id: i64, text: &str) -> String {
+        self.wait_text(id, &format!(r#""kind":"user","text":"{text}""#));
+        idle(self, id);
+        let prompts = std::fs::read_to_string(self.dir.join("prompts")).unwrap();
+        prompts.lines().rfind(|l| l.contains(text)).unwrap().to_string()
+    }
+
+    /// From now on, the agent sends its list of commands at its start, or not.
+    fn commands(&self, send: bool) {
+        let file = self.dir.join("commands");
+        if send { std::fs::write(file, "") } else { std::fs::remove_file(file) }.unwrap();
+    }
+}
+
+/// The prompt has only the text of the human.
+fn alone(prompt: &str, text: &str) -> bool {
+    prompt.contains(&format!(r#""prompt":[{{"text":"{text}","type":"text"}}]"#))
+        || prompt.contains(&format!(r#""prompt":[{{"type":"text","text":"{text}"}}]"#))
+}
+
+#[test]
+fn a_command_goes_alone_and_the_next_message_has_the_rest() {
+    let mut b = Board::new("command");
+    b.commands(true);
+    b.svc.set_project_instructions(&Actor::Human, "api", "Keep it short.").unwrap();
+    let (exe, pi) = (Path::new("true"), AgentChoice::of("pi"));
+    let id = dispatch::start_chat(&mut b.svc, &b.dir, exe, &b.config, "api", &pi, &b.dir, true, "/compact").unwrap();
+    let process = b.exec(id);
+    let first = b.got(id, "/compact");
+    assert!(alone(&first, "/compact"), "{first}");
+
+    // The news also wait. They stay unread.
+    let agent = Actor::agent("pi").unwrap();
+    let plan = b.svc.start_chat_plan(&agent, id, "Goal").unwrap();
+    b.svc.discard_plan(&Actor::Human, plan.id).unwrap();
+    let second = b.prompt(id, "/compact now");
+    assert!(alone(&second, "/compact now"), "{second}");
+
+    // A path is not a command.
+    let normal = b.prompt(id, "/home/x is wrong");
+    for part in ["Keep it short.", "the human discarded plan", "ask_in_chat"] {
+        assert!(normal.contains(part), "{part}: {normal}");
+    }
+    b.close(id, process);
+}
+
+#[test]
+fn the_list_of_commands_comes_from_session_load_or_from_the_events() {
+    let mut b = Board::new("command-load");
+    // With no list, each message is normal.
+    let id = b.start_chat(&AgentChoice::of("pi"), "/compact").unwrap();
+    let process = b.exec(id);
+    let prompt = b.got(id, "/compact");
+    assert!(prompt.contains("ask_in_chat"), "{prompt}");
+    b.close(id, process);
+
+    // `session/load` sends the list. The old messages do not come again.
+    b.commands(true);
+    b.restart_chat(id, "/compact two");
+    let process = b.exec(id);
+    let prompt = b.got(id, "/compact two");
+    assert!(alone(&prompt, "/compact two"), "{prompt}");
+    assert!(!b.events(id).contains("an old message"));
+    b.close(id, process);
+
+    // This process gets no list: it uses the one in the events.
+    b.commands(false);
+    b.restart_chat(id, "/compact three");
+    let process = b.exec(id);
+    let prompt = b.got(id, "/compact three");
+    assert!(alone(&prompt, "/compact three"), "{prompt}");
+    b.close(id, process);
 }
