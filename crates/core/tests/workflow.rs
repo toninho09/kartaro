@@ -2574,3 +2574,58 @@ fn a_failed_reviewer_can_start_again_after_a_later_one_ended() {
     verdict(&mut s, &runs[0], Verdict::Approve);
     assert!(approval(&s, task.id).is_some());
 }
+
+/// The states of the reviewers of a card, or an empty list.
+fn states(s: &Service, id: i64) -> Vec<ReviewerState> {
+    let mut all = s.review_progress().unwrap();
+    all.remove(&id).unwrap_or_default().into_iter().map(|r| r.state).collect()
+}
+
+#[test]
+fn the_progress_shows_a_partial_and_a_complete_round() {
+    use ReviewerState::{Approved, ToDo, Working};
+    let (mut s, task) = in_review(three());
+    assert_eq!(states(&s, task.id), []);
+    let one = claim(&mut s);
+    assert_eq!(states(&s, task.id), [Working, ToDo, ToDo]);
+    s.review_task(&agent("reviewer"), &task.reference, Verdict::Approve, "ok", None).unwrap();
+    s.end_run(one.id, "exit 0").unwrap();
+    assert_eq!(states(&s, task.id), [Approved, ToDo, ToDo]);
+    review(&mut s, &task.reference, Verdict::Approve);
+    review(&mut s, &task.reference, Verdict::Approve);
+    assert_eq!(states(&s, task.id), [Approved; 3]);
+    let list = s.review_progress().unwrap().remove(&task.id).unwrap();
+    assert_eq!(list.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["Reviewer", "codex", "pi"]);
+}
+
+#[test]
+fn the_progress_shows_a_failed_reviewer_who_can_start_again() {
+    use ReviewerState::{Approved, Failed, ToDo};
+    let (mut s, task) = in_review(three());
+    review(&mut s, &task.reference, Verdict::Approve);
+    let second = claim(&mut s);
+    s.end_run(second.id, "exit 1").unwrap();
+    assert_eq!(states(&s, task.id), [Approved, Failed, ToDo]);
+    let detail = s.task_detail(&task.reference).unwrap();
+    assert!(detail.is_latest_run(second.id));
+}
+
+#[test]
+fn the_progress_shows_the_reviewers_that_work_at_the_same_time() {
+    use ReviewerState::{Changes, Working};
+    let (mut s, task) = in_review(at_once(3));
+    let runs = [claim(&mut s), claim(&mut s), claim(&mut s)];
+    assert_eq!(states(&s, task.id), [Working; 3]);
+    s.review_task(&agent("reviewer"), &task.reference, Verdict::Changes, "fix", Some(runs[1].id)).unwrap();
+    assert_eq!(states(&s, task.id), [Working, Changes, Working]);
+    s.end_run(runs[0].id, "exit 1").unwrap();
+    let detail = s.task_detail(&task.reference).unwrap();
+    assert!(runs.iter().all(|r| detail.is_latest_run(r.id)));
+}
+
+#[test]
+fn one_reviewer_has_no_progress() {
+    let (mut s, task) = in_review(all_on());
+    claim(&mut s);
+    assert_eq!(states(&s, task.id), []);
+}

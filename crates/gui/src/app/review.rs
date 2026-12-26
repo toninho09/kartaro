@@ -9,6 +9,7 @@ use kartaro_core::{Status, Task, age, now};
 
 use super::KartaroApp;
 use super::agents::{Row, agent_row};
+use crate::app::workflow::approved_count;
 use crate::theme;
 use crate::theme::px;
 
@@ -90,15 +91,27 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// The seal and "Approved by <agent>" of a card that the reviewer agent approved (G-149).
+    /// The seal and "Approved by <agent>" of a card that the reviewer agent approved (G-149). With 2 or
+    /// more reviewers, their names; before all of them approve, the count.
     fn approval_line(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
-        let agents = self.agent_approvals.get(&task_id)?.join(", ");
-        let green = theme::text_color(theme::hex(theme::GREEN), cx);
+        let progress = self.review_progress.get(&task_id);
+        let agents = self.agent_approvals.get(&task_id);
+        let (text, color) = match (agents, progress) {
+            (Some(agents), progress) => {
+                let names = progress.map(|list| list.iter().map(|r| r.name.clone()).collect::<Vec<_>>());
+                let names = names.unwrap_or_else(|| agents.clone()).join(", ");
+                (format!("Approved by {names}"), theme::text_color(theme::hex(theme::GREEN), cx))
+            }
+            (None, Some(list)) => {
+                (format!("{} of {} approved", approved_count(list), list.len()), cx.theme().muted_foreground)
+            }
+            (None, None) => return None,
+        };
         let line = h_flex()
             .gap_1()
             .min_w_0()
-            .children(self.approval_mark(task_id, cx))
-            .child(div().min_w_0().truncate().text_color(green).child(format!("Approved by {agents}")))
+            .children(agents.and_then(|_| self.approval_mark(task_id, cx)))
+            .child(div().min_w_0().truncate().text_color(color).child(text))
             .child(div().flex_none().text_color(cx.theme().muted_foreground).child("·"));
         Some(line.into_any_element())
     }

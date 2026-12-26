@@ -164,7 +164,7 @@ impl KartaroApp {
         if self.scope != Some(Scope::Agents) || self.terminal_open.is_some() || self.plan_page.is_some() {
             return None;
         }
-        let runs = self.board_runs.values().filter(|r| r.headless()).map(|r| r.id).collect();
+        let runs = self.all_runs().filter(|r| r.headless()).map(|r| r.id).collect();
         let lines = self
             .terminals
             .iter()
@@ -205,9 +205,9 @@ impl KartaroApp {
             let left = |t: Task| matches!(t.status, Status::Review | Status::Done | Status::Archived);
             r.verdict.is_some() || (r.rule != RuleKind::Review && task(r.task_id).is_some_and(left))
         };
-        let active = self.board_runs.values().filter(|r| r.in_background() && r.state == RunState::Running);
+        let active = self.all_runs().filter(|r| r.in_background() && r.state == RunState::Running);
         self.agents_view.ending = active.filter(finished).map(|r| r.id).collect();
-        let runs = self.board_runs.values().chain(&self.agents_view.recent);
+        let runs = self.all_runs().chain(&self.agents_view.recent);
         self.agents_view.titles =
             runs.filter_map(|r| task(r.task_id).map(|t| (r.reference.clone(), t.title))).collect();
     }
@@ -216,9 +216,11 @@ impl KartaroApp {
     pub(super) fn agents_count(&self, cx: &gpui::App) -> (usize, bool) {
         let working = |r: &&Run| r.state.active() && r.state != RunState::Waiting;
         let own = |r: &&Run| self.in_view(&r.project);
-        let mut cards: HashSet<&str> =
-            self.board_runs.values().filter(own).filter(working).map(|r| r.reference.as_str()).collect();
-        let waits = |id: &i64| self.board_runs.get(id).is_some_and(|r| !working(&r));
+        // Each reviewer of a card is one agent.
+        let runs_at_work = self.all_runs().filter(own).filter(working).count();
+        let mut cards: HashSet<&str> = HashSet::new();
+        let has_run = |r: &str| self.board_runs.values().any(|run| run.reference == r);
+        let waits = |id: &i64| self.board_runs.contains_key(id);
         let at_work = self.agents_view.at_work.iter().filter(|(id, r)| !waits(id) && self.in_view(key_of(r)));
         cards.extend(at_work.map(|(_, r)| r.as_str()));
         let mut projects = 0;
@@ -228,7 +230,7 @@ impl KartaroApp {
             }
             match &t.reference {
                 Some(r) => {
-                    if !self.board_runs.values().any(|run| &run.reference == r) {
+                    if !has_run(r) {
                         cards.insert(r);
                     }
                 }
@@ -238,7 +240,7 @@ impl KartaroApp {
         let runs = || self.schedules.runs.iter().filter(|r| self.in_view(&r.project));
         let failed = self.board_runs.values().filter(own).any(|r| r.state == RunState::Failed)
             || runs().any(|r| r.state == ScheduleState::Failed);
-        (cards.len() + projects + runs().filter(|r| r.state.active()).count(), failed)
+        (runs_at_work + cards.len() + projects + runs().filter(|r| r.state.active()).count(), failed)
     }
 
     pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -246,7 +248,7 @@ impl KartaroApp {
         let mut attention = Vec::new();
         let mut working = Vec::new();
         let mut shown: HashSet<String> = HashSet::new();
-        let mut runs: Vec<&Run> = self.board_runs.values().filter(|r| self.in_view(&r.project)).collect();
+        let mut runs: Vec<&Run> = self.all_runs().filter(|r| self.in_view(&r.project)).collect();
         runs.sort_by_key(|r| std::cmp::Reverse(r.id));
         for run in runs {
             shown.insert(run.reference.clone());
@@ -502,7 +504,7 @@ impl KartaroApp {
             );
         }
         actions.extend(terminal.map(|id| self.terminal_button(id, cx)));
-        let current = self.board_runs.get(&run.task_id).is_some_and(|r| r.id == run.id);
+        let current = self.all_runs().any(|r| r.id == run.id);
         actions.extend(self.run_buttons(run, current, cx));
         let time = match run.ended_at {
             Some(end) => format!("{} ago", age(end, now)),

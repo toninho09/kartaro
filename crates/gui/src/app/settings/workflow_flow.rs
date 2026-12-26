@@ -82,7 +82,7 @@ impl KartaroApp {
     /// The number of the agents of a stage that work now.
     fn stage_runs(&self, key: &str, kind: RuleKind) -> usize {
         let working = |s| matches!(s, RunState::Starting | RunState::Running | RunState::Waiting);
-        self.board_runs.values().filter(|r| r.project == key && r.rule == kind && working(r.state)).count()
+        self.all_runs().filter(|r| r.project == key && r.rule == kind && working(r.state)).count()
     }
 
     /// A stage: its name, its agent and its switch. A click shows its options.

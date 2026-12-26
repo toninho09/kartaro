@@ -139,6 +139,7 @@ Keys: the arrows select a card, `Space` changes its checkbox, `Enter` opens the 
 - **Range**: "7 days", "30 days" (at the start) or "All". It changes all the page.
 - **Total**: the cost, the time, the tokens and the number of conversations. There is one bar for each day, or for each month with "All". The tooltip of a bar has its cost. Two lines show the highest cost and its half (G-133).
 - **Lists**: by source (workflow, plans, "Run agent", conversations, schedules), by agent, by plan, and the 10 cards with the highest cost. A click opens the plan or the card.
+- **Many reviewers** (P-124): each reviewer that works on a card has its own row, and the counts of the agents count each one. The card menu item "Send to reviewer" is disabled while one of them works.
 - **Quality** (P-66): for each agent and model, the cards approved the first time, the returns, the failed checks and the cost of a card. The menu shows only the cards with one tag.
 - The list of the plans and the cards in a plan show their cost too.
 

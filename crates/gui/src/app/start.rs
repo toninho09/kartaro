@@ -324,6 +324,8 @@ impl KartaroApp {
             conflicts: HashMap::new(),
             review_branches: HashMap::new(),
             agent_approvals: HashMap::new(),
+            review_progress: HashMap::new(),
+            other_runs: Vec::new(),
             merge_form: None,
             revert_form: None,
             request_form: None,

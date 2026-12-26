@@ -15,8 +15,8 @@ use kartaro_core::conflicts::{Conflicts, Detector};
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart, Tick};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
-    Actor, AgentSession, Error, RuleKind, Run, RunState, Service, SessionOwner, Spent, TaskDetail, age, connect, db,
-    now, platform,
+    Actor, AgentSession, Error, ReviewerProgress, ReviewerState, RuleKind, Run, RunState, Service, SessionOwner, Spent,
+    TaskDetail, age, connect, db, now, platform,
 };
 
 use super::windows::update_main;
@@ -124,6 +124,10 @@ impl Worker {
 }
 
 /// The label of a run, for example `review by claude: running`.
+pub(super) fn approved_count(reviewers: &[ReviewerProgress]) -> usize {
+    reviewers.iter().filter(|r| r.state == ReviewerState::Approved).count()
+}
+
 pub(super) fn run_text(run: &Run) -> String {
     let agent = run.choice.text();
     let mut text = format!("{} by {}: {}", run.rule.as_str(), agent, run.state.as_str());
@@ -134,6 +138,19 @@ pub(super) fn run_text(run: &Run) -> String {
         text += &format!(" ({})", run.reason);
     }
     text
+}
+
+fn reviewer_icon(state: ReviewerState, cx: &gpui::App) -> Icon {
+    let run = match state {
+        ReviewerState::ToDo => RunState::Queued,
+        ReviewerState::Working => RunState::Running,
+        ReviewerState::Approved => RunState::Done,
+        ReviewerState::Changes => {
+            return Icon::new(Lucide::MessageSquare).xsmall().text_color(theme::question_color());
+        }
+        ReviewerState::Failed => RunState::Failed,
+    };
+    run_icon(run, cx)
 }
 
 pub(super) fn run_icon(state: RunState, cx: &gpui::App) -> Icon {
@@ -273,6 +290,7 @@ impl KartaroApp {
     pub(super) fn reload_runs(&mut self) {
         self.review_branches = self.svc.review_branches().or_log("read.review_branches").unwrap_or_default();
         self.agent_approvals = self.svc.agent_approvals().or_log("read.agent_approvals").unwrap_or_default();
+        self.review_progress = self.svc.review_progress().or_log("read.review_progress").unwrap_or_default();
         self.merge_queue = self.svc.merge_queue().or_log("read.merge_queue").unwrap_or_default();
         self.reload_requests();
         let Some(runs) = self.svc.board_runs().or_log("read.board_runs") else { return };
@@ -285,11 +303,19 @@ impl KartaroApp {
         }
         self.warn_limits(&runs);
         self.board_runs = runs.into_iter().map(|r| (r.task_id, r)).collect();
+        let mut others = self.svc.active_runs().or_log("read.active_runs").unwrap_or_default();
+        others.retain(|r| self.board_runs.get(&r.task_id).is_some_and(|shown| shown.id != r.id));
+        self.other_runs = others;
+    }
+
+    /// The run that each card shows, and the other active runs.
+    pub(super) fn all_runs(&self) -> impl Iterator<Item = &Run> {
+        self.board_runs.values().chain(&self.other_runs)
     }
 
     /// Sends a notification for each run that is quiet now and was not at the last step (P-57).
     fn warn_quiet(&self, quiet: &HashMap<i64, i64>) {
-        for run in self.board_runs.values().filter(|r| !self.quiet_runs.contains_key(&r.id)) {
+        for run in self.all_runs().filter(|r| !self.quiet_runs.contains_key(&r.id)) {
             if let Some(since) = quiet.get(&run.id) {
                 let title = format!("{} is quiet on {}", run.choice.agent, run.reference);
                 let body = format!("No activity for {}", age(*since, now()));
@@ -313,21 +339,36 @@ impl KartaroApp {
         Some(mark.into_any_element())
     }
 
-    /// The mark of a card in `review` that the reviewer agent approved (G-138). The green
-    /// `BadgeCheck` sits on a tint of green, so it is not the check of the code next to it.
+    /// The mark of the review of a card. With 2 or more reviewers, the count of approvals, for example
+    /// `1/3`. The green `BadgeCheck` shows only when all of them approved (G-138). It sits on a tint of
+    /// green, so it is not the check of the code next to it.
     pub(super) fn approval_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
-        let agents = self.agent_approvals.get(&task_id)?.join(", ");
-        let green = theme::hex(theme::GREEN);
-        let icon = Icon::new(Lucide::BadgeCheck).small().text_color(theme::text_color(green, cx));
-        let mark = div()
-            .id(("card-approval", task_id as u64))
-            .flex_none()
-            .p(px(2.))
-            .rounded(px(4.))
-            .bg(green.opacity(0.14))
-            .tooltip(tooltip_text(format!("Approved by the reviewer {agents}")))
-            .child(icon);
-        Some(mark.into_any_element())
+        let progress = self.review_progress.get(&task_id);
+        let count = progress.map(|list| {
+            let lines = list.iter().map(|r| format!("{} ({}): {}", r.name, r.agent, r.state.text()));
+            let tip = lines.collect::<Vec<_>>().join("\n");
+            let text = format!("{}/{}", approved_count(list), list.len());
+            let color = cx.theme().muted_foreground;
+            let mark = div().id(("card-reviewers", task_id as u64)).flex_none().text_xs().text_color(color);
+            mark.tooltip(tooltip_text(tip)).child(text)
+        });
+        let seal = self.agent_approvals.get(&task_id).map(|agents| {
+            let tip = match progress {
+                Some(list) => {
+                    let names = list.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
+                    format!("Approved by the reviewers {names}")
+                }
+                None => format!("Approved by the reviewer {}", agents.join(", ")),
+            };
+            let green = theme::hex(theme::GREEN);
+            let icon = Icon::new(Lucide::BadgeCheck).small().text_color(theme::text_color(green, cx));
+            let mark = div().id(("card-approval", task_id as u64)).flex_none().p(px(2.)).rounded(px(4.));
+            mark.bg(green.opacity(0.14)).tooltip(tooltip_text(tip)).child(icon)
+        });
+        if count.is_none() && seal.is_none() {
+            return None;
+        }
+        Some(h_flex().flex_none().gap_1().children(count).children(seal).into_any_element())
     }
 
     /// The mark of a card: the run, or why the workflow does not start it yet.
@@ -423,6 +464,11 @@ impl KartaroApp {
             let icon = run_icon(RunState::Queued, cx);
             list = list.child(h_flex().gap_2().text_sm().child(icon).child(format!("Not started: {reason}")));
         }
+        for r in self.review_progress.get(&d.task.id).into_iter().flatten() {
+            let text = format!("{} ({}): {}", r.name, r.agent, r.state.text());
+            let row = h_flex().gap_2().text_sm().child(reviewer_icon(r.state, cx));
+            list = list.child(row.child(div().min_w_0().child(text)));
+        }
         for (i, run) in d.runs.iter().enumerate() {
             let mut row = h_flex()
                 .gap_2()
@@ -432,7 +478,7 @@ impl KartaroApp {
                 .child(div().flex_none().text_xs().text_color(muted).child(format!("{} ago", age(run.started_at, now))))
                 .children(run.sandbox.then(|| sandbox_mark(cx)))
                 .child(div().flex_1());
-            row = row.children(self.run_buttons(run, i == 0, cx));
+            row = row.children(self.run_buttons(run, d.is_latest_run(run.id), cx));
             list = list.child(row);
             if let Some(text) = d.spent.get(&run.id).and_then(Spent::text) {
                 list = list.child(div().pl_6().text_xs().text_color(muted).child(text));

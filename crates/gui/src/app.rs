@@ -316,6 +316,10 @@ pub struct KartaroApp {
     review_branches: HashMap<i64, CardBranch>,
     /// The cards in review that the reviewer agent approved, with the agent name (G-138).
     agent_approvals: HashMap<i64, Vec<String>>,
+    /// The reviewers of the cards in `review` with 2 or more of them (P-124).
+    review_progress: HashMap<i64, Vec<kartaro_core::ReviewerProgress>>,
+    /// The active runs that `board_runs` does not have: the other reviewers that work on a card.
+    other_runs: Vec<kartaro_core::Run>,
     merge_form: Option<merge::MergeForm>,
     revert_form: Option<revert::RevertForm>,
     request_form: Option<request::RequestForm>,

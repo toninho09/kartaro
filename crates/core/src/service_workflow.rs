@@ -3,6 +3,7 @@
 use super::*;
 use crate::TaskDetail;
 use std::collections::HashSet;
+use std::collections::hash_map::Entry;
 
 use crate::config::{Config, RunMode};
 use crate::schedule::{local_date, local_text, local_zone};
@@ -220,6 +221,43 @@ fn required_reviewers(wf: &Workflow, runs: &[&Run], status_at: i64) -> Vec<Revie
 
 fn approved(runs: &[&Run], reviewer: i64) -> bool {
     runs.iter().any(|r| r.reviewer == reviewer && r.verdict == Some(Verdict::Approve))
+}
+
+/// `runs` has the runs of one card. A reviewer without a name is the first one.
+fn reviewer_progress(wf: &Workflow, runs: &[Run], entry: i64, status_at: i64) -> Vec<ReviewerProgress> {
+    let done = present_round(runs, entry).1;
+    let progress = |r: Reviewer| {
+        let own = || done.iter().filter(|run| run.reviewer == r.id);
+        let last = own().max_by_key(|run| run.id);
+        let verdict = |v| own().any(|run| run.verdict == Some(v));
+        let state = if verdict(Verdict::Changes) {
+            ReviewerState::Changes
+        } else if verdict(Verdict::Approve) {
+            ReviewerState::Approved
+        } else {
+            match last.map(|run| run.state) {
+                Some(RunState::Starting | RunState::Running | RunState::Waiting) => ReviewerState::Working,
+                Some(RunState::Failed) => ReviewerState::Failed,
+                _ => ReviewerState::ToDo,
+            }
+        };
+        let name = if r.name.is_empty() { "Reviewer".into() } else { r.name };
+        let agent = last.map_or(r.choice.agent, |run| run.choice.agent.clone());
+        ReviewerProgress { name, agent, state }
+    };
+    required_reviewers(wf, &done, status_at).into_iter().map(progress).collect()
+}
+
+/// `true` when the run `id` is the last one of its step, so it can start again. Each reviewer of the
+/// present round has its own last run. `runs` are all the runs of the card.
+fn is_latest(runs: &[Run], id: i64) -> bool {
+    let Some(run) = runs.iter().find(|r| r.id == id) else { return false };
+    let newer = runs.iter().filter(|r| r.id > id);
+    if run.rule != RuleKind::Review {
+        return newer.count() == 0;
+    }
+    present_round(runs, run.entry).0 == run.round
+        && newer.into_iter().all(|r| r.rule == RuleKind::Review && r.reviewer != run.reviewer)
 }
 
 /// The reviewers that can get a new run now (P-123). No reviewer starts after a `changes` in the round. In
@@ -585,6 +623,11 @@ pub(crate) const SHOWN_RUN_SQL: &str = "(SELECT x.id FROM runs x JOIN runs m ON 
      x.id DESC LIMIT 1)";
 
 impl TaskDetail {
+    /// `true` when the run `id` of the card is the last one of its step (`Service::retry_run`).
+    pub fn is_latest_run(&self, id: i64) -> bool {
+        is_latest(&self.runs, id)
+    }
+
     /// The run of the workflow that a full task shows: the run of `SHOWN_RUN_SQL`, when it is active or
     /// failed.
     pub fn shown_run(&self) -> Option<&Run> {
@@ -941,6 +984,37 @@ impl Service {
             }
         }
         Ok(shown)
+    }
+
+    /// The reviewers of each card in `review` that has 2 or more of them and a review run in the present
+    /// stay (P-124). It reads all the cards with a fixed number of queries, and one for each project.
+    pub fn review_progress(&self) -> Result<HashMap<i64, Vec<ReviewerProgress>>, Error> {
+        let mut runs: HashMap<i64, Vec<Run>> = HashMap::new();
+        let tail = "WHERE r.id > ?1 AND r.rule = 'review' AND t.status = 'review' ORDER BY r.id";
+        for run in load_runs(&self.conn, tail, 0)? {
+            runs.entry(run.task_id).or_default().push(run);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.id, t.project_id, t.status_at, COALESCE((SELECT MAX(id) FROM task_changes \
+                 WHERE task_id = t.id AND field = 'status'), 0) FROM tasks t WHERE t.status = 'review'",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let mut workflows = HashMap::new();
+        let mut found = HashMap::new();
+        for (task_id, project_id, status_at, entry) in rows.collect::<Result<Vec<(i64, i64, i64, i64)>, _>>()? {
+            let Some(runs) = runs.get(&task_id).filter(|runs| runs.iter().any(|r| r.entry == entry)) else {
+                continue;
+            };
+            let wf = match workflows.entry(project_id) {
+                Entry::Occupied(wf) => wf.into_mut(),
+                Entry::Vacant(slot) => slot.insert(load_workflow(&self.conn, project_id)?),
+            };
+            let reviewers = reviewer_progress(wf, runs, entry, status_at);
+            if reviewers.len() > 1 {
+                found.insert(task_id, reviewers);
+            }
+        }
+        Ok(found)
     }
 
     fn task_status_at(&self, task_id: i64) -> Result<i64, Error> {
@@ -1352,13 +1426,7 @@ impl Service {
         let run = find_run(&tx, id)?;
         let task = load_task(&tx, run.task_id)?;
         let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", run.task_id)?;
-        // Each reviewer of the present round has its own latest run.
-        let latest = if run.rule == RuleKind::Review {
-            present_round(&runs, run.entry).1.into_iter().find(|r| r.reviewer == run.reviewer).map(|r| r.id) == Some(id)
-                && runs.iter().all(|r| r.id <= id || r.rule == RuleKind::Review)
-        } else {
-            runs.first().is_some_and(|r| r.id == id)
-        };
+        let latest = is_latest(&runs, id);
         let waits = run.state == RunState::Queued && run.resume_at.is_some();
         if !(waits || matches!(run.state, RunState::Failed | RunState::Cancelled)) || !latest {
             return Err(Error::Invalid("only the latest run can start again, after it failed".into()));

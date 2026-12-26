@@ -173,6 +173,37 @@ impl From<RuleText> for Rule {
     }
 }
 
+/// The state of one reviewer in the present review round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewerState {
+    /// No work yet: no run, or a run in the queue.
+    ToDo,
+    Working,
+    Approved,
+    Changes,
+    Failed,
+}
+
+impl ReviewerState {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::ToDo => "to do",
+            Self::Working => "working",
+            Self::Approved => "approved",
+            Self::Changes => "asked for changes",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// One required reviewer of a card in `review` (`Service::review_progress`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewerProgress {
+    pub name: String,
+    pub agent: String,
+    pub state: ReviewerState,
+}
+
 /// A reviewer of the step `review` (P-122).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
