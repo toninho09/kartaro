@@ -196,14 +196,22 @@ impl KartaroApp {
     fn cancel_connections(&mut self) {
         self.telegram.cancel();
         self.slack.cancel();
+        self.ntfy.cancel();
     }
 
     /// The forms of the page Integrations of a Settings dialog that opens: empty.
     fn reset_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_connections();
-        (self.telegram.error, self.slack.error, self.slack.way) = (None, None, None);
-        let inputs =
-            [&self.telegram_token_input, &self.slack_webhook_input, &self.slack_token_input, &self.slack_search_input];
+        (self.telegram.error, self.slack.calls.error, self.slack.way) = (None, None, None);
+        self.ntfy.error = None;
+        let inputs = [
+            &self.telegram_token_input,
+            &self.slack_webhook_input,
+            &self.slack_token_input,
+            &self.slack_search_input,
+            &self.ntfy_topic_input,
+            &self.ntfy_token_input,
+        ];
         for input in inputs {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }

@@ -6,6 +6,7 @@ mod agents;
 mod budget;
 mod general;
 mod integrations;
+pub(super) use integrations::Calls;
 mod slack;
 pub(super) use slack::SlackForm;
 mod telegram;
@@ -13,6 +14,7 @@ pub(super) use telegram::TelegramForm;
 mod lists;
 mod log;
 mod memory;
+mod ntfy;
 mod project;
 mod prompts;
 mod sandbox;
@@ -245,6 +247,9 @@ impl KartaroApp {
             || differs(&self.telegram_token_input, "", cx)
             || differs(&self.slack_webhook_input, "", cx)
             || differs(&self.slack_token_input, "", cx)
+            || differs(&self.ntfy_server_input, &self.config.integrations.ntfy.server, cx)
+            || differs(&self.ntfy_topic_input, "", cx)
+            || differs(&self.ntfy_token_input, "", cx)
             || differs(&self.alert_delay_input, &self.config.alerts.delay_minutes.to_string(), cx);
         edited || self.agents_have_changes(cx) || self.prompts_have_changes(cx) || self.project_has_changes(cx)
     }

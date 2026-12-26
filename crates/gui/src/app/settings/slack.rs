@@ -11,7 +11,7 @@ use kartaro_core::db;
 use kartaro_core::integrations::slack::{API, Bot, Channel, SCOPES, SlackError, WEBHOOKS, Webhook};
 use kartaro_core::secrets::{self, Secret};
 
-use super::integrations::{disconnect_button, secret_field, test_button};
+use super::integrations::{Calls, disconnect_button, secret_field, test_button};
 use super::{choice, hint, rows, setting_block};
 use crate::app::KartaroApp;
 
@@ -36,36 +36,14 @@ pub(in crate::app) struct SlackForm {
     /// The way that the human selected. `None`: the saved one.
     pub(in crate::app) way: Option<SlackMode>,
     pub(in crate::app) picker: Option<Picker>,
-    pub(in crate::app) error: Option<String>,
-    /// A call to Slack runs.
-    busy: bool,
-    /// The number of the last call. A result of another one is too old.
-    call: u64,
+    pub(in crate::app) calls: Calls,
 }
 
 impl SlackForm {
-    /// Starts a call and gives its number.
-    fn start(&mut self) -> u64 {
-        self.call += 1;
-        self.busy = true;
-        self.error = None;
-        self.call
-    }
-
     /// Drops the call that runs and the list of channels. Nothing of them stays.
     pub(in crate::app) fn cancel(&mut self) {
-        self.call += 1;
-        self.busy = false;
+        self.calls.cancel();
         self.picker = None;
-    }
-
-    /// Ends the call `call`. `false` when its result is too old.
-    fn end(&mut self, call: u64) -> bool {
-        let current = self.call == call;
-        if current {
-            self.busy = false;
-        }
-        current
     }
 }
 
@@ -105,7 +83,7 @@ impl KartaroApp {
             ways = ways.child(choice(("slack-way", i), label, way == value).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.slack.cancel();
-                    this.slack.error = None;
+                    this.slack.calls.error = None;
                     this.slack.way = Some(value);
                     cx.notify();
                 },
@@ -131,6 +109,7 @@ impl KartaroApp {
         };
         let error = self
             .slack
+            .calls
             .error
             .clone()
             .map(|error| div().py_2().text_xs().text_color(cx.theme().danger).child(error).into_any_element());
@@ -140,8 +119,8 @@ impl KartaroApp {
     }
 
     fn slack_connect(&self, id: &'static str) -> Button {
-        let label = if self.slack.busy { "Connecting…" } else { "Connect" };
-        Button::new(id).label(label).outline().small().disabled(self.slack.busy)
+        let label = if self.slack.calls.busy { "Connecting…" } else { "Connect" };
+        Button::new(id).label(label).outline().small().disabled(self.slack.calls.busy)
     }
 
     fn render_slack_token(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -169,16 +148,16 @@ impl KartaroApp {
             v_flex().items_start().children(channels.into_iter().take(MAX_SHOWN).enumerate().map(|(i, c)| {
                 let label = if c.private { format!("#{} (private)", c.name) } else { format!("#{}", c.name) };
                 let channel = c.clone();
-                Button::new(("slack-channel", i)).label(label).ghost().small().disabled(self.slack.busy).on_click(
+                Button::new(("slack-channel", i)).label(label).ghost().small().disabled(self.slack.calls.busy).on_click(
                     cx.listener(move |this, _, window, cx| this.pick_slack_channel(channel.clone(), window, cx)),
                 )
             }));
-        let refresh = Button::new("slack-refresh").label("Refresh").outline().small().disabled(self.slack.busy);
+        let refresh = Button::new("slack-refresh").label("Refresh").outline().small().disabled(self.slack.calls.busy);
         let refresh = refresh.on_click(cx.listener(|this, _, window, cx| this.refresh_slack_channels(window, cx)));
         let cancel = Button::new("slack-cancel").label("Cancel").ghost().small();
         let cancel = cancel.on_click(cx.listener(|this, _, _, cx| {
             this.slack.cancel();
-            this.slack.error = None;
+            this.slack.calls.error = None;
             cx.notify();
         }));
         v_flex()
@@ -196,7 +175,7 @@ impl KartaroApp {
             .child(list)
             .when(picker.channels.is_empty(), |d| d.child(hint("Slack gave no channel.", cx)))
             .when(more > 0, |d| d.child(hint(format!("{more} more channels. Type to search."), cx)))
-            .when(self.slack.busy, |d| d.child(hint("Waiting for Slack…", cx)))
+            .when(self.slack.calls.busy, |d| d.child(hint("Waiting for Slack…", cx)))
             .into_any_element()
     }
 
@@ -209,14 +188,14 @@ impl KartaroApp {
             SlackMode::Bot if config.workspace.is_empty() => format!("Connected with a bot · #{channel}"),
             SlackMode::Bot => format!("Connected with a bot · {} · #{channel}", config.workspace),
         };
-        let test = test_button("slack-test", self.slack.busy)
+        let test = test_button("slack-test", self.slack.calls.busy)
             .on_click(cx.listener(|this, _, window, cx| this.test_slack(window, cx)));
         let change = bot.then(|| {
             Button::new("slack-change")
                 .label("Change the channel")
                 .outline()
                 .small()
-                .disabled(self.slack.busy)
+                .disabled(self.slack.calls.busy)
                 .on_click(cx.listener(|this, _, window, cx| this.refresh_slack_channels(window, cx)))
         });
         let disconnect = disconnect_button("slack-disconnect").on_click(cx.listener(|this, _, window, cx| {
@@ -232,7 +211,6 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// Runs `work` out of the thread of the interface. `done` gets its result, when it is not too old.
     fn call_slack<T: Send + 'static>(
         &mut self,
         window: &mut Window,
@@ -240,29 +218,13 @@ impl KartaroApp {
         work: impl FnOnce() -> Result<T, SlackError> + Send + 'static,
         done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
-        let call = self.slack.start();
-        cx.notify();
-        let work = cx.background_spawn(async move { work() });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = work.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                if !this.slack.end(call) {
-                    return;
-                }
-                cx.notify();
-                match result {
-                    Ok(value) => done(this, value, window, cx),
-                    Err(e) => this.slack.error = Some(e.to_string()),
-                }
-            });
-        })
-        .detach();
+        self.call_service(|this| &mut this.slack.calls, window, cx, work, done);
     }
 
     /// Sends a test, and saves the address only when it works.
     pub(in crate::app) fn connect_slack_webhook(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = self.slack_webhook_input.read(cx).value().trim().to_string();
-        if url.is_empty() || self.slack.busy {
+        if url.is_empty() || self.slack.calls.busy {
             return;
         }
         let test = url.clone();
@@ -276,7 +238,7 @@ impl KartaroApp {
     /// Checks the token and reads the channels of the bot.
     pub(in crate::app) fn connect_slack_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let token = self.slack_token_input.read(cx).value().trim().to_string();
-        if !token.is_empty() && !self.slack.busy {
+        if !token.is_empty() && !self.slack.calls.busy {
             self.read_slack_channels(token, window, cx);
         }
     }
@@ -310,7 +272,7 @@ impl KartaroApp {
     /// Sends a test to the channel, and saves it only when it works.
     fn pick_slack_channel(&mut self, channel: Channel, window: &mut Window, cx: &mut Context<Self>) {
         let Some(picker) = &self.slack.picker else { return };
-        if self.slack.busy {
+        if self.slack.calls.busy {
             return;
         }
         let (token, workspace) = (picker.token.clone(), picker.workspace.clone());
@@ -348,7 +310,7 @@ impl KartaroApp {
         };
         let dir = db::home_dir();
         if let Err(e) = secrets::set(&dir, secret, value).and_then(|()| secrets::remove(&dir, other)) {
-            self.slack.error = Some(e.to_string());
+            self.slack.calls.error = Some(e.to_string());
             return;
         }
         self.config.integrations.slack = config;
@@ -388,7 +350,7 @@ impl KartaroApp {
         self.config.integrations.slack = SlackConfig { muted, ..Default::default() };
         self.slack.cancel();
         self.slack.way = None;
-        self.slack.error = None;
+        self.slack.calls.error = None;
         self.save_config(cx);
         self.reload_integrations();
         cx.notify();
@@ -410,17 +372,6 @@ mod tests {
         assert_eq!(view(Bot, Bot, true, false), View::Connected);
         assert_eq!(view(Bot, Bot, true, true), View::Channels);
         assert_eq!(view(Webhook, Bot, true, false), View::Webhook);
-    }
-
-    #[test]
-    fn an_old_call_does_not_count() {
-        let mut form = SlackForm::default();
-        let first = form.start();
-        form.cancel();
-        assert!(!form.end(first) && !form.busy);
-        let second = form.start();
-        assert!(!form.end(first) && form.busy);
-        assert!(form.end(second) && !form.busy);
     }
 
     #[test]

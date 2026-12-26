@@ -37,6 +37,41 @@ pub(super) fn disconnect_button(id: &'static str) -> Button {
     Button::new(id).label("Disconnect").ghost().small()
 }
 
+/// The calls of a form to its service. Only the result of the last one counts.
+#[derive(Default)]
+pub(in crate::app) struct Calls {
+    pub(in crate::app) error: Option<String>,
+    /// A call runs.
+    pub(super) busy: bool,
+    /// The number of the last call. A result of another one is too old.
+    last: u64,
+}
+
+impl Calls {
+    /// Starts a call and gives its number.
+    pub(super) fn start(&mut self) -> u64 {
+        self.last += 1;
+        self.busy = true;
+        self.error = None;
+        self.last
+    }
+
+    /// Drops the call that runs.
+    pub(in crate::app) fn cancel(&mut self) {
+        self.last += 1;
+        self.busy = false;
+    }
+
+    /// Ends the call `call`. `false` when its result is too old.
+    pub(super) fn end(&mut self, call: u64) -> bool {
+        let current = self.last == call;
+        if current {
+            self.busy = false;
+        }
+        current
+    }
+}
+
 /// One destination of the alerts, as its row shows it.
 struct DestinationRow {
     destination: Destination,
@@ -47,6 +82,35 @@ struct DestinationRow {
 }
 
 impl KartaroApp {
+    /// Runs `work` out of the thread of the interface. `done` gets its result, when it is not too old.
+    /// `calls` gives the calls of the form, which also keep the error.
+    pub(super) fn call_service<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+        &mut self,
+        calls: fn(&mut Self) -> &mut Calls,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        work: impl FnOnce() -> Result<T, E> + Send + 'static,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let call = calls(self).start();
+        cx.notify();
+        let work = cx.background_spawn(async move { work() });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !calls(this).end(call) {
+                    return;
+                }
+                cx.notify();
+                match result {
+                    Ok(value) => done(this, value, window, cx),
+                    Err(e) => calls(this).error = Some(e.to_string()),
+                }
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn render_integrations_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let send = self.render_alert_send(cx);
         let command = DestinationRow {
@@ -67,7 +131,13 @@ impl KartaroApp {
             name: "Slack",
             body: self.render_slack_form(cx),
         };
-        let alerts = [telegram, slack, command].map(|row| self.destination_row(row, cx));
+        let ntfy = DestinationRow {
+            destination: Destination::Ntfy,
+            icon: Icon::new(gpui_kit_assets::IconName::BellRing),
+            name: "ntfy",
+            body: self.render_ntfy_form(cx),
+        };
+        let alerts = [telegram, slack, ntfy, command].map(|row| self.destination_row(row, cx));
         let alerts = rows(alerts, cx);
         let git = self.render_git_servers(cx);
         page([
@@ -324,6 +394,8 @@ impl KartaroApp {
         let delay = self.config.alerts.delay_minutes.to_string();
         self.alert_command_input.update(cx, |s, cx| s.set_value(command, window, cx));
         self.alert_delay_input.update(cx, |s, cx| s.set_value(delay, window, cx));
+        let server = self.config.integrations.ntfy.server.clone();
+        self.ntfy_server_input.update(cx, |s, cx| s.set_value(server, window, cx));
     }
 
     /// The command of the field. `None`, with an error in the toast, when a template is not complete.

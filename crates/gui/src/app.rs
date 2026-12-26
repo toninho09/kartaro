@@ -275,6 +275,10 @@ pub struct KartaroApp {
     slack_token_input: Entity<InputState>,
     slack_search_input: Entity<InputState>,
     slack: settings::SlackForm,
+    ntfy_server_input: Entity<InputState>,
+    ntfy_topic_input: Entity<InputState>,
+    ntfy_token_input: Entity<InputState>,
+    ntfy: settings::Calls,
     /// The template that waits for the human to permit that it replaces the text of the command.
     alert_template: Option<usize>,
     /// `true` while the test of the alert command runs.

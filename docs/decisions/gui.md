@@ -1208,3 +1208,10 @@
 - **Decision**: The row "Slack" has two ways, webhook (recommended) and bot. Kartaro saves a connection only after a test message goes through it, and deletes the secret of the other way only then. `config.toml` also keeps the name of the workspace of the bot, to show it. The core has the list of the scopes of the app.
 - **Reason**: Request of the human.
 - **Consequence**: A connection that fails changes nothing.
+
+## G-183 — ntfy connects after a test, and only its topic can be copied
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The row "ntfy" saves a connection only after a test message goes through it. After the save, "Copy the topic" puts the topic in the clipboard; the page does not print it, and no other secret can be copied. A server with `http://` gets a warning and is accepted.
+- **Reason**: Request of the human (kartaro#85). The app of the phone needs the topic.
+- **Consequence**: The topic can go to the clipboard at any time while ntfy is connected.
