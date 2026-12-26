@@ -113,7 +113,7 @@ pub(crate) use service_team::expand;
 pub use service_team::{
     MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_USE_FOR_CHARS, Member, MemberDraft, MemberUses,
 };
-use service_team::{check_member, choice_text};
+use service_team::{check_member, choice_text, without_archived};
 pub use service_team_memory::{MemberNote, NoteAction, NoteChange};
 pub(crate) use service_workflow::limit_text;
 pub(crate) use service_workflow::{SHOWN_RUN_SQL, run_number_line};

@@ -244,7 +244,11 @@ impl KartaroApp {
     fn save_autonomy(&mut self, mode: Autonomy, cx: &mut Context<Self>) {
         self.workflow_form.setup = None;
         let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
-        let setup = self.config.autonomy_setup(mode, &self.workflow_form.saved.work.choice);
+        let author = match self.svc.expand_choice(self.workflow_form.saved.work.choice.clone()) {
+            Ok(author) => author,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
+        let setup = self.config.autonomy_setup(mode, &author);
         if self.write(cx, |svc| svc.set_autonomy(&Actor::Human, &key, &setup)) {
             self.notice(format!("Autonomy: {}", autonomy_name(mode)), cx);
         }

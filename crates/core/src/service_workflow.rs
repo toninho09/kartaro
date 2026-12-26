@@ -621,7 +621,10 @@ fn kept_conversation(
     let choice = match own {
         Some(own) if own.agent != s.agent => return Ok(None),
         Some(own) => own,
-        None => run.map_or_else(|| AgentChoice::of(&s.agent), |r| r.choice.clone()),
+        None => match run {
+            Some(run) => without_archived(conn, run.choice.clone())?,
+            None => AgentChoice::of(&s.agent),
+        },
     };
     Ok(Some((s, choice)))
 }
@@ -699,7 +702,7 @@ fn plan_agent(
     let choice = match own {
         Some(own) if own.agent != first.choice.agent => return Ok(None),
         Some(own) => own,
-        None => first.choice,
+        None => without_archived(conn, first.choice)?,
     };
     let mut session = service_session::plan_session(conn, plan_id, &choice.agent)?;
     if let Some(SessionOwner::Run(id)) = session.as_ref().map(|s| s.owner) {

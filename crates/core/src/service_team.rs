@@ -119,6 +119,15 @@ pub(crate) fn expand(conn: &Connection, choice: AgentChoice) -> Result<AgentChoi
     }
 }
 
+/// The choice of an old run, for a new run. An archived member stays out of it: the CLI and the options stay,
+/// so a conversation can continue (P-132).
+pub(super) fn without_archived(conn: &Connection, choice: AgentChoice) -> Result<AgentChoice, Error> {
+    match choice.member {
+        Some(id) if find_member(conn, id)?.0.archived_at.is_some() => Ok(AgentChoice { member: None, ..choice }),
+        _ => Ok(choice),
+    }
+}
+
 /// Refuses a choice of a member that is not an active member of the project `project`.
 pub(super) fn check_member(conn: &Connection, project: i64, choice: &AgentChoice) -> Result<(), Error> {
     let Some(id) = choice.member else { return Ok(()) };

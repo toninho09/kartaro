@@ -488,6 +488,28 @@ fn an_archive_removes_all_the_uses_of_the_member() {
 }
 
 #[test]
+fn the_next_card_of_a_plan_does_not_get_an_archived_member() {
+    let mut s = board(|_| ());
+    let ana = coder(&mut s, "api", "Ana", "m1");
+    let plan = s.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("claude")).unwrap();
+    let item = |title: &str| PlanItem { title: title.into(), ..Default::default() };
+    let items = [item("a"), item("b")];
+    s.propose_plan(&Actor::agent("claude").unwrap(), plan.id, None, &items).unwrap();
+    let cards = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, true).unwrap();
+    let (first, second) = (cards[0].reference.clone(), cards[1].reference.clone());
+    let up = TaskUpdate { agent: Some(Some(of_member(ana))), ..Default::default() };
+    s.update_task(&Actor::Human, &first, up).unwrap();
+    let run = claim(&mut s, &first);
+    assert_eq!(run.choice, preset(ana, "m1"));
+    assert!(s.begin_run(run.id).unwrap());
+    move_to(&mut s, &first, Status::Done);
+    s.end_run(run.id, "done").unwrap();
+
+    s.archive_member(&Actor::Human, ana).unwrap();
+    assert_eq!(claim(&mut s, &second).choice, AgentChoice { member: None, ..preset(ana, "m1") });
+}
+
+#[test]
 fn an_old_saved_choice_has_no_member() {
     let choice: AgentChoice = serde_json::from_str(r#"{"agent":"claude","model":"opus"}"#).unwrap();
     assert_eq!(choice, AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") });

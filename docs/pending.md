@@ -25,6 +25,8 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 - Copilot CLI: test it with an account that has access (P-86). The arguments of 1.0.129 are verified only up to its login. Test a run, "Continue", `--yolo`, the model and the effort in a conversation, and the use after "Continue": Kartaro takes the last `session.shutdown` as the total. Then find out if its conversations are the same in a terminal and through ACP.
 - Junie: test a headless run with Brave Mode off (P-86). With it on, Junie asks nothing. Find out if Junie then refuses the tools of Kartaro.
 - Copilot CLI and Junie: find how they show a usage limit (P-86). Now the run fails.
+- Members of a team (P-132): the GUI does not show a member. A card, a rule and a queued run of a schedule with a member show an empty agent. **missing**.
+- Members of a team (P-132): a run that "Send to agent" puts in the queue keeps the preset of the time of the send, not of its start. **missing**.
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
 - Verify global shortcut registration and layout changes on a non-US keyboard.
 - The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
