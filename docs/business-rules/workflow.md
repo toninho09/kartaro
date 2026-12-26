@@ -46,7 +46,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - In a project that merges on its git server, the approval does not push. The card waits in `review` for the human (P-92).
 - A conflict or a failed check sends the card to `todo`. This move is not a move by the human, so the limits of the card do not start again.
 - When the review rounds are used, the card stays in `review` for the human.
-- `stalled_cards` gives the cards that need the human: the reviewer still asks for changes, the run failed, or the card is at its run limit or budget.
+- `stalled_cards` gives the cards that need the human: the reviewer still asks for changes, the run failed, or the card is at its run limit or budget. It also gives an approved card in `review` that waits for the human: it has no active run, it is not in the merge queue, and the dispatcher does not finish it. Examples: the human removed the last reviewer that did not approve, the project merges on its git server, or the human took the card out of the queue.
 
 | Rule | It starts an agent for a card that is |
 |---|---|
@@ -301,9 +301,9 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 
 **Many reviewers** (P-123). One run of one reviewer works at a time, in the order of `Workflow::reviewers`. `parallel` works as `sequence` at this time. `runs.reviewer` has the ID of the reviewer and `runs.round` the number of the round in the stay.
 
-- A round is the reviews of one stay in `review`. A new stay starts a new round. "Send to reviewer" also starts a new round (`round` 1 or more), from the first reviewer and with all the reviewers.
+- A round is the reviews of one stay in `review`. A new stay starts a new round. "Send to reviewer" also starts a new round (`round` 1 or more), from the first reviewer and with all the reviewers of that moment.
 - The next reviewer starts after the `approve` of all before it. A `changes`, a failed run or a cancelled run stops the sequence. "Try again" continues it with the same reviewer.
-- In a round that the human did not start, a reviewer that was added after the card went to `review` does not review. A removed reviewer is not necessary. When the removal leaves all the other reviewers approved, the card shows the approval and waits for the human, also with `auto_approve`: only an `approve` merges.
+- A reviewer that was added after the start of a round does not review in it. A round starts when the card goes to `review`, or at the send of the human. A removed reviewer is not necessary. When the removal leaves all the other reviewers approved, the card shows the approval and waits for the human, also with `auto_approve`: only an `approve` merges.
 - Each run uses the agent, the mode and the prompt of its reviewer, also with the reserve agent (P-95) and after "Try again".
 - `review_rounds` counts the rounds with a `changes`, not the verdicts. `max_runs` counts each run.
 - `{moves}` tells the reviewer that its `approve` is 1 of N, and if the next reviewer starts after it.

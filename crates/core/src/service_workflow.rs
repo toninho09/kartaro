@@ -197,10 +197,16 @@ fn present_round(runs: &[Run], entry: i64) -> (i64, Vec<&Run>) {
     (round, stay().filter(|r| r.round == round).collect())
 }
 
-/// The reviewers that must approve a round. A round that the human started (`round` > 0) has all of them. The
-/// other rounds do not have a reviewer that was added after the card went to `review`.
-fn required_reviewers(wf: &Workflow, round: i64, status_at: i64) -> Vec<Reviewer> {
-    wf.reviewers().into_iter().filter(|r| round > 0 || r.since <= status_at).collect()
+/// The reviewers that must approve a round with the runs `runs`. A reviewer that was added after the start
+/// of the round is not one of them. A round that the human sent (`round` > 0) starts at its first run, and
+/// it always has the first reviewer. The other rounds start when the card goes to `review`.
+fn required_reviewers(wf: &Workflow, runs: &[&Run], status_at: i64) -> Vec<Reviewer> {
+    let sent = runs.iter().filter(|r| r.round > 0).map(|r| r.created_at).min();
+    let in_round = |r: &Reviewer| match sent {
+        Some(at) => r.id == 0 || r.since <= at,
+        None => r.since <= status_at,
+    };
+    wf.reviewers().into_iter().filter(in_round).collect()
 }
 
 fn approved(runs: &[&Run], reviewer: i64) -> bool {
@@ -210,11 +216,11 @@ fn approved(runs: &[&Run], reviewer: i64) -> bool {
 /// The reviewer that starts now, in sequence. `None`: all approved, or a run of the round stopped the
 /// sequence: `changes`, a failure or a cancel.
 fn next_reviewer(wf: &Workflow, runs: &[Run], entry: i64, status_at: i64) -> Option<Reviewer> {
-    let (round, done) = present_round(runs, entry);
+    let done = present_round(runs, entry).1;
     if done.iter().any(|r| r.verdict == Some(Verdict::Changes)) {
         return None;
     }
-    let next = required_reviewers(wf, round, status_at).into_iter().find(|r| !approved(&done, r.id))?;
+    let next = required_reviewers(wf, &done, status_at).into_iter().find(|r| !approved(&done, r.id))?;
     done.iter().all(|r| r.reviewer != next.id).then_some(next)
 }
 
@@ -877,9 +883,9 @@ impl Service {
         for (task_id, project_id, status_at) in rows.collect::<Result<Vec<(i64, i64, i64)>, _>>()? {
             let wf = load_workflow(&self.conn, project_id)?;
             let runs = load_runs(&self.conn, "WHERE r.task_id = ?1 ORDER BY r.id", task_id)?;
-            let (round, done) = present_round(&runs, last_entry(&self.conn, task_id)?.0);
+            let done = present_round(&runs, last_entry(&self.conn, task_id)?.0).1;
             let changes = done.iter().any(|r| r.verdict == Some(Verdict::Changes));
-            let all = required_reviewers(&wf, round, status_at).iter().all(|r| approved(&done, r.id));
+            let all = required_reviewers(&wf, &done, status_at).iter().all(|r| approved(&done, r.id));
             if done.is_empty() || changes || !all {
                 continue;
             }
@@ -1314,11 +1320,11 @@ impl Service {
         if run.rule == RuleKind::Review {
             let runs = load_runs(&self.conn, "WHERE r.task_id = ?1 ORDER BY r.id DESC", run.task_id)?;
             let status_at = load_task(&self.conn, run.task_id)?.status_at;
-            let required = required_reviewers(&wf, run.round, status_at);
             let done: Vec<&Run> = runs
                 .iter()
                 .filter(|r| r.rule == RuleKind::Review && (r.entry, r.round) == (run.entry, run.round))
                 .collect();
+            let required = required_reviewers(&wf, &done, status_at);
             let next = required.iter().any(|r| r.id != run.reviewer && !approved(&done, r.id));
             let count = required.len();
             if count > 1 {
@@ -1401,7 +1407,7 @@ impl Service {
             updated = move_by_workflow(&tx, &task, Status::Todo, actor)?;
         }
         let done = present_round(&runs, run.entry).1;
-        let completes = required_reviewers(&wf, run.round, task.status_at)
+        let completes = required_reviewers(&wf, &done, task.status_at)
             .iter()
             .all(|r| r.id == run.reviewer || approved(&done, r.id));
         if verdict == Verdict::Approve && wf.auto_approve && completes {

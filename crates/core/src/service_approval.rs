@@ -1,6 +1,8 @@
 //! The automatic approval (P-84): the approval of the reviewer agent finishes a card. The merge queue does
 //! the merges. No tool of an agent merges: the dispatcher reads the verdicts.
 
+use std::collections::HashSet;
+
 use super::service_queue::{approver, insert_merge_order};
 use super::service_workflow::{move_by_workflow, same_agent_plan, worktree_name};
 use super::*;
@@ -264,6 +266,19 @@ impl Service {
             for row in rows {
                 let (id, reason) = row?;
                 found.insert(id, reason);
+            }
+            // An approved card that the dispatcher does not finish (P-123).
+            let next: HashSet<String> = self.auto_approvals(&project.key)?.into_iter().map(|a| a.reference).collect();
+            let queued = service_queue::load_queue(&self.conn, "t.project_id = ?1", project.id)?;
+            let active = self.active_runs()?;
+            for id in self.agent_approvals()?.into_keys() {
+                let task = load_task(&self.conn, id)?;
+                let goes_on = next.contains(&task.reference)
+                    || queued.iter().any(|q| q.task_id == id)
+                    || active.iter().any(|r| r.task_id == id);
+                if task.project_id == project.id && !task.human && !goes_on {
+                    found.entry(id).or_insert_with(|| "approved; the card waits for your approval".to_string());
+                }
             }
         }
         Ok(found)

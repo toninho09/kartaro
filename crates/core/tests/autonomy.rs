@@ -206,6 +206,25 @@ fn a_card_merges_after_the_approval_of_all_reviewers() {
 }
 
 #[test]
+fn an_approval_after_a_removal_waits_for_the_human() {
+    let mut b = Bench::new("removal", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.extra_reviewers = vec![Reviewer { name: "docs".into(), mode: Some(RunMode::Headless), ..Default::default() }];
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let r = b.card("a");
+    b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    assert!(b.s.stalled_cards().unwrap().is_empty());
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.extra_reviewers.clear();
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    b.merge();
+    assert_eq!(b.status(&r), Status::Review);
+    let id = b.s.task(&r).unwrap().id;
+    assert_eq!(b.s.stalled_cards().unwrap()[&id], "approved; the card waits for your approval");
+}
+
+#[test]
 fn a_card_with_no_branch_goes_to_done() {
     let mut b = Bench::new("folder", Autonomy::Automatic);
     let mut wf = b.s.workflow("api").unwrap();

@@ -2428,3 +2428,29 @@ fn the_reviewers_can_change_during_a_review() {
         assert_eq!(review(&mut s, r, Verdict::Approve).reviewer, id);
     }
 }
+
+#[test]
+fn a_reviewer_added_after_a_send_does_not_join_the_round() {
+    let (mut s, task) = in_review(three());
+    let r = &task.reference;
+    for _ in 0..3 {
+        review(&mut s, r, Verdict::Approve);
+    }
+    s.send_to_agent(&Actor::Human, r, RuleKind::Review, &config::Config::default()).unwrap();
+    let add_reviewer = |s: &mut Service, name: &str| {
+        let sent = s.runs(task.id).unwrap().remove(0).created_at;
+        while now() <= sent {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let mut wf = s.workflow("api").unwrap();
+        wf.extra_reviewers.push(Reviewer { name: name.into(), ..Default::default() });
+        s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    };
+    add_reviewer(&mut s, "during");
+    for id in 0..3 {
+        assert_eq!(review(&mut s, r, Verdict::Approve).reviewer, id);
+    }
+    add_reviewer(&mut s, "after");
+    assert_eq!(first(&s), None);
+    assert!(approval(&s, task.id).is_some());
+}
