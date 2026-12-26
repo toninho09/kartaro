@@ -735,6 +735,24 @@ ALTER TABLE runs ADD COLUMN round INTEGER NOT NULL DEFAULT 0;
 DROP INDEX runs_active;
 CREATE UNIQUE INDEX runs_active ON runs(task_id, reviewer) WHERE state IN ('queued', 'starting', 'running', 'waiting');
 "#,
+    // 66: the members of the team of a project (P-130).
+    r#"
+CREATE TABLE team_members (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    use_for     TEXT NOT NULL,
+    agent       TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    effort      TEXT NOT NULL,
+    profile     TEXT NOT NULL,
+    guideline   TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    archived_at INTEGER
+);
+CREATE INDEX team_members_project ON team_members(project_id);
+"#,
 ];
 
 /// The version of the schema that this program writes.

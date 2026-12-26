@@ -866,3 +866,10 @@
 - **Decision**: The core calculates the phases of each card from `task_changes`, with no migration. A card that left `done` loses its mark until the next `done`, also when it waits in `todo` or `backlog`. When it is archived before that, its bar ends at the archive, as for a card with no `done`.
 - **Reason**: Decision of the human. The last cycle of a card tells its state. `events` cannot be the source, because Kartaro deletes its old rows.
 - **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md). The GUI only draws them.
+
+## P-130 — A project has a team of agent presets
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: A member of a team belongs to one project. It is a preset of an agent with a name, the text "when to use" and a guideline. Only the human changes the team. An archive keeps the member. The name is unique among the active members, in any case of the letters.
+- **Reason**: Decision of the human. The team is the base to give cards and plans to a member.
+- **Consequence**: The rules are in [business-rules/projects.md](../business-rules/projects.md) (rule 30). Migration 66 adds `team_members`. The core compares the names in Rust, because `NOCASE` of SQLite knows only ASCII.

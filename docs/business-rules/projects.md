@@ -198,3 +198,26 @@ The send (P-110):
 - An alert that is due and not current is dropped, in all modes. A delivery whose destination is off, or does not want the event, is due at once and dropped.
 - A send that fails has 3 attempts, 1 minute apart. A service can ask for a longer wait. Some failures allow no other attempt. Then the delivery is failed, and the service log has an error with the destination and no part of the command or of a secret. The failure of one destination does not send again to another one.
 - `last_deliveries` gives the last send of each destination: the time, sent or failed, and a short error. It reads only the alerts that are still in the queue.
+
+## 30. Team of a project
+
+The team is a list of members. A member is a preset of an agent of one project (P-130). Nothing uses the members now. `crates/core/src/service_team.rs` has the rules.
+
+- A member has a name, the text "when to use", an agent, a model, an effort, a profile and a guideline. The core removes the spaces at the ends of the texts.
+- Only the human creates, changes, archives and restores a member. All can read the team.
+- An archived member stays in the database. It shows only in the list of the archived members. The human can restore it.
+- The name of an archived member is free: an active member can use it. Then the restore fails.
+- Each write records the event `project.team`.
+- A connection with a limit of one project (M-42) reads only the team of its project.
+
+| Cause | Error text |
+|---|---|
+| The name is empty | `the name is empty` |
+| The name is too long | `a name has at most 40 characters` |
+| The text "when to use" is too long | `"when to use" has at most 200 characters` |
+| The guideline is larger than 8 KiB | `a guideline has at most 8 KiB` |
+| No agent | `select an agent` |
+| The model, the effort or the profile is not valid | `'…' is not a model name` (`an effort`, `an agent profile`) |
+| An active member of the project has the name, in any case of the letters | `the team has an active member with the name '…'` |
+| An agent writes | `only the human can change the team` |
+| The member does not exist | `this member does not exist anymore` |
