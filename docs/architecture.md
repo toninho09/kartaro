@@ -38,6 +38,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/service_queue.rs`, `dispatch/merges.rs` | The merge queue and its process (P-67). |
 | `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`, and the import of issues (P-90, P-91). |
 | `crates/core/src/alert.rs`, `service_alert.rs`, `dispatch/alerts.rs` | The external alerts: the queue, the rules of the send and the process that sends (P-108, P-109, P-110). |
+| `crates/core/src/http.rs` | The HTTP client of the integrations (P-117). |
 | `crates/core/src/request.rs`, `service_request.rs`, `dispatch/requests.rs` | The pull requests: the push, the rules and the follow-up (P-92, P-93). |
 | `crates/core/src/service_digest.rs` | What happened while the human was away (P-68). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
@@ -222,6 +223,18 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 - WAL mode: readers do not block the writer.
 - `busy_timeout = 5000`: a writer waits up to 5 s for the lock.
 - The claim in `next_task` runs inside one `IMMEDIATE` transaction. Two agents never get the same task. The test `concurrent_claim` in `crates/core/tests/service.rs` proves this with 8 threads.
+
+## HTTP client
+
+`crates/core/src/http.rs` sends the requests of the integrations with `ureq` and `rustls` (P-117). Nothing calls it yet.
+
+- The calls block. Never call them on the thread of the interface.
+- `get` and `post`, with headers. The body of a POST is JSON or text.
+- One request has at most 30 s. The body of a reply has at most 1 MiB.
+- No redirect: a redirect can carry a token to another host.
+- TLS uses the certificates of the system. The proxy variables of the environment apply (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`).
+- Each status is a reply, with the body and `Retry-After`.
+- An error is `NoConnection`, `TimedOut`, `Tls` or `Other`. It never has the URL, a header or a body.
 
 ## Config file
 

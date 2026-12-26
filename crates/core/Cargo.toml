@@ -11,12 +11,16 @@ serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 jiff.workspace = true
+rustls.workspace = true
+ureq.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Waits for a write to the database without a timer (A-24). GPUI uses the same crate.
 rustix = { version = "1.1", features = ["event", "fs"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# The TLS of `rustls` builds without NASM.
+aws-lc-rs = { version = "1", default-features = false, features = ["prebuilt-nasm"] }
 # Paths without the prefix `\\?\`.
 dunce = "1"
 # The command lines and the parents of the processes.

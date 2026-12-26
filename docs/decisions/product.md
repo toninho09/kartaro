@@ -715,7 +715,7 @@
 
 - **Date**: 2026-12-25 · **Status**: Accepted
 - **Decision**: A command of the user sends an alert, with templates for ntfy, Slack and Telegram. It is off by default. The user selects when (`always`, `board_closed`, `unanswered`) and which events. The events are independent of the local notifications. An alert always has the title and the text. The text of the card goes in environment variables. An error has no part of the command or of its output.
-- **Reason**: No new HTTP dependency and no server of Kartaro. A card text in the command can run code, and the command can have tokens.
+- **Reason**: No new HTTP dependency (changed by P-117) and no server of Kartaro. A card text in the command can run code, and the command can have tokens.
 - **Consequence**: The text passes through the service that the user selects. The GUI and the guide must say this.
 
 ## P-109 — The queue of the external alerts is in SQLite and records no event
@@ -773,3 +773,10 @@
 - **Decision**: The settings of Telegram, Slack and ntfy are in `[integrations]` of `config.toml`. Their tokens, webhook URL and topic are in `secrets.toml` of the data folder, which only the user can read. They are not in the keyring. Each destination has its own events; `[alerts] muted` is only for the command. The ntfy token is optional.
 - **Reason**: `kartaro work` can run with no graphical session, where no keyring is open. Request of the human (2026-12-26). A public ntfy topic has no token.
 - **Consequence**: A program of the user that runs outside the sandbox can read the file.
+
+## P-117 — The integrations send with a Rust HTTP library
+
+- **Date**: 2026-12-26 · **Status**: Accepted (changes P-108)
+- **Decision**: The core sends HTTP with `ureq` 3, `rustls` with the provider `aws-lc-rs`, and the certificates of the system. It does not call `curl` for the integrations. On Windows, `aws-lc-rs` can use its prebuilt NASM objects. `deny.toml` does not change: no new license needs it.
+- **Reason**: Request of the human (2026-12-26). The certificates of the system let the server of a company work. `rustls` and `ureq` use `aws-lc-rs` by default, and `rustls` marks `ring` as deprecated.
+- **Consequence**: The build compiles the C code of `aws-lc-rs`, so it needs a C compiler. The release binary for Linux x86-64 is 3.7 MB larger when it uses the client (54.4 MB to 58.1 MB, `make release`, 2026-12-26).
