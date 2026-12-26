@@ -11,7 +11,8 @@ use jiff::tz::TimeZone;
 use std::collections::BTreeMap;
 
 const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id, s.acp, s.turn, \
-     s.kind, s.title, (SELECT key FROM projects WHERE id = s.project_id), s.unread, s.pinned \
+     s.kind, s.title, (SELECT key FROM projects WHERE id = s.project_id), s.unread, s.pinned, \
+     (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL) \
      FROM agent_sessions s";
 
 const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
@@ -56,6 +57,7 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
         turn: r.get(12)?,
         unread: r.get(16)?,
         pinned: r.get(17)?,
+        member: r.get(18)?,
     })
 }
 
@@ -174,6 +176,7 @@ impl Service {
         &mut self,
         owner: SessionOwner,
         agent: &str,
+        member: Option<i64>,
         session: &str,
         folder: &Path,
     ) -> Result<(), Error> {
@@ -197,10 +200,10 @@ impl Service {
         };
         tx.execute(
             &format!(
-                "INSERT INTO agent_sessions (project_id, kind, {column}, agent, session, folder, created_at, started_at) \
-                 VALUES (({project}), ?2, ?1, ?3, ?4, ?5, ?6, ?6)"
+                "INSERT INTO agent_sessions (project_id, kind, {column}, agent, session, folder, created_at, started_at, member_id) \
+                 VALUES (({project}), ?2, ?1, ?3, ?4, ?5, ?6, ?6, ?7)"
             ),
-            params![id, kind.key(), agent, session, folder.to_string_lossy(), now()],
+            params![id, kind.key(), agent, session, folder.to_string_lossy(), now(), member],
         )?;
         record_session(&tx, tx.last_insert_rowid())?;
         tx.commit()?;
@@ -222,8 +225,8 @@ impl Service {
         let tx = self.write()?;
         tx.execute("UPDATE agent_sessions SET closed = 1 WHERE id = ?1", [old])?;
         tx.execute(
-            "INSERT INTO agent_sessions (project_id, kind, run_id, agent, session, folder, created_at, started_at) \
-             SELECT project_id, ?1, ?2, agent, session, folder, ?3, ?3 FROM agent_sessions WHERE id = ?4",
+            "INSERT INTO agent_sessions (project_id, kind, run_id, agent, session, folder, created_at, started_at, member_id) \
+             SELECT project_id, ?1, ?2, agent, session, folder, ?3, ?3, member_id FROM agent_sessions WHERE id = ?4",
             params![CostKind::Workflow.key(), run, now(), old],
         )?;
         record_session(&tx, tx.last_insert_rowid())?;

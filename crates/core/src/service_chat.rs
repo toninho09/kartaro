@@ -24,13 +24,29 @@ fn title_of(message: &str) -> String {
 
 impl Service {
     /// Saves a new conversation whose process starts now.
-    pub(crate) fn open_chat(&mut self, project: &str, agent: &str, message: &str, folder: &Path) -> Result<i64, Error> {
+    pub(crate) fn open_chat(
+        &mut self,
+        project: &str,
+        choice: &AgentChoice,
+        message: &str,
+        folder: &Path,
+    ) -> Result<i64, Error> {
         let tx = self.write()?;
         let project = find_project(&tx, project)?;
+        // The memory of a member never goes into another project.
+        check_member(&tx, project.id, choice)?;
         tx.execute(
-            "INSERT INTO agent_sessions (project_id, kind, agent, session, folder, title, acp, turn, created_at, started_at) \
-             VALUES (?1, ?2, ?3, '', ?4, ?5, 1, 'working', ?6, ?6)",
-            params![project.id, CostKind::Chat.key(), agent, folder.to_string_lossy(), title_of(message), now()],
+            "INSERT INTO agent_sessions (project_id, kind, agent, session, folder, title, acp, turn, created_at, started_at, member_id) \
+             VALUES (?1, ?2, ?3, '', ?4, ?5, 1, 'working', ?6, ?6, ?7)",
+            params![
+                project.id,
+                CostKind::Chat.key(),
+                choice.agent,
+                folder.to_string_lossy(),
+                title_of(message),
+                now(),
+                choice.member
+            ],
         )?;
         let id = tx.last_insert_rowid();
         record_session(&tx, id)?;

@@ -119,6 +119,11 @@ pub(crate) fn expand(conn: &Connection, choice: AgentChoice) -> Result<AgentChoi
     }
 }
 
+/// The guidance about the memory of a member. It is a fixed text of Kartaro.
+const MEMORY_GUIDANCE: &str = "About your memory: save a note when it helps future work, for example a preference of \
+    the human, a trap, or an error that a review found. Do not save passwords, the state of a task, or facts that \
+    the code already says. The memory and the instructions of the project come before your memory.";
+
 /// The choice of an old run, for a new run. An archived member stays out of it: the CLI and the options stay,
 /// so a conversation can continue (P-132).
 pub(super) fn without_archived(conn: &Connection, choice: AgentChoice) -> Result<AgentChoice, Error> {
@@ -249,6 +254,51 @@ impl Service {
     /// The choice with the preset of its member (`expand`).
     pub fn expand_choice(&self, choice: AgentChoice) -> Result<AgentChoice, Error> {
         expand(&self.conn, choice)
+    }
+
+    /// The text that an agent gets before its first prompt: the name, the guideline, the notes with their IDs
+    /// and the guidance about the memory (P-133). Empty with no member, or with an archived member.
+    pub fn member_context(&self, member: Option<i64>) -> Result<String, Error> {
+        let Some(id) = member else { return Ok(String::new()) };
+        let (member, _) = find_member(&self.conn, id)?;
+        if member.archived_at.is_some() {
+            return Ok(String::new());
+        }
+        let mut text = format!("You are {}, a member of the team of this project.", member.name);
+        if !member.guideline.is_empty() {
+            text += &format!("\n\nYour guideline:\n{}", member.guideline);
+        }
+        let notes = self.member_notes(id)?;
+        if !notes.is_empty() {
+            text += "\n\nYour memory (the number is the ID of the note):";
+            for note in notes {
+                text += &format!("\n- [{}] {}", note.id, note.body);
+            }
+        }
+        Ok(format!("{text}\n\n{MEMORY_GUIDANCE}"))
+    }
+
+    /// The first prompt of a new conversation: the context of the member, then `prompt`. A command such as
+    /// `/review` stays first, else the CLI does not run it.
+    pub fn member_prompt(&self, member: Option<i64>, prompt: &str) -> Result<String, Error> {
+        let context = self.member_context(member)?;
+        Ok(match (context.is_empty(), prompt.starts_with('/')) {
+            (true, _) => prompt.to_string(),
+            (false, true) => format!("{prompt}\n\n{context}"),
+            (false, false) => format!("{context}\n\n{prompt}"),
+        })
+    }
+
+    /// The choice of "Run agent" of the task with the CLI `bin`. A card with a member runs as the member when
+    /// `bin` is the CLI of the member (P-133).
+    pub fn run_agent_choice(&self, task: i64, bin: &str) -> Result<AgentChoice, Error> {
+        if let Some(own) = load_task(&self.conn, task)?.agent.filter(|own| own.member.is_some()) {
+            let own = expand(&self.conn, own)?;
+            if own.agent == bin {
+                return Ok(own);
+            }
+        }
+        Ok(AgentChoice::of(bin))
     }
 
     /// The cards, rules, routes, reviewers and schedules that use a member.

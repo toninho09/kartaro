@@ -3,14 +3,15 @@
 #![allow(clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use kartaro_core::config::{self, RunMode};
 use kartaro_core::{
-    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, AlertSettings, Answer, CostKind, NewTask, PlanItem,
-    PlanState, Question, QuestionOption, RunState, Service, SessionOwner, Status, TalkAnswer, TalkQuestion, acp,
-    dispatch,
+    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, AlertSettings, Answer, CostKind, MemberDraft,
+    NewTask, PlanItem, PlanState, Question, QuestionOption, Rule, RunState, Service, SessionOwner, Status, TalkAnswer,
+    TalkQuestion, TaskUpdate, Workflow, acp, dispatch,
 };
 use serde_json::json;
 
@@ -25,6 +26,9 @@ while IFS= read -r line; do
   id=${line#*\"id\":}; id=${id%%,*}
   case "$line" in *'"method":"session/new"'*|*'"method":"session/load"'*) commands ;; esac
   case "$line" in *'"method":"session/prompt"'*) printf '%s\n' "$line" >> "${0%/*}/prompts" ;; esac
+  case "$line" in *'"method":"session/prompt"'*) echo "${KARTARO_MEMBER-none}" >> "${0%/*}/member" ;; esac
+  # The words of the context of a member must not select an action.
+  case "$line" in *'You are Ana'*) line="${line%%You are Ana*}${line#*before your memory.}" ;; esac
   case "$line" in
     *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}" ;;
     *'"method":"session/new"'*'"--talk"'*) talk=${line#*\"--talk\",\"}; talk=${talk%%\"*}; say "{\"id\":$id,\"result\":{\"sessionId\":\"talk-1\",\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"a\"}]}}" ;;
@@ -320,7 +324,6 @@ fn a_start_needs_a_command_and_its_program() {
 
 /// Puts a run of the workflow in ACP mode in the queue and starts it.
 fn start_run(b: &mut Board, prompt: &str) -> i64 {
-    use kartaro_core::{Rule, Workflow};
     let dir = b.dir.clone();
     b.svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
     let work = Rule { enabled: true, mode: Some(RunMode::Acp), prompt: prompt.into(), choice: AgentChoice::of("fake") };
@@ -1276,4 +1279,177 @@ fn a_mention_goes_as_a_link_after_the_text() {
 
     assert_eq!(blocks(&b.prompt(id, "/compact @notes.md")).len(), 1);
     b.close(id, process);
+}
+
+const GUIDELINE: &str = "Write small functions.";
+
+/// A member of `api` with the CLI `agent`, with one note.
+fn member(b: &mut Board, agent: &str) -> i64 {
+    let choice = AgentChoice::of(agent);
+    let draft = MemberDraft { name: "Ana".into(), choice, guideline: GUIDELINE.into(), ..Default::default() };
+    let id = b.svc.create_member(&Actor::Human, "api", draft).unwrap();
+    b.svc.add_member_note(&Actor::Human, id, "Tests are slow.").unwrap();
+    id
+}
+
+fn of(member: i64, agent: &str) -> AgentChoice {
+    AgentChoice { member: Some(member), ..AgentChoice::of(agent) }
+}
+
+impl Board {
+    /// The `KARTARO_MEMBER` of each prompt, and the prompts.
+    fn seen(&self) -> (String, String) {
+        let read = |name: &str| std::fs::read_to_string(self.dir.join(name)).unwrap_or_default();
+        (read("member"), read("prompts"))
+    }
+}
+
+fn has_context(text: &str) -> usize {
+    text.matches("You are Ana, a member of the team").count()
+}
+
+#[test]
+fn only_a_new_conversation_gets_the_context_of_the_member() {
+    let mut b = Board::new("member-talk");
+    let ana = member(&mut b, "fake");
+    let id = b.start(&of(ana, "fake"), "hi", false).unwrap();
+    let process = b.exec(id);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    assert_eq!(b.svc.session(id).unwrap().member, Some(ana));
+    let (env, prompts) = b.seen();
+    assert_eq!((env, has_context(&prompts)), (format!("{ana}\n"), 1));
+    for text in [GUIDELINE, "Tests are slow.", "About your memory"] {
+        assert!(prompts.contains(text), "{text}: {prompts}");
+    }
+
+    // The choice of the start again has no member: the conversation keeps its own.
+    let id = b.start(&AgentChoice::of("fake"), "again", true).unwrap();
+    let process = b.exec(id);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    let (env, prompts) = b.seen();
+    assert_eq!((env, has_context(&prompts)), (format!("{ana}\n{ana}\n"), 1));
+}
+
+#[test]
+fn a_conversation_with_no_member_is_as_before() {
+    let mut b = Board::new("member-none");
+    member(&mut b, "fake");
+    let (id, process) = b.talk("hi", false);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    let (env, prompts) = b.seen();
+    assert_eq!((env.as_str(), has_context(&prompts)), ("none\n", 0));
+    assert!(prompts.contains(r#""text":"hi"}]"#), "{prompts}");
+}
+
+#[test]
+fn a_chat_gets_the_context_of_the_member_without_the_project_context() {
+    let mut b = Board::new("member-chat");
+    let ana = member(&mut b, "fake");
+    let id = b.start_chat(&of(ana, "fake"), "hello").unwrap();
+    let process = b.exec(id);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    b.restart_chat(id, "more");
+    let process = b.exec(id);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    let (env, prompts) = b.seen();
+    assert_eq!((env, has_context(&prompts)), (format!("{ana}\n{ana}\n"), 1));
+}
+
+/// A workflow run of `api#1` in the mode `mode`, with the member on the rule `work`. The fake CLI writes its
+/// variable and its prompt in files.
+fn member_run(mode: RunMode) {
+    let mut b = Board::new(&format!("member-run-{}", mode.as_str()));
+    let ana = member(&mut b, "claude");
+    let dir = b.dir.clone();
+    let cli = dir.join("cli.sh");
+    let script = "d=${0%/*}\necho \"${KARTARO_MEMBER-none}\" >> \"$d/member\"\nprintf '%s' \"$1\" >> \"$d/prompts\"\n";
+    std::fs::write(&cli, script).unwrap();
+    let command = format!("/bin/sh {} {{prompt}}", cli.display());
+    let commands = config::AgentCommands {
+        headless: command.clone(),
+        terminal: command,
+        ..b.config.agent_commands["fake"].clone()
+    };
+    b.config.agent_commands.insert("claude".into(), commands);
+    b.svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let work = Rule { enabled: true, mode: Some(mode), prompt: "do it".into(), choice: of(ana, "claude") };
+    b.svc.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    let step = dispatch::Dispatcher::new(dir.clone(), "true".into(), true, None).tick(&mut b.svc, &b.config);
+    assert!(step.errors.is_empty(), "{:?}", step.errors);
+    let run = step.started[0].0.id;
+    let script = std::fs::read_dir(dir.join("runs"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|f| f.extension().is_some_and(|e| e == "sh"))
+        .unwrap();
+    // The script removes the variable of the process that starts it.
+    assert!(Command::new("/bin/sh").arg(script).env("KARTARO_MEMBER", "99").status().unwrap().success());
+    let (env, prompts) = b.seen();
+    assert_eq!((env, has_context(&prompts)), (format!("{ana}\n"), 1), "{prompts}");
+    assert!(prompts.ends_with("do it"), "{prompts}");
+    assert_eq!(b.svc.last_session(SessionOwner::Run(run)).unwrap().unwrap().member, Some(ana));
+}
+
+#[test]
+fn a_terminal_run_gets_the_member() {
+    member_run(RunMode::Terminal);
+    member_run(RunMode::Kartaro);
+}
+
+#[test]
+fn a_headless_run_gets_the_member() {
+    member_run(RunMode::Headless);
+}
+
+#[test]
+fn an_acp_run_and_a_schedule_get_the_member() {
+    use kartaro_core::{ScheduleAction, ScheduleDraft, Timing};
+    let mut b = Board::new("member-acp-run");
+    let ana = member(&mut b, "fake");
+    let run = start_run(&mut b, "die");
+    b.svc.end_run(run, "").unwrap();
+    let dir = b.dir.clone();
+    let action = ScheduleAction::Agent { choice: of(ana, "fake"), prompt: "boom".into(), mode: Some(RunMode::Acp) };
+    let timing = Timing::Every { hours: 1, start: 0 };
+    let draft = ScheduleDraft { name: "s".into(), action, timing, catch_up: false, overlap: false };
+    let zone = jiff::tz::TimeZone::UTC;
+    let schedule = b.svc.save_schedule(&Actor::Human, "api", None, draft, &zone).unwrap();
+    b.svc.run_schedule_now(&Actor::Human, schedule.id).unwrap();
+    b.svc.set_workflow(&Actor::Human, "api", Workflow::default()).unwrap();
+    let step = dispatch::Dispatcher::new(dir.clone(), "true".into(), false, None).tick(&mut b.svc, &b.config);
+    assert!(step.errors.is_empty(), "{:?}", step.errors);
+    let scheduled = b.svc.schedule_runs(schedule.id).unwrap().remove(0);
+    dispatch::exec_schedule(&mut b.svc, &dir, scheduled.id).unwrap();
+    let (env, prompts) = b.seen();
+    assert_eq!((env, has_context(&prompts)), (format!("{ana}\n"), 1), "{prompts}");
+
+    let work = Rule { enabled: true, mode: Some(RunMode::Acp), prompt: "boom".into(), choice: of(ana, "fake") };
+    b.svc.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    b.svc.create_task(&Actor::Human, "api", NewTask { title: "b".into(), ..Default::default() }).unwrap();
+    let step = dispatch::Dispatcher::new(dir.clone(), "true".into(), false, None).tick(&mut b.svc, &b.config);
+    assert!(step.errors.is_empty(), "{:?}", step.errors);
+    exec_run(&b, step.started[0].0.id).join().unwrap();
+    let (env, prompts) = b.seen();
+    assert_eq!((env, has_context(&prompts)), (format!("{ana}\n{ana}\n"), 2), "{prompts}");
+}
+
+#[test]
+fn run_agent_of_a_card_with_a_member_uses_the_member_for_its_cli() {
+    let mut b = Board::new("member-run-agent");
+    let ana = member(&mut b, "fake");
+    let task = b.svc.task("api#1").unwrap().id;
+    assert_eq!(b.svc.run_agent_choice(task, "fake").unwrap(), AgentChoice::of("fake"));
+    let up = TaskUpdate { agent: Some(Some(of(ana, "fake"))), ..Default::default() };
+    b.svc.update_task(&Actor::Human, "api#1", up).unwrap();
+    assert_eq!(b.svc.run_agent_choice(task, "fake").unwrap(), of(ana, "fake"));
+    assert_eq!(b.svc.run_agent_choice(task, "pi").unwrap(), AgentChoice::of("pi"));
+    assert_eq!(b.svc.member_prompt(Some(ana), "go").unwrap().lines().last(), Some("go"));
+    assert!(b.svc.member_prompt(Some(ana), "/review").unwrap().starts_with("/review\n\n"));
+    b.svc.archive_member(&Actor::Human, ana).unwrap();
+    assert_eq!(b.svc.member_prompt(Some(ana), "go").unwrap(), "go");
 }

@@ -1152,7 +1152,7 @@ fn run_agent_keeps_the_conversation_of_the_task() {
     let template = "claude --model opus {prompt}";
     let start = |s: &mut Service| {
         let mode = config::RunMode::Headless;
-        session::prepare(s, owner, "claude", template, mode, &dir, false).unwrap();
+        session::prepare(s, owner, "claude", template, mode, &dir, false, None).unwrap();
         s.last_session(owner).unwrap().unwrap()
     };
     let first = start(&mut s);
@@ -1441,7 +1441,7 @@ fn the_changes_skip_the_reviewer_and_accept_run_agent() {
     // The human worked with "Run agent" after that.
     let owner = SessionOwner::Task(run.task_id);
     let (mode, dir) = (config::RunMode::Kartaro, k.dir.clone());
-    session::prepare(&mut k.s, owner, "claude", "/no/claude {prompt}", mode, &dir, false).unwrap();
+    session::prepare(&mut k.s, owner, "claude", "/no/claude {prompt}", mode, &dir, false, None).unwrap();
     let own = k.session(owner);
     k.finish(&own, 1);
     k.back();

@@ -133,7 +133,7 @@ fn start_next(svc: &mut Service, config: &Config, dir: &Path, session: &str) -> 
     let c = queue(svc, "api", config).unwrap().into_iter().find(|c| c.blocked.is_none()).unwrap();
     let run = svc.claim_run(&c, config).unwrap().unwrap();
     assert!(svc.begin_run(run.id).unwrap());
-    svc.open_session(SessionOwner::Run(run.id), &run.choice.agent, session, dir).unwrap();
+    svc.open_session(SessionOwner::Run(run.id), &run.choice.agent, None, session, dir).unwrap();
     svc.run(run.id).unwrap()
 }
 
@@ -180,7 +180,7 @@ fn the_reserve_agent_continues_a_run_at_its_limit() {
 
     // The new agent takes the card and finishes it.
     assert!(svc.begin_run(run.id).unwrap());
-    svc.open_session(SessionOwner::Run(run.id), "codex", "s2", &dir).unwrap();
+    svc.open_session(SessionOwner::Run(run.id), "codex", None, "s2", &dir).unwrap();
     let up = crate::TaskUpdate { status: Some(crate::Status::Doing), ..Default::default() };
     assert_eq!(svc.update_task(&codex, "api#1", up).unwrap().owner.as_deref(), Some("codex"));
     move_card(&mut svc, &codex, crate::Status::Review);
@@ -379,8 +379,17 @@ fn the_output_of_a_failed_agent_gives_its_limit() {
     let config = Config::default();
     let c = queue(&svc, "api", &config).unwrap().remove(0);
     let run = svc.claim_run(&c, &config).unwrap().unwrap();
-    session::prepare(&mut svc, SessionOwner::Run(run.id), "agy", "agy -p {prompt}", RunMode::Headless, &dir, false)
-        .unwrap();
+    session::prepare(
+        &mut svc,
+        SessionOwner::Run(run.id),
+        "agy",
+        "agy -p {prompt}",
+        RunMode::Headless,
+        &dir,
+        false,
+        None,
+    )
+    .unwrap();
     // The text of an older start does not count.
     std::fs::write(log_path(&dir, run.id), "quota reached. Resets in 90h.\n").unwrap();
     let text = "echo 'AGY_ERROR: {\"short_error\":\"Individual quota reached. Resets in 1h0m5s.\"}' >&2; exit 3\n";

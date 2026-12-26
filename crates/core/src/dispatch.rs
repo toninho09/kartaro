@@ -280,10 +280,15 @@ impl Dispatcher {
             Some(s) => session::adopt(svc, s, run.id, &template, run.mode)?,
             None => None,
         };
+        // Only a new conversation gets the context of the member (P-133).
+        let new = kept.is_none() && !resume;
         let template = match kept {
             Some(command) => command,
-            None => session::prepare(svc, owner, agent, &template, run.mode, &folder, resume)?,
+            None => session::prepare(svc, owner, agent, &template, run.mode, &folder, resume, run.choice.member)?,
         };
+        let prompt = if new { svc.member_prompt(run.choice.member, &prompt)? } else { prompt };
+        // A conversation that continues keeps its member.
+        let member = svc.last_session(owner)?.and_then(|s| s.member);
         let sandbox = svc.sandbox_policy(&run.project, &folder, agent, &self.home)?;
         svc.set_run_sandbox(run.id, sandbox.is_some())?;
         let request = RunRequest {
@@ -298,6 +303,7 @@ impl Dispatcher {
             terminal: config.gui.terminal_app,
             session: None,
             sandbox: sandbox.as_ref(),
+            member,
         };
         run::write_script(&request, &platform::new_script_path(&runs, &run_stem(run.id)), None).map_err(io)?;
         if run.in_background() {
@@ -342,7 +348,10 @@ impl Dispatcher {
         }
         let agent = &run.choice.agent;
         let template = session::with_choice(&config.command_for(agent, mode), &run.choice)?;
-        let template = session::prepare(svc, SessionOwner::Schedule(run.id), agent, &template, mode, &repo, false)?;
+        let owner = SessionOwner::Schedule(run.id);
+        let member = run.choice.member;
+        let template = session::prepare(svc, owner, agent, &template, mode, &repo, false, member)?;
+        let prompt = svc.member_prompt(member, &prompt)?;
         let sandbox = svc.sandbox_policy(&run.project, &repo, agent, &self.home)?;
         let request = RunRequest {
             reference: &run.project,
@@ -356,6 +365,7 @@ impl Dispatcher {
             terminal: config.gui.terminal_app,
             session: None,
             sandbox: sandbox.as_ref(),
+            member,
         };
         run::write_script(&request, &platform::new_script_path(&runs, &schedule_stem(run.id)), None).map_err(io)?;
         self.spawn(&args).map_err(io)

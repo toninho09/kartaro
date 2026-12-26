@@ -335,7 +335,7 @@ fn a_plan_continues_its_conversation() {
     stores.pi = dir.clone();
     let owner = SessionOwner::Plan(id);
     let prepare = |s: &mut Service, resume| {
-        session::prepare(s, owner, "pi", "pi {prompt}", RunMode::Kartaro, std::path::Path::new("/"), resume)
+        session::prepare(s, owner, "pi", "pi {prompt}", RunMode::Kartaro, std::path::Path::new("/"), resume, None)
     };
     assert!(prepare(&mut s, true).is_err());
     let command = prepare(&mut s, false).unwrap();
@@ -356,7 +356,7 @@ fn a_plan_continues_its_conversation() {
 fn spend(s: &mut Service, dir: &std::path::Path, owner: SessionOwner, cost: f64) {
     use kartaro_core::session::{self, Stores};
     let mode = kartaro_core::config::RunMode::Kartaro;
-    session::prepare(s, owner, "pi", "pi {prompt}", mode, std::path::Path::new("/"), false).unwrap();
+    session::prepare(s, owner, "pi", "pi {prompt}", mode, std::path::Path::new("/"), false, None).unwrap();
     let open = s.last_session(owner).unwrap().unwrap();
     let mut stores = Stores::from_env();
     stores.pi = dir.to_path_buf();

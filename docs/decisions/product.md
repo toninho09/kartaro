@@ -887,3 +887,10 @@
 - **Decision**: `AgentChoice` has `member`. A choice is a member or a standalone agent. The core fills the preset at the start of each run. The reserve agent and a plan cannot have a member. The archive of a member removes all its uses, also from the finished cards, and removes its rows of "Agents by card".
 - **Reason**: One path for all the choices. The human decided that the finished cards also lose the member, so an archived member never works again. A row of "Agents by card" with no agent is not valid.
 - **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md) and [business-rules/projects.md](../business-rules/projects.md) (rule 30). Migration 68 adds `member_id`.
+
+## P-133 — A new conversation gets the context of its member
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: The core puts the guideline and the memory of the member before the first prompt of each new conversation. The script of each start sets or removes `KARTARO_MEMBER`. "Run agent" of a card with a member runs as the member when the CLI is the one of the member (decision of the human). A prompt that is a command stays first.
+- **Reason**: The script is the one path of all the run modes and of the sandbox. A command after other text does not run.
+- **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md) ("Context of a member"). Migration 69 adds `agent_sessions.member_id`.

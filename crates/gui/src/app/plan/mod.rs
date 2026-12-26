@@ -131,8 +131,8 @@ impl KartaroApp {
         let template =
             session::with_choice(&self.config.command_for(agent, mode), &plan.choice).map_err(|e| e.to_string())?;
         let owner = SessionOwner::Plan(plan.id);
-        let template =
-            session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume).map_err(|e| e.to_string())?;
+        let template = session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume, None)
+            .map_err(|e| e.to_string())?;
         let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
         let request = run::RunRequest {
             reference: &format!("{}-plan-{}", plan.project, plan.id),
@@ -146,6 +146,7 @@ impl KartaroApp {
             terminal: self.config.gui.terminal_app,
             session: None,
             sandbox: sandbox.as_ref(),
+            member: None,
         };
         let started = run::start(&request).map_err(|e| e.to_string())?;
         let program = kartaro_core::platform::script_program(&started.script);

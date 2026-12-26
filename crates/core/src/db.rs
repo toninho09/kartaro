@@ -783,6 +783,10 @@ ALTER TABLE tasks ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DE
 ALTER TABLE runs ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
 ALTER TABLE schedule_runs ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
 "#,
+    // 69: the member of a conversation (P-133).
+    r#"
+ALTER TABLE agent_sessions ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
+"#,
 ];
 
 /// The version of the schema that this program writes.

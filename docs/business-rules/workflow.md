@@ -176,6 +176,15 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - Only a human changes these values. An existing run keeps its agent, also after "Start over". Only the reserve agent can take it (P-95).
 - A project has at most 20 rows. A row needs a tag or a priority. A model, an effort and a profile are one word each.
 
+**Context of a member** (P-133). Each new conversation of a member starts with a text of Kartaro: the name, the guideline, the notes with their IDs and the guidance about the memory (`Service::member_context`).
+
+- This applies to the runs of the workflow (terminal, headless and ACP), "Run agent", the schedules and the conversations of a project. A conversation that continues does not get the text again.
+- The text comes before the prompt. When the prompt is a command such as `/review`, the text comes after it. In an ACP conversation the view shows the text apart from the prompt.
+- A conversation of a project always gets the context of the member. The option of the conversation controls only the instructions and the memory of the project.
+- A conversation keeps its member (`agent_sessions.member_id`), also when another card continues it. An archived member does not count.
+- The script of each start sets `KARTARO_MEMBER=<id>` for the member of the conversation. With no member, it removes the variable. The agent, the sandbox and `kartaro mcp-serve` get it from the script.
+- "Run agent" of a card with a member runs as the member when the selected CLI is the CLI of the member. The menu "Run agent" of the card has one entry for the member.
+
 **Defaults of the agents** (P-44). `config.toml` has the default agent and, for each CLI, a profile, a model and an effort. `Config::resolve` fills the empty parts at the start of a run, a plan or "Run agent":
 
 1. An empty agent becomes the default agent. With no saved default agent, or a hidden one, it is the first visible CLI on the `PATH`; when none is installed, the first visible one (P-74). A saved default agent stays, also when it is not installed.

@@ -31,6 +31,7 @@ pub(super) fn prepare(
 ) -> Result<AgentSession, Error> {
     check_command(config, choice)?;
     let agent = &choice.agent;
+    let new = !resume && !matches!((kept, owner), (Some(_), SessionOwner::Run(_)));
     let mut old = None;
     if let (Some(s), SessionOwner::Run(run)) = (kept, owner) {
         svc.adopt_session(s.id, run)?;
@@ -41,12 +42,14 @@ pub(super) fn prepare(
             last.ok_or_else(|| Error::Invalid("the agent cannot continue its conversation; start over".into()))?;
         svc.resume_session(last.id)?;
     } else {
-        svc.open_session(owner, agent, "", folder)?;
+        svc.open_session(owner, agent, choice.member, "", folder)?;
     }
     let s = svc.last_session(owner)?.ok_or_else(|| Error::NotFound("no conversation".into()))?;
     svc.mark_acp(s.id)?;
     // A refused start, for example by the sandbox, must not leave an open conversation.
-    if let Err(e) = write_files(svc, home, exe, config, &s, choice, "", prompt) {
+    // Only a new conversation gets the context of the member (P-133).
+    let context = if new { svc.member_context(s.member)? } else { String::new() };
+    if let Err(e) = write_files(svc, home, exe, config, &s, choice, &context, prompt) {
         cancel_start(svc, &s, e)?;
     }
     // The human also sees the messages before the change of the owner.
@@ -121,6 +124,7 @@ fn write_files(
         terminal: config.gui.terminal_app,
         session: None,
         sandbox: sandbox.as_ref(),
+        member: s.member,
     };
     run::write_script(&request, &platform::new_script_path(&runs, &stem), None).map_err(io)
 }
@@ -198,8 +202,11 @@ pub fn start_chat(
     let message = message.trim();
     check_message(message)?;
     check_command(config, choice)?;
-    let context = if context { svc.project_context(project)? } else { String::new() };
-    let id = svc.open_chat(project, &choice.agent, message, folder)?;
+    let project_context = if context { svc.project_context(project)? } else { String::new() };
+    let id = svc.open_chat(project, choice, message, folder)?;
+    // The context of the member goes always; the option is only for the project.
+    let context = [svc.member_context(choice.member)?, project_context];
+    let context = context.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
     launch_chat(svc, home, exe, config, id, choice, &context, message)?;
     Ok(id)
 }

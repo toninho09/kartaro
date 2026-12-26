@@ -199,7 +199,7 @@ fn the_server_opens_no_path_and_ends_with_the_sandbox() {
     let mut svc = setup.svc();
     let owner = SessionOwner::Task(svc.task("api#1").unwrap().id);
     let repo = setup.path("repo");
-    session::prepare(&mut svc, owner, "claude", "claude", RunMode::Kartaro, &repo, false).unwrap();
+    session::prepare(&mut svc, owner, "claude", "claude", RunMode::Kartaro, &repo, false, None).unwrap();
     let session = svc.last_session(owner).unwrap().unwrap().id;
     let mut sandbox = sleeper();
     let (mut server, socket) = setup.server(sandbox.id(), Some(session));

@@ -34,6 +34,8 @@ pub struct RunRequest<'a> {
     pub session: Option<i64>,
     /// The sandbox of the agent, from `Service::sandbox_policy`. Only the command of the agent is in it.
     pub sandbox: Option<&'a Policy>,
+    /// The member of the team of the agent. The script sets `KARTARO_MEMBER`, else it removes it (P-133).
+    pub member: Option<i64>,
 }
 
 /// The files of a start.
@@ -259,6 +261,7 @@ mod tests {
             terminal: TerminalApp::Terminal,
             session: None,
             sandbox: None,
+            member: None,
         }
     }
 

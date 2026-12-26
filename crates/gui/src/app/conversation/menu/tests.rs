@@ -38,6 +38,7 @@ pub(in crate::app::conversation) fn talk(
 ) -> (Entity<Conversation>, Entity<TextareaState>, Rc<Cell<usize>>, &mut VisualTestContext) {
     cx.update(gpui_component::init);
     let session = AgentSession {
+        member: None,
         id: 0,
         owner: SessionOwner::Chat(0),
         project: "api".into(),

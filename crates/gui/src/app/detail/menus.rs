@@ -125,7 +125,19 @@ pub(in crate::app) fn fill_task_menu(
         let config = &a.read(cx).config;
         config.run_agents().into_iter().map(|(bin, name)| (run_modes(config, &bin), bin, name)).collect::<Vec<_>>()
     });
-    let agents = agents.unwrap_or_default();
+    let mut agents = agents.unwrap_or_default();
+    // The member of the card comes first: its CLI runs as the member (P-133).
+    let member = app.upgrade().and_then(|a| {
+        let a = a.read(cx);
+        let id = a.svc.task(&reference).or_log("read.task").and_then(|t| t.agent?.member)?;
+        let member = a.svc.member(id).or_log("read.member")?;
+        let bin = member.choice.agent;
+        a.config.run_agents().iter().any(|(own, _)| *own == bin).then_some((bin, member.name))
+    });
+    if let Some((bin, name)) = member {
+        let modes = app.upgrade().map(|a| run_modes(&a.read(cx).config, &bin)).unwrap_or_default();
+        agents.insert(0, (modes, bin, name));
+    }
     let run_ref = reference;
     if !agents.is_empty() {
         menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {

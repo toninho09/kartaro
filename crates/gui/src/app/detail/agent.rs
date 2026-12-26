@@ -82,8 +82,12 @@ impl KartaroApp {
             Ok(exe) => exe,
             Err(e) => return self.error(e.to_string(), cx),
         };
-        // The defaults of the CLI (P-44).
-        let choice = self.config.resolve(AgentChoice::of(bin), mode);
+        // A card with a member can run as the member (P-133). Else the defaults of the CLI (P-44).
+        let choice = match task.map(|task| self.svc.run_agent_choice(task, bin)).transpose() {
+            Ok(choice) => choice.unwrap_or_else(|| AgentChoice::of(bin)),
+            Err(e) => return self.error(e.to_string(), cx),
+        };
+        let choice = self.config.resolve(choice, mode);
         let template = self.config.command_for(bin, mode);
         let template = match session::with_choice(&template, &choice) {
             Ok(template) => template,
@@ -95,6 +99,10 @@ impl KartaroApp {
                 config::fill_prompt(&self.config.prompt_for(bin), r, instructions)
             })
             .unwrap_or_default();
+        let prompt = match self.svc.member_prompt(choice.member, &prompt) {
+            Ok(prompt) => prompt,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         let runs = kartaro_core::db::home_dir().join("runs");
         let data = kartaro_core::db::home_dir();
         let sandbox = match self.svc.sandbox_policy(&project, &repo, bin, &data) {
@@ -105,7 +113,7 @@ impl KartaroApp {
         let (template, saved) = match task.map(SessionOwner::Task) {
             None => (template, None),
             Some(owner) => {
-                let command = session::prepare(&mut self.svc, owner, bin, &template, mode, &repo, false);
+                let command = session::prepare(&mut self.svc, owner, bin, &template, mode, &repo, false, choice.member);
                 match command.and_then(|c| Ok((c, self.svc.last_session(owner)?.map(|s| s.id)))) {
                     Ok(prepared) => prepared,
                     Err(e) => return self.error(e.to_string(), cx),
@@ -124,6 +132,7 @@ impl KartaroApp {
             terminal: self.config.gui.terminal_app,
             session: saved,
             sandbox: sandbox.as_ref(),
+            member: choice.member,
         };
         match run::start(&request) {
             Ok(started) if mode == config::RunMode::Kartaro => {
@@ -170,7 +179,9 @@ impl KartaroApp {
         resume: bool,
         cx: &mut Context<Self>,
     ) -> Result<Option<u64>, Error> {
-        let choice = self.config.resolve(AgentChoice::of(bin), config::RunMode::Acp);
+        // A conversation that continues keeps its member, so it needs no choice of a member.
+        let choice = if resume { AgentChoice::of(bin) } else { self.svc.run_agent_choice(task, bin)? };
+        let choice = self.config.resolve(choice, config::RunMode::Acp);
         let exe = connect::kartaro_exe()?;
         let (home, owner) = (kartaro_core::db::home_dir(), SessionOwner::Task(task));
         let id = kartaro_core::dispatch::start_talk(
@@ -245,6 +256,7 @@ impl KartaroApp {
             terminal: self.config.gui.terminal_app,
             session: Some(s.id),
             sandbox: sandbox.as_ref(),
+            member: s.member,
         };
         let started = run::start(&request).inspect_err(|_| {
             session::end(&mut self.svc, s.id).or_log("conversation.end");

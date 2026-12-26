@@ -192,6 +192,10 @@ fn powershell_text(req: &RunRequest, log: Option<&Path>) -> String {
     if let Some(home) = std::env::var_os("KARTARO_HOME") {
         text += &format!("$env:KARTARO_HOME = {}\n", powershell_string(&home.to_string_lossy()));
     }
+    text += &match req.member {
+        Some(id) => format!("$env:KARTARO_MEMBER = '{id}'\n"),
+        None => "Remove-Item Env:KARTARO_MEMBER -ErrorAction Ignore\n".into(),
+    };
     text += &format!("Set-Location -LiteralPath {}\n", path(req.repo));
     let pid_file = req.session.map(|id| path(&pid_file(req.runs, id)));
     if let Some(file) = &pid_file {
@@ -276,6 +280,7 @@ mod tests {
             .enumerate()
             {
                 let request = RunRequest {
+                    member: None,
                     reference: "api#1",
                     bin: "git",
                     mode: RunMode::Headless,
