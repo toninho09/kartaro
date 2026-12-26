@@ -715,6 +715,13 @@ fn seed_team(svc: &mut Service) -> Result<()> {
         let draft = MemberDraft { name: name.into(), use_for: use_for.into(), choice, ..Default::default() };
         ids.push(svc.create_member(&Actor::Human, "seed", draft)?);
     }
+    // Notes of the member and of the human, with a change and a deletion for the history.
+    let ana = Actor::agent("Ana")?;
+    let note = svc.add_member_note(&ana, ids[0], "Run the migration on a copy of the database first.")?;
+    svc.add_member_note(&Actor::Human, ids[0], "Ask before you delete a column.")?;
+    let old = svc.add_member_note(&ana, ids[0], "The tests of the database are slow.")?;
+    svc.update_member_note(&ana, ids[0], note, "Run each migration on a copy of the database first.")?;
+    svc.delete_member_note(&Actor::Human, ids[0], old)?;
     // One card with the first member, so the dialog "Archive" shows a use.
     let card = svc.list_tasks(Some(svc.project("seed")?.id), "status:todo", Some(1))?.into_iter().next();
     if let Some(card) = card {

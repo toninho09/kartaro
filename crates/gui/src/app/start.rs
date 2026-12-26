@@ -590,7 +590,7 @@ impl KartaroApp {
                         };
                     }
                 }
-                "team" | "team-new" | "team-archive" => {
+                "team" | "team-new" | "team-archive" | "team-memory" | "team-memory-empty" | "team-history" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_project_settings(&key, window, cx);
                         this.settings_page = settings::SettingsPage::Team;
@@ -600,6 +600,16 @@ impl KartaroApp {
                         let first = this.svc.team(&key).ok().and_then(|team| team.first().map(|m| m.id));
                         if let Some(id) = first.filter(|_| target == "team-archive") {
                             this.ask_archive_member(id, window, cx);
+                        }
+                        // The first member has notes, the second one has none.
+                        let team = this.svc.team(&key).unwrap_or_default();
+                        let member = team.get(usize::from(target == "team-memory-empty")).map(|m| m.id);
+                        let memory = ["team-memory", "team-memory-empty", "team-history"].contains(&target.as_str());
+                        if let Some(id) = member.filter(|_| memory) {
+                            this.open_member_memory(id, window, cx);
+                        }
+                        if target == "team-history" {
+                            this.show_member_history();
                         }
                     }
                 }

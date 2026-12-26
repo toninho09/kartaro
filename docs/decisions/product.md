@@ -909,3 +909,8 @@
 - **Decision** (2026-12-26): The human makes and changes the team on the page "Team" of the project settings. The form is on the page, not in a second dialog. The dialog "Archive" names the uses and says that they go back to the default agent. The test data (`kartaro dev seed`) has a team in the project `seed` only.
 - **Reason**: The page follows the other pages of a project.
 - **Consequence**: See [gui/settings.md](../gui/settings.md).
+
+## P-137 — The human sees and edits the memory of a member
+- **Decision** (2026-12-26): The memory of a member opens on the page "Team". It has the notes and a closed list "History". The history has no undo; the human copies the old text. The memory of an archived member is read only.
+- **Reason**: A member writes with no approval, so the human must see, correct and examine each change.
+- **Consequence**: See [gui/settings.md](../gui/settings.md).

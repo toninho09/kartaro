@@ -1,4 +1,5 @@
 //! The page Team of a project (P-136): the members, the form of a member and the archived members.
+//! `team_memory.rs` has the memory of a member.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div};
@@ -9,6 +10,7 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, AgentChoice, Member, MemberDraft, MemberUses, RuleKind};
 
+use super::team_memory::MemberMemory;
 use super::{hint, page, rows, setting_block, settings_group};
 use crate::app::{AgentMenu, AgentPicker, KartaroApp};
 use crate::theme;
@@ -31,6 +33,7 @@ pub(in crate::app) struct TeamForm {
     guideline: Entity<TextareaState>,
     /// The error of the last save.
     error: Option<String>,
+    pub(super) memory: MemberMemory,
 }
 
 impl TeamForm {
@@ -51,7 +54,13 @@ impl TeamForm {
                 TextareaState::new(window, cx).auto_grow(4, 12).placeholder("How this member works, and what to avoid.")
             }),
             error: None,
+            memory: MemberMemory::new(window, cx),
         }
+    }
+
+    /// The member `id` of the project, also an archived one.
+    pub(super) fn find(&self, id: i64) -> Option<&Member> {
+        self.members.iter().chain(&self.archived).find(|m| m.id == id)
     }
 
     fn draft(&self, cx: &gpui::App) -> MemberDraft {
@@ -112,18 +121,21 @@ impl KartaroApp {
         let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
         self.team_form.members = self.svc.team(&key).or_log("read.team").unwrap_or_default();
         self.team_form.archived = self.svc.archived_team(&key).or_log("read.archived_team").unwrap_or_default();
+        self.reload_member_memory();
     }
 
     /// Closes the form when the settings open.
     pub(in crate::app) fn refresh_team_inputs(&mut self) {
         self.team_form.editing = None;
         self.team_form.show_archived = false;
+        self.team_form.memory.member = None;
     }
 
     /// `true` when the form of a member has a change that is not saved.
     pub(super) fn team_has_changes(&self, cx: &gpui::App) -> bool {
         let form = &self.team_form;
-        self.settings_open && form.editing.is_some() && form.draft(cx) != form.start
+        let changed = form.editing.is_some() && form.draft(cx) != form.start;
+        self.settings_open && (changed || form.memory.has_changes(cx))
     }
 
     /// Opens the form of the member `id`, or of a new member.
@@ -213,9 +225,11 @@ impl KartaroApp {
         let (id, key) = (m.id, m.id as u64);
         let muted = cx.theme().muted_foreground;
         let line = |text: String| div().text_xs().text_color(muted).child(text);
+        let memory = Button::new(("member-memory", key)).label("Memory").ghost().small();
+        let memory = memory.on_click(cx.listener(move |this, _, w, cx| this.open_member_memory(id, w, cx)));
         let buttons = if m.archived_at.is_some() {
             let restore = Button::new(("member-restore", key)).label("Restore").ghost().small();
-            h_flex().child(restore.on_click(cx.listener(move |this, _, _, cx| {
+            h_flex().gap_1().child(memory).child(restore.on_click(cx.listener(move |this, _, _, cx| {
                 this.write(cx, |svc| svc.restore_member(&Actor::Human, id));
                 this.reload_team();
             })))
@@ -224,6 +238,7 @@ impl KartaroApp {
             let edit = Button::new(("member-edit", key)).label("Edit").ghost().small();
             h_flex()
                 .gap_1()
+                .child(memory)
                 .child(archive.on_click(cx.listener(move |this, _, w, cx| this.ask_archive_member(id, w, cx))))
                 .child(edit.on_click(cx.listener(move |this, _, w, cx| this.edit_member(Some(id), w, cx))))
         };
@@ -287,6 +302,9 @@ impl KartaroApp {
         let form = &self.team_form;
         if let Some(id) = form.editing {
             return page([self.member_form(id.is_none(), cx)]);
+        }
+        if let Some(id) = form.memory.member.filter(|id| form.find(*id).is_some()) {
+            return self.render_member_memory(id, cx);
         }
         let new = Button::new("member-new").label("New member").icon(IconName::Plus).outline().small();
         let new = h_flex().py_2().child(new.on_click(cx.listener(|this, _, w, cx| this.edit_member(None, w, cx))));

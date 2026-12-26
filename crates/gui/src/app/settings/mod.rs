@@ -22,6 +22,7 @@ mod sandbox;
 mod server;
 mod storage;
 mod team;
+mod team_memory;
 mod workflow;
 mod workflow_flow;
 
@@ -311,7 +312,12 @@ fn page(groups: impl IntoIterator<Item = AnyElement>) -> AnyElement {
 }
 
 /// A group of a page: an icon and a title, then the content in a rounded box (G-78).
-fn settings_group(icon: Icon, title: &'static str, content: impl IntoElement, cx: &gpui::App) -> AnyElement {
+fn settings_group(
+    icon: Icon,
+    title: impl Into<gpui::SharedString>,
+    content: impl IntoElement,
+    cx: &gpui::App,
+) -> AnyElement {
     let theme = cx.theme();
     let accent = theme::hex(theme::ACCENT);
     v_flex()
@@ -329,7 +335,7 @@ fn settings_group(icon: Icon, title: &'static str, content: impl IntoElement, cx
                         .bg(accent.opacity(0.14))
                         .child(icon.xsmall().text_color(accent)),
                 )
-                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title)),
+                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title.into())),
         )
         .child(
             div()
