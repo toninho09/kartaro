@@ -48,6 +48,9 @@ fn the_commands_of_a_project_run_in_its_sandbox() {
     let root = root.canonicalize().unwrap();
     let (home, repo) = (root.join("home"), root.join("repo"));
     git(&repo, &["init", "-q", "-b", "main"]);
+    // The merge makes a commit, and CI has no identity.
+    git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["config", "user.email", "a@a"]);
     git(&repo, &["commit", "-q", "--allow-empty", "-m", "a"]);
     git(&repo, &["checkout", "-qb", "work"]);
     fs::write(repo.join("one"), "1").unwrap();

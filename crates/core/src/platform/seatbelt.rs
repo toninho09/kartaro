@@ -29,6 +29,8 @@ pub(super) fn profile(policy: &Policy, temp: &[PathBuf]) -> Result<String, Strin
     rules.push(DEVICES.into());
     if let Some(data) = &policy.private {
         rules.push(format!("(deny file-read* file-write* (subpath {}))", text(data)?));
+        // A connection to a socket is not an access to its file, so `gui.sock` needs its own rule.
+        rules.push(format!("(deny network-outbound (remote unix-socket (subpath {})))", text(data)?));
         let inside = |p: &&PathBuf| p.starts_with(data);
         for path in policy.read_only.iter().filter(inside) {
             rules.push(format!("(allow file-read* (subpath {}))", text(path)?));
@@ -141,6 +143,7 @@ mod tests {
         let profile = profile(&policy, &[]).unwrap();
         let order = [
             r#"(deny file-read* file-write* (subpath "/d"))"#,
+            r#"(deny network-outbound (remote unix-socket (subpath "/d")))"#,
             r#"(allow file-read* file-write* (subpath "/d/worktrees/a"))"#,
             r#"(allow file-read-metadata (literal "/d/worktrees"))"#,
             r#"(deny file-write* (subpath "/d/worktrees/a/.git"))"#,

@@ -711,7 +711,8 @@ mod tests {
     fn change(sandbox: &mut SandboxSettings, f: impl FnOnce(&mut SandboxChange)) -> Result<(), Error> {
         let mut change = SandboxChange::default();
         f(&mut change);
-        change_sandbox(sandbox, &change, Path::new("/home/u"))
+        // Not in `/home`: on macOS it is a link.
+        change_sandbox(sandbox, &change, Path::new("/nohome/u"))
     }
 
     #[test]
@@ -719,9 +720,9 @@ mod tests {
         let mut s = SandboxSettings::default();
         change(&mut s, |c| {
             c.on = Some(true);
-            c.write = vec!["~/out/".into(), "/home/u/out".into(), "/srv/./data".into()];
+            c.write = vec!["~/out/".into(), "/nohome/u/out".into(), "/srv/./data".into()];
             c.hide = vec!["~/private".into()];
-            c.unhide = vec!["/home/u/.ssh".into(), "~/.ssh/".into()];
+            c.unhide = vec!["/nohome/u/.ssh".into(), "~/.ssh/".into()];
         })
         .unwrap();
         assert!(s.on);
@@ -731,7 +732,7 @@ mod tests {
         );
         assert_eq!(s.allowed, ["~/.ssh"]);
         change(&mut s, |c| {
-            c.no_write = vec!["/home/u/out".into()];
+            c.no_write = vec!["/nohome/u/out".into()];
             c.unhide = vec!["~/private".into()];
             c.hide = vec!["~/.ssh".into()];
         })
@@ -743,7 +744,7 @@ mod tests {
     #[test]
     fn refuses_bad_paths() {
         let mut s = SandboxSettings::default();
-        for path in ["/", "~", "~/", "/home", "/home/u", "out", "", "~bob", "/a/../b"] {
+        for path in ["/", "~", "~/", "/nohome", "/nohome/u", "out", "", "~bob", "/a/../b"] {
             assert!(change(&mut s, |c| c.write = vec![path.into()]).is_err(), "{path}");
         }
         assert!(change(&mut s, |c| c.hide = vec!["out".into()]).is_err());

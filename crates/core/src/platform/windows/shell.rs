@@ -287,6 +287,7 @@ mod tests {
                     exe: Path::new("git"),
                     terminal: TerminalApp::Terminal,
                     session: Some(i as i64),
+                    sandbox: None,
                 };
                 let script = script_path(&dir, &format!("s{i}"));
                 std::fs::write(&script, script_text(&request, None, None)).unwrap();
