@@ -82,8 +82,8 @@ fn the_commands_of_a_project_run_in_its_sandbox() {
     // The setup and the check of a merge, in the temporary folder in the data folder.
     let attack = attack(&root);
     let repository = "(echo x > \"$KARTARO_REPO/from-setup\") 2>/dev/null && echo wrote-repo";
-    let setup = format!("out=$({attack}; {repository}); test -z \"$out\" || {{ echo \"$out\"; false; }}");
-    let command = format!("test -f one || exit 3; out=$({attack}); echo \"$out\"; test -z \"$out\"");
+    let setup = format!("out=$( {attack}; {repository}); test -z \"$out\" || {{ echo \"$out\"; false; }}");
+    let command = format!("test -f one || exit 3; out=$( {attack}); echo \"$out\"; test -z \"$out\"");
     let request = |command: &str| Request {
         home: home.clone(),
         repo: repo.clone(),
