@@ -35,7 +35,7 @@ mod text;
 pub(super) use agent::{RunTarget, can_run, mode_label, run_label, run_modes};
 pub(super) use attachments::PasteTarget;
 use attachments::has_file_payload;
-use fields::{property, ref_chip, ref_links, status_pill};
+use fields::{plan_link, property, ref_chip, ref_links, status_pill};
 use menus::status_menu;
 pub(super) use menus::{fill_task_menu, priority_menu};
 pub(super) use text::{markdown, rich_text, segment};
@@ -186,6 +186,10 @@ impl KartaroApp {
             .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
             .child(property(Lucide::Link, "Waits on", self.waits_field(Some(t), cx), cx))
             .child(property(Lucide::ListChecks, "Steps", self.steps_field(cx), cx));
+        if let Some(plan) = &d.plan {
+            let link = plan_link(plan, t.project_id, cx);
+            properties = properties.child(property(Lucide::ListOrdered, "Plan", link, cx));
+        }
         // One level of subtasks (P-30): a task with subtasks has no parent, and a subtask has no subtasks.
         if t.children.1 == 0 {
             properties = properties.child(property(Lucide::CornerDownRight, "Parent", self.parent_field(t, cx), cx));

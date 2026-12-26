@@ -1,13 +1,14 @@
 //! The tab "Plans" of a project (P-38): the drafts, the plans in progress and the finished plans.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, Hsla, div};
+use gpui::{AnyElement, Context, FontWeight, Hsla, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
-use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::{PlanProgress, PlanState, RunState, Status, Task, age, now};
 
+use super::super::dialogs::PendingDiscard;
 use super::super::palette::Cmd;
 use super::super::{KartaroApp, Scope, count_pill};
 use super::cards;
@@ -44,6 +45,35 @@ impl KartaroApp {
         // The board and its selection are not on the screen.
         self.selection.clear();
         cx.notify();
+    }
+
+    /// Opens the progress of the plan `id` from a card of the project `project_id`. It closes the task
+    /// dialog and all that has priority over the tab "Plans" in the main area.
+    pub(in crate::app) fn open_plan_of_card(
+        &mut self,
+        id: i64,
+        project_id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) {
+            if self.has_unsaved_changes(cx) {
+                return self.open_discard(PendingDiscard::Plan(id, project_id), window, cx);
+            }
+            window.close_dialog(cx);
+        }
+        self.clear_dialog_state();
+        self.terminal_open = None;
+        // A draft that the database refuses keeps its page open.
+        if self.close_plan_page(cx) {
+            if self.current != Some(project_id) {
+                self.set_scope(Scope::Project(project_id));
+                self.reload(cx);
+            }
+            self.show_plans(Some(id), cx);
+            self.focus_main(window, cx);
+        }
+        self.sync_terminal_visible(cx);
     }
 
     /// Esc: from the progress to the list, and from the list to the board. `false`: no tab is open.

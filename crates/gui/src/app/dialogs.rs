@@ -168,6 +168,8 @@ pub(super) enum PendingDiscard {
     Switch(String),
     /// Close the dialog, then open the task dialog of the reference. It comes from the socket.
     OpenTask(String),
+    /// Close the dialog, then open the plan of a card: the plan and the project of the card.
+    Plan(i64, i64),
     /// Open the merge dialog of the reference (P-34).
     Merge(String),
     /// Open the revert dialog of the reference (P-77).
@@ -428,6 +430,11 @@ impl KartaroApp {
                 window.close_dialog(cx);
                 self.clear_dialog_state();
                 let _ = self.open_reference(&reference, window, cx);
+            }
+            PendingDiscard::Plan(id, project_id) => {
+                window.close_dialog(cx);
+                self.clear_dialog_state();
+                self.open_plan_of_card(id, project_id, window, cx);
             }
             PendingDiscard::Merge(reference) => {
                 self.clear_dialog_state();

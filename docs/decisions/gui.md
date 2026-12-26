@@ -1173,3 +1173,10 @@
 - **Reason**: Request of the human (2026-12-26).
 - **Consequence**: The data comes from the file of events. No database change. An agent with no cost has a line with no cost. The line also ends with the use of the 5 hour and week limits of the Claude plan, from the `_meta` data of its adapter. A window whose reset time passed does not show. Other agents do not send this data to Kartaro.
 
+
+## G-178 — The task dialog shows the plan of a card and opens it
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: A card of a plan has the property "Plan": the number of the plan, the first line of its goal and the position of the card. A click opens the progress page of the plan, with one function that all the places use. A card with no plan shows nothing new.
+- **Reason**: Request of the human: see the plan of a card and go to it.
+- **Consequence**: The data is in `TaskDetail.plan`. No database change, and no change to MCP or the CLI.
