@@ -1,6 +1,7 @@
 //! The business rules of the workflow (P-32): which cards start an agent, and when a run ends.
 
 use super::*;
+use crate::TaskDetail;
 use std::collections::HashSet;
 
 use crate::config::{Config, RunMode};
@@ -582,6 +583,23 @@ pub(crate) const SHOWN_RUN_SQL: &str = "(SELECT x.id FROM runs x JOIN runs m ON 
      ORDER BY x.state IN ('queued', 'starting', 'running', 'waiting') DESC, \
      (x.state = 'failed' AND x.rule = 'review' AND m.rule = 'review' AND x.entry = m.entry AND x.round = m.round) DESC, \
      x.id DESC LIMIT 1)";
+
+impl TaskDetail {
+    /// The run of the workflow that a full task shows: the run of `SHOWN_RUN_SQL`, when it is active or
+    /// failed.
+    pub fn shown_run(&self) -> Option<&Run> {
+        // `runs` has the newest first.
+        let last = self.runs.first()?;
+        let failed = |r: &&Run| {
+            r.state == RunState::Failed
+                && r.rule == RuleKind::Review
+                && last.rule == RuleKind::Review
+                && (r.entry, r.round) == (last.entry, last.round)
+        };
+        let run = self.runs.iter().find(|r| r.state.active()).or_else(|| self.runs.iter().find(failed));
+        Some(run.unwrap_or(last)).filter(|r| r.state.active() || r.state == RunState::Failed)
+    }
+}
 
 /// A finished dependency of a card, with the name of its worktree.
 #[derive(Clone, Debug, PartialEq, Eq)]

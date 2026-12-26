@@ -508,7 +508,7 @@ impl From<&TaskDetail> for TaskFull {
             created_at: iso(d.task.created_at),
             status_at: iso(d.task.status_at),
             no_signal_since: format::no_signal(d, now()).map(|(_, lease)| iso(lease)),
-            workflow: format::shown_run(d).map(|run| WorkflowOut {
+            workflow: d.shown_run().map(|run| WorkflowOut {
                 rule: run.rule.as_str().into(),
                 agent: run.choice.agent.clone(),
                 state: run.state.as_str().into(),

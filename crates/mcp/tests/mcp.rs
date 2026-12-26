@@ -1593,8 +1593,16 @@ async fn review_task_takes_the_run_of_a_parallel_reviewer() {
     assert!(e && out.contains("give `run`"), "{out}");
     let (e, out) = call(&client, "review_task", args(Some(999))).await;
     assert!(e && out.contains("is not a run of api#1"), "{out}");
-    for run in runs {
-        let (e, out) = call(&client, "review_task", args(Some(run))).await;
-        assert!(!e && out.starts_with("api#1 [review]"), "{out}");
-    }
+    let (e, out) = call(&client, "review_task", args(Some(runs[1]))).await;
+    assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+    svc.end_run(runs[1], "exit 0").unwrap();
+    // The later reviewer ended. The task shows the earlier one: at work, then failed.
+    let get = || call_full(&client, "get_task", json!({"id": "api#1"}));
+    let (_, out, data) = get().await;
+    assert!(out.contains("workflow: review by claude starting"), "{out}");
+    assert_eq!(data["task"]["workflow"]["agent"], "claude");
+    svc.end_run(runs[0], "exit 1").unwrap();
+    let (_, out, data) = get().await;
+    assert!(out.contains("workflow: review by claude failed"), "{out}");
+    assert_eq!(data["task"]["workflow"]["state"], "failed");
 }

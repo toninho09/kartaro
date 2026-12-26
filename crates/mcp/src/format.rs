@@ -1,8 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    Answer, CodeRound, Comment, CommentKind, Draft, Note, Plan, ReviewHistory, Run, RunState, Status, TalkAnswer, Task,
-    TaskDetail, age, lease_expired, memory_text, now, size_text,
+    Answer, CodeRound, Comment, CommentKind, Draft, Note, Plan, ReviewHistory, Status, TalkAnswer, Task, TaskDetail,
+    age, lease_expired, memory_text, now, size_text,
 };
 use std::fmt::Write;
 
@@ -148,11 +148,6 @@ pub fn no_signal(d: &TaskDetail, now: i64) -> Option<(&str, i64)> {
     Some((d.task.owner.as_deref()?, lease))
 }
 
-/// The run of the workflow that a full task shows: the last one, when it is active or failed.
-pub fn shown_run(d: &TaskDetail) -> Option<&Run> {
-    d.runs.first().filter(|r| r.state.active() || r.state == RunState::Failed)
-}
-
 /// The task line, the description and the comments.
 /// What an agent must know about a pull request (P-92).
 pub const REQUEST: &str = "The human pushes: do not push.";
@@ -165,7 +160,7 @@ pub fn task_detail(d: &TaskDetail) -> String {
     if let Some((owner, lease)) = no_signal(d, now) {
         let _ = write!(s, "\nNo signal from {owner} for {}", age(lease, now));
     }
-    if let Some(run) = shown_run(d) {
+    if let Some(run) = d.shown_run() {
         let _ = write!(s, "\nworkflow: {} by {} {}", run.rule.as_str(), run.choice.agent, run.state.as_str());
         if !run.reason.is_empty() {
             let _ = write!(s, " ({})", run.reason);

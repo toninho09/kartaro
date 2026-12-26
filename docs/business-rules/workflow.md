@@ -292,7 +292,7 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 - The use of a card is its runs and "Run agent". The use of a plan is its planner and the use of its cards.
 - A conversation counts on the day of its start, also when it continues later. `+` after a number: some conversations do not have it.
 
-**Review.** `review_task(actor, reference, verdict, comment)` needs an active `review` run on the card: `<id> has no active review run`. The reviewer does not own the card.
+**Review.** `review_task(actor, reference, verdict, comment, run)` needs an active `review` run on the card: `<id> has no active review run`. The reviewer does not own the card.
 
 - `approve`: the comment is saved and the card stays in `review`. A human approves, or Kartaro does with `auto_approve` (P-84).
 - `changes`: the comment is saved. The card goes to `todo` when the `changes` rule is on and the project has review rounds left. Else it stays in `review`.
@@ -302,6 +302,7 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 **Many reviewers** (P-123, P-124). With `review_order` = `sequence`, one run of one reviewer works at a time, in the order of `Workflow::reviewers`. `runs.reviewer` has the ID of the reviewer and `runs.round` the number of the round in the stay.
 
 - A round is the reviews of one stay in `review`. A new stay starts a new round. "Send to reviewer" also starts a new round (`round` 1 or more), from the first reviewer and with all the reviewers of that moment.
+- A full task (`get_task`), the board and the search by run state show one run of the card: an active run, else a failed run of the last review round, else the last run.
 - In sequence, the next reviewer starts after the `approve` of all before it. A `changes`, a failed run or a cancelled run stops the sequence. "Try again" continues it with the same reviewer.
 - In parallel, all the reviewers of the round that have no run start at the same time. Each one uses a slot: with one slot, they work one at a time. A failed or cancelled run does not stop the others, but the card needs its `approve`. "Try again" also works when another reviewer ended later.
 - After a `changes`, no other reviewer starts, and the runs of the round in the queue stop. The reviewers at work continue. The card goes back to `todo` when the last one gives its verdict, fails or is stopped, also when it approves.
