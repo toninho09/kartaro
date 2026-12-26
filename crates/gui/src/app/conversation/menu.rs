@@ -77,7 +77,9 @@ impl Conversation {
         let Some(input) = self.input.clone() else { return };
         input.update(cx, |input, cx| {
             let text = input.value();
-            let rest = text.find(char::is_whitespace).map_or("", |at| text[at..].trim_start());
+            // At most one space goes away: the new lines after the word stay.
+            let rest = text.find(char::is_whitespace).map_or("", |at| &text[at..]);
+            let rest = rest.strip_prefix(' ').unwrap_or(rest);
             let start = format!("{} ", item.label);
             let end = start.len();
             input.replace_all(start + rest, window, cx);

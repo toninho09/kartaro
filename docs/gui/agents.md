@@ -70,7 +70,7 @@ The sidebar section TERMINALS has one item for each open terminal of the project
 - When you answer the question of a card after the end of the turn, the agent does not get the answer. The conversation then shows "Your answer came late. Send a message to continue", and the notification has the same text (G-169).
 - The agent does not stop when the board closes. The conversation shows again at the next start.
 - The view reads only the new bytes of the file, each 150 ms, while it shows.
-- `--screenshot --open talk` shows the first open conversation (`make shot OPEN=talk`). `talk-commands` also opens the menu of the commands.
+- `--screenshot --open talk` shows the first open conversation (`make shot OPEN=talk`). `talk-commands` also opens the menu of the commands. The sample data of `scripts/docs-shots.sh` has a conversation with commands.
 
 ## Conversations of a project (P-89, G-160)
 

@@ -105,3 +105,16 @@ fn tab_chooses_and_escape_closes_until_the_text_changes(cx: &mut TestAppContext)
     assert_eq!(input.read_with(cx, |i, _| i.value().to_string()), "/compact ");
     assert!(!open(cx));
 }
+
+#[gpui::test]
+fn a_choice_keeps_the_lines_after_the_first_word(cx: &mut TestAppContext) {
+    let (_, input, _, cx) = talk(cx);
+    cx.update(|window, cx| {
+        input.update(cx, |i, cx| {
+            i.replace_all("/co\nfix the test", window, cx);
+            i.set_selected_range(3..3, cx);
+        })
+    });
+    cx.simulate_keystrokes("tab");
+    assert_eq!(input.read_with(cx, |i, _| (i.value().to_string(), i.cursor())), ("/compact \nfix the test".into(), 9));
+}

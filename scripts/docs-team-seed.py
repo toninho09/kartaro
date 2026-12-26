@@ -510,6 +510,27 @@ for day in range(3, 30):
             session(agent, created, run_id=rid, size=size)
 session("gemini", ago(days=1, hours=2), task_id=T[16], size=0.6)
 
+# One open conversation of the project, with the commands of its agent (`--open talk-commands`).
+cur.execute(
+    "INSERT INTO agent_sessions (project_id, kind, agent, session, folder, created_at, started_at, acp, turn, title) \
+     VALUES (?, 'chat', 'claude', 'claude-commands', ?, ?, ?, 1, 'idle', 'Explain the checkout flow')",
+    (P, str(REPO), ago(minutes=12), ago(minutes=12)),
+)
+COMMANDS = [
+    ("compact", "Clear the history but keep a summary in the context"),
+    ("context", "Show the use of the context"),
+    ("cost", "Show the cost and the time of the session"),
+    ("init", "Make a CLAUDE.md file with the documentation of the code base"),
+    ("review", "Review a pull request"),
+    ("security-review", "Review the pending changes for security problems"),
+]
+EVENTS = [
+    {"kind": "user", "text": "How does the checkout apply a coupon?"},
+    {"kind": "update", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "`apply` takes the value of the coupon from the total of the cart."}}},
+    {"kind": "update", "update": {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": n, "description": d} for n, d in COMMANDS]}},
+]
+(HOME / "runs" / f"acp-{cur.lastrowid}.jsonl").write_text("".join(json.dumps(e) + "\n" for e in EVENTS))
+
 cur.execute("UPDATE projects SET next_number = (SELECT max(number) + 1 FROM tasks WHERE tasks.project_id = projects.id)")
 conn.commit()
 print(f"checkout: {cur.execute('SELECT count(*) FROM tasks WHERE project_id = ?', (P,)).fetchone()[0]} cards, "
