@@ -316,7 +316,7 @@ impl KartaroApp {
     /// The mark of a card in `review` that the reviewer agent approved (G-138). The green
     /// `BadgeCheck` sits on a tint of green, so it is not the check of the code next to it.
     pub(super) fn approval_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
-        let agent = self.agent_approvals.get(&task_id)?;
+        let agents = self.agent_approvals.get(&task_id)?.join(", ");
         let green = theme::hex(theme::GREEN);
         let icon = Icon::new(Lucide::BadgeCheck).small().text_color(theme::text_color(green, cx));
         let mark = div()
@@ -325,7 +325,7 @@ impl KartaroApp {
             .p(px(2.))
             .rounded(px(4.))
             .bg(green.opacity(0.14))
-            .tooltip(tooltip_text(format!("Approved by the reviewer {agent}")))
+            .tooltip(tooltip_text(format!("Approved by the reviewer {agents}")))
             .child(icon);
         Some(mark.into_any_element())
     }

@@ -816,3 +816,10 @@
 - **Decision**: A project has 8 reviewers at most, and all of them must approve. `review` stays the first reviewer (ID 0) and its `enabled` turns the full step on or off. The reviewers run in sequence by default, and the human can select parallel. In sequence, the first `changes` stops the round. In parallel, the runs that work finish, the others do not start, and the card goes back to the author with all the comments. After the correction, all review again. Each run of a reviewer counts in `max_runs`. The card moves to `done` by itself only with `auto_approve` (P-84).
 - **Reason**: The human selected these rules (2026-12-26). The first reviewer in `review` lets an old workflow load with no migration.
 - **Consequence**: The preset needs `4 * (1 + reviewers) + 4` runs for a card. kartaro#87 only saves the configuration: the dispatcher starts the first reviewer.
+
+## P-123 — The reviewers work in sequence, and all must approve
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: A run has the ID of its reviewer and the number of its round. The next reviewer starts only after the approval of all before it. A round that the human starts with "Send to reviewer" has all the reviewers. The other rounds do not have a reviewer that was added after the card went to `review`. Only the `approve` that completes a round permits the automatic merge.
+- **Reason**: The request of the human (P-122). The number of the round also tells a send of the human, so no more data is necessary.
+- **Consequence**: Parallel reviewers work in sequence until a later change.

@@ -184,6 +184,28 @@ fn the_human_approves_in_an_assisted_project() {
 }
 
 #[test]
+fn a_card_merges_after_the_approval_of_all_reviewers() {
+    for mode in [Autonomy::Assisted, Autonomy::Automatic] {
+        let mut b = Bench::new(&format!("reviewers-{}", mode.as_str()), mode);
+        let mut wf = b.s.workflow("api").unwrap();
+        wf.extra_reviewers =
+            vec![Reviewer { name: "docs".into(), mode: Some(RunMode::Headless), ..Default::default() }];
+        b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+        let r = b.card("a");
+        b.work(&r, "f", "x\n");
+        b.verdict(&r, Verdict::Approve);
+        // One approval of two: no merge.
+        b.merge();
+        assert_eq!(b.status(&r), Status::Review);
+        assert!(b.s.agent_approvals().unwrap().is_empty() && b.s.stalled_cards().unwrap().is_empty());
+        b.verdict(&r, Verdict::Approve);
+        b.merge();
+        let done = mode == Autonomy::Automatic;
+        assert_eq!(b.status(&r), if done { Status::Done } else { Status::Review });
+    }
+}
+
+#[test]
 fn a_card_with_no_branch_goes_to_done() {
     let mut b = Bench::new("folder", Autonomy::Automatic);
     let mut wf = b.s.workflow("api").unwrap();

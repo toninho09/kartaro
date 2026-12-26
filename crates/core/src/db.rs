@@ -725,6 +725,11 @@ ALTER TABLE alerts DROP COLUMN attempts;
 ALTER TABLE alerts DROP COLUMN next_try_at;
 ALTER TABLE alerts DROP COLUMN state;
 "#,
+    // 64: the reviewer of a review run and its round in one stay in `review` (P-123).
+    r#"
+ALTER TABLE runs ADD COLUMN reviewer INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN round INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The version of the schema that this program writes.

@@ -532,6 +532,10 @@ pub struct Run {
     pub rule: RuleKind,
     /// The ID of the status change that started the run. 0 = the card is new.
     pub entry: i64,
+    /// The `Reviewer::id` of a review run. 0 for the other rules.
+    pub reviewer: i64,
+    /// The review round of the stay `entry` (P-123). More than 0: the human sent the card to the reviewers.
+    pub round: i64,
     /// The agent with the defaults of the start. A later change of the defaults does not change it.
     #[serde(flatten)]
     pub choice: AgentChoice,
@@ -591,6 +595,8 @@ pub struct Candidate {
     pub project: String,
     pub rule: RuleKind,
     pub entry: i64,
+    /// The `Reviewer::id` of a review. 0 for the other rules.
+    pub reviewer: i64,
     /// The agent, without the defaults of `Config` for a new run.
     pub choice: AgentChoice,
     /// The mode of the rule, or of the run to start again. `None`: the default of the agent.
@@ -719,6 +725,8 @@ mod tests {
             project: "api".into(),
             rule: RuleKind::Work,
             entry: 0,
+            reviewer: 0,
+            round: 0,
             choice: AgentChoice::default(),
             mode: RunMode::Kartaro,
             prompt: String::new(),

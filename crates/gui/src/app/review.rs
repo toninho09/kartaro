@@ -92,13 +92,13 @@ impl KartaroApp {
 
     /// The seal and "Approved by <agent>" of a card that the reviewer agent approved (G-149).
     fn approval_line(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
-        let agent = self.agent_approvals.get(&task_id)?;
+        let agents = self.agent_approvals.get(&task_id)?.join(", ");
         let green = theme::text_color(theme::hex(theme::GREEN), cx);
         let line = h_flex()
             .gap_1()
             .min_w_0()
             .children(self.approval_mark(task_id, cx))
-            .child(div().min_w_0().truncate().text_color(green).child(format!("Approved by {agent}")))
+            .child(div().min_w_0().truncate().text_color(green).child(format!("Approved by {agents}")))
             .child(div().flex_none().text_color(cx.theme().muted_foreground).child("·"));
         Some(line.into_any_element())
     }

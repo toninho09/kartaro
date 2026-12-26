@@ -315,7 +315,7 @@ pub struct KartaroApp {
     /// The cards in review that have a branch to merge (P-34).
     review_branches: HashMap<i64, CardBranch>,
     /// The cards in review that the reviewer agent approved, with the agent name (G-138).
-    agent_approvals: HashMap<i64, String>,
+    agent_approvals: HashMap<i64, Vec<String>>,
     merge_form: Option<merge::MergeForm>,
     revert_form: Option<revert::RevertForm>,
     request_form: Option<request::RequestForm>,

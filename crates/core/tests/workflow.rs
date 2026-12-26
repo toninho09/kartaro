@@ -242,7 +242,7 @@ fn round() -> CodeChange {
 }
 
 fn approval(s: &Service, task_id: i64) -> Option<String> {
-    s.agent_approvals().unwrap().get(&task_id).cloned()
+    s.agent_approvals().unwrap().get(&task_id).map(|agents| agents.join(", "))
 }
 
 #[test]
@@ -2257,4 +2257,174 @@ fn only_the_owner_or_the_reviewer_adds_a_subtask() {
     assert!(sub(&mut s, "codex").is_err(), "the review ended");
     // The same parent again is not a change.
     s.update_task(&agent("codex"), &free, up).unwrap();
+}
+
+/// Three reviewers in sequence: `claude`, then `codex` and `pi`.
+fn three() -> Workflow {
+    let mut wf = Workflow { review_rounds: 2, max_runs: 20, ..all_on() };
+    wf.review.choice = AgentChoice::of("claude");
+    wf.extra_reviewers = ["codex", "pi"]
+        .map(|bin| Reviewer {
+            name: bin.into(),
+            choice: AgentChoice::of(bin),
+            mode: Some(RunMode::Headless),
+            prompt: format!("Prompt of {bin}"),
+            ..Default::default()
+        })
+        .into();
+    wf
+}
+
+/// A card in review after the run of its author.
+fn in_review(wf: Workflow) -> (Service, Task) {
+    let mut s = setup(wf);
+    let task = add(&mut s, "a");
+    write(&mut s, &task.reference);
+    (s, task)
+}
+
+/// The author does the work of the next run.
+fn write(s: &mut Service, r: &str) {
+    claim(s);
+    mv(s, &agent("claude"), r, Status::Doing);
+    mv(s, &agent("claude"), r, Status::Review);
+    s.settle_runs(|_| false).unwrap();
+}
+
+/// The next reviewer gives its verdict and its process ends.
+fn review(s: &mut Service, r: &str, verdict: Verdict) -> Run {
+    let run = claim(s);
+    assert_eq!(run.rule, RuleKind::Review);
+    s.review_task(&agent("reviewer"), r, verdict, "text").unwrap();
+    s.end_run(run.id, "exit 0").unwrap();
+    s.run(run.id).unwrap()
+}
+
+fn who(run: &Run) -> (i64, i64, &str) {
+    (run.reviewer, run.round, run.choice.agent.as_str())
+}
+
+#[test]
+fn all_the_reviewers_approve_in_sequence() {
+    let (mut s, task) = in_review(three());
+    let r = &task.reference;
+    let one = claim(&mut s);
+    assert_eq!(who(&one), (0, 0, "claude"));
+    // One run at a time, also before the verdict.
+    assert!(s.run_candidates("api").unwrap().is_empty());
+    let moves = s.run_moves(&one).unwrap();
+    assert!(moves.contains("1 of 3") && moves.contains("the next reviewer starts"), "{moves}");
+    s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok").unwrap();
+    s.end_run(one.id, "exit 0").unwrap();
+    assert_eq!(approval(&s, task.id), None);
+
+    let second = review(&mut s, r, Verdict::Approve);
+    assert_eq!((who(&second), second.prompt.as_str()), ((1, 0, "codex"), "Prompt of codex"));
+    assert_eq!(approval(&s, task.id), None);
+    let third = claim(&mut s);
+    assert_eq!(who(&third), (2, 0, "pi"));
+    assert!(!s.run_moves(&third).unwrap().contains("next reviewer"));
+    s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok").unwrap();
+    s.end_run(third.id, "exit 0").unwrap();
+    assert_eq!(approval(&s, task.id).as_deref(), Some("claude, codex, pi"));
+    assert_eq!(first(&s), None);
+}
+
+#[test]
+fn changes_stop_the_round_and_all_review_again() {
+    let (mut s, task) = in_review(three());
+    let r = &task.reference;
+    review(&mut s, r, Verdict::Approve);
+    review(&mut s, r, Verdict::Changes);
+    assert_eq!(s.task(r).unwrap().status, Status::Todo);
+    write(&mut s, r);
+    for id in 0..3 {
+        assert_eq!(review(&mut s, r, Verdict::Approve).reviewer, id);
+    }
+    assert!(approval(&s, task.id).is_some());
+
+    // A send to the reviewers opens a new round with all of them.
+    s.send_to_agent(&Actor::Human, r, RuleKind::Review, &config::Config::default()).unwrap();
+    assert_eq!(approval(&s, task.id), None);
+    let again = review(&mut s, r, Verdict::Approve);
+    assert_eq!((again.reviewer, again.round), (0, 1));
+    assert_eq!(review(&mut s, r, Verdict::Approve).reviewer, 1);
+}
+
+#[test]
+fn the_rounds_count_one_time_each() {
+    let (mut s, task) = in_review(Workflow { review_rounds: 2, ..three() });
+    let r = &task.reference;
+    for _ in 0..2 {
+        review(&mut s, r, Verdict::Approve);
+        review(&mut s, r, Verdict::Changes);
+        assert_eq!(s.task(r).unwrap().status, Status::Todo);
+        write(&mut s, r);
+    }
+    review(&mut s, r, Verdict::Changes);
+    assert_eq!(s.task(r).unwrap().status, Status::Review);
+    assert_eq!(first(&s), None);
+}
+
+#[test]
+fn a_failed_reviewer_stops_the_sequence_until_a_new_try() {
+    let (mut s, task) = in_review(three());
+    let r = &task.reference;
+    review(&mut s, r, Verdict::Approve);
+    let failed = claim(&mut s);
+    s.end_run(failed.id, "exit 1").unwrap();
+    assert_eq!(state(&s, &failed), RunState::Failed);
+    assert_eq!(first(&s), None);
+
+    s.retry_run(&Actor::Human, failed.id, false).unwrap();
+    let again = review(&mut s, r, Verdict::Approve);
+    assert_eq!((again.id, again.reviewer, again.prompt.as_str()), (failed.id, 1, "Prompt of codex"));
+    assert_eq!(review(&mut s, r, Verdict::Approve).reviewer, 2);
+    assert!(approval(&s, task.id).is_some());
+}
+
+#[test]
+fn new_code_in_a_round_hides_the_approval() {
+    let (mut s, task) = in_review(three());
+    let r = &task.reference;
+    let first = review(&mut s, r, Verdict::Approve);
+    while now() <= first.started_at {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    s.update_task(&agent("claude"), r, TaskUpdate { code: Some(round()), ..Default::default() }).unwrap();
+    review(&mut s, r, Verdict::Approve);
+    review(&mut s, r, Verdict::Approve);
+    assert_eq!(approval(&s, task.id), None);
+}
+
+#[test]
+fn the_run_limit_stops_a_round() {
+    let (mut s, task) = in_review(Workflow { max_runs: 2, ..three() });
+    review(&mut s, &task.reference, Verdict::Approve);
+    let (_, _, blocked) = first(&s).unwrap();
+    assert!(blocked.unwrap().starts_with("run limit (2/2)"));
+    assert_eq!(approval(&s, task.id), None);
+}
+
+#[test]
+fn the_reviewers_can_change_during_a_review() {
+    let (mut s, task) = in_review(three());
+    let r = &task.reference;
+    review(&mut s, r, Verdict::Approve);
+    // `pi` goes away and a new reviewer comes. The card does not wait for them.
+    while now() <= s.task(r).unwrap().status_at {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let mut wf = s.workflow("api").unwrap();
+    wf.extra_reviewers.pop();
+    wf.extra_reviewers.push(Reviewer { name: "late".into(), ..Default::default() });
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    assert_eq!(review(&mut s, r, Verdict::Approve).reviewer, 1);
+    assert_eq!(first(&s), None);
+    assert_eq!(approval(&s, task.id).as_deref(), Some("claude, codex"));
+    // A send has all the reviewers of now.
+    s.send_to_agent(&Actor::Human, r, RuleKind::Review, &config::Config::default()).unwrap();
+    for id in [0, 1, 3] {
+        assert_eq!(review(&mut s, r, Verdict::Approve).reviewer, id);
+    }
 }
