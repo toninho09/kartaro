@@ -62,7 +62,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 
 With the choice of the project on (business rules §28), each start of an agent gets its `Policy` from `Service::sandbox_policy`, and puts it in `RunRequest::sandbox` (A-39). `run::write_script` saves it as `<script>.policy` in `<home>/runs`, and the script runs only the command of the agent in the sandbox: `kartaro sandbox-exec <script>.policy -- /bin/sh -c '<command>'`. The `cd`, `kartaro log` and `session-end` stay outside.
 
-The sandbox protects against accidents, not against an agent that attacks.
+The sandbox is a barrier against a hostile agent, with the limits in "Ways out of the sandbox". `crates/cli/tests/sandbox_escape.rs` starts such an agent through the dispatcher, in a worktree and in a shared folder, and each way out that is closed has its own assertion (A-43). The network stays open, the agent reads the home folder except the secrets, and it writes in the common git folder.
 
 `kartaro sandbox-exec <policy.json> -- <command>` (hidden command) reads the policy and becomes the sandbox of the system with the command: `bwrap` on Linux (A-35), `sandbox-exec` on macOS (A-37). It does not open the database, the config or the log. First it starts `kartaro mcp-serve` for the MCP of the agent (M-41). The streams, the terminal, the process group and the exit code stay.
 
@@ -111,6 +111,23 @@ Open:
 - `~/.claude.json` stays writable, because Claude Code writes it. It can name MCP servers, which run later. The commands, agents and skills of the CLIs, the plugins of Claude Code and Codex, the other programs in the caches (for example `~/.rustup` and `~/.npm`) stay writable.
 
 Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`. Kartaro does not change the sandbox of Codex: a Codex agent commits only when its command turns it off (`--sandbox danger-full-access`), with or without the sandbox of Kartaro.
+
+A real card, from the claim to the review, with the sandbox on (Linux, 2026-12-25):
+
+| CLI | Version | Mode | Result |
+|---|---|---|---|
+| Claude Code | 2.1.358 | ACP | Review. |
+| Pi | 1.11.0 | ACP | Review, after `~/.pi/pi-acp` became writable. |
+| OpenCode | 2.6.6 | ACP | Review. |
+| Junie | 26.12.2 | ACP | Review. |
+| Codex | 0.179.0 | ACP | No commit: the sandbox of Codex keeps `.git` read only. |
+| Codex | 0.179.0 | headless | No start: `codex exec` cannot approve an MCP call. |
+| Antigravity CLI | 1.6.4 | ACP | No result: it waited for a permission, and no human answered. |
+| Antigravity CLI | 1.6.4 | headless | No start: the MCP permission is denied. |
+| Command Code | 1.96.2 | ACP | Not tested: the account has no credits. |
+| Copilot CLI | 1.0.129 | ACP | Not tested: the account is not authorized. |
+
+The runs of Codex and Antigravity CLI did not use "Skip permissions".
 
 ## Processes
 

@@ -223,7 +223,8 @@ fn state_folders(var: &impl Fn(&str) -> Option<PathBuf>, home: &Path, agent: &st
             list
         }
         "codex" => vec![dir("CODEX_HOME", ".codex")],
-        "pi" => vec![dir("PI_CODING_AGENT_DIR", ".pi/agent")],
+        // The ACP adapter of Pi keeps its own list of conversations.
+        "pi" => vec![dir("PI_CODING_AGENT_DIR", ".pi/agent"), home.join(".pi/pi-acp")],
         "opencode" => vec![
             dir("XDG_DATA_HOME", ".local/share").join("opencode"),
             dir("XDG_CONFIG_HOME", ".config").join("opencode"),

@@ -210,6 +210,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-40 | 2026-12-25 | Accepted | The Linux sandbox ignores HUP, INT and TERM in `bwrap`, so a stop reaches the agent. |
 | A-41 | 2026-12-25 | Accepted | The check and the setup run in the sandbox of the project. |
 | A-42 | 2026-12-25 | Accepted | The sandbox closes the services of the system, and the CLIs of the keyring keep the session D-Bus. |
+| A-43 | 2026-12-25 | Accepted | A hostile agent proves the sandbox, and CI cannot skip it. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

@@ -290,3 +290,10 @@
 - **Decision**: The sandbox hides the sockets of the services that run a command (D-Bus, systemd of the user, Docker, Podman), removes the variables that give access to them or to an account, and keeps read only the files that a CLI or a toolchain runs later. `agy`, `copilot` and `junie` get the socket and the variable of the session D-Bus, and `kartaro project sandbox` warns about them (decision of the human). The list of the open ways is in `architecture.md`.
 - **Reason**: A local service runs a command outside the sandbox. These three CLIs read their login from the keyring through the session D-Bus, so without it the login fails. Claude Code, Codex, OpenCode and Pi log in without it (test of 2026-12-25).
 - **Alternatives**: `xdg-dbus-proxy` with only the Secret Service (a new program, and the agent reads all the keyring). No login for these CLIs in the sandbox.
+
+## A-43: A hostile agent proves the sandbox, and CI cannot skip it
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: `crates/cli/tests/sandbox_escape.rs` runs a hostile fake agent through the dispatcher. It looks at the host, not at what the agent says. When `CI` is set and the computer has no sandbox, the test fails. The Linux job installs `bubblewrap` and permits user namespaces.
+- **Reason**: A test that skips in silence proves nothing.
+- **Consequence**: A change that opens one of these ways out fails the test. The test runs itself again with a `HOME` of its own, for a secret of the default list.

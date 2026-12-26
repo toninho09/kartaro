@@ -136,8 +136,8 @@ impl KartaroApp {
         let mut main = vec![setting_row(
             "Run the agents in a sandbox",
             Some(
-                "It protects against accidents, not against an agent that attacks. An agent can write only in its \
-                 folders and cannot read the secrets. The network stays open.",
+                "An agent writes only in its folders and does not see the secrets or the board. The network stays \
+                 open. It reads the rest of your home, and it can change the other local branches.",
             ),
             switch,
             cx,

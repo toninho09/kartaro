@@ -288,13 +288,18 @@ What an agent cannot do:
 
 ### Sandbox
 
-The sandbox runs the agents of a project with less access to your computer. It is off by default. It protects against accidents, not against an agent that attacks. It works on Linux (with `bwrap`, package `bubblewrap`) and macOS. Windows has no sandbox.
+The sandbox runs the agents of a project with less access to your computer. It is off by default. It is a barrier between the agent and your computer, with the limits below. It works on Linux (with `bwrap`, package `bubblewrap`) and macOS. Windows has no sandbox.
 
 With the sandbox on:
 
 - An agent writes only in the folder of its run, the git folder of the repository, the state folders of its CLI, the caches of the toolchains, `/tmp` and the folders that you add.
 - An agent cannot read the secrets (for example `~/.ssh`, `~/.aws`, `~/.gnupg` and the tokens of `gh`) or the data folder of Kartaro.
+- The agent works on the board only through MCP, and only in its project. The check and setup commands also run in the sandbox.
 - The network stays open. An agent can send what it reads to any server.
+- An agent reads the rest of your home folder, for example other projects and tokens that are not in the list of secrets.
+- An agent writes in the state folders of its CLI and in the caches. Some files there run later with no sandbox.
+- An agent can change or delete other local branches of the repository (see below).
+- The code of an agent that you run is not in the sandbox (see below).
 - Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture.md#ways-out-of-the-sandbox)).
 
 To turn it on, open "Project settings" → "Sandbox", or run `kartaro project sandbox <key> on`. A change applies to the next start of an agent. An agent that runs does not change. When the sandbox cannot start, the agent does not start. `kartaro doctor` shows why.

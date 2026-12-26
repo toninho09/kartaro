@@ -42,6 +42,7 @@ Open points of the first sandbox (A-35, A-37, A-39).
 - The agent can write in a part of the folders of the CLI and of the caches: some of their programs run later with no sandbox.
 - A hooks folder in the work tree (`core.hooksPath`) and the `.git` file of a submodule in the work tree stay writable.
 - `~/.cargo/credentials.toml` and `~/.npmrc` can have tokens. They are not in the list of secrets.
+- A real card did not reach the review in the sandbox with Codex, Antigravity CLI, Command Code and Copilot CLI (table in `architecture.md`, "Sandbox"). Test Codex and Antigravity CLI with "Skip permissions", and the other two with an account that works. Gemini CLI and Cursor CLI are not installed.
 - The warning about the session D-Bus reads the default agent and the workflow. A card or a schedule with its own `agy`, `copilot` or `junie` gives no warning.
 
 ## Missing
