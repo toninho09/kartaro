@@ -257,7 +257,7 @@ fn is_latest(runs: &[Run], id: i64) -> bool {
         return newer.count() == 0;
     }
     present_round(runs, run.entry).0 == run.round
-        && newer.into_iter().all(|r| r.rule == RuleKind::Review && r.reviewer != run.reviewer)
+        && newer.into_iter().all(|r| r.rule == RuleKind::Review && r.entry == run.entry && r.reviewer != run.reviewer)
 }
 
 /// The reviewers that can get a new run now (P-123). No reviewer starts after a `changes` in the round. In

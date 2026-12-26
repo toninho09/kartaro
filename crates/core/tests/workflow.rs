@@ -2629,3 +2629,16 @@ fn one_reviewer_has_no_progress() {
     claim(&mut s);
     assert_eq!(states(&s, task.id), []);
 }
+
+#[test]
+fn a_run_of_an_earlier_stay_in_review_is_not_the_latest() {
+    let (mut s, task) = in_review(three());
+    let r = &task.reference;
+    review(&mut s, r, Verdict::Approve);
+    let failed = claim(&mut s);
+    s.end_run(failed.id, "exit 1").unwrap();
+    mv(&mut s, &Actor::Human, r, Status::Todo);
+    write(&mut s, r);
+    claim(&mut s);
+    assert!(!s.task_detail(r).unwrap().is_latest_run(failed.id));
+}

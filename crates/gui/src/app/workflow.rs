@@ -123,11 +123,12 @@ impl Worker {
     }
 }
 
-/// The label of a run, for example `review by claude: running`.
+/// The reviewers that approved the present round.
 pub(super) fn approved_count(reviewers: &[ReviewerProgress]) -> usize {
     reviewers.iter().filter(|r| r.state == ReviewerState::Approved).count()
 }
 
+/// The label of a run, for example `review by claude: running`.
 pub(super) fn run_text(run: &Run) -> String {
     let agent = run.choice.text();
     let mut text = format!("{} by {}: {}", run.rule.as_str(), agent, run.state.as_str());
