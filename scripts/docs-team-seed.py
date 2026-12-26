@@ -228,6 +228,27 @@ for n, deps in {3: [1, 2], 4: [2], 5: [3], 6: [3, 4], 7: [3], 8: [3], 9: [5], 10
     for d in deps:
         cur.execute("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", (T[n], T[d]))
 
+def history(n, *moves):
+    """The status changes of the card `n` of plan A from `todo`: each move is (status, time)."""
+    old = "todo"
+    for status, at in moves:
+        cur.execute("INSERT INTO task_changes (task_id, field, old_value, new_value, actor_kind, actor_name, created_at) \
+                     VALUES (?, 'status', ?, ?, 'agent', 'claude-code', ?)", (T[n], old, status, at))
+        old = status
+
+
+# The phases of plan A, for the chart "Timeline". The last move of a card is its `status_at`.
+# Card 4 was done and then reopened. Cards 10 to 12 did not start.
+history(1, ("doing", ago(days=2, hours=2)), ("review", ago(days=1, hours=23)), ("done", ago(days=1, hours=22)))
+history(2, ("doing", ago(days=2, hours=2)), ("review", ago(days=1, hours=21)), ("done", ago(days=1, hours=20)))
+history(3, ("doing", ago(days=1, hours=20)), ("awaiting_human", ago(days=1, hours=18)), ("doing", ago(days=1, hours=16)),
+        ("review", ago(days=1, hours=15)), ("done", ago(days=1, hours=14)))
+history(4, ("doing", ago(days=1, hours=19)), ("review", ago(days=1, hours=16)), ("done", ago(days=1, hours=15)),
+        ("doing", ago(days=1, hours=12)), ("review", ago(days=1, hours=10)), ("done", ago(days=1, hours=9)))
+history(5, ("doing", ago(hours=13)), ("review", ago(hours=9)), ("done", ago(hours=7)))
+history(6, ("doing", ago(hours=8)), ("review", ago(hours=6)), ("doing", ago(minutes=14)))
+history(9, ("doing", ago(minutes=6)))
+
 # Plan C: finished 12 days ago. Plan D: in progress in the project "web".
 for i, it in enumerate(PLAN_C_ITEMS, 1):
     T[25 + i] = card(P, 25 + i, it["title"], "done", owner="claude-code" if i % 2 else "codex", tags=it["tags"], plan=(PLAN_C, i), created=ago(days=12), status_at=ago(days=11, hours=20 - i * 2))

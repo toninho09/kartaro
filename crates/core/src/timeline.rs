@@ -1,5 +1,9 @@
 //! When each card of a plan was in each phase (P-129).
 
+use jiff::civil::{DateTime, Time};
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan};
+
 use crate::model::Status;
 
 /// One phase of a card: `doing`, `awaiting_human` or `review`.
@@ -78,6 +82,72 @@ pub fn milestone<'a>(cards: impl IntoIterator<Item = &'a CardTimeline>) -> Optio
         end = end.max(card.end);
     }
     end.filter(|_| delivered)
+}
+
+/// One mark of a time axis.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Tick {
+    pub at: i64,
+    pub label: String,
+}
+
+/// The steps of an axis that are shorter than one day, in minutes.
+const MINUTE_STEPS: [i64; 11] = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720];
+/// The other steps, in days.
+const DAY_STEPS: [i64; 8] = [1, 2, 7, 14, 28, 91, 182, 364];
+
+/// The marks of the axis from `from` to `to`, at most `max` (2 or more), in the local time.
+pub fn ticks(from: i64, to: i64, max: usize) -> Vec<Tick> {
+    ticks_in(from, to, max, &TimeZone::system())
+}
+
+/// The local date and time of `at`, for example `Dec 26 14:05`.
+pub fn time_label(at: i64) -> String {
+    local(at, &TimeZone::system()).map(|t| t.strftime("%b %-d %H:%M").to_string()).unwrap_or_default()
+}
+
+fn local(at: i64, tz: &TimeZone) -> Option<DateTime> {
+    Some(Timestamp::from_second(at).ok()?.to_zoned_datetime(tz.clone()).datetime())
+}
+
+/// The marks are on round local times: from midnight, and from Monday for the steps of weeks.
+fn ticks_in(from: i64, to: i64, max: usize, tz: &TimeZone) -> Vec<Tick> {
+    let room = (to - from).max(0);
+    let count = max.max(2) as i64 - 1;
+    let fits = |secs: i64| room <= secs * count;
+    let minutes = MINUTE_STEPS.into_iter().find(|m| fits(m * 60));
+    let days = DAY_STEPS.into_iter().find(|d| fits(d * 86_400));
+    // A period of many years has steps of many years.
+    let days = days.unwrap_or_else(|| 364 * (room / (364 * 86_400 * count) + 1));
+    let Some(start) = local(from, tz) else { return Vec::new() };
+    let mut date = start.date();
+    if minutes.is_none() && days % 7 == 0 {
+        date = date.saturating_sub(i64::from(date.weekday().to_monday_zero_offset()).days());
+    }
+    let mut next = date.to_datetime(Time::midnight());
+    let mut ticks: Vec<Tick> = Vec::new();
+    while let Ok(zoned) = next.to_zoned_datetime(tz.clone()) {
+        let at = zoned.timestamp().as_second();
+        if at > to {
+            break;
+        }
+        // A change of the clock can give the same time two times.
+        if at >= from && ticks.last().is_none_or(|last| at > last.at) {
+            let format = match minutes {
+                Some(_) if next.time() != Time::midnight() => "%H:%M",
+                None if days >= 91 => "%b %Y",
+                _ => "%b %-d",
+            };
+            ticks.push(Tick { at, label: next.strftime(format).to_string() });
+        }
+        let step = match minutes {
+            Some(m) => m.minutes(),
+            None => days.days(),
+        };
+        let Ok(later) = next.checked_add(step) else { break };
+        next = later;
+    }
+    ticks
 }
 
 #[cfg(test)]
@@ -184,5 +254,36 @@ mod tests {
         // A deleted card is not in the group.
         assert_eq!(milestone([&done]), Some(2));
         assert_eq!(milestone([]), None);
+    }
+
+    /// 2026-12-21 00:00 UTC, a Monday.
+    const MONDAY: i64 = 1_797_811_200;
+
+    fn labels(from: i64, to: i64) -> Vec<String> {
+        ticks_in(from, to, 6, &TimeZone::UTC).into_iter().map(|t| t.label).collect()
+    }
+
+    #[test]
+    fn the_step_of_the_axis_comes_from_the_period() {
+        let at = |h: i64, m: i64| MONDAY + h * 3600 + m * 60;
+        assert_eq!(labels(at(14, 1), at(14, 12)), ["14:05", "14:10"]);
+        assert_eq!(labels(at(9, 30), at(14, 0)), ["10:00", "11:00", "12:00", "13:00", "14:00"]);
+        assert_eq!(labels(at(18, 0), at(30, 0)), ["18:00", "21:00", "Dec 22", "03:00", "06:00"]);
+        assert_eq!(labels(at(12, 0), at(24 * 4, 0)), ["Dec 22", "Dec 23", "Dec 24", "Dec 25"]);
+        assert_eq!(labels(at(72, 0), at(24 * 30, 0)), ["Dec 28", "Jan 4", "Jan 11", "Jan 18"]);
+        assert_eq!(labels(MONDAY, MONDAY + 300 * 86_400), ["Dec 2026", "Mar 2027", "Jun 2027", "Sep 2027"]);
+        assert!(labels(MONDAY, MONDAY + 20 * 365 * 86_400).len() <= 6);
+        assert_eq!(labels(at(0, 0), at(0, 0)), ["Dec 21"]);
+        assert!(labels(i64::MAX, i64::MAX).is_empty());
+    }
+
+    #[test]
+    fn the_axis_uses_the_local_time() {
+        let tz = TimeZone::fixed(jiff::tz::offset(-3));
+        let marks = ticks_in(MONDAY, MONDAY + 6 * 3600, 4, &tz);
+        assert_eq!(marks.iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["22:00", "Dec 21", "02:00"]);
+        assert_eq!(marks[1].at, MONDAY + 3 * 3600);
+        assert_eq!(time_label(i64::MAX), "");
+        assert!(!time_label(MONDAY).is_empty() && ticks(MONDAY, MONDAY + 3600, 6).len() > 1);
     }
 }

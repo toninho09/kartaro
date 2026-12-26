@@ -22,6 +22,8 @@ pub(in crate::app) struct PlansView {
     pub project: i64,
     /// The plan whose progress shows. `None`: the list.
     pub open: Option<i64>,
+    /// The progress shows the chart "Timeline" in place of the stages.
+    pub timeline: bool,
 }
 
 impl KartaroApp {
@@ -41,10 +43,19 @@ impl KartaroApp {
         self.leave_schedules();
         self.leave_costs();
         self.leave_chats();
-        self.plans_view = Some(PlansView { project, open });
+        self.plans_view = Some(PlansView { project, open, timeline: false });
+        self.load_plan_timelines();
         // The board and its selection are not on the screen.
         self.selection.clear();
         cx.notify();
+    }
+
+    /// Selects "Stages" or "Timeline" on the progress of a plan.
+    pub(in crate::app) fn show_timeline(&mut self, timeline: bool, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.plans_view {
+            view.timeline = timeline;
+            cx.notify();
+        }
     }
 
     /// Opens the progress of the plan `id` from a card of the project `project_id`. It closes the task

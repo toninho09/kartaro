@@ -6,12 +6,15 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
+use kartaro_core::timeline::milestone;
 use kartaro_core::{PlanProgress, PlanState, Status, Task, age, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
 use super::list::{plan_number, progress_bar};
 use super::page::badge;
 use super::stages::STAGE_W;
+use super::timeline::{ChartRow, Click, chart, period};
+use crate::app::detail::segment;
 use crate::theme;
 use crate::theme::px;
 
@@ -142,6 +145,29 @@ impl KartaroApp {
                         }))
                 }))
         });
+        let timeline = self.plans_view.is_some_and(|v| v.timeline);
+        let tab = |id, label, chart: bool, cx: &mut Context<Self>| {
+            segment(id, label, timeline == chart, cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.show_timeline(chart, cx)))
+        };
+        let tabs = h_flex().flex_none().px_3().pt_2().child(
+            h_flex()
+                .p(px(2.))
+                .rounded(cx.theme().radius)
+                .bg(cx.theme().muted)
+                .child(tab("plan-tab-stages", "Stages", false, cx))
+                .child(tab("plan-tab-timeline", "Timeline", true, cx)),
+        );
+        if timeline {
+            let chart = self.render_plan_timeline(p, cx);
+            return v_flex()
+                .size_full()
+                .child(top)
+                .children(needs)
+                .child(tabs)
+                .child(div().flex_1().min_h_0().child(chart))
+                .into_any_element();
+        }
         // The stages of the plan stay, also when the dependencies of the cards change later.
         let numbers = stages(&p.plan.agent_draft().items);
         let count = numbers.iter().copied().max().unwrap_or(0);
@@ -214,7 +240,56 @@ impl KartaroApp {
             .p_3()
             .overflow_x_scroll()
             .children(columns);
-        v_flex().size_full().child(top).children(needs).child(stages).into_any_element()
+        v_flex().size_full().child(top).children(needs).child(tabs).child(stages).into_any_element()
+    }
+
+    /// The cards of each stage on a time axis, with the milestone of the stage (G-185).
+    fn render_plan_timeline(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
+        let numbers = stages(&p.plan.agent_draft().items);
+        let mut rows = Vec::new();
+        for stage in 1..=numbers.iter().copied().max().unwrap_or(0) {
+            // A deleted card has no row.
+            let cards: Vec<&Task> =
+                (0..numbers.len()).filter(|i| numbers[*i] == stage).filter_map(|i| p.cards[i].as_ref()).collect();
+            if cards.is_empty() {
+                continue;
+            }
+            let lines: Vec<_> = cards.iter().filter_map(|t| self.plan_timelines.get(&t.id)).collect();
+            rows.push(ChartRow {
+                header: true,
+                label: format!("Stage {stage}"),
+                icon: None,
+                note: None,
+                spans: Vec::new(),
+                check: None,
+                milestone: (lines.len() == cards.len()).then(|| milestone(lines)).flatten(),
+                faint: false,
+                on_click: None,
+            });
+            rows.extend(cards.into_iter().map(|t| {
+                let line = self.plan_timelines.get(&t.id);
+                let spans = line.map(|l| l.spans.clone()).unwrap_or_default();
+                let delivered = line.is_some_and(|l| l.delivered);
+                let reference = t.reference.clone();
+                let click: Click = Box::new(cx.listener(move |this, _, window, cx| {
+                    let _ = this.open_reference(&reference, window, cx);
+                }));
+                ChartRow {
+                    header: false,
+                    label: format!("{} {}", t.reference, crate::app::widgets::plain_title(&t.title)),
+                    icon: Some(t.status),
+                    note: (spans.is_empty() && !delivered).then(|| t.status.label().to_string()),
+                    check: line.filter(|l| l.delivered).and_then(|l| l.end),
+                    milestone: None,
+                    faint: t.status == Status::Archived && !delivered,
+                    on_click: Some(click),
+                    spans,
+                }
+            }));
+        }
+        let now = now();
+        let period = period(&rows, now);
+        chart(rows, period, now, cx)
     }
 
     fn render_progress_card(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {

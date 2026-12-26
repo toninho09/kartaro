@@ -10,6 +10,7 @@ mod page;
 mod panel;
 mod progress;
 mod stages;
+mod timeline;
 mod waits;
 
 use kartaro_core::alert::notice;
@@ -242,6 +243,15 @@ impl KartaroApp {
             Some(id) => self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default(),
             None => Vec::new(),
         };
+        // The charts are on the screen of the tab "Plans" only.
+        if self.plans_open() {
+            self.load_plan_timelines();
+        }
+    }
+
+    pub(in crate::app) fn load_plan_timelines(&mut self) {
+        let lines = self.current.and_then(|id| self.svc.plan_timelines(id).or_log("read.plan_timelines"));
+        self.plan_timelines = lines.unwrap_or_default();
     }
 
     /// The plans of all the projects that wait for the user.

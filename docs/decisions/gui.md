@@ -1222,3 +1222,10 @@
 - **Decision**: The list of the reviewers changes the order of the second reviewer and the next ones only. The first reviewer does not move and you cannot remove it.
 - **Reason**: Decision of the human (kartaro#90). The first reviewer is the rule "review" (P-122), with the switch of the stage.
 - **Consequence**: To get another first reviewer, change its fields.
+
+## G-185 — The timeline of a plan is a second view of its progress page
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The progress page has the selector "Stages | Timeline". "Stages" is the default and Kartaro does not save the selection. The chart is a component with rows, made of `div`s, that does not know the plans. The core calculates the marks of the axis in the local time, at most 7.
+- **Reason**: Decision of the human (plan of kartaro#97). The tab of all the plans uses the same component, and the GUI has no `jiff`.
+- **Consequence**: See [gui/agents.md](../gui/agents.md).

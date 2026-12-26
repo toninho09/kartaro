@@ -62,7 +62,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/models.rs` | The models and the profiles that the agent CLIs know. |
 | `crates/core/src/usage.rs` | The time, tokens and cost of the agents. |
 | `crates/core/src/schedule.rs`, `service_schedule.rs` | The schedules of a project. |
-| `crates/core/src/timeline.rs`, `service_timeline.rs` | When the cards of the plans were in each phase, and the milestones. |
+| `crates/core/src/timeline.rs`, `service_timeline.rs` | When the cards of the plans were in each phase, the milestones and the marks of a time axis. `crates/gui/src/app/plan/timeline.rs` is the chart. |
 | `crates/core/src/service_memory.rs` | The memory of a project. |
 | `crates/core/src/service_storage.rs` | The space of the data folder and the cleanup of old content. |
 | `crates/core/src/quota.rs`, `conflicts.rs` | The usage limit of an agent CLI. The conflicts between the cards. |

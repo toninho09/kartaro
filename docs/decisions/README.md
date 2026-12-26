@@ -407,6 +407,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-182 | 2026-12-26 | Accepted | Slack connects through a webhook or a bot, and only after a test that works. |
 | G-183 | 2026-12-26 | Accepted | ntfy connects after a test that works; only the topic can be copied later. |
 | G-184 | 2026-12-26 | Accepted | The first reviewer does not move on the Workflow page. |
+| G-185 | 2026-12-26 | Accepted | The progress page of a plan has the selector "Stages \| Timeline". The chart is a component that does not know the plans. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

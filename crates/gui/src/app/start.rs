@@ -347,6 +347,7 @@ impl KartaroApp {
             plan_page: None,
             guide: Default::default(),
             project_plans: Vec::new(),
+            plan_timelines: Default::default(),
             plans_view: None,
             archived_plans_open: false,
             archive_confirm: None,
@@ -680,12 +681,15 @@ impl KartaroApp {
                         this.open_plan(plan.id, plan::PlanTab::Card, window, cx);
                     }
                 }
-                "plan-progress" => {
+                "plan-progress" | "plan-timeline" => {
                     let in_progress = |p: &kartaro_core::PlanProgress| {
                         p.plan.state == kartaro_core::PlanState::Approved && !p.plan.archived && !p.finished()
                     };
                     if let Some(plan) = this.project_plans.iter().find(|p| in_progress(p)) {
                         this.show_plans(Some(plan.plan.id), cx);
+                        if target == "plan-timeline" {
+                            this.show_timeline(true, cx);
+                        }
                     }
                 }
                 // The revert dialog of the first plan that can revert.
