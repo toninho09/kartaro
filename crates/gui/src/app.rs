@@ -271,6 +271,10 @@ pub struct KartaroApp {
     alert_delay_input: Entity<InputState>,
     telegram_token_input: Entity<InputState>,
     telegram: settings::TelegramForm,
+    slack_webhook_input: Entity<InputState>,
+    slack_token_input: Entity<InputState>,
+    slack_search_input: Entity<InputState>,
+    slack: settings::SlackForm,
     /// The template that waits for the human to permit that it replaces the text of the command.
     alert_template: Option<usize>,
     /// `true` while the test of the alert command runs.

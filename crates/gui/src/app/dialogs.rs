@@ -192,12 +192,29 @@ pub(super) enum PendingDiscard {
 }
 
 impl KartaroApp {
+    /// Drops the connections of the page Integrations that run.
+    fn cancel_connections(&mut self) {
+        self.telegram.cancel();
+        self.slack.cancel();
+    }
+
+    /// The forms of the page Integrations of a Settings dialog that opens: empty.
+    fn reset_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_connections();
+        (self.telegram.error, self.slack.error, self.slack.way) = (None, None, None);
+        let inputs =
+            [&self.telegram_token_input, &self.slack_webhook_input, &self.slack_token_input, &self.slack_search_input];
+        for input in inputs {
+            input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+    }
+
     /// Opens a dialog. It first closes the open dialog: a dialog never opens on top of another one.
     /// When the dialog closes (any way), `dialog_closed` clears the dialog state.
     pub(super) fn open_dialog(&mut self, spec: DialogSpec, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog_seq += 1;
         let seq = self.dialog_seq;
-        self.telegram.cancel();
+        self.cancel_connections();
         if window.has_active_dialog(cx) {
             window.close_all_dialogs(cx);
         }
@@ -319,7 +336,7 @@ impl KartaroApp {
     pub(super) fn clear_dialog_state(&mut self) {
         self.settings_open = false;
         self.settings_return = false;
-        self.telegram.cancel();
+        self.cancel_connections();
         self.detail = None;
         self.detail_baseline = None;
         self.code = None;
@@ -762,8 +779,7 @@ impl KartaroApp {
             self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));
         }
         self.refresh_alert_inputs(window, cx);
-        self.telegram = Default::default();
-        self.telegram_token_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.reset_connections(window, cx);
         if self.settings_page == super::settings::SettingsPage::Integrations {
             self.check_git_logins(cx);
         }

@@ -32,6 +32,10 @@ impl KartaroApp {
         let alert_command_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Shell command that sends an alert. Empty: off."));
         let telegram_token_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("123456:ABC…"));
+        let slack_webhook_input =
+            cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("https://hooks.slack.com/services/…"));
+        let slack_token_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("xoxb-…"));
+        let slack_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search a channel"));
         let alert_delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let custom_agent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example aider"));
         let wip_limit_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
@@ -143,6 +147,21 @@ impl KartaroApp {
             cx.subscribe_in(&telegram_token_input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.connect_telegram(window, cx);
+                }
+            }),
+            cx.subscribe_in(&slack_webhook_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.connect_slack_webhook(window, cx);
+                }
+            }),
+            cx.subscribe_in(&slack_token_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.connect_slack_bot(window, cx);
+                }
+            }),
+            cx.subscribe_in(&slack_search_input, window, |_, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev {
+                    cx.notify();
                 }
             }),
             cx.subscribe_in(&alert_delay_input, window, |this, _, ev: &InputEvent, _, cx| {
@@ -389,6 +408,10 @@ impl KartaroApp {
             alert_delay_input,
             telegram_token_input,
             telegram: Default::default(),
+            slack_webhook_input,
+            slack_token_input,
+            slack_search_input,
+            slack: Default::default(),
             alert_template: None,
             alert_testing: false,
             alert_last: Vec::new(),

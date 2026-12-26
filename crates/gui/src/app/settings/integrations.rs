@@ -61,7 +61,14 @@ impl KartaroApp {
             name: "Telegram",
             body: self.render_telegram_form(cx),
         };
-        let alerts = rows([self.destination_row(telegram, cx), self.destination_row(command, cx)], cx);
+        let slack = DestinationRow {
+            destination: Destination::Slack,
+            icon: Icon::new(gpui_kit_assets::IconName::Hash),
+            name: "Slack",
+            body: self.render_slack_form(cx),
+        };
+        let alerts = [telegram, slack, command].map(|row| self.destination_row(row, cx));
+        let alerts = rows(alerts, cx);
         let git = self.render_git_servers(cx);
         page([
             settings_group(IconName::Bell.into(), "Send alerts", send, cx),

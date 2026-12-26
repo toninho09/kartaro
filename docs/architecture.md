@@ -320,6 +320,7 @@ muted = []
 mode = "webhook"            # "webhook" or "bot"
 channel_id = ""             # only for "bot"
 channel_name = ""           # only to show the channel
+workspace = ""              # only to show the workspace of the bot
 
 [integrations.ntfy]
 enabled = false

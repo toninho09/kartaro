@@ -18,6 +18,8 @@ pub const API: &str = "https://slack.com/api";
 /// The start of each incoming webhook. The tests give another one.
 pub const WEBHOOKS: &str = "https://hooks.slack.com";
 
+/// The scopes that the app of a bot needs. `groups:read` is only for the private channels.
+pub const SCOPES: [&str; 3] = ["chat:write", "channels:read", "groups:read"];
 /// The largest number of pages of `conversations.list`.
 const MAX_PAGES: usize = 50;
 /// The largest text of a block.

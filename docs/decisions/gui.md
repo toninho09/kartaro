@@ -1201,3 +1201,10 @@
 - **Decision**: The row "Telegram" asks only for the token of the bot. The user sends the message of a link to the bot, and Kartaro takes the chat from it. Kartaro saves nothing before the chat comes. `config.toml` also keeps the user name of the bot, to show it.
 - **Reason**: Request of the human: connect with no chat ID to find.
 - **Consequence**: The shared parts of a destination (hidden field, test button, "Disconnect", events) are for Slack and ntfy too.
+
+## G-182 — Slack connects only after a test that works
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The row "Slack" has two ways, webhook (recommended) and bot. Kartaro saves a connection only after a test message goes through it, and deletes the secret of the other way only then. `config.toml` also keeps the name of the workspace of the bot, to show it. The core has the list of the scopes of the app.
+- **Reason**: Request of the human.
+- **Consequence**: A connection that fails changes nothing.

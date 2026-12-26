@@ -80,6 +80,8 @@ pub struct SlackConfig {
     pub channel_id: String,
     /// Only to show the channel to the user.
     pub channel_name: String,
+    /// Only to show the workspace to the user, for `SlackMode::Bot`.
+    pub workspace: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
