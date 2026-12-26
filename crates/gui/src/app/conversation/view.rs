@@ -80,6 +80,10 @@ impl Conversation {
         });
         let id = self.id;
         cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.menu.text_changed();
+                cx.notify();
+            }
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                 // The app changes this view, so it must run after this update.
                 let app = this.app.clone();
@@ -89,6 +93,12 @@ impl Conversation {
             }
         })
         .detach();
+        if let Some(draft) = self.draft.take() {
+            input.update(cx, |s, cx| {
+                s.replace_all(draft, window, cx);
+                s.set_selected_range(draft.len()..draft.len(), cx);
+            });
+        }
         self.input = Some(input.clone());
         input
     }
@@ -319,7 +329,8 @@ impl Conversation {
             .when(working, |d| d.child(stop))
             .child(send);
         let column = v_flex().w_full().max_w(px(TEXT_W)).mx_auto().gap_1p5();
-        let column = column.child(Textarea::new(input)).child(buttons).child(self.render_facts(cx));
+        let field = self.with_menu(Textarea::new(input), cx);
+        let column = column.child(field).child(buttons).child(self.render_facts(cx));
         div().flex_none().px_4().py_2().child(column).into_any_element()
     }
 

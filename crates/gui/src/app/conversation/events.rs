@@ -53,10 +53,22 @@ pub(super) enum Part {
     Diff { path: String, lines: Vec<(char, String)> },
 }
 
+/// One command of the agent, from `available_commands_update`.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Command {
+    pub name: String,
+    pub description: String,
+    /// What the agent expects after the name. Empty = none.
+    #[allow(dead_code)] // No view shows it yet.
+    pub hint: String,
+}
+
 /// The items of a conversation, in the order of the file.
 #[derive(Default)]
 pub(super) struct Log {
     pub items: Vec<Item>,
+    /// The commands in the last list of the agent.
+    pub commands: Vec<Command>,
     /// The tokens in the context and its size.
     pub context: Option<(i64, i64)>,
     /// The values of the options `model` and `thought_level` of the agent.
@@ -234,6 +246,16 @@ impl Log {
                         *last = Some((used, resets));
                     }
                 }
+                None
+            }
+            "available_commands_update" => {
+                let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+                let list = update["availableCommands"].as_array()?.iter();
+                let command = |c: &Value| {
+                    let (name, description) = (text(&c["name"]), text(&c["description"]));
+                    Command { name, description, hint: text(&c["input"]["hint"]) }
+                };
+                self.commands = list.map(command).filter(|c| !c.name.is_empty()).collect();
                 None
             }
             "config_option_update" => {
@@ -430,6 +452,21 @@ mod tests {
             chunk("agent_message_chunk", "lo"),
         ]);
         assert_eq!(log.items, [Item::Thought("Hm".into()), Item::Agent("Hello".into())]);
+    }
+
+    #[test]
+    fn each_list_of_commands_replaces_the_old_one() {
+        let list =
+            |commands: Value| json!({"sessionUpdate": "available_commands_update", "availableCommands": commands});
+        let first = json!([{"name": "old", "description": "a"}]);
+        let second = json!([{"name": "compact", "description": "b", "input": {"hint": "focus"}}, {"name": "cost"}]);
+        let log = log(&[list(first), list(second)]);
+        let command = |name: &str, description: &str, hint: &str| Command {
+            name: name.into(),
+            description: description.into(),
+            hint: hint.into(),
+        };
+        assert_eq!(log.commands, [command("compact", "b", "focus"), command("cost", "", "")]);
     }
 
     fn call(id: &str, kind: &str, file: &str) -> Value {

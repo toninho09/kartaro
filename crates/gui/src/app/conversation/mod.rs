@@ -3,6 +3,7 @@
 //! A conversation has an ID of the terminals, so the sidebar, the tabs and the menus show it in the same way.
 
 mod events;
+mod menu;
 mod view;
 
 use kartaro_core::alert::notice;
@@ -57,6 +58,9 @@ pub(in crate::app) struct Conversation {
     /// The first render makes the field, because it needs the window.
     input: Option<Entity<TextareaState>>,
     focus_input: bool,
+    /// The text that the field gets when the first render makes it. Only `--open talk-commands` sets it.
+    draft: Option<&'static str>,
+    menu: menu::Menu,
     _read: Task<()>,
 }
 
@@ -84,6 +88,8 @@ impl Conversation {
             detail: TalkDetail::default(),
             input: None,
             focus_input: false,
+            draft: None,
+            menu: Default::default(),
             _read: Self::read(path, cx),
         }
     }
@@ -195,6 +201,11 @@ impl Conversation {
     /// The field of the next message.
     pub(super) fn message_input(&self) -> Option<&Entity<TextareaState>> {
         self.input.as_ref()
+    }
+
+    /// Types `text` in the field of a new conversation view, for a screenshot.
+    pub(super) fn set_draft(&mut self, text: &'static str) {
+        self.draft = Some(text);
     }
 
     fn focus(&mut self, cx: &mut Context<Self>) {

@@ -838,3 +838,10 @@
 - **Decision**: A message that starts with `/` and the name of a command of the agent goes to the agent with no context, no news and no text about questions. The next normal message gets them. Kartaro does not save the first context for another process.
 - **Reason**: The agent can fail to see the command, or read the added text as an argument (decision of the human).
 - **Consequence**: When the process ends after a command and before a normal message, the first context is lost.
+
+## P-126 — The message field of a conversation has its own menu of commands
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: The menu is a Kartaro element above the field. It takes the actions of its keys before the `Textarea` (`capture_action`). A choice replaces the first word and keeps the text after it.
+- **Reason**: The `Textarea` of `gpui-component` has no completion. Only the `Editor` has it.
+- **Consequence**: `@` can use the same rows.

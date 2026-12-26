@@ -630,6 +630,13 @@ impl KartaroApp {
                         this.show_terminal(id, window, cx);
                     }
                 }
+                // The same, with the menu of the commands open.
+                "talk-commands" => {
+                    if let Some(talk) = this.talks.first().cloned() {
+                        talk.update(cx, |t, _| t.set_draft("/"));
+                        this.show_talk(&talk, window, cx);
+                    }
+                }
                 // `<task>@<path>` opens the task and shows the image `path` of its code round large.
                 value if value.contains('@') => {
                     let (reference, path) = value.split_once('@').expect("the value has '@'");
