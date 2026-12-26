@@ -18,6 +18,7 @@ use kartaro_core::{
 };
 
 use super::budget::Limit;
+use super::reviewers::{ReviewerForm, stage_fields};
 use super::workflow_flow::{stage_icon, stage_name};
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::autonomy::{autonomy_cards, autonomy_name};
@@ -34,7 +35,8 @@ pub(in crate::app) struct WorkflowForm {
     prompts: [Entity<TextareaState>; 3],
     /// The stage of the diagram that shows its options.
     pub selected: RuleKind,
-    prompt_open: bool,
+    pub(super) prompt_open: bool,
+    pub(super) reviewers: ReviewerForm,
     /// The branches of the repository, for the base of the worktrees.
     branches: Vec<String>,
     /// The agent of the selected stage (P-44).
@@ -60,7 +62,8 @@ impl WorkflowForm {
         let stage_picker = AgentPicker::new(AgentMenu::OrEmpty("Default agent"), window, cx);
         cx.subscribe_in(&stage_picker, window, |this, _, AgentPicked(choice), _, cx| {
             let (kind, choice) = (this.workflow_form.selected, choice.clone());
-            this.change_workflow(|wf| wf.rule_mut(kind).choice = choice, cx);
+            let id = this.shown_reviewer();
+            this.change_workflow(|wf| *stage_fields(wf, kind, id).0 = choice, cx);
         })
         .detach();
         let reserve_picker = AgentPicker::new(AgentMenu::OrEmpty("None: wait for the reset"), window, cx);
@@ -74,6 +77,7 @@ impl WorkflowForm {
             prompts: RuleKind::ALL.map(|_| cx.new(|cx| TextareaState::new(window, cx))),
             selected: RuleKind::Work,
             prompt_open: false,
+            reviewers: ReviewerForm::default(),
             branches: Vec::new(),
             stage_picker,
             reserve_picker,
@@ -126,6 +130,7 @@ impl KartaroApp {
         let form = &self.workflow_form;
         let prompt = |kind: RuleKind| form.prompts[index(kind)].read(cx).value();
         RuleKind::ALL.iter().any(|kind| prompt(*kind).trim() != form.saved.rule(*kind).prompt.trim())
+            || form.reviewers.has_changes(&form.saved, cx)
             || !form.route_tag.read(cx).value().trim().is_empty()
     }
 
@@ -138,6 +143,8 @@ impl KartaroApp {
         form.branches = repo.map(|repo| merge::targets(&repo)).unwrap_or_default();
         form.confirm = None;
         form.setup = None;
+        form.reviewers = ReviewerForm::default();
+        self.reviewer_fields(window, cx);
         for kind in RuleKind::ALL {
             let value = self.workflow_form.saved.rule(kind).prompt.clone();
             self.set_rule_prompt(kind, value, window, cx);
@@ -163,6 +170,8 @@ impl KartaroApp {
                 self.set_rule_prompt(kind, String::new(), window, cx);
             }
         }
+        self.workflow_form.reviewers.prompts.retain(|_, p| !p.read(cx).value().is_empty());
+        self.reviewer_fields(window, cx);
     }
 
     /// Shows the options of a stage. The prompt is open when the user wrote one.
@@ -287,9 +296,8 @@ impl KartaroApp {
 
     /// The note of a headless stage. Kartaro can propose a command for some CLIs (P-75). An agent that
     /// skips the permissions needs no note (P-79).
-    fn permissions_banner(&self, kind: RuleKind, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let wf = &self.workflow_form.saved;
-        let agent = self.config.resolve(wf.rule(wf.agent_rule(kind)).choice.clone(), RunMode::Headless).agent;
+    fn permissions_banner(&self, choice: AgentChoice, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let agent = self.config.resolve(choice, RunMode::Headless).agent;
         if self.config.skips_permissions(&agent, RunMode::Headless) {
             return None;
         }
@@ -474,7 +482,12 @@ impl KartaroApp {
     fn stage_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let kind = self.workflow_form.selected;
         let i = index(kind);
-        let rule = self.workflow_form.saved.rule(kind).clone();
+        let reviewer = self.shown_reviewer();
+        // The fields of the stage, or of the selected reviewer.
+        let mut shown = self.workflow_form.saved.clone();
+        let mut rule = shown.rule(kind).clone();
+        let (choice_of, mode_of, prompt_of) = stage_fields(&mut shown, kind, reviewer);
+        (rule.choice, rule.mode, rule.prompt) = (choice_of.clone(), *mode_of, prompt_of.clone());
         let text = match kind {
             RuleKind::Work => {
                 "Starts when a card is in Todo and waits on no other card. Writes the code and moves the card to Review."
@@ -505,9 +518,15 @@ impl KartaroApp {
                     this.change_workflow(|wf| wf.auto_approve = on, cx);
                 }),
             );
-            let text = "When the reviewer approves, Kartaro merges the card into the base branch and moves it to Done. \
-                        It does not push. Off: you approve.";
+            let text = if self.workflow_form.saved.extra_reviewers.is_empty() {
+                "When the reviewer approves, Kartaro merges the card into the base branch and moves it to Done. \
+                 It does not push. Off: you approve."
+            } else {
+                "When all the reviewers approve, Kartaro merges the card into the base branch and moves it to Done. \
+                 It does not push. Off: you approve."
+            };
             items.push(setting_row("Approve automatically", Some(text), switch, cx));
+            items.push(self.reviewers_block(cx));
         }
 
         if kind == RuleKind::Work {
@@ -542,7 +561,7 @@ impl KartaroApp {
         let mode = h_flex().gap_1p5().children(modes.into_iter().enumerate().map(|(n, (icon, mode))| {
             choice(("rule-mode", n), mode_name(mode), rule.mode == mode).icon(Icon::new(icon)).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    this.change_workflow(|wf| wf.rule_mut(kind).mode = mode, cx);
+                    this.change_workflow(|wf| *stage_fields(wf, kind, reviewer).1 = mode, cx);
                 },
             ))
         }));
@@ -555,6 +574,8 @@ impl KartaroApp {
         items.push(setting_block("Opens in", Some(where_text), mode, cx));
 
         let open = self.workflow_form.prompt_open;
+        let extra = self.workflow_form.reviewers.prompts.get(&reviewer).filter(|_| reviewer != 0);
+        let prompt_field = extra.unwrap_or(&self.workflow_form.prompts[i]).clone();
         let mut prompt = v_flex().gap_1p5().py_2().child(
             h_flex()
                 .gap_2()
@@ -576,15 +597,16 @@ impl KartaroApp {
                 })),
         );
         if open {
+            let field = prompt_field.clone();
             let save = Button::new("rule-prompt").label("Save").outline().small().on_click(cx.listener(
                 move |this, _, _, cx| {
-                    let text = this.workflow_form.prompts[i].read(cx).value().to_string();
-                    if this.change_workflow(|wf| wf.rule_mut(kind).prompt = text, cx) {
+                    let text = field.read(cx).value().to_string();
+                    if this.change_workflow(|wf| *stage_fields(wf, kind, reviewer).2 = text, cx) {
                         this.notice("Saved the prompt", cx);
                     }
                 },
             ));
-            prompt = prompt.child(Textarea::new(&self.workflow_form.prompts[i])).child(
+            prompt = prompt.child(Textarea::new(&prompt_field)).child(
                 h_flex()
                     .gap_2()
                     .child(div().flex_1().min_w_0().text_xs().text_color(cx.theme().muted_foreground).child(
@@ -615,7 +637,14 @@ impl KartaroApp {
                 )));
             banner(Icon::new(stage_icon(kind)), ready_text(count), buttons, accent)
         });
-        let permissions = (rule.mode == Some(RunMode::Headless)).then(|| self.permissions_banner(kind, cx)).flatten();
+        let permissions = (rule.mode == Some(RunMode::Headless))
+            .then(|| {
+                let own = self.workflow_form.saved.agent_rule(kind);
+                let choice =
+                    if own == kind { rule.choice.clone() } else { self.workflow_form.saved.rule(own).choice.clone() };
+                self.permissions_banner(choice, cx)
+            })
+            .flatten();
 
         let t = cx.theme();
         v_flex()

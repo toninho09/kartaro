@@ -100,7 +100,12 @@ impl KartaroApp {
         let running = if kind == RuleKind::Review { self.stage_runs(key, kind) } else { 0 };
         let mode = super::workflow::mode_name(rule.mode);
         let own_agent = self.workflow_form.saved.agent_rule(kind) == kind;
-        let agent = if own_agent { self.choice_label(&rule.choice) } else { "Same as Author".into() };
+        let others = self.workflow_form.saved.extra_reviewers.len();
+        let agent = match own_agent {
+            _ if kind == RuleKind::Review && others > 0 => format!("{} reviewers", others + 1),
+            true => self.choice_label(&rule.choice),
+            false => "Same as Author".into(),
+        };
         let toggle = Switch::new(("stage-on", i))
             .xsmall()
             .checked(on)

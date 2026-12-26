@@ -17,6 +17,7 @@ mod memory;
 mod ntfy;
 mod project;
 mod prompts;
+mod reviewers;
 mod sandbox;
 mod server;
 mod storage;

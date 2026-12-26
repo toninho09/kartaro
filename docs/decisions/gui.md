@@ -1215,3 +1215,10 @@
 - **Decision**: The row "ntfy" saves a connection only after a test message goes through it. After the save, "Copy the topic" puts the topic in the clipboard; the page does not print it, and no other secret can be copied. A server with `http://` gets a warning and is accepted.
 - **Reason**: Request of the human (kartaro#85). The app of the phone needs the topic.
 - **Consequence**: The topic can go to the clipboard at any time while ntfy is connected.
+
+## G-184 — The first reviewer does not move on the Workflow page
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The list of the reviewers changes the order of the second reviewer and the next ones only. The first reviewer does not move and you cannot remove it.
+- **Reason**: Decision of the human (kartaro#90). The first reviewer is the rule "review" (P-122), with the switch of the stage.
+- **Consequence**: To get another first reviewer, change its fields.
