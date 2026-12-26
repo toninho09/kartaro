@@ -303,7 +303,7 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 
 - A round is the reviews of one stay in `review`. A new stay starts a new round. "Send to reviewer" also starts a new round (`round` 1 or more), from the first reviewer and with all the reviewers.
 - The next reviewer starts after the `approve` of all before it. A `changes`, a failed run or a cancelled run stops the sequence. "Try again" continues it with the same reviewer.
-- In a round that the human did not start, a reviewer that was added after the card went to `review` does not review. A removed reviewer is not necessary.
+- In a round that the human did not start, a reviewer that was added after the card went to `review` does not review. A removed reviewer is not necessary. When the removal leaves all the other reviewers approved, the card shows the approval and waits for the human, also with `auto_approve`: only an `approve` merges.
 - Each run uses the agent, the mode and the prompt of its reviewer, also with the reserve agent (P-95) and after "Try again".
 - `review_rounds` counts the rounds with a `changes`, not the verdicts. `max_runs` counts each run.
 - `{moves}` tells the reviewer that its `approve` is 1 of N, and if the next reviewer starts after it.
