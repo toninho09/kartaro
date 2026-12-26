@@ -817,11 +817,14 @@ impl KartaroApp {
                         }
                     }))
             }));
-        let same_text = if page.worktrees {
+        let mut same_text = String::from(if page.worktrees {
             "The cards start one at a time and continue one conversation. They share one branch, which merges when all of them are done"
         } else {
             "The cards start one at a time and continue one conversation"
-        };
+        });
+        if page.draft.items.iter().any(|d| !d.skip && self.active_member(d.item.member).is_some()) {
+            same_text += ". With different members, each member continues its own conversation in its cards";
+        }
         let same_agent = div().id("plan-same-agent-row").flex_none().tooltip(tooltip_text(same_text)).child(
             Checkbox::new("plan-same-agent").label("Same agent for all the cards").checked(page.same_agent).on_click(
                 cx.listener(|this, on: &bool, _, cx| {

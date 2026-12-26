@@ -447,3 +447,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-137 | 2026-12-26 | Accepted | The page "Team" shows and edits the memory of a member, with its history. |
 | P-136 | 2026-12-26 | Accepted | The project settings have the page "Team": the members, their form, archive with the uses, and restore. |
 | P-138 | 2026-12-26 | Accepted | The agent fields offer the members before the CLIs; a warning shows when a member can review their own work. |
+| P-139 | 2026-12-26 | Accepted | The plan dialog offers the members; a draft card shows its member and the human changes it. |

@@ -160,6 +160,14 @@ The sidebar shows the state of each terminal: a green icon while it works, a mut
    To do plans one after the other, select the first plan in "Waits for". No agent starts a card of the second plan before the first plan is finished. With worktrees, the code of the first plan must also be merged. You can change this later on the page of the plan.
 6. Follow the plan in the tab "Plans" of the project. "Needs you" shows the cards that wait for your answer, your review or a new start.
 
+### A team of agents (optional)
+
+A project can have a team. A member is an agent with a name, a model, a guideline and its own memory. Without a team, all works as before.
+
+1. Create a member: open "Project settings" → "Team" and click "New member". Give it a name, the text "when to use", the agent and a guideline. Click "Create".
+2. Use it in a plan: in "Plan with agent", you can select a member as the planner. The planner suggests a member for some cards of the draft. To change it, select the card, click "Edit" and select a member or "No member". With "No member", the workflow decides.
+3. See the memory: on the page "Team", click "Memory" on a member. The member writes notes by itself. You can change or delete each note, and "History" shows each change.
+
 ## 5. The work loop
 
 The agent does this:

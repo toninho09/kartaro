@@ -41,7 +41,11 @@ impl KartaroApp {
     fn start_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.goal_form else { return };
         let (project, goal) = (form.project.clone(), form.goal.read(cx).value().to_string());
-        let choice = self.config.resolve(form.picker.read(cx).choice.clone(), RunMode::Kartaro);
+        let mut choice = form.picker.read(cx).choice.clone();
+        // A member brings its preset. The defaults here would replace it with the default agent (P-135).
+        if choice.member.is_none() {
+            choice = self.config.resolve(choice, RunMode::Kartaro);
+        }
         match self.try_write(cx, |svc| svc.start_plan(&Actor::Human, &project, &goal, choice)) {
             Ok(plan) => {
                 self.goal_form = None;

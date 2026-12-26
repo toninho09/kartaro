@@ -41,6 +41,11 @@ impl KartaroApp {
         self.members.iter().find(|m| m.id == id)
     }
 
+    /// The member `id`, when it is not archived.
+    pub(super) fn active_member(&self, id: Option<i64>) -> Option<&Member> {
+        self.member_of(id?).filter(|m| m.archived_at.is_none())
+    }
+
     /// The members that a picker of the project offers.
     pub(super) fn team_of(&self, project: &str) -> Vec<&Member> {
         self.members.iter().filter(|m| m.project == project && m.archived_at.is_none()).collect()

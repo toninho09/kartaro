@@ -140,17 +140,23 @@ impl KartaroApp {
             })
             .child(menu);
         let content = match &page.edit {
-            Some(inputs) => self.render_plan_fields(inputs, i, cx),
-            None => self.render_plan_reading(i, &d.item, cx),
+            Some(inputs) => self.render_plan_fields(plan, inputs, i, cx),
+            None => self.render_plan_reading(plan, i, &d.item, cx),
         };
         let changed = match page.change_of(plan, i) {
             Some(Change::Changed(n)) => plan.previous.get(n).zip(d.origin.and_then(|o| plan.items.get(o - 1))),
             _ => None,
         };
         let changed = changed.map(|(before, after)| {
+            let text = |item: &PlanItem, all: &[PlanItem]| {
+                let mut text = lines(item, all);
+                let member = item.member.and_then(|id| self.member_of(id));
+                text.extend(member.map(|m| format!("Member {}", m.name)));
+                text
+            };
             section(
                 "What the agent changed",
-                diff_lines(&lines(before, &plan.previous), &lines(after, &plan.items), cx),
+                diff_lines(&text(before, &plan.previous), &text(after, &plan.items), cx),
                 cx,
             )
         });
@@ -165,7 +171,7 @@ impl KartaroApp {
     }
 
     /// The card as text.
-    fn render_plan_reading(&self, i: usize, item: &PlanItem, cx: &mut Context<Self>) -> AnyElement {
+    fn render_plan_reading(&self, plan: &Plan, i: usize, item: &PlanItem, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let empty = item.title.trim().is_empty();
         let needed: Vec<usize> = self.plan_page.as_ref().map_or(Vec::new(), |p| {
@@ -208,6 +214,12 @@ impl KartaroApp {
                         )
                     }),
             )
+            .children(self.shows_member(plan, item).then(|| {
+                let name = self.active_member(item.member).map(|_| self.agent_name("", item.member));
+                let name = div().text_sm().child(name.unwrap_or_else(|| "No member".into()));
+                let content = v_flex().gap_1().child(name).children(self.archived_member_note(item, cx));
+                section("Member", content.into_any_element(), cx)
+            }))
             .child(description)
             .when(!item.steps.is_empty(), |d| d.child(section("Steps", steps.into_any_element(), cx)))
             .when(!item.waits_on.is_empty(), |d| {
@@ -248,8 +260,54 @@ impl KartaroApp {
             .into_any_element()
     }
 
+    /// A project with no team shows no member (P-138).
+    fn shows_member(&self, plan: &Plan, item: &PlanItem) -> bool {
+        item.member.is_some() || !self.team_of(&plan.project).is_empty()
+    }
+
+    /// Why a card with an archived member has no member.
+    fn archived_member_note(&self, item: &PlanItem, cx: &gpui::App) -> Option<AnyElement> {
+        let member = self.member_of(item.member?).filter(|m| m.archived_at.is_some())?;
+        let text = format!("{} is archived. The workflow decides who does the card.", member.name);
+        Some(div().text_xs().text_color(cx.theme().muted_foreground).child(text).into_any_element())
+    }
+
+    /// The selector of the member of the card: the team and "No member".
+    fn render_plan_member(&self, plan: &Plan, i: usize, item: &PlanItem, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.active_member(item.member).map(|m| m.id);
+        let label = match current {
+            Some(id) => self.agent_name("", Some(id)),
+            None => "No member".into(),
+        };
+        let mut options = vec![("No member".to_string(), None)];
+        let team = self.team_of(&plan.project);
+        options.extend(team.iter().map(|m| (self.agent_name("", Some(m.id)), Some(m.id))));
+        let app = cx.entity().downgrade();
+        let button = Button::new("plan-member")
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .child(Icon::new(Lucide::CircleUser).xsmall())
+                    .child(label)
+                    .child(Icon::new(IconName::ChevronDown).xsmall()),
+            )
+            .outline()
+            .small()
+            .dropdown_menu(move |mut menu, _, _| {
+                for (label, member) in options.clone() {
+                    let app = app.clone();
+                    let entry = PopupMenuItem::new(label).checked(member == current);
+                    menu = menu.item(entry.on_click(move |_, _, cx| {
+                        let _ = app.update(cx, |this, cx| this.change_plan_item(cx, i, |d| d.item.member = member));
+                    }));
+                }
+                menu
+            });
+        v_flex().items_start().gap_1().child(button).children(self.archived_member_note(item, cx)).into_any_element()
+    }
+
     /// The fields of the card.
-    fn render_plan_fields(&self, inputs: &ItemInputs, i: usize, cx: &mut Context<Self>) -> AnyElement {
+    fn render_plan_fields(&self, plan: &Plan, inputs: &ItemInputs, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let items = self.plan_page.as_ref().map(|p| p.draft.items.as_slice()).unwrap_or_default();
         let Some(item) = items.get(i).map(|d| &d.item) else { return div().into_any_element() };
         let priorities =
@@ -283,6 +341,9 @@ impl KartaroApp {
         v_flex()
             .gap_3()
             .child(section("Title", Input::new(&inputs.title).into_any_element(), cx))
+            .when(self.shows_member(plan, item), |d| {
+                d.child(section("Member", self.render_plan_member(plan, i, item, cx), cx))
+            })
             .child(section("Description", Textarea::new(&inputs.description).into_any_element(), cx))
             .child(section("Steps", Textarea::new(&inputs.steps).into_any_element(), cx))
             .child(section("Tags", Input::new(&inputs.tags).into_any_element(), cx))

@@ -93,7 +93,7 @@ The sidebar section TERMINALS has one item for each open terminal of the project
 
 `app/agent_picker.rs` and `app/members.rs`. A project with no team looks as before.
 
-- The menu of the agent fields shows the empty choice (when there is one), then the active members (`Ana · Claude Code`), then the CLIs. These places have it: the agent of a card, the stages and the reviewers, "Agents by card", the schedules (card and agent) and a new conversation. The reserve agent, Settings → Agents, the page "Team" and the plan dialog do not.
+- The menu of the agent fields shows the empty choice (when there is one), then the active members (`Ana · Claude Code`), then the CLIs. These places have it: the agent of a card, the stages and the reviewers, "Agents by card", the schedules (card and agent) and a new conversation and the plan dialog (the planner). The reserve agent, Settings → Agents and the page "Team" do not.
 - With a member, the fields of the profile, the model and the effort are hidden. A short text shows the preset: the CLI, then the profile, the model and the effort.
 - The members are in memory and a reload reads them. The render runs no SQL (G-67).
 - The warning "Ana can review their own work." shows below the reviewers when a member reviews (the stage is on) and is also the author of the stage "Author" or of a row of "Agents by card". The same warning shows below the agent of a card whose member reviews. It does not stop a save.
@@ -122,7 +122,7 @@ A row has the card (a click opens it), the last output line, the rule, the agent
 
 ## Plan with an agent (P-35, G-113)
 
-`crates/gui/src/app/plan/`. "Plan with agent…" is in the menu of a project, in the header as "Plan with agent" (G-157), in the palette and in the Todo column of a project with no cards. The project needs a linked folder. The dialog (`goal.rs`) asks for the goal and the agent.
+`crates/gui/src/app/plan/`. "Plan with agent…" is in the menu of a project, in the header as "Plan with agent" (G-157), in the palette and in the Todo column of a project with no cards. The project needs a linked folder. The dialog (`goal.rs`) asks for the goal and the agent, which can be a member of the team.
 
 The page of the plan (`page.rs`) takes the place of the board. The page of a draft shows the number of the plan (`#14`) before the goal. It opens when the plan starts, from "Waiting for me", and from the terminal of the agent in the sidebar. The plan is in the count of "Waiting for me" until you create the cards or discard the plan.
 
@@ -130,6 +130,7 @@ The page of the plan (`page.rs`) takes the place of the board. The page of a dra
 - **Stages** (`stages.rs`): one column for each stage. A card is one stage after the last card that it waits for. The cards of a stage *can* run at the same time; the workflow of the project has the real limit. A card shows its number, title, priority, tags and number of steps. The badges are "New" and "Changed" (by the agent, in the last draft), "Edited" and "Yours" (by you). The selected card shows its neighbors with a border and "Needed first" or "Waits for it".
 - **Checkbox of a card**: a card with no check is not created. A note tells which cards do not wait for it any more.
 - **Panel** (`panel.rs`): "Card" shows the card as text, "Edit" opens the fields, and "…" moves or removes the card. It also has the comment for the agent and what the agent changed. "Plan" has the whole goal, the decisions for all the cards (P-37), the comment on the whole plan and the cards that the last draft removed. "Agent" has the terminal.
+- **Members** (P-139): in a project with a team, a card of the draft shows its member, and "Card" has the line "Member". The fields of the card have a selector with the active members and "No member" (the workflow decides). A change is an edit of the human. A card whose member is archived shows "No member", and the panel tells the name. With a member on a card, the tooltip of "Same agent for all the cards" tells that each member continues its own conversation.
 - **Save**: each change saves itself after 500 ms, and when the page closes or Kartaro quits. An error keeps the text on the screen.
 - **Ask for changes**: sends one line to the terminal of the agent, or one message to its conversation (P-80) (the prompt "Changes to a plan", G-112). The agent reads your changes and comments with `get_plan`. The comment fields become empty, and the panel shows the text below "Sent to the agent" until the new draft. The button is off until you write or change something more. When the agent stopped, the button is "Ask again": Kartaro starts the agent again with the same request.
 - **A new draft**: a note counts the new, changed and removed cards until "Got it". When you changed the draft after the request, your changes stay and "Use the new draft" replaces them.

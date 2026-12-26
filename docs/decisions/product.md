@@ -919,3 +919,8 @@
 - **Decision** (2026-12-26): The agent fields list the members of the team before the CLIs. A member has no fields for the profile, the model and the effort. The GUI shows the name of the member, with the CLI as the second text. A member "can review their own work" when the stage "Reviewer" is on, the member is a reviewer, and the member is also the author of the stage "Author" or of a row of "Agents by card". The card shows the warning when its member is a reviewer. The warning does not stop a save.
 - **Reason**: A review by the same member is weak, but the human can want it.
 - **Consequence**: `Workflow::reviews` and `Workflow::self_reviewers` have the rule. See [gui/agents.md](../gui/agents.md).
+
+## P-139 — The draft of a plan shows the members
+- **Decision** (2026-12-26): The plan dialog offers the members as the planner. A draft card shows its member, and its fields have a selector with the active members and "No member". A card with an archived member shows "No member" and the name in a note. A project with no team shows nothing new.
+- **Reason**: The human must see and change who does each card before the approval.
+- **Consequence**: See [gui/agents.md](../gui/agents.md). The draft keeps the ID of an archived member, and the approval drops it (P-135).

@@ -46,7 +46,7 @@ impl KartaroApp {
             TextareaState::new(window, cx).auto_grow(4, 12).placeholder("What do you want to build or change?")
         });
         goal.update(cx, |s, cx| s.focus(window, cx));
-        let picker = AgentPicker::new(AgentMenu::Agents, window, cx);
+        let picker = AgentPicker::with_team(AgentMenu::Agents, window, cx);
         let choice = AgentChoice::of(self.config.default_agent());
         picker.update(cx, |p, cx| p.sync(&choice, Some(RunMode::Kartaro), Some(project), cx));
         self.goal_form = Some(GoalForm { project: project.to_string(), picker, goal });
