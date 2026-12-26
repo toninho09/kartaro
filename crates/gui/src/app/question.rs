@@ -3,7 +3,7 @@
 
 use gpui::FontWeight;
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, EventEmitter, SharedString, WeakEntity, Window, div};
+use gpui::{AnyElement, App, Context, Entity, EventEmitter, KeyUpEvent, SharedString, WeakEntity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
@@ -101,14 +101,12 @@ impl AnswerForm {
         self.others.iter().any(|i| !i.read(cx).value().trim().is_empty())
     }
 
-    /// Selects the option `oi` of the question `qi`, or clears it. A question with one choice
-    /// keeps one selected option.
+    /// Selects the option `oi` of the question `qi`, or clears it. With no option, the "Other" text
+    /// is the full answer.
     fn toggle_option(&mut self, qi: usize, oi: usize, multi: bool, cx: &mut Context<Self>) {
         let sel = &mut self.selected[qi];
         if let Some(p) = sel.iter().position(|&s| s == oi) {
-            if multi {
-                sel.remove(p);
-            }
+            sel.remove(p);
         } else {
             if !multi {
                 sel.clear();
@@ -199,6 +197,16 @@ impl Render for AnswerForm {
                 // Each option is a tile. The selected tile has the accent color (G-78).
                 options = options.child(
                     div()
+                        .id(SharedString::from(format!("answer-tile-{qi}-{oi}")))
+                        // A checked `Radio` ignores the click and the space key. The tile clears it.
+                        .when(checked && !multi, |d| {
+                            d.on_click(cx.listener(move |this, _, _, cx| this.toggle_option(qi, oi, multi, cx)))
+                                .on_key_up(cx.listener(move |this, e: &KeyUpEvent, _, cx| {
+                                    if e.keystroke.key == "space" {
+                                        this.toggle_option(qi, oi, multi, cx);
+                                    }
+                                }))
+                        })
                         .px_3()
                         .py_2()
                         .rounded(px(8.))
