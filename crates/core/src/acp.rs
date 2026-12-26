@@ -19,7 +19,9 @@ use form::Form;
 pub use form::TalkTools;
 
 use crate::journal::{self, OrLog};
-use crate::{AcpRequest, AcpRequestKind, AgentChoice, Answer, Error, Service, TalkQuestion, connect, db, platform};
+use crate::{
+    AcpRequest, AcpRequestKind, AgentChoice, Answer, Error, Service, TalkQuestion, connect, db, files, platform,
+};
 
 /// The time between two looks at the database.
 const POLL: Duration = Duration::from_millis(250);
@@ -105,6 +107,8 @@ pub(crate) struct Talk<'a> {
     /// The row in `agent_sessions`.
     row: i64,
     session: String,
+    /// The folder of the conversation.
+    folder: PathBuf,
     input: ChildStdin,
     lines: Receiver<String>,
     events: File,
@@ -153,6 +157,7 @@ impl<'a> Talk<'a> {
             svc,
             row,
             session: String::new(),
+            folder: PathBuf::new(),
             input,
             lines,
             events: platform::open_log(events)?,
@@ -171,6 +176,7 @@ impl<'a> Talk<'a> {
 
     /// Starts or continues the conversation `old`, sends the prompt and waits for its end.
     pub(crate) fn run(&mut self, job: &Job, old: &str, folder: &Path) -> End {
+        self.folder = folder.to_path_buf();
         let end = self
             .open(&job.choice, old, folder)
             .and_then(|()| self.turns(&job.context, &job.prompt))
@@ -332,7 +338,7 @@ impl<'a> Talk<'a> {
     }
 
     /// One prompt and its answer. The agent gets `context` before `text` and `hint` after it. The
-    /// conversation does not show `hint`.
+    /// conversation does not show `hint`. Each `@path` of `text` also goes as a link, but not with a command.
     fn turn(&mut self, context: &str, text: &str, hint: &str) -> Result<(), End> {
         self.svc.set_talk_turn(self.row, "working").map_err(failed)?;
         let mut full = text.to_string();
@@ -345,7 +351,11 @@ impl<'a> Talk<'a> {
         }
         self.event(json!({"kind": "user", "text": text}));
         self.prompting = true;
-        let prompt = json!([{"type": "text", "text": full}]);
+        let mut prompt = vec![json!({"type": "text", "text": full})];
+        if !self.is_command(text) {
+            let link = |m: files::Mention| json!({"type": "resource_link", "uri": m.uri, "name": m.name});
+            prompt.extend(files::mentions(&self.folder, text).into_iter().map(link));
+        }
         let result = self.call("session/prompt", json!({"sessionId": self.session, "prompt": prompt}));
         self.prompting = false;
         // Nothing waits for these answers anymore.

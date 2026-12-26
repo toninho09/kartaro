@@ -437,3 +437,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-124 | 2026-12-26 | Accepted | Parallel reviewers share the folder; `review_task` takes the number of the run. |
 | P-125 | 2026-12-26 | Accepted | A `/` command of the agent in a conversation goes alone; context and news wait for a normal message. |
 | P-126 | 2026-12-26 | Accepted | The message field of a conversation has its own menu of commands, above the field. |
+| P-127 | 2026-12-26 | Accepted | `@path` in a conversation also goes as a `resource_link`; the core lists the files with git. |

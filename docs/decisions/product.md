@@ -845,3 +845,10 @@
 - **Decision**: The menu is a Kartaro element above the field. It takes the actions of its keys before the `Textarea` (`capture_action`). A choice replaces the first word and keeps the text after it.
 - **Reason**: The `Textarea` of `gpui-component` has no completion. Only the `Editor` has it.
 - **Consequence**: `@` can use the same rows.
+
+## P-127 — A `@path` in a conversation also goes as a `resource_link`
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: `files.rs` in the core lists and searches the files of the folder of the conversation with git. At the send, each `@path` that is in this folder adds a `resource_link` block. Its name is the real path relative to the folder, so a symbolic link in the folder gives its target.
+- **Reason**: ACP has no search of files: the client does it. The link tells the agent which file the human means.
+- **Consequence**: The content of the file does not go in the message.

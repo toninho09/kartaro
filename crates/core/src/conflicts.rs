@@ -113,7 +113,7 @@ impl Detector {
 }
 
 /// The paths that a git command prints with `-z`.
-fn names(dir: &Path, args: &[&str]) -> BTreeSet<String> {
+pub(crate) fn names(dir: &Path, args: &[&str]) -> BTreeSet<String> {
     let out = git(dir, args).unwrap_or_default();
     out.split('\0').filter(|p| !p.is_empty()).map(String::from).collect()
 }

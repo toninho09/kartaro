@@ -12,6 +12,7 @@ pub mod db;
 pub mod diff;
 pub mod dispatch;
 pub mod doctor;
+pub mod files;
 pub mod filter;
 pub mod first_commit;
 pub mod forge;

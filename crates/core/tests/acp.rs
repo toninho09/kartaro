@@ -1179,10 +1179,11 @@ impl Board {
 
     /// The prompt with `text`, when its turn ended.
     fn got(&self, id: i64, text: &str) -> String {
-        self.wait_text(id, &format!(r#""kind":"user","text":"{text}""#));
+        let quoted = json!(text).to_string();
+        self.wait_text(id, &format!(r#""kind":"user","text":{quoted}"#));
         idle(self, id);
         let prompts = std::fs::read_to_string(self.dir.join("prompts")).unwrap();
-        prompts.lines().rfind(|l| l.contains(text)).unwrap().to_string()
+        prompts.lines().rfind(|l| l.contains(quoted.trim_matches('"'))).unwrap().to_string()
     }
 
     /// From now on, the agent sends its list of commands at its start, or not.
@@ -1249,5 +1250,30 @@ fn the_list_of_commands_comes_from_session_load_or_from_the_events() {
     let process = b.exec(id);
     let prompt = b.got(id, "/compact three");
     assert!(alone(&prompt, "/compact three"), "{prompt}");
+    b.close(id, process);
+}
+
+#[test]
+fn a_mention_goes_as_a_link_after_the_text() {
+    let mut b = Board::new("mention");
+    b.commands(true);
+    std::fs::write(b.dir.join("notes.md"), "a").unwrap();
+    std::fs::write(b.dir.join("my file.md"), "a").unwrap();
+    let (id, process) = b.chat("hello");
+    idle(&b, id);
+    let blocks = |prompt: &str| {
+        let message: serde_json::Value = serde_json::from_str(prompt).unwrap();
+        message["params"]["prompt"].as_array().unwrap().clone()
+    };
+
+    let text = "See @notes.md, @notes.md @none.md @../x @\"my file.md\"";
+    let got = blocks(&b.prompt(id, text));
+    assert_eq!(got[0], json!({"type": "text", "text": text}));
+    let names: Vec<_> = got[1..].iter().map(|l| (l["type"].as_str(), l["name"].as_str())).collect();
+    assert_eq!(names, [(Some("resource_link"), Some("notes.md")), (Some("resource_link"), Some("my file.md"))]);
+    let uri = got[2]["uri"].as_str().unwrap();
+    assert!(uri.starts_with("file:///") && uri.ends_with("/my%20file.md"), "{uri}");
+
+    assert_eq!(blocks(&b.prompt(id, "/compact @notes.md")).len(), 1);
     b.close(id, process);
 }
