@@ -300,6 +300,15 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 - The use of a card is its runs and "Run agent". The use of a plan is its planner and the use of its cards.
 - A conversation counts on the day of its start, also when it continues later. `+` after a number: some conversations do not have it.
 
+**Timeline of the plans** (P-129, `crates/core/src/timeline.rs`, `Service::plan_timelines`). It uses only real times, from the status changes in `task_changes`.
+
+- The phases of a card are `doing`, `awaiting_human` and `review`. The first one starts at the first `doing`. A card that was created in `doing` starts at its creation. An open phase has no end.
+- The time in `backlog`, `todo` or `done` is a gap.
+- A card is delivered when it is in `done`, or when it is in `archived` and came from `done`. Its bar ends at its last `done`.
+- A card that left `done` is not delivered until the next `done`.
+- A card that started and is archived with no delivery has a bar that ends at the archive. This applies also after a reopen.
+- The milestone of a plan or a stage exists when all its cards are in `done` or `archived` and one card or more is delivered. It is the last end of its cards. A deleted card does not count.
+
 **Review.** `review_task(actor, reference, verdict, comment, run)` needs an active `review` run on the card: `<id> has no active review run`. The reviewer does not own the card.
 
 - `approve`: the comment is saved and the card stays in `review`. A human approves, or Kartaro does with `auto_approve` (P-84).

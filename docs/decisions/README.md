@@ -439,3 +439,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-126 | 2026-12-26 | Accepted | The message field of a conversation has its own menu of commands, above the field. |
 | P-127 | 2026-12-26 | Accepted | `@path` in a conversation also goes as a `resource_link`; the core lists the files with git. |
 | P-128 | 2026-12-26 | Accepted | The menu of `@` uses the menu of the commands and reads the files in the background. |
+| P-129 | 2026-12-26 | Accepted | The timeline of a plan comes from the history of the cards. A card that left `done` has no mark until the next `done`. |

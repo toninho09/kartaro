@@ -632,3 +632,26 @@ fn a_plan_is_finished_when_a_card_is_done_and_none_is_open() {
     plan.archived = true;
     assert_eq!(s.finished_plans().unwrap(), [plan]);
 }
+
+#[test]
+fn the_timelines_come_from_the_history_of_the_cards() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "Add login", AgentChoice::of("claude")).unwrap();
+    s.create_task(&Actor::Human, "api", NewTask { title: "by hand".into(), ..Default::default() }).unwrap();
+    let items = [item("a", &[]), item("b", &[])];
+    s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    let project = tasks[0].project_id;
+    for status in [Status::Doing, Status::Review, Status::Done] {
+        let update = TaskUpdate { status: Some(status), ..Default::default() };
+        s.update_task(&Actor::Human, &tasks[0].reference, update).unwrap();
+    }
+
+    let lines = s.plan_timelines(project).unwrap();
+    assert_eq!(lines.len(), 2, "a card with no plan has no timeline");
+    let first = &lines[&tasks[0].id];
+    assert_eq!(first.spans.iter().map(|s| s.status).collect::<Vec<_>>(), [Status::Doing, Status::Review]);
+    assert!(first.delivered && first.finished && first.end.is_some());
+    assert!(lines[&tasks[1].id].spans.is_empty());
+    assert_eq!(kartaro_core::timeline::milestone(lines.values()), None);
+}

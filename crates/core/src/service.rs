@@ -77,6 +77,8 @@ mod service_schedule;
 mod service_session;
 #[path = "service_storage.rs"]
 mod service_storage;
+#[path = "service_timeline.rs"]
+mod service_timeline;
 #[path = "service_workflow.rs"]
 mod service_workflow;
 pub(crate) use service_acp::check_message;

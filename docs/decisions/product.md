@@ -859,3 +859,10 @@
 - **Decision**: A word with `@` at the cursor shows the files of the core in the menu of P-126. The GUI reads the list and searches it out of the thread of the interface, and drops a late result. During a search, the rows of the text before stay, if they agree with the new text. A folder with a space in its path keeps both quotes, with the cursor before the last one. `esc` moves the cursor after the quote and a space.
 - **Reason**: The rows do not flicker, and the mention of a folder stays valid after `esc`.
 - **Consequence**: A change of the files shows at the next opening of the menu.
+
+## P-129 — The timeline of a plan comes from the history of the cards
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: The core calculates the phases of each card from `task_changes`, with no migration. A card that left `done` loses its mark until the next `done`, also when it waits in `todo` or `backlog`. When it is archived before that, its bar ends at the archive, as for a card with no `done`.
+- **Reason**: Decision of the human. The last cycle of a card tells its state. `events` cannot be the source, because Kartaro deletes its old rows.
+- **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md). The GUI only draws them.

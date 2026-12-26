@@ -37,6 +37,7 @@ pub mod schedule;
 pub mod secrets;
 mod service;
 pub mod session;
+pub mod timeline;
 pub mod usage;
 pub mod watch;
 pub mod workflow;
