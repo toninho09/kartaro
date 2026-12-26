@@ -139,7 +139,6 @@ The core has the settings, the send of one alert (`crates/core/src/alert.rs`), t
 - The command runs with the shell of the platform in the data folder. The time limit is 30 s, and then the whole process tree ends.
 - The command gets the alert only in variables: `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD` (empty with no card), `_TITLE`, `_BODY`, `_TEXT` (title, new line, body) and `_SLACK` (`{"text": ...}` with `&`, `<` and `>` escaped). Each value has no NUL and a maximum of 1000 characters. The text passes through the service that the user selects.
 - A failure gives only `exit code N`, `timed out` or `no exit code`, also in the service log. The command and its output can have tokens. The command is plain text in `config.toml`.
-- `alert::TEMPLATES` has commands for ntfy, Telegram and Slack, for a POSIX shell.
 
 Telegram (`integrations/telegram.rs`, P-119):
 

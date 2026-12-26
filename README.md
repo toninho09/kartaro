@@ -181,7 +181,7 @@ When an agent needs a decision, it asks 1 to 4 questions. The card goes to `Awai
 - The list **To review** shows the cards in Review of all the projects, with "Approve" and "Request changes" in each row.
 - The menu bar item counts the cards that wait for you. A click opens a small answer window. The board window can stay closed.
 - A system notification and a sound (optional) tell you that a card waits for you.
-- Away from the computer, a command of yours can send the alert to ntfy, Slack or Telegram ([guide](docs/guide.md#alerts-away-from-the-computer)). It is off by default.
+- Away from the computer, the alert can go to Telegram, Slack, ntfy or a command of yours ([guide](docs/guide.md#alerts-away-from-the-computer)). It is off by default.
 - **Send answer** moves the card back to `Doing` for the same agent, in the same conversation.
 - **Save to memory** makes a note of the project from the question and the answer.
 

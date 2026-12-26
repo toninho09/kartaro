@@ -125,7 +125,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-105 | 2026-12-25 | Accepted | The agent of a conversation can start a plan. The changes go to the conversation. |
 | P-106 | 2026-12-25 | Accepted | Kartaro can make the first commit of a folder, only after a click of the user. |
 | P-107 | 2026-12-25 | Accepted | A conversation shows why its process failed. The board starts only its own program. |
-| P-108 | 2026-12-25 | Accepted | Alerts that go out of the computer use a command of the user; off by default. |
+| P-108 | 2026-12-25 | Accepted | Alerts that go out of the computer can use a command of the user; off by default. No templates. |
 | P-109 | 2026-12-25 | Accepted | The queue of the external alerts is in SQLite and records no event. |
 | P-110 | 2026-12-25 | Accepted | A process apart sends the external alerts, with a claim in the database. |
 | P-111 | 2026-12-25 | Accepted | The newest conversation is first, and the context of the project is on by default. |

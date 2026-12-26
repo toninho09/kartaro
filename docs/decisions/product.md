@@ -717,6 +717,7 @@
 - **Decision**: A command of the user sends an alert, with templates for ntfy, Slack and Telegram. It is off by default. The user selects when (`always`, `board_closed`, `unanswered`) and which events. The events are independent of the local notifications. An alert always has the title and the text. The text of the card goes in environment variables. An error has no part of the command or of its output.
 - **Reason**: No new HTTP dependency (changed by P-117) and no server of Kartaro. A card text in the command can run code, and the command can have tokens.
 - **Consequence**: The text passes through the service that the user selects. The GUI and the guide must say this.
+- **Change (2026-12-26, kartaro#86)**: The templates are gone, because Telegram, Slack and ntfy have their own send (P-119, P-120, P-121). The command and its variables stay. Kartaro does not change a saved command.
 
 ## P-109 — The queue of the external alerts is in SQLite and records no event
 

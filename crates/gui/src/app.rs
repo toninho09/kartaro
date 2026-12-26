@@ -279,8 +279,6 @@ pub struct KartaroApp {
     ntfy_topic_input: Entity<InputState>,
     ntfy_token_input: Entity<InputState>,
     ntfy: settings::Calls,
-    /// The template that waits for the human to permit that it replaces the text of the command.
-    alert_template: Option<usize>,
     /// `true` while the test of the alert command runs.
     alert_testing: bool,
     /// The last send of each destination, for the page Integrations.

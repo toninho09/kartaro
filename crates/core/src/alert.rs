@@ -13,28 +13,6 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// The maximum number of characters of each value.
 pub(crate) const MAX_CHARS: usize = 1000;
 
-/// The commands that Settings offers, for a POSIX shell. The user fills the parts in `<>`. The text
-/// goes on stdin, so that curl does not read a file for a text that starts with `@`.
-pub const TEMPLATES: [(&str, &str); 3] = [
-    ("ntfy", r#"printf '%s' "$KARTARO_ALERT_TEXT" | curl -fsS --data-binary @- https://ntfy.sh/<topic>"#),
-    (
-        "Telegram",
-        r#"printf '%s' "$KARTARO_ALERT_TEXT" | curl -fsS --data-urlencode text@- --data-urlencode 'chat_id=<chat id>' 'https://api.telegram.org/bot<token>/sendMessage'"#,
-    ),
-    (
-        "Slack",
-        r#"printf '%s' "$KARTARO_ALERT_SLACK" | curl -fsS -H 'Content-Type: application/json' --data-binary @- '<webhook url>'"#,
-    ),
-];
-
-/// The part of a template that `command` still has, for example `<topic>`. Such a command cannot send.
-pub fn unfilled_placeholder(command: &str) -> Option<&'static str> {
-    let parts = TEMPLATES
-        .iter()
-        .flat_map(|(_, t)| t.match_indices('<').filter_map(|(i, _)| t[i..].split_inclusive('>').next()));
-    parts.into_iter().find(|part| command.contains(part))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Alert {
     pub kind: AlertKind,
@@ -227,13 +205,5 @@ mod tests {
         let limit = Duration::from_millis(200);
         let error = send_within(&dir, "sleep 20", &alert("t", "b"), limit).unwrap_err();
         assert_eq!(error, "timed out");
-    }
-
-    #[test]
-    fn a_template_with_an_unfilled_part_is_found() {
-        assert_eq!(unfilled_placeholder(TEMPLATES[0].1), Some("<topic>"));
-        assert_eq!(unfilled_placeholder(TEMPLATES[1].1), Some("<chat id>"));
-        assert_eq!(unfilled_placeholder(TEMPLATES[2].1), Some("<webhook url>"));
-        assert_eq!(unfilled_placeholder("sort <in >out"), None);
     }
 }

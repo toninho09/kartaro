@@ -1,5 +1,5 @@
-//! The external alerts from end to end: `kartaro work` with no board, the templates of the core with a
-//! local HTTP server as the destination, and `curl`.
+//! The external alerts from end to end: `kartaro work` with no board sends to two destinations, ntfy with
+//! a local HTTP server and a custom command that writes a file.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
@@ -10,8 +10,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use kartaro_core::alert::{TEMPLATES, unfilled_placeholder};
 use kartaro_core::config::{self, AlertKind, AlertWhen, Config, RunMode};
+use kartaro_core::secrets::{self, Secret};
 use kartaro_core::{
     AcpRequestKind, Actor, AgentChoice, AlertSettings, Concurrency, Rule, RunState, Service, SessionOwner, Workflow,
 };
@@ -78,35 +78,9 @@ fn server() -> (String, Requests) {
     (url, requests)
 }
 
-/// The templates of Settings with the address of the local server. The kind of the alert selects one.
-fn command(url: &str) -> String {
-    let template = |name: &str| TEMPLATES.iter().find(|(n, _)| *n == name).unwrap().1;
-    let ntfy = template("ntfy").replace("https://ntfy.sh/<topic>", &format!("{url}/ntfy"));
-    let telegram = template("Telegram")
-        .replace("https://api.telegram.org", url)
-        .replace("<token>", "TOKEN")
-        .replace("<chat id>", "42");
-    let slack = template("Slack").replace("<webhook url>", &format!("{url}/slack"));
-    let command =
-        format!("case \"$KARTARO_ALERT_KIND\" in question) {ntfy} ;; review) {telegram} ;; *) {slack} ;; esac");
-    assert_eq!(unfilled_placeholder(&command), None);
-    command
-}
-
-/// Decodes `application/x-www-form-urlencoded`.
-fn url_decode(value: &str) -> String {
-    let mut bytes = value.bytes().map(|b| if b == b'+' { b' ' } else { b });
-    let mut out = Vec::new();
-    while let Some(byte) = bytes.next() {
-        if byte == b'%' {
-            let hex = [bytes.next().unwrap(), bytes.next().unwrap()];
-            out.push(u8::from_str_radix(std::str::from_utf8(&hex).unwrap(), 16).unwrap());
-        } else {
-            out.push(byte);
-        }
-    }
-    String::from_utf8(out).unwrap()
-}
+/// Writes one line for each send. It fails for a question.
+const COMMAND: &str =
+    r#"echo "$KARTARO_ALERT_KIND $KARTARO_ALERT_CARD" >> sent; [ "$KARTARO_ALERT_KIND" != question ]"#;
 
 /// The data folder and `kartaro work`. The drop stops the processes, also after a failed assert.
 struct Board {
@@ -161,12 +135,7 @@ fn kartaro(dir: &Path, cwd: &Path, args: &[&str]) {
 }
 
 #[test]
-fn work_with_no_board_sends_each_alert_one_time() {
-    if Command::new("curl").arg("--version").output().is_err() {
-        // `eprintln!` does not show in a test that passes.
-        writeln!(std::io::stderr(), "skipped: the alert templates need curl").unwrap();
-        return;
-    }
+fn work_with_no_board_sends_each_alert_to_each_destination_one_time() {
     let dir = std::env::temp_dir().join(format!("kartaro-cli-alerts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let repo = dir.join("repo");
@@ -186,9 +155,13 @@ fn work_with_no_board_sends_each_alert_one_time() {
         ..Default::default()
     };
     config.agent_commands.insert("fake".into(), agent);
-    config.alerts.command = command(&url);
+    config.alerts.command = COMMAND.into();
     config.alerts.when = AlertWhen::BoardClosed;
     config.alerts.muted = vec![AlertKind::AgentFailed];
+    config.integrations.ntfy.enabled = true;
+    config.integrations.ntfy.server = url;
+    config.integrations.ntfy.muted = vec![AlertKind::AgentFailed];
+    secrets::set(&dir, Secret::NtfyTopic, "kartaro-test").unwrap();
     config::save(&dir, &config).unwrap();
 
     kartaro(&dir, &repo, &["project", "add", "api"]);
@@ -217,30 +190,38 @@ fn work_with_no_board_sends_each_alert_one_time() {
         kartaro(&dir, &repo, &["add", &format!("{prompt} card"), "-p", "api"]);
     };
     let count = || requests.lock().unwrap().len();
+    let sent = || std::fs::read_to_string(dir.join("sent")).unwrap_or_default();
+    let lines = || sent().lines().count();
     let run_failed = |r: &str| {
         let svc = Service::open(&dir.join("kartaro.db")).unwrap();
         svc.task_detail(r).unwrap().runs.iter().any(|run| run.state == RunState::Failed)
     };
 
     card(RunMode::Headless, "Question");
-    assert!(wait_for(|| count() == 1), "no alert of the question: {:?}", requests.lock().unwrap());
+    assert!(wait_for(|| count() == 1 && lines() == 1), "no alert of the question: {}", sent());
+    // The command failed. Its next attempt comes now and not after a minute. Wait for the result first.
+    let db = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let retry = "UPDATE alert_deliveries SET next_try_at = 0 WHERE destination = 'command' AND attempts = 1 \
+                 AND error != ''";
+    assert!(wait_for(|| db.execute(retry, []).unwrap() == 1), "the command has no failed attempt");
+    assert!(wait_for(|| lines() == 2), "no second attempt of the command: {}", sent());
     card(RunMode::Headless, "Review");
-    assert!(wait_for(|| count() == 2), "no alert of the review: {:?}", requests.lock().unwrap());
+    assert!(wait_for(|| count() == 2 && lines() == 3), "no alert of the review: {}", sent());
     // This event is off. It comes before the permission, so its alert would come first.
     card(RunMode::Headless, "Fail");
     assert!(wait_for(|| run_failed("api#3")), "the agent did not fail");
     card(RunMode::Acp, "Permission: ask");
-    assert!(wait_for(|| count() == 3), "no alert of the permission: {:?}", requests.lock().unwrap());
+    assert!(wait_for(|| count() == 3 && lines() == 4), "no alert of the permission: {}", sent());
     // Some more steps of `work` must not send an alert again.
     std::thread::sleep(Duration::from_secs(3));
 
+    assert_eq!(sent(), "question api#1\nquestion api#1\nreview api#2\nagent_waiting api#4\n");
     let requests = requests.lock().unwrap();
-    let paths: Vec<&str> = requests.iter().map(|(path, _)| path.as_str()).collect();
-    assert_eq!(paths, ["/ntfy", "/botTOKEN/sendMessage", "/slack"], "{requests:?}");
-    assert_eq!(requests[0].1, "api#1 asks you\nWhich database?");
-    let fields: Vec<String> = requests[1].1.split('&').map(url_decode).collect();
-    assert!(fields.contains(&"chat_id=42".to_string()), "{fields:?}");
-    assert!(fields.contains(&"text=api#2 is ready for review\nReview card".to_string()), "{fields:?}");
-    let slack: serde_json::Value = serde_json::from_str(&requests[2].1).unwrap();
-    assert_eq!(slack["text"], "fake api#4\nWaits for your permission: touch x");
+    let messages: Vec<serde_json::Value> =
+        requests.iter().map(|(_, body)| serde_json::from_str(body).unwrap()).collect();
+    assert!(requests.iter().all(|(path, _)| path == "/"), "{requests:?}");
+    assert!(messages.iter().all(|m| m["topic"] == "kartaro-test"), "{messages:?}");
+    let titles: Vec<_> = messages.iter().map(|m| m["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["api#1 asks you", "api#2 is ready for review", "fake api#4"]);
 }

@@ -435,7 +435,6 @@ impl KartaroApp {
             ntfy_topic_input,
             ntfy_token_input,
             ntfy: Default::default(),
-            alert_template: None,
             alert_testing: false,
             alert_last: Vec::new(),
             secrets: Default::default(),

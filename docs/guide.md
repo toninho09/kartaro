@@ -351,16 +351,34 @@ The reflog is not sufficient when the branch was deleted (git removes its reflog
 
 ### Alerts away from the computer
 
-Kartaro can send an alert to your phone or to a chat. The alerts are off until you save a command in the page Integrations. Kartaro has no server for this: your command sends each alert.
+Kartaro can send an alert to your phone or to a chat: to Telegram, to Slack, to ntfy or with a command of yours. The alerts are off until you connect one of them in Settings → Integrations. Several can be on at the same time. Kartaro has no server for this: it sends from your computer.
 
-1. Open Settings → Integrations and open the row "Custom command".
-2. Click a template, replace the parts in `<>` and click "Save":
-   - **ntfy**: replace `<topic>`, then subscribe to the same topic in the ntfy app. **Anyone who knows the name of a public topic can read it.** Use a long name that nobody can guess.
-   - **Slack**: make an incoming webhook for a channel and replace `<webhook url>`.
-   - **Telegram**: make a bot with `@BotFather` and send it one message. Replace `<token>` with the token of the bot and `<chat id>` with the ID of your chat.
-3. Click "Send a test".
+Each row connects only after a test message arrives. The tokens, the webhook address and the topic go in `secrets.toml` of the data folder (`~/.kartaro`), which only you can read. "Disconnect" deletes them.
 
-The templates need `curl` and a POSIX shell, thus Windows has none. You can write your own command. It gets the alert in the variables `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD`, `_TITLE`, `_BODY`, `_TEXT` (the title and the body) and `_SLACK` (the JSON for Slack).
+**Telegram**
+
+1. In Telegram, talk to `@BotFather`, send `/newbot` and copy the token.
+2. Open the row "Telegram", paste the token and click "Connect".
+3. Click "Open in Telegram" and press Start in the chat with your bot. For a group, add the bot to the group with the code that the row shows.
+
+**Slack**, one of two ways:
+
+- **Webhook** (one fixed channel): in [api.slack.com/apps](https://api.slack.com/apps), make an app, turn on "Incoming Webhooks", add a webhook for a channel, paste its address and click "Connect".
+- **Bot** (you choose the channel): make an app with the bot scopes that the row shows, install it, invite it to the channel, paste the "Bot User OAuth Token", click "Connect" and select the channel.
+
+**ntfy**
+
+1. Open the row "ntfy". Keep the server `https://ntfy.sh`, or type yours.
+2. Click "Generate" for a topic. Add an access token only when the server asks for one.
+3. Click "Connect", then click "Copy the topic" and subscribe to it in the ntfy app.
+
+**Anyone who knows the name of a public topic can read it.** With an `http://` server, nothing is encrypted.
+
+**Custom command**
+
+For another service, open the row "Custom command", type a command, click "Send a test" and click "Save". It runs in the shell of the system. It gets the alert in the variables `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD`, `_TITLE`, `_BODY`, `_TEXT` (the title and the body) and `_SLACK` (the JSON for Slack). The command is plain text in the `[alerts]` section of `config.toml`.
+
+**From a `curl` template to an integration.** A command that you made from an old template continues to work, and Kartaro does not change it. To move: connect the same service in its row, with the topic, the webhook or the token of your command. Then turn off the switch of "Custom command", so that each alert arrives one time. You can also empty the command and click "Save".
 
 "Send" selects one of three modes:
 
@@ -370,9 +388,9 @@ The templates need `curl` and a POSIX shell, thus Windows has none. You can writ
 | Only when the board is closed | When no board runs. On macOS, a hidden window counts as open. |
 | When nobody acts | When you do nothing for the minutes in "Wait" (1 to 1440). |
 
-Each of the 11 events has its own switch, all on by default: a question, a card in review, a conversation that waits for you (for example for a permission), a failed agent, a stopped card, a failed merge, a ready plan, a failed planning, a failed schedule, the daily budget and the usage limit. The switches do not change the local notifications.
+Each of the 11 events has its own switch, all on by default: a question, a card in review, a conversation that waits for you (for example for a permission), a failed agent, a stopped card, a failed merge, a ready plan, a failed planning, a failed schedule, the daily budget and the usage limit. Each destination has its own switches. They do not change the local notifications.
 
-An alert always has the title and the text, for example the question of the agent. **This text goes through the service that you select.** The command, with its token, is in plain text in the `[alerts]` section of `config.toml` in the data folder (`~/.kartaro`).
+An alert always has the title and the text, for example the question of the agent. **This text goes through the service that you select.**
 
 The board or `kartaro work` must run. When both are closed, nothing goes out.
 

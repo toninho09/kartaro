@@ -6,7 +6,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::alert::{self, Alert, TEMPLATES, notice};
+use kartaro_core::alert::{self, Alert, notice};
 use kartaro_core::config::{ALERT_DELAY_MINUTES, AlertKind, AlertWhen, Destination};
 use kartaro_core::forge::{self, CliLogin, ForgeKind};
 use kartaro_core::journal::OrLog;
@@ -242,43 +242,13 @@ impl KartaroApp {
         let command =
             setting_block("Command", Some(COMMAND_HELP), field_with_save(&self.alert_command_input, save), cx);
 
-        let mut actions = h_flex().flex_wrap().items_center().gap_1();
-        if crate::platform::HAS_ALERT_TEMPLATES {
-            for (i, (name, _)) in TEMPLATES.iter().enumerate() {
-                actions = actions.child(
-                    Button::new(("alert-template", i))
-                        .label(*name)
-                        .outline()
-                        .small()
-                        .on_click(cx.listener(move |this, _, window, cx| this.pick_alert_template(i, window, cx))),
-                );
-            }
-        }
-        let mut actions = actions.child(
-            Button::new("test-alert")
-                .label("Send a test")
-                .outline()
-                .small()
-                .disabled(self.alert_testing)
-                .on_click(cx.listener(|this, _, _, cx| this.test_alert(cx))),
-        );
-        if let Some(i) = self.alert_template {
-            actions = actions
-                .child(hint("Replace the text of the field?", cx))
-                .child(
-                    Button::new("alert-replace")
-                        .label("Replace")
-                        .primary()
-                        .small()
-                        .on_click(cx.listener(move |this, _, window, cx| this.fill_alert_template(i, window, cx))),
-                )
-                .child(Button::new("alert-keep").label("Keep").outline().small().on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.alert_template = None;
-                        cx.notify();
-                    },
-                )));
-        }
+        let test = Button::new("test-alert")
+            .label("Send a test")
+            .outline()
+            .small()
+            .disabled(self.alert_testing)
+            .on_click(cx.listener(|this, _, _, cx| this.test_alert(cx)));
+        let actions = h_flex().child(test);
 
         let top = [command, actions.py_2().into_any_element()];
         rows(top.into_iter().chain(self.event_switches(Destination::Command, on, cx)), cx)
@@ -389,7 +359,6 @@ impl KartaroApp {
 
     /// Puts the saved values in the fields.
     pub(in crate::app) fn refresh_alert_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.alert_template = None;
         let command = self.config.alerts.command.clone();
         let delay = self.config.alerts.delay_minutes.to_string();
         self.alert_command_input.update(cx, |s, cx| s.set_value(command, window, cx));
@@ -398,20 +367,12 @@ impl KartaroApp {
         self.ntfy_server_input.update(cx, |s, cx| s.set_value(server, window, cx));
     }
 
-    /// The command of the field. `None`, with an error in the toast, when a template is not complete.
-    fn typed_alert_command(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let command = self.alert_command_input.read(cx).value().trim().to_string();
-        match alert::unfilled_placeholder(&command) {
-            Some(part) => {
-                self.error(format!("replace {part} in the command first"), cx);
-                None
-            }
-            None => Some(command),
-        }
+    fn typed_alert_command(&self, cx: &mut Context<Self>) -> String {
+        self.alert_command_input.read(cx).value().trim().to_string()
     }
 
     pub(in crate::app) fn save_alert_command(&mut self, cx: &mut Context<Self>) {
-        let Some(command) = self.typed_alert_command(cx) else { return };
+        let command = self.typed_alert_command(cx);
         let notice = if command.is_empty() {
             "The external alerts are off"
         } else if self.config.alerts.command_off {
@@ -458,25 +419,9 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Fills the field with a template. It asks first when the field has a text.
-    fn pick_alert_template(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.alert_command_input.read(cx).value();
-        if text.trim().is_empty() || text.trim() == TEMPLATES[index].1 {
-            return self.fill_alert_template(index, window, cx);
-        }
-        self.alert_template = Some(index);
-        cx.notify();
-    }
-
-    fn fill_alert_template(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.alert_template = None;
-        self.alert_command_input.update(cx, |s, cx| s.set_value(TEMPLATES[index].1, window, cx));
-        cx.notify();
-    }
-
     /// Runs the command of the field, out of the thread of the interface.
     fn test_alert(&mut self, cx: &mut Context<Self>) {
-        let Some(command) = self.typed_alert_command(cx) else { return };
+        let command = self.typed_alert_command(cx);
         if command.is_empty() {
             return self.error("type a command first", cx);
         }
