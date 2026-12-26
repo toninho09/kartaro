@@ -904,3 +904,8 @@
 - **Decision** (2026-12-26): The agent of a plan can give a member to each draft card, by name. The human changes it and approves. The list of the team goes at the end of the prompt "Plan", also when the user changed the prompt. The planner can be a member, and a plan of a conversation has the member of the conversation.
 - **Reason**: The planner knows the work of each card. Only the approval of the human assigns a member.
 - **Consequence**: The rules are in [business-rules/code.md](../business-rules/code.md), rule 21. Migration 70 adds `plans.member_id`. `create_task` and `update_task` have no field for a member.
+
+## P-136 — The page Team of the project settings
+- **Decision** (2026-12-26): The human makes and changes the team on the page "Team" of the project settings. The form is on the page, not in a second dialog. The dialog "Archive" names the uses and says that they go back to the default agent. The test data (`kartaro dev seed`) has a team in the project `seed` only.
+- **Reason**: The page follows the other pages of a project.
+- **Consequence**: See [gui/settings.md](../gui/settings.md).

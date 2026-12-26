@@ -340,6 +340,7 @@ impl KartaroApp {
             away: Default::default(),
             merge_queue: Vec::new(),
             memory_form: memory::MemoryForm::new(window, cx),
+            team_form: settings::TeamForm::new(window, cx),
             sandbox_form: settings::SandboxForm::new(window, cx),
             plans: Vec::new(),
             plan_revisions: None,
@@ -587,6 +588,19 @@ impl KartaroApp {
                             "sandbox" => settings::SettingsPage::Sandbox,
                             _ => settings::SettingsPage::Workflow,
                         };
+                    }
+                }
+                "team" | "team-new" | "team-archive" => {
+                    if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
+                        this.open_project_settings(&key, window, cx);
+                        this.settings_page = settings::SettingsPage::Team;
+                        if target == "team-new" {
+                            this.edit_member(None, window, cx);
+                        }
+                        let first = this.svc.team(&key).ok().and_then(|team| team.first().map(|m| m.id));
+                        if let Some(id) = first.filter(|_| target == "team-archive") {
+                            this.ask_archive_member(id, window, cx);
+                        }
                     }
                 }
                 "plan" => {

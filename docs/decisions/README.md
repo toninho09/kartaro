@@ -444,3 +444,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-127 | 2026-12-26 | Accepted | `@path` in a conversation also goes as a `resource_link`; the core lists the files with git. |
 | P-128 | 2026-12-26 | Accepted | The menu of `@` uses the menu of the commands and reads the files in the background. |
 | P-129 | 2026-12-26 | Accepted | The timeline of a plan comes from the history of the cards. A card that left `done` has no mark until the next `done`. |
+| P-136 | 2026-12-26 | Accepted | The project settings have the page "Team": the members, their form, archive with the uses, and restore. |

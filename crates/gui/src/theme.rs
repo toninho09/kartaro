@@ -106,7 +106,8 @@ gpui_kit_assets::icon_assets!(
         GitPullRequest,
         Download,
         Send,
-        BellRing
+        BellRing,
+        Users
     ]
 );
 

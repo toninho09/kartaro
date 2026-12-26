@@ -14,9 +14,9 @@ use kartaro_core::gui_client::{Reply, request};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::sandbox::{Policy, SECRETS};
 use kartaro_core::{
-    Actor, AgentChoice, Autonomy, AutonomySetup, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts,
-    SandboxChange, Service, Spent, Status, TaskUpdate, backup, civil_time, config, connect, db, dispatch, doctor,
-    parse_priority, repo, schedule, usage,
+    Actor, AgentChoice, Autonomy, AutonomySetup, CodeChange, CodeSpec, Event, MemberDraft, NewTask, Project,
+    ProjectCosts, SandboxChange, Service, Spent, Status, TaskUpdate, backup, civil_time, config, connect, db, dispatch,
+    doctor, parse_priority, repo, schedule, usage,
 };
 
 /// Prints one line to stdout. A closed pipe (for example `kartaro watch | head -1`) ends the
@@ -694,7 +694,34 @@ fn seed(svc: &mut Service, count: usize) -> Result<()> {
         };
         svc.create_task(&Actor::Human, "seed", new)?;
     }
+    seed_team(svc)?;
     out!("created {count} tasks in {:?}", started.elapsed());
+    Ok(())
+}
+
+/// The team of the test data. Only the project `seed` has one.
+fn seed_team(svc: &mut Service) -> Result<()> {
+    if !svc.team("seed")?.is_empty() {
+        return Ok(());
+    }
+    let members = [
+        ("Ana", "Changes in the database", "claude", "opus", "high"),
+        ("Bruno", "Screens and small fixes of the UI", "claude", "sonnet", ""),
+        ("Carla", "Reviews and tests", "codex", "", ""),
+    ];
+    let mut ids = Vec::new();
+    for (name, use_for, agent, model, effort) in members {
+        let choice = AgentChoice { model: model.into(), effort: effort.into(), ..AgentChoice::of(agent) };
+        let draft = MemberDraft { name: name.into(), use_for: use_for.into(), choice, ..Default::default() };
+        ids.push(svc.create_member(&Actor::Human, "seed", draft)?);
+    }
+    // One card with the first member, so the dialog "Archive" shows a use.
+    let card = svc.list_tasks(Some(svc.project("seed")?.id), "status:todo", Some(1))?.into_iter().next();
+    if let Some(card) = card {
+        let choice = AgentChoice { member: Some(ids[0]), ..Default::default() };
+        let update = TaskUpdate { agent: Some(Some(choice)), ..Default::default() };
+        svc.update_task(&Actor::Human, &card.reference, update)?;
+    }
     Ok(())
 }
 
