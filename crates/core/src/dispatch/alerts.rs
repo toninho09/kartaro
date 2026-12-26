@@ -11,7 +11,8 @@ const STEM: &str = "alerts";
 impl Dispatcher {
     /// Puts the new events in the queue and starts the process when an alert is due and none works.
     pub(super) fn start_alerts(&self, svc: &mut Service) -> Result<(), Error> {
-        let config = alerts_config(&self.home)?;
+        // The user can be in the middle of an edit. An error here comes again in each step of the board.
+        let Ok(config) = alerts_config(&self.home) else { return Ok(()) };
         svc.collect_alerts(&config)?;
         let due = svc.next_alert_at(&config)?.is_some_and(|at| at <= crate::now());
         if !due || alive(&runs_dir(&self.home), STEM) {
@@ -23,7 +24,6 @@ impl Dispatcher {
 
     /// The time until the next alert is due.
     pub(super) fn alert_pause(&self, svc: &Service) -> Result<Option<Duration>, Error> {
-        // The step gives the error of a file that is not valid.
         let Ok(config) = alerts_config(&self.home) else { return Ok(None) };
         let pause = |at: i64| match at - crate::now() {
             // The process works, or it did not start.

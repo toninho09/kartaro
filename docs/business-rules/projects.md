@@ -132,7 +132,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 ## 29. External alerts
 
-The core has the settings, the send of one alert (`crates/core/src/alert.rs`) the queue (`service_alert.rs`) and the process that sends (`dispatch/alerts.rs`).
+The core has the settings, the send of one alert (`crates/core/src/alert.rs`), the queue (`service_alert.rs`) and the process that sends (`dispatch/alerts.rs`).
 
 - The alerts are off by default: an empty `command` in `[alerts]` sends nothing (P-108).
 - The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. `muted` turns off an event. It is independent of the local notifications.
