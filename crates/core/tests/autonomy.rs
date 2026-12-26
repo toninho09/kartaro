@@ -101,7 +101,7 @@ impl Bench {
 
     fn verdict(&mut self, r: &str, verdict: Verdict) {
         self.tick();
-        self.s.review_task(&Actor::Agent("codex".into()), r, verdict, "text").unwrap();
+        self.s.review_task(&Actor::Agent("codex".into()), r, verdict, "text", None).unwrap();
         self.s.settle_runs(|_| false).unwrap();
     }
 
@@ -456,4 +456,32 @@ fn a_queued_plan_ends_with_the_preset() {
     b.s.set_autonomy(&Actor::Human, "api", &setup(Autonomy::Off)).unwrap();
     b.merge();
     assert!(!b.repo.join("f1").exists() && b.s.can_merge_plan(id).is_ok());
+}
+
+#[test]
+fn parallel_approvals_approve_the_card_in_any_order() {
+    let mut b = Bench::new("parallel", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.concurrency = Concurrency::Parallel;
+    wf.max_parallel = 2;
+    wf.review_order = ReviewOrder::Parallel;
+    wf.extra_reviewers = vec![Reviewer {
+        name: "second".into(),
+        choice: AgentChoice::of("codex"),
+        mode: wf.review.mode,
+        ..Default::default()
+    }];
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let r = b.card("a");
+    b.work(&r, "b", "two\n");
+    b.tick();
+    let runs = b.s.active_runs().unwrap();
+    assert_eq!(runs.len(), 2);
+    for run in runs.iter().rev() {
+        assert_eq!(b.status(&r), Status::Review);
+        b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Approve, "ok", Some(run.id)).unwrap();
+        b.s.settle_runs(|_| false).unwrap();
+    }
+    b.merge();
+    assert_eq!(b.status(&r), Status::Done);
 }

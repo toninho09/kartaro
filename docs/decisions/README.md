@@ -433,3 +433,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-25 | 2026-12-25 | Accepted | Toolchain `stable` (Rust 1.101 or later). |
 | P-122 | 2026-12-26 | Accepted | A project can have 8 reviewers; all of them must approve. |
 | P-123 | 2026-12-26 | Accepted | The reviewers work in sequence; only the approval that completes the round permits the merge. |
+| P-124 | 2026-12-26 | Accepted | Parallel reviewers share the folder; `review_task` takes the number of the run. |

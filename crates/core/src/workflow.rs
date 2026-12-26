@@ -376,6 +376,11 @@ impl Workflow {
         self
     }
 
+    /// `true` when two or more reviewers work at the same time (P-123).
+    pub(crate) fn parallel_reviewers(&self) -> bool {
+        self.review_order == ReviewOrder::Parallel && !self.extra_reviewers.is_empty()
+    }
+
     /// All the reviewers in order. The first one comes from the rule `review`.
     pub fn reviewers(&self) -> Vec<Reviewer> {
         let first = Reviewer {

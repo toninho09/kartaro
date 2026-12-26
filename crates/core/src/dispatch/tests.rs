@@ -192,7 +192,7 @@ fn the_reserve_agent_continues_a_run_at_its_limit() {
     assert_eq!((c.rule, c.choice.agent.as_str()), (crate::RuleKind::Review, "codex"));
     assert!(c.from.is_none() && c.replaces.is_some());
     let review = start_next(&mut svc, &config, &dir, "s3");
-    svc.review_task(&codex, "api#1", crate::Verdict::Changes, "fix").unwrap();
+    svc.review_task(&codex, "api#1", crate::Verdict::Changes, "fix", None).unwrap();
     end_session(&mut svc, &review, "s3");
     svc.settle_runs(|_| false).unwrap();
     move_card(&mut svc, &Actor::Human, crate::Status::Todo);
@@ -562,5 +562,62 @@ done
     process.join().unwrap();
     let run = svc.run(id).unwrap();
     assert_eq!((run.state, run.reason.as_str()), (RunState::Failed, "stopped after 0 min (time limit)"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One step of the dispatcher starts the two reviewers. Each fake agent ends only when it sees that the
+/// other one works.
+#[cfg(unix)]
+#[test]
+fn the_dispatcher_runs_parallel_reviewers_at_the_same_time() {
+    let dir = std::env::temp_dir().join(format!("kartaro-parallel-review-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let review = crate::Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    let second = crate::Reviewer {
+        name: "second".into(),
+        choice: AgentChoice::of("codex"),
+        mode: Some(RunMode::Headless),
+        ..Default::default()
+    };
+    let wf = crate::Workflow {
+        review,
+        extra_reviewers: vec![second],
+        review_order: crate::ReviewOrder::Parallel,
+        concurrency: Concurrency::Parallel,
+        ..Default::default()
+    };
+    svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+    svc.create_task(&Actor::Human, "api", crate::NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    move_card(&mut svc, &Actor::Human, crate::Status::Review);
+    let program = crate::platform::posix_program("true");
+    let tick = Dispatcher::new(dir.clone(), program, false, None).tick(&mut svc, &Config::default());
+    assert!(tick.errors.is_empty(), "{:?}", tick.errors);
+    let runs = svc.active_runs().unwrap();
+    assert_eq!(runs.iter().map(|r| r.reviewer).collect::<Vec<_>>(), [0, 1]);
+    for (own, other) in [(runs[0].id, runs[1].id), (runs[1].id, runs[0].id)] {
+        let script = format!(
+            "touch '{0}/works-{own}'\nwhile [ ! -e '{0}/works-{other}' ]; do sleep 0.05; done\n",
+            dir.display()
+        );
+        std::fs::write(platform::script_path(&runs_dir(&dir), &run_stem(own)), script).unwrap();
+    }
+    let start = Instant::now();
+    std::thread::scope(|scope| {
+        for run in &runs {
+            let dir = &dir;
+            scope.spawn(move || {
+                let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+                exec_run(&mut svc, dir, run.id, Duration::from_secs(20)).unwrap();
+            });
+        }
+    });
+    assert!(start.elapsed() < Duration::from_secs(20), "the agents did not work at the same time");
+    for run in runs {
+        assert!(svc.run(run.id).unwrap().reason.contains("exit 0"));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

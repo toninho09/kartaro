@@ -250,13 +250,16 @@ impl Service {
                     found.insert(c.task_id, reason);
                 }
             }
-            // The last run of the card, in its present stay in the column.
+            // The last run of the card, or each run of its last review round, in the present stay in the column.
             let mut stmt = self.conn.prepare_cached(
-                "SELECT t.id, r.state, r.reason FROM tasks t JOIN runs r ON r.id = \
-                 (SELECT MAX(id) FROM runs WHERE task_id = t.id) WHERE t.project_id = ?1 AND \
+                "SELECT t.id, r.state, r.reason FROM tasks t JOIN runs m ON m.id = \
+                 (SELECT MAX(id) FROM runs WHERE task_id = t.id) JOIN runs r ON r.task_id = t.id AND \
+                 (r.id = m.id OR (m.rule = 'review' AND r.rule = 'review' AND r.entry = m.entry AND r.round = m.round)) \
+                 WHERE t.project_id = ?1 AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.task_id = t.id \
+                 AND x.verdict IS NULL AND x.state IN ('queued', 'starting', 'running', 'waiting')) AND \
                  ((r.state = 'failed' AND t.status IN ('todo', 'doing', 'review')) OR \
                  (t.status = 'review' AND r.verdict = 'changes' AND r.entry = (SELECT MAX(id) FROM task_changes \
-                 WHERE task_id = t.id AND field = 'status')))",
+                 WHERE task_id = t.id AND field = 'status'))) ORDER BY r.id",
             )?;
             let rows = stmt.query_map([project.id], |r| {
                 let failed = r.get::<_, String>(1)? == RunState::Failed.as_str();

@@ -57,7 +57,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - The state of the card decides, not the event. Thus a card that moved while Kartaro was closed starts later.
 - A card gets one run for each entry in a column. A move by an agent also counts as an entry.
 - The order is: priority, then `review`, `changes`, `work`, then the board order.
-- `claim_run` checks the card and saves the run in one transaction. The board and `kartaro work` cannot start the same card. A card has one active run at most. `next_task` skips a card with an active run.
+- `claim_run` checks the card and saves the run in one transaction. The board and `kartaro work` cannot start the same card. A card has one active run at most; only parallel reviewers work together (P-124). `next_task` skips a card with an active run.
 - A human-only card does not start. For `work` and `changes`, a card with an owner does not start.
 
 **A card stays in the queue**, with the reason, when:
@@ -299,14 +299,18 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 - The rounds count from the last move by a human. The default is 0: the reviewer only comments.
 - The board shows a green badge mark on a tint of green on a card in `review` that the reviewer agents approved (G-138). An approval counts when all are true: all the required reviewers approved the present round; the round belongs to the present stay in `review` (`runs.entry` is the last change of the status); and no code round came after the start of a run that approved. The state of the run does not matter: a headless run ends late (P-51). New code removes the mark until the reviewers give a new verdict. `Service::agent_approvals` gives the task IDs and the agent names.
 
-**Many reviewers** (P-123). One run of one reviewer works at a time, in the order of `Workflow::reviewers`. `parallel` works as `sequence` at this time. `runs.reviewer` has the ID of the reviewer and `runs.round` the number of the round in the stay.
+**Many reviewers** (P-123, P-124). With `review_order` = `sequence`, one run of one reviewer works at a time, in the order of `Workflow::reviewers`. `runs.reviewer` has the ID of the reviewer and `runs.round` the number of the round in the stay.
 
 - A round is the reviews of one stay in `review`. A new stay starts a new round. "Send to reviewer" also starts a new round (`round` 1 or more), from the first reviewer and with all the reviewers of that moment.
-- The next reviewer starts after the `approve` of all before it. A `changes`, a failed run or a cancelled run stops the sequence. "Try again" continues it with the same reviewer.
+- In sequence, the next reviewer starts after the `approve` of all before it. A `changes`, a failed run or a cancelled run stops the sequence. "Try again" continues it with the same reviewer.
+- In parallel, all the reviewers of the round that have no run start at the same time. Each one uses a slot: with one slot, they work one at a time. A failed or cancelled run does not stop the others, but the card needs its `approve`. "Try again" also works when another reviewer ended later.
+- After a `changes`, no other reviewer starts, and the runs of the round in the queue stop. The reviewers at work continue. The card goes back to `todo` when the last one gives its verdict, fails or is stopped, also when it approves.
+- An author and a reviewer of a card never work at the same time. The reviewers of a card use one folder, so their build commands can wait for each other. Two reviewers with the same CLI that does not accept a conversation ID (for example Codex) and that start at the same time can lose the usage and "Continue" of their conversations.
 - A reviewer that was added after the start of a round does not review in it. A round starts when the card goes to `review`, or at the send of the human. A removed reviewer is not necessary. When the removal leaves all the other reviewers approved, the card shows the approval and waits for the human, also with `auto_approve`: only an `approve` merges.
 - Each run uses the agent, the mode and the prompt of its reviewer, also with the reserve agent (P-95) and after "Try again".
 - `review_rounds` counts the rounds with a `changes`, not the verdicts. `max_runs` counts each run.
-- `{moves}` tells the reviewer that its `approve` is 1 of N, and if the next reviewer starts after it.
+- `{moves}` tells the reviewer the number of its run, that its `approve` is 1 of N, and if the next reviewer starts after it or the reviewers work at the same time.
+- `review_task` takes that number in `run`. Without `run`, the card must have one review run at work without a verdict. A prompt with no `{moves}` gets the line with the number when the reviewers work at the same time.
 
 **Concurrency** (one choice for each project): one agent at a time (default), or many agents in the same folder, or one git worktree for each card. `max_parallel` (1 to 16, default 2) is the limit for the last two. The agents of the schedules (rule 23) use the same slots. `max_runs` is 1 to 100 (default 5). `review_rounds` is 0 to 20.
 

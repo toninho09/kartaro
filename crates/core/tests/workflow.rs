@@ -184,7 +184,7 @@ fn author_and_reviewer_work_in_rounds() {
     let r = add(&mut s, "a").reference;
     let (author, reviewer) = (agent("claude"), agent("codex"));
     // No review run: no verdict.
-    assert!(s.review_task(&reviewer, &r, Verdict::Approve, "ok").is_err());
+    assert!(s.review_task(&reviewer, &r, Verdict::Approve, "ok", None).is_err());
 
     let work = claim(&mut s);
     mv(&mut s, &author, &r, Status::Doing);
@@ -194,7 +194,7 @@ fn author_and_reviewer_work_in_rounds() {
 
     let review = claim(&mut s);
     assert_eq!(review.rule, RuleKind::Review);
-    let t = s.review_task(&reviewer, &r, Verdict::Changes, "src/a.rs:1 is wrong").unwrap();
+    let t = s.review_task(&reviewer, &r, Verdict::Changes, "src/a.rs:1 is wrong", None).unwrap();
     assert_eq!((t.status, t.owner), (Status::Todo, None));
     // The slot is free when the process ends (P-51), and its exit code does not change the result.
     assert_eq!(state(&s, &review), RunState::Running);
@@ -210,7 +210,7 @@ fn author_and_reviewer_work_in_rounds() {
 
     // No rounds left: the card stays in review for the human.
     let last = claim(&mut s);
-    let t = s.review_task(&reviewer, &r, Verdict::Changes, "still wrong").unwrap();
+    let t = s.review_task(&reviewer, &r, Verdict::Changes, "still wrong", None).unwrap();
     s.end_run(last.id, "exit 0").unwrap();
     assert_eq!((t.status, t.owner.as_deref()), (Status::Review, Some("claude")));
     assert!(first(&s).is_none());
@@ -269,7 +269,7 @@ fn the_board_shows_the_approval_of_the_reviewer() {
     assert_eq!(approval(&s, task.id), None);
 
     // The verdict counts at once, also while the run still runs (P-51), and after its end.
-    s.review_task(&reviewer, &r, Verdict::Approve, "ok").unwrap();
+    s.review_task(&reviewer, &r, Verdict::Approve, "ok", None).unwrap();
     assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
     s.end_run(review.id, "exit 0").unwrap();
     assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
@@ -284,7 +284,7 @@ fn the_board_shows_the_approval_of_the_reviewer() {
     // A new verdict in the new stay counts again.
     let again = claim(&mut s);
     assert_eq!(again.rule, RuleKind::Review);
-    s.review_task(&reviewer, &r, Verdict::Approve, "ok now").unwrap();
+    s.review_task(&reviewer, &r, Verdict::Approve, "ok now", None).unwrap();
     assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
     s.end_run(again.id, "exit 0").unwrap();
     assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
@@ -302,7 +302,7 @@ fn the_board_shows_the_approval_of_the_reviewer() {
     mv(&mut s, &Actor::Human, &r, Status::Todo);
     mv(&mut s, &Actor::Human, &r, Status::Review);
     let last = claim(&mut s);
-    s.review_task(&reviewer, &r, Verdict::Approve, "third").unwrap();
+    s.review_task(&reviewer, &r, Verdict::Approve, "third", None).unwrap();
     assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
     s.end_run(last.id, "exit 0").unwrap();
 
@@ -327,7 +327,7 @@ fn the_verdict_changes_shows_no_approval() {
     let review = claim(&mut s);
 
     // `changes` with no rounds left: the card stays in review and no approval shows.
-    let t = s.review_task(&reviewer, &r, Verdict::Changes, "not yet").unwrap();
+    let t = s.review_task(&reviewer, &r, Verdict::Changes, "not yet", None).unwrap();
     assert_eq!(t.status, Status::Review);
     assert_eq!(approval(&s, task.id), None);
     s.end_run(review.id, "exit 0").unwrap();
@@ -679,7 +679,7 @@ fn the_moves_of_a_run_follow_the_settings() {
     set(&mut s, &|wf| wf.changes.enabled = true);
 
     // The round is used, so the same verdict has a different result.
-    s.review_task(&reviewer, &r, Verdict::Changes, "wrong").unwrap();
+    s.review_task(&reviewer, &r, Verdict::Changes, "wrong", None).unwrap();
     s.end_run(review.id, "exit 0").unwrap();
     let changes = claim(&mut s);
     mv(&mut s, &author, &r, Status::Doing);
@@ -825,10 +825,10 @@ fn a_headless_run_keeps_its_slot_until_the_process_ends() {
     // The reviewer keeps its slot after the verdict too, and gives one verdict only.
     let review = claim(&mut s);
     assert_eq!(review.rule, RuleKind::Review);
-    s.review_task(&reviewer, &r, Verdict::Changes, "wrong").unwrap();
+    s.review_task(&reviewer, &r, Verdict::Changes, "wrong", None).unwrap();
     s.settle_runs(|_| true).unwrap();
     assert_eq!(state(&s, &review), RunState::Running);
-    assert!(s.review_task(&reviewer, &r, Verdict::Approve, "ok").is_err());
+    assert!(s.review_task(&reviewer, &r, Verdict::Approve, "ok", None).is_err());
     // A stop after the verdict does not change the result.
     s.cancel_run(&Actor::Human, review.id).unwrap();
     assert_eq!(state(&s, &review), RunState::Done);
@@ -1843,7 +1843,7 @@ fn a_send_in_review_starts_a_new_review_run() {
     let review1 = claim_ref(&mut s, r);
     assert_eq!(review1.rule, RuleKind::Review);
     let reviewer = agent("codex");
-    s.review_task(&reviewer, r, Verdict::Approve, "ok").unwrap();
+    s.review_task(&reviewer, r, Verdict::Approve, "ok", None).unwrap();
     s.settle_runs(|_| false).unwrap();
     assert_eq!(s.task(r).unwrap().status, Status::Review);
 
@@ -1853,7 +1853,7 @@ fn a_send_in_review_starts_a_new_review_run() {
     assert_eq!(s.task(r).unwrap().status, Status::Review);
     let review2 = claim_ref(&mut s, r);
     assert!(review2.id > review1.id);
-    s.review_task(&reviewer, r, Verdict::Approve, "ok again").unwrap();
+    s.review_task(&reviewer, r, Verdict::Approve, "ok again", None).unwrap();
     assert_eq!(s.task(r).unwrap().status, Status::Review);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1903,7 +1903,7 @@ fn a_card_from_review_sends_changes() {
     s.settle_runs(|_| false).unwrap();
     s.end_run(work.id, "exit 0").unwrap();
     let review = claim(&mut s);
-    s.review_task(&agent("codex"), &r, Verdict::Changes, "fix it").unwrap();
+    s.review_task(&agent("codex"), &r, Verdict::Changes, "fix it", None).unwrap();
     s.end_run(review.id, "exit 0").unwrap();
     assert_eq!(s.task(&r).unwrap().status, Status::Todo);
     assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Changes));
@@ -2253,7 +2253,7 @@ fn only_the_owner_or_the_reviewer_adds_a_subtask() {
     claim_ref(&mut s, &r);
     sub(&mut s, "codex").unwrap();
     s.update_task(&agent("codex"), &free, up.clone()).unwrap();
-    s.review_task(&agent("codex"), &r, Verdict::Approve, "ok").unwrap();
+    s.review_task(&agent("codex"), &r, Verdict::Approve, "ok", None).unwrap();
     assert!(sub(&mut s, "codex").is_err(), "the review ended");
     // The same parent again is not a change.
     s.update_task(&agent("codex"), &free, up).unwrap();
@@ -2295,7 +2295,7 @@ fn write(s: &mut Service, r: &str) {
 fn review(s: &mut Service, r: &str, verdict: Verdict) -> Run {
     let run = claim(s);
     assert_eq!(run.rule, RuleKind::Review);
-    s.review_task(&agent("reviewer"), r, verdict, "text").unwrap();
+    s.review_task(&agent("reviewer"), r, verdict, "text", None).unwrap();
     s.end_run(run.id, "exit 0").unwrap();
     s.run(run.id).unwrap()
 }
@@ -2314,7 +2314,7 @@ fn all_the_reviewers_approve_in_sequence() {
     assert!(s.run_candidates("api").unwrap().is_empty());
     let moves = s.run_moves(&one).unwrap();
     assert!(moves.contains("1 of 3") && moves.contains("the next reviewer starts"), "{moves}");
-    s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok").unwrap();
+    s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok", None).unwrap();
     s.end_run(one.id, "exit 0").unwrap();
     assert_eq!(approval(&s, task.id), None);
 
@@ -2324,7 +2324,7 @@ fn all_the_reviewers_approve_in_sequence() {
     let third = claim(&mut s);
     assert_eq!(who(&third), (2, 0, "pi"));
     assert!(!s.run_moves(&third).unwrap().contains("next reviewer"));
-    s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok").unwrap();
+    s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok", None).unwrap();
     s.end_run(third.id, "exit 0").unwrap();
     assert_eq!(approval(&s, task.id).as_deref(), Some("claude, codex, pi"));
     assert_eq!(first(&s), None);
@@ -2452,5 +2452,125 @@ fn a_reviewer_added_after_a_send_does_not_join_the_round() {
     }
     add_reviewer(&mut s, "after");
     assert_eq!(first(&s), None);
+    assert!(approval(&s, task.id).is_some());
+}
+
+/// Three reviewers that work at the same time, with `slots` places.
+fn at_once(slots: i64) -> Workflow {
+    let parallel = (Concurrency::Parallel, ReviewOrder::Parallel);
+    Workflow { concurrency: parallel.0, review_order: parallel.1, max_parallel: slots, ..three() }
+}
+
+/// Claims all the runs that can start now.
+fn claim_all(s: &mut Service) -> Vec<Run> {
+    let mut runs = Vec::new();
+    while s.run_candidates("api").unwrap().iter().any(|c| c.blocked.is_none()) {
+        runs.push(claim(s));
+    }
+    runs
+}
+
+fn verdict(s: &mut Service, run: &Run, verdict: Verdict) -> Task {
+    let t = s.review_task(&agent("reviewer"), &run.reference, verdict, "text", Some(run.id)).unwrap();
+    s.end_run(run.id, "exit 0").unwrap();
+    t
+}
+
+#[test]
+fn parallel_reviewers_start_together_within_the_slots() {
+    let (mut s, _) = in_review(at_once(2));
+    let runs = claim_all(&mut s);
+    assert_eq!(runs.iter().map(|r| r.reviewer).collect::<Vec<_>>(), [0, 1]);
+    let waiting = s.run_candidates("api").unwrap();
+    assert_eq!((waiting.len(), waiting[0].reviewer), (1, 2));
+    assert_eq!(waiting[0].blocked.as_deref(), Some("waits for a free slot"));
+    let moves = s.run_moves(&runs[1]).unwrap();
+    assert!(moves.contains(&format!("run = {}.", runs[1].id)), "{moves}");
+    assert!(moves.contains("at the same time") && !moves.contains("next reviewer"), "{moves}");
+    verdict(&mut s, &runs[0], Verdict::Approve);
+    assert_eq!(claim(&mut s).reviewer, 2);
+}
+
+#[test]
+fn a_verdict_selects_its_run() {
+    let (mut s, task) = in_review(at_once(3));
+    let r = &task.reference;
+    let runs = claim_all(&mut s);
+    let mut error =
+        |run: Option<i64>| s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok", run).unwrap_err().to_string();
+    assert!(error(None).contains("give `run`"));
+    assert!(error(Some(9999)).contains("is not a run of api#1"));
+    // The first run is the run of the author.
+    assert!(error(Some(runs[0].id - 1)).contains("is not a review run"));
+    s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok", Some(runs[0].id)).unwrap();
+    let again = s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok", Some(runs[0].id)).unwrap_err();
+    assert!(again.to_string().contains("has a verdict already"), "{again}");
+    s.cancel_run(&Actor::Human, runs[1].id).unwrap();
+    let stopped = s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok", Some(runs[1].id)).unwrap_err();
+    assert!(stopped.to_string().contains("is not active"), "{stopped}");
+    // One run waits for a verdict, so `run` is not necessary.
+    s.review_task(&agent("reviewer"), r, Verdict::Approve, "ok", None).unwrap();
+}
+
+#[test]
+fn changes_wait_for_the_reviewers_at_work_and_count_one_round() {
+    let (mut s, task) = in_review(Workflow { review_rounds: 2, ..at_once(2) });
+    let r = &task.reference;
+    for round in 1..=2 {
+        let runs = claim_all(&mut s);
+        assert_eq!(verdict(&mut s, &runs[0], Verdict::Changes).status, Status::Review);
+        // No other reviewer starts, also with a free slot.
+        assert!(s.run_candidates("api").unwrap().is_empty());
+        assert!(s.run_moves(&runs[1]).unwrap().contains("back to todo after the other"), "round {round}");
+        assert_eq!(verdict(&mut s, &runs[1], Verdict::Changes).status, Status::Todo);
+        write(&mut s, r);
+    }
+    // Two rounds with two `changes` each are two rounds. No round is left.
+    let runs = claim_all(&mut s);
+    assert_eq!(verdict(&mut s, &runs[0], Verdict::Changes).status, Status::Review);
+    assert_eq!(verdict(&mut s, &runs[1], Verdict::Approve).status, Status::Review);
+    assert!(s.run_candidates("api").unwrap().is_empty());
+}
+
+#[test]
+fn the_failure_or_the_cancel_of_the_last_reviewer_returns_the_card() {
+    for stop in [0, 1, 2] {
+        let (mut s, task) = in_review(at_once(2));
+        let runs = claim_all(&mut s);
+        assert_eq!(verdict(&mut s, &runs[0], Verdict::Changes).status, Status::Review);
+        match stop {
+            0 => s.end_run(runs[1].id, "exit 1").unwrap(),
+            1 => s.cancel_run(&Actor::Human, runs[1].id).unwrap(),
+            _ => s.settle_runs(|id| id != runs[1].id).unwrap(),
+        }
+        let card = s.task(&task.reference).unwrap();
+        assert_eq!((card.status, card.owner), (Status::Todo, None), "{stop}");
+    }
+}
+
+#[test]
+fn an_approval_after_changes_returns_the_card() {
+    let (mut s, task) = in_review(at_once(3));
+    let runs = claim_all(&mut s);
+    verdict(&mut s, &runs[1], Verdict::Changes);
+    assert_eq!(verdict(&mut s, &runs[2], Verdict::Approve).status, Status::Review);
+    assert_eq!(verdict(&mut s, &runs[0], Verdict::Approve).status, Status::Todo);
+    assert_eq!(approval(&s, task.id), None);
+}
+
+#[test]
+fn a_failed_reviewer_can_start_again_after_a_later_one_ended() {
+    let (mut s, task) = in_review(at_once(3));
+    let runs = claim_all(&mut s);
+    s.end_run(runs[0].id, "exit 1").unwrap();
+    verdict(&mut s, &runs[1], Verdict::Approve);
+    // The board shows the run at work, then the failed one.
+    let shown = |s: &Service| s.board_runs().unwrap().iter().map(|r| r.id).collect::<Vec<_>>();
+    assert_eq!(shown(&s), [runs[2].id]);
+    verdict(&mut s, &runs[2], Verdict::Approve);
+    assert_eq!(shown(&s), [runs[0].id]);
+    s.retry_run(&Actor::Human, runs[0].id, false).unwrap();
+    assert_eq!(claim(&mut s).id, runs[0].id);
+    verdict(&mut s, &runs[0], Verdict::Approve);
     assert!(approval(&s, task.id).is_some());
 }

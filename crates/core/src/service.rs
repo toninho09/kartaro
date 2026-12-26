@@ -104,6 +104,7 @@ pub use service_revert::{CardRevert, PlanRevert};
 use service_scope::*;
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_workflow::limit_text;
+pub(crate) use service_workflow::{SHOWN_RUN_SQL, run_number_line};
 
 pub struct Service {
     conn: Connection,

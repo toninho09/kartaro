@@ -355,7 +355,8 @@ fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, E
                 list.push(push(params, Value::Text(RunState::parse(s)?.as_str().into())));
             }
             format!(
-                "(SELECT r.state FROM runs r WHERE r.task_id = t.id ORDER BY r.id DESC LIMIT 1) IN ({})",
+                "(SELECT r.state FROM runs r WHERE r.task_id = t.id AND r.id = {} LIMIT 1) IN ({})",
+                crate::service::SHOWN_RUN_SQL,
                 list.join(", ")
             )
         }

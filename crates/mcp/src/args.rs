@@ -318,6 +318,8 @@ pub struct ReviewArgs {
     /// The result of the review. For each problem, give the file, the line and what to change.
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub comment: String,
+    /// The number of your run, from your prompt. Necessary when the card has more than one reviewer at work.
+    pub run: Option<i64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

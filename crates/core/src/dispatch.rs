@@ -397,6 +397,11 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
     let mut prompt = config::fill_project_instructions(text, &instructions, |part| {
         part.replace("{ref}", &run.reference).replace("{moves}", &moves)
     });
+    // A prompt with no `{moves}` must still have the number: reviewers can work at the same time.
+    if moves.is_empty() && run.rule == crate::RuleKind::Review && svc.workflow(&run.project)?.parallel_reviewers() {
+        prompt += "\n\n";
+        prompt += &crate::service::run_number_line(run.id);
+    }
     // The agent has work in the folder when the run started before, or when the card is in
     // `doing`: the human sends the card to the agent again (P-71). A new run of a card in
     // `todo` or `review` starts clean.

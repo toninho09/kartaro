@@ -823,3 +823,11 @@
 - **Decision**: A run has the ID of its reviewer and the number of its round. The next reviewer starts only after the approval of all before it. A round that the human starts with "Send to reviewer" has all the reviewers of that moment. No round has a reviewer that was added after its start. Only the `approve` that completes a round permits the automatic merge. When the human removes the last reviewer that did not approve, the card waits for the human (2026-12-26). `stalled_cards` lists each approved card of an automatic project that waits for the human (2026-12-26).
 - **Reason**: The request of the human (P-122). The number of the round also tells a send of the human, so no more data is necessary.
 - **Consequence**: Parallel reviewers work in sequence until a later change.
+
+## P-124 — Reviewers can work in parallel
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: With the order `parallel`, all the reviewers of a round start, each one in a slot. After a `changes`, the reviewers at work finish, the others do not start, and the card goes back with all the comments. `review_task` takes the number of the run in the optional `run`; the prompt has it. Kartaro does not use an environment variable for it, because we do not know if each CLI gives it to the MCP server.
+- **Reason**: The review ends sooner (decision of the human for P-122).
+- **Consequence**: The reviewers of a card share its folder.
+

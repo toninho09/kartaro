@@ -621,7 +621,7 @@ impl KartaroMcp {
         let actor = Actor::Agent(agent_name(&peer)?);
         let verdict = Verdict::from(args.verdict);
         self.with(|svc| {
-            let task = svc.review_task(&actor, &args.id, verdict, &args.comment)?;
+            let task = svc.review_task(&actor, &args.id, verdict, &args.comment, args.run)?;
             Ok(TaskReply::reply(format::task_line(&task), &task))
         })
     }

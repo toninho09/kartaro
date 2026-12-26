@@ -1556,3 +1556,45 @@ async fn the_check_of_a_move_to_review_runs_in_the_sandbox() {
     assert!(!out.exists() && root.join("work/built").exists());
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_task_takes_the_run_of_a_parallel_reviewer() {
+    let db = temp_db("review-run");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    let second = kartaro_core::Reviewer { name: "second".into(), ..Default::default() };
+    let wf = Workflow {
+        review,
+        extra_reviewers: vec![kartaro_core::Reviewer { choice: AgentChoice::of("codex"), ..second }],
+        review_order: kartaro_core::ReviewOrder::Parallel,
+        concurrency: kartaro_core::Concurrency::Parallel,
+        ..Default::default()
+    };
+    svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let new = NewTask { title: "Fix".into(), status: Some(Status::Review), ..Default::default() };
+    svc.create_task(&Actor::Human, "api", new).unwrap();
+    let mut runs = Vec::new();
+    while let Some(c) = svc.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()) {
+        let run = svc.claim_run(&c, &kartaro_core::config::Config::default()).unwrap().unwrap();
+        runs.push(run.id);
+    }
+    assert_eq!(runs.len(), 2);
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let args = |run: Option<i64>| json!({"id": "api#1", "verdict": "approve", "comment": "ok", "run": run});
+    let (e, out) = call(&client, "review_task", args(None)).await;
+    assert!(e && out.contains("give `run`"), "{out}");
+    let (e, out) = call(&client, "review_task", args(Some(999))).await;
+    assert!(e && out.contains("is not a run of api#1"), "{out}");
+    for run in runs {
+        let (e, out) = call(&client, "review_task", args(Some(run))).await;
+        assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+    }
+}
