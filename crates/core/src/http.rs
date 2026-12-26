@@ -5,7 +5,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::fmt::rfc2822;
+use ureq::config::Config;
 use ureq::tls::{RootCerts, TlsConfig};
+use ureq::unversioned::resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver};
+use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
 use ureq::{Agent, Body, http};
 
 /// The total time of one request, from the name of the host to the end of the reply.
@@ -71,7 +74,7 @@ impl Client {
             .http_status_as_error(false)
             .user_agent("kartaro")
             .build();
-        Self(config.new_agent())
+        Self(Agent::with_parts(config, DefaultConnector::default(), Lookup::default()))
     }
 
     pub fn get(&self, url: &str, headers: &[(&str, &str)]) -> Result<Reply, HttpError> {
@@ -88,6 +91,25 @@ impl Client {
         let request = self.0.post(url).header("Content-Type", kind);
         let request = headers.iter().fold(request, |r, (name, value)| r.header(*name, *value));
         read(request.send(text))
+    }
+}
+
+/// The resolver of `ureq`, which gives a failed lookup of a name as `HostNotFound`. Without it, that
+/// failure is an I/O error that only its text identifies, and the text depends on the system.
+#[derive(Debug, Default)]
+struct Lookup(DefaultResolver);
+
+impl Resolver for Lookup {
+    fn resolve(
+        &self,
+        uri: &http::Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        self.0.resolve(uri, config, timeout).map_err(|error| match error {
+            ureq::Error::Io(_) => ureq::Error::HostNotFound,
+            other => other,
+        })
     }
 }
 

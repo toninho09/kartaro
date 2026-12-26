@@ -232,7 +232,7 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 - `get` and `post`, with headers. The body of a POST is JSON or text.
 - One request has at most 30 s. The body of a reply has at most 1 MiB.
 - No redirect: a redirect can carry a token to another host.
-- TLS uses the certificates of the system. The proxy variables of the environment apply (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`).
+- TLS uses the certificates of the system. The proxy variables of the environment apply (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), also with a SOCKS proxy.
 - Each status is a reply, with the body and `Retry-After`.
 - An error is `NoConnection`, `TimedOut`, `Tls` or `Other`. It never has the URL, a header or a body.
 

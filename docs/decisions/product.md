@@ -777,6 +777,6 @@
 ## P-117 — The integrations send with a Rust HTTP library
 
 - **Date**: 2026-12-26 · **Status**: Accepted (changes P-108)
-- **Decision**: The core sends HTTP with `ureq` 3, `rustls` with the provider `aws-lc-rs`, and the certificates of the system. It does not call `curl` for the integrations. On Windows, `aws-lc-rs` can use its prebuilt NASM objects. `deny.toml` does not change: no new license needs it.
+- **Decision**: The core sends HTTP with `ureq` 3, `rustls` with the provider `aws-lc-rs`, and the certificates of the system. The feature `socks-proxy` of `ureq` is on, so a SOCKS proxy of the environment applies. It does not call `curl` for the integrations. On Windows, `aws-lc-rs` can use its prebuilt NASM objects. `deny.toml` does not change: no new license needs it.
 - **Reason**: Request of the human (2026-12-26). The certificates of the system let the server of a company work. `rustls` and `ureq` use `aws-lc-rs` by default, and `rustls` marks `ring` as deprecated.
 - **Consequence**: The build compiles the C code of `aws-lc-rs`, so it needs a C compiler. The release binary for Linux x86-64 is 3.7 MB larger when it uses the client (54.4 MB to 58.1 MB, `make release`, 2026-12-26).

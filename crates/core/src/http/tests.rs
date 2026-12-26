@@ -163,3 +163,22 @@ fn each_error_of_the_library_has_a_kind() {
         no_token(got);
     }
 }
+
+#[test]
+fn an_unknown_host_is_no_connection() {
+    let error = client(TIMEOUT).get(&format!("http://example.invalid/{TOKEN}"), &[]).unwrap_err();
+    assert_eq!(error, HttpError::NoConnection);
+    no_token(error);
+}
+
+#[test]
+fn a_socks_proxy_is_used() {
+    let address = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let proxy = ureq::Proxy::new(&format!("socks5://{address}")).unwrap();
+    // The server works, so only the closed proxy can make the request fail.
+    let (url, request) = serve(reply("200 OK", "", ""), Duration::ZERO);
+    let error = Client::with(TIMEOUT, Some(proxy)).get(&url, &[]).unwrap_err();
+    assert_eq!(error, HttpError::NoConnection);
+    assert!(request.try_recv().is_err());
+    no_token(error);
+}
