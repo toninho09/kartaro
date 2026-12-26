@@ -197,6 +197,7 @@ impl KartaroApp {
     pub(super) fn open_dialog(&mut self, spec: DialogSpec, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog_seq += 1;
         let seq = self.dialog_seq;
+        self.telegram.cancel();
         if window.has_active_dialog(cx) {
             window.close_all_dialogs(cx);
         }
@@ -318,6 +319,7 @@ impl KartaroApp {
     pub(super) fn clear_dialog_state(&mut self) {
         self.settings_open = false;
         self.settings_return = false;
+        self.telegram.cancel();
         self.detail = None;
         self.detail_baseline = None;
         self.code = None;
@@ -760,6 +762,8 @@ impl KartaroApp {
             self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));
         }
         self.refresh_alert_inputs(window, cx);
+        self.telegram = Default::default();
+        self.telegram_token_input.update(cx, |s, cx| s.set_value("", window, cx));
         if self.settings_page == super::settings::SettingsPage::Integrations {
             self.check_git_logins(cx);
         }

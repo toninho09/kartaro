@@ -54,6 +54,8 @@ pub struct TelegramConfig {
     pub chat_id: String,
     /// Only to show the chat to the user.
     pub chat_name: String,
+    /// The user name of the bot, without `@`. Only to show it to the user.
+    pub bot_name: String,
 }
 
 /// How Kartaro sends to Slack.

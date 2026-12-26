@@ -1,8 +1,9 @@
 //! The page "Integrations" (P-108, G-180): the external alerts and the git servers.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, ClipboardItem, Context, Window, div};
+use gpui::{AnyElement, ClipboardItem, Context, Entity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
+use gpui_component::input::{Input, InputState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::alert::{self, Alert, TEMPLATES, notice};
@@ -20,6 +21,21 @@ const COMMAND_HELP: &str = "The command gets the title and the text of each aler
     stay as plain text in config.toml.";
 const SERVICE_WARNING: &str = "An alert has the title and the question of the card. They go through the service \
     that you choose. The board or \"kartaro work\" must run.";
+
+/// A field for a secret, which shows no character, with its button.
+pub(super) fn secret_field(input: &Entity<InputState>, button: Button) -> impl IntoElement {
+    h_flex().gap_2().child(div().flex_1().min_w_0().child(Input::new(input))).child(button)
+}
+
+/// "Send a test" of a connected destination.
+pub(super) fn test_button(id: &'static str, busy: bool) -> Button {
+    Button::new(id).label("Send a test").outline().small().disabled(busy)
+}
+
+/// "Disconnect" of a connected destination. The click asks first.
+pub(super) fn disconnect_button(id: &'static str) -> Button {
+    Button::new(id).label("Disconnect").ghost().small()
+}
 
 /// One destination of the alerts, as its row shows it.
 struct DestinationRow {
@@ -39,7 +55,13 @@ impl KartaroApp {
             name: "Custom command",
             body: self.render_command_form(cx),
         };
-        let alerts = rows([self.destination_row(command, cx)], cx);
+        let telegram = DestinationRow {
+            destination: Destination::Telegram,
+            icon: Icon::new(gpui_kit_assets::IconName::Send),
+            name: "Telegram",
+            body: self.render_telegram_form(cx),
+        };
+        let alerts = rows([self.destination_row(telegram, cx), self.destination_row(command, cx)], cx);
         let git = self.render_git_servers(cx);
         page([
             settings_group(IconName::Bell.into(), "Send alerts", send, cx),
@@ -181,22 +203,33 @@ impl KartaroApp {
                 )));
         }
 
+        let top = [command, actions.py_2().into_any_element()];
+        rows(top.into_iter().chain(self.event_switches(Destination::Command, on, cx)), cx)
+    }
+
+    /// The switches of the events of one destination, with the text that says so.
+    pub(super) fn event_switches(&self, destination: Destination, on: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let muted = match destination {
+            Destination::Command => &self.config.alerts.muted,
+            Destination::Telegram => &self.config.integrations.telegram.muted,
+            Destination::Slack => &self.config.integrations.slack.muted,
+            Destination::Ntfy => &self.config.integrations.ntfy.muted,
+        };
         let switches = AlertKind::ALL.into_iter().enumerate().map(|(i, kind)| {
             let (label, help) = kind.text();
-            let switch = Switch::new(("alert-kind", i))
-                .checked(!alerts.muted.contains(&kind))
+            let switch = Switch::new(("alert-kind", destination as usize * AlertKind::ALL.len() + i))
+                .checked(!muted.contains(&kind))
                 .disabled(!on)
-                .on_click(cx.listener(move |this, on: &bool, _, cx| this.set_alert_kind(kind, *on, cx)));
-            setting_row(label, Some(help), switch, cx)
+                .on_click(cx.listener(move |this, on: &bool, _, cx| this.set_alert_kind(destination, kind, *on, cx)));
+            setting_row(label, Some(help), switch, cx).into_any_element()
         });
         let switches: Vec<_> = switches.collect();
         let own = hint(
-            "These switches are only for the alerts of the command. The notifications do not change them, and \
-             they do not change the notifications.",
+            "These switches are only for the alerts of this destination. The notifications do not change them, \
+             and they do not change the notifications.",
             cx,
         );
-        let top = [command, actions.py_2().into_any_element(), own];
-        rows(top.into_iter().chain(switches), cx)
+        [own.into_any_element()].into_iter().chain(switches).collect()
     }
 
     fn render_git_servers(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -331,10 +364,16 @@ impl KartaroApp {
         cx.notify();
     }
 
-    fn set_alert_kind(&mut self, kind: AlertKind, on: bool, cx: &mut Context<Self>) {
-        self.config.alerts.muted.retain(|k| *k != kind);
+    fn set_alert_kind(&mut self, destination: Destination, kind: AlertKind, on: bool, cx: &mut Context<Self>) {
+        let muted = match destination {
+            Destination::Command => &mut self.config.alerts.muted,
+            Destination::Telegram => &mut self.config.integrations.telegram.muted,
+            Destination::Slack => &mut self.config.integrations.slack.muted,
+            Destination::Ntfy => &mut self.config.integrations.ntfy.muted,
+        };
+        muted.retain(|k| *k != kind);
         if !on {
-            self.config.alerts.muted.push(kind);
+            muted.push(kind);
         }
         self.save_config(cx);
         cx.notify();

@@ -6,6 +6,8 @@ mod agents;
 mod budget;
 mod general;
 mod integrations;
+mod telegram;
+pub(super) use telegram::TelegramForm;
 mod lists;
 mod log;
 mod memory;
@@ -238,6 +240,7 @@ impl KartaroApp {
             || differs(&self.terminal_idle_input, &gui.terminal_idle().as_secs().to_string(), cx)
             || differs(&self.code_font_input, &gui.code_font_size().to_string(), cx)
             || differs(&self.alert_command_input, &self.config.alerts.command, cx)
+            || differs(&self.telegram_token_input, "", cx)
             || differs(&self.alert_delay_input, &self.config.alerts.delay_minutes.to_string(), cx);
         edited || self.agents_have_changes(cx) || self.prompts_have_changes(cx) || self.project_has_changes(cx)
     }

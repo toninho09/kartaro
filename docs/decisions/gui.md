@@ -1194,3 +1194,10 @@
 - **Decision**: The general settings have the page "Integrations", after Notifications. Each destination of the alerts has one row with its state, its last send and a switch. The switch of "Custom command" writes `[alerts] command_off` and keeps the command. The page also shows the login of `gh` and `glab`.
 - **Reason**: Request of the human. The switch must not delete the command of the user.
 - **Consequence**: The page Notifications has only a line that opens Integrations. A present command stays on.
+
+## G-181 — The connection to Telegram is a guided form in Integrations
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The row "Telegram" asks only for the token of the bot. The user sends the message of a link to the bot, and Kartaro takes the chat from it. Kartaro saves nothing before the chat comes. `config.toml` also keeps the user name of the bot, to show it.
+- **Reason**: Request of the human: connect with no chat ID to find.
+- **Consequence**: The shared parts of a destination (hidden field, test button, "Disconnect", events) are for Slack and ntfy too.

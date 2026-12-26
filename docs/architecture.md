@@ -312,6 +312,7 @@ enabled = false
 muted = []                  # the events that are off for this destination
 chat_id = ""
 chat_name = ""              # only to show the chat
+bot_name = ""               # only to show the bot
 
 [integrations.slack]
 enabled = false

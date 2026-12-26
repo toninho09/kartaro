@@ -269,6 +269,8 @@ pub struct KartaroApp {
     /// The command of the external alerts and the minutes of "When nobody acts" in Settings (P-108).
     alert_command_input: Entity<InputState>,
     alert_delay_input: Entity<InputState>,
+    telegram_token_input: Entity<InputState>,
+    telegram: settings::TelegramForm,
     /// The template that waits for the human to permit that it replaces the text of the command.
     alert_template: Option<usize>,
     /// `true` while the test of the alert command runs.

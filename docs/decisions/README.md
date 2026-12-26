@@ -402,6 +402,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-178 | 2026-12-26 | Accepted | The task dialog shows the plan of a card, and a click opens the progress page of the plan. |
 | G-179 | 2026-12-26 | Accepted | A card of a plan shows the plan on the board, and a click opens the progress page of the plan. |
 | G-180 | 2026-12-26 | Accepted | The external alerts and the git servers have the page Integrations in Settings. |
+| G-181 | 2026-12-26 | Accepted | Telegram connects with the token of the bot and one message; Kartaro finds the chat. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

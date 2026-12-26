@@ -31,6 +31,7 @@ impl KartaroApp {
         let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
         let alert_command_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("Shell command that sends an alert. Empty: off."));
+        let telegram_token_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("123456:ABC…"));
         let alert_delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let custom_agent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example aider"));
         let wip_limit_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
@@ -137,6 +138,11 @@ impl KartaroApp {
             cx.subscribe_in(&alert_command_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.save_alert_command(cx);
+                }
+            }),
+            cx.subscribe_in(&telegram_token_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.connect_telegram(window, cx);
                 }
             }),
             cx.subscribe_in(&alert_delay_input, window, |this, _, ev: &InputEvent, _, cx| {
@@ -381,6 +387,8 @@ impl KartaroApp {
             code_font_input,
             alert_command_input,
             alert_delay_input,
+            telegram_token_input,
+            telegram: Default::default(),
             alert_template: None,
             alert_testing: false,
             alert_last: Vec::new(),
