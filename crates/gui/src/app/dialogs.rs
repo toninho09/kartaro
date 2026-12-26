@@ -752,6 +752,7 @@ impl KartaroApp {
             self.check_command_input.update(cx, |s, cx| s.set_value(command, window, cx));
             self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));
         }
+        self.refresh_alert_inputs(window, cx);
         let q = self.config.gui.my_tasks_query.clone();
         self.my_tasks_input.update(cx, |s, cx| s.set_value(q, window, cx));
         let (font, idle) =

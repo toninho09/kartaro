@@ -51,12 +51,15 @@ fn key_cap(text: String, cx: &gpui::App) -> impl IntoElement + use<> {
 }
 
 /// A field of the full width with a Save button.
-fn field_with_save(input: &gpui::Entity<gpui_component::input::InputState>, save: Button) -> impl IntoElement {
+pub(super) fn field_with_save(
+    input: &gpui::Entity<gpui_component::input::InputState>,
+    save: Button,
+) -> impl IntoElement {
     h_flex().gap_2().child(div().flex_1().min_w_0().child(Input::new(input))).child(save)
 }
 
 /// A numeric input with a unit and a Save button. `save` runs on the button and on Enter (G-137).
-fn number_field(
+pub(super) fn number_field(
     input: &gpui::Entity<gpui_component::input::InputState>,
     unit: &'static str,
     id: &'static str,
@@ -66,7 +69,7 @@ fn number_field(
     h_flex()
         .gap_2()
         .child(div().w(px(64.)).child(Input::new(input)))
-        .child(div().w(px(16.)).text_xs().text_color(cx.theme().muted_foreground).child(unit))
+        .child(div().min_w(px(16.)).text_xs().text_color(cx.theme().muted_foreground).child(unit))
         .child(
             Button::new(id).label("Save").outline().small().on_click(cx.listener(move |this, _, _, cx| save(this, cx))),
         )
@@ -401,6 +404,12 @@ impl KartaroApp {
                     cx,
                 )),
                 menubar,
+                Some(settings_group(
+                    Icon::new(IconName::Globe),
+                    "Away from the computer",
+                    self.render_away_alerts(cx),
+                    cx,
+                )),
             ]
             .into_iter()
             .flatten(),

@@ -29,6 +29,9 @@ impl KartaroApp {
         let terminal_name_input = cx.new(|cx| InputState::new(window, cx));
         let view_query_input = cx.new(|cx| InputState::new(window, cx).placeholder("priority:<=P1 is:open"));
         let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
+        let alert_command_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Shell command that sends an alert. Empty: off."));
+        let alert_delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let custom_agent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example aider"));
         let wip_limit_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let log_search = cx.new(|cx| InputState::new(window, cx).placeholder("Card, operation or text"));
@@ -129,6 +132,16 @@ impl KartaroApp {
             cx.subscribe_in(&terminal_idle_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.save_terminal_prefs(cx);
+                }
+            }),
+            cx.subscribe_in(&alert_command_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_alert_command(cx);
+                }
+            }),
+            cx.subscribe_in(&alert_delay_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_alert_delay(cx);
                 }
             }),
             cx.subscribe_in(&code_font_input, window, |this, _, ev: &InputEvent, _, cx| {
@@ -360,6 +373,10 @@ impl KartaroApp {
             terminal_font_input,
             terminal_idle_input,
             code_font_input,
+            alert_command_input,
+            alert_delay_input,
+            alert_template: None,
+            alert_testing: false,
             prompt_inputs: Vec::new(),
             default_prompt_inputs: Vec::new(),
             command_inputs: Vec::new(),

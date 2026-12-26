@@ -266,6 +266,13 @@ pub struct KartaroApp {
     search: Entity<InputState>,
     project_name_input: Entity<InputState>,
     my_tasks_input: Entity<InputState>,
+    /// The command of the external alerts and the minutes of "When nobody acts" in Settings (P-108).
+    alert_command_input: Entity<InputState>,
+    alert_delay_input: Entity<InputState>,
+    /// The template that waits for the human to permit that it replaces the text of the command.
+    alert_template: Option<usize>,
+    /// `true` while the test of the alert command runs.
+    alert_testing: bool,
     wip_limit_input: Entity<InputState>,
     /// The check command of the project and its time limit in Settings (P-29).
     check_command_input: Entity<InputState>,

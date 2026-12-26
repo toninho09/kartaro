@@ -37,6 +37,8 @@ pub(crate) const WAITING_HELP: &str =
 /// `true` when the menu bar item has text counters.
 pub(crate) const HAS_MENU_BAR: bool = false;
 /// `true` when the icon of the app can show a count.
+/// The alert templates of the core are for a POSIX shell (P-108).
+pub(crate) const HAS_ALERT_TEMPLATES: bool = true;
 pub(crate) const HAS_DOCK_BADGE: bool = false;
 /// `true` when the system has a global shortcut for Quick add.
 pub(crate) const HAS_QUICK_ADD_SHORTCUT: bool = false;

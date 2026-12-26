@@ -3,6 +3,7 @@
 //! `agents`, `budget`, `server` (Git server), `sandbox`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
+mod away_alerts;
 mod budget;
 mod general;
 mod lists;
@@ -226,7 +227,9 @@ impl KartaroApp {
         let edited = differs(&self.my_tasks_input, &gui.my_tasks_query, cx)
             || differs(&self.terminal_font_input, &gui.terminal_font_size().to_string(), cx)
             || differs(&self.terminal_idle_input, &gui.terminal_idle().as_secs().to_string(), cx)
-            || differs(&self.code_font_input, &gui.code_font_size().to_string(), cx);
+            || differs(&self.code_font_input, &gui.code_font_size().to_string(), cx)
+            || differs(&self.alert_command_input, &self.config.alerts.command, cx)
+            || differs(&self.alert_delay_input, &self.config.alerts.delay_minutes.to_string(), cx);
         edited || self.agents_have_changes(cx) || self.prompts_have_changes(cx) || self.project_has_changes(cx)
     }
 

@@ -51,6 +51,8 @@ The GUI must be open. Its first read of the board sends nothing.
 
 A click on the notification does not open the task (G-26). The binary has no app bundle; `UNUserNotificationCenter` needs a bundle identifier and aborts without one. Use the menu bar item to open a task.
 
+The external alerts go to a command of the user, and they have their own events and switches ([settings.md](settings.md), "Away from the computer", P-108).
+
 ## Sounds and celebration
 
 The sounds are off by default. Settings → Notifications → "Sounds" turns them on (`[gui] sounds`, G-42). The GUI plays macOS system sounds: "Pop" when an agent moves a task to `awaiting_human`, "Glass" when an agent moves a task to `review`, and "Blow" when the lease of a task in `doing` expires. A change keeps the owner: a move with no agent owner and a move that the user makes in the GUI do not play a sound. A lease expiry plays one sound. The GUI tests the lease expiry on each poll tick, without a change of the database.
