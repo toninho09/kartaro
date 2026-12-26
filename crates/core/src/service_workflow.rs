@@ -625,7 +625,9 @@ pub(crate) const SHOWN_RUN_SQL: &str = "(SELECT x.id FROM runs x JOIN runs m ON 
 impl TaskDetail {
     /// `true` when the run `id` of the card is the last one of its step (`Service::retry_run`).
     pub fn is_latest_run(&self, id: i64) -> bool {
-        is_latest(&self.runs, id)
+        // A run of a reviewer can start again only while the card is in `review`.
+        let left = |r: &Run| r.id == id && r.rule == RuleKind::Review && self.task.status != Status::Review;
+        !self.runs.iter().any(left) && is_latest(&self.runs, id)
     }
 
     /// The run of the workflow that a full task shows: the run of `SHOWN_RUN_SQL`, when it is active or

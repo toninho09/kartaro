@@ -2642,3 +2642,18 @@ fn a_run_of_an_earlier_stay_in_review_is_not_the_latest() {
     claim(&mut s);
     assert!(!s.task_detail(r).unwrap().is_latest_run(failed.id));
 }
+
+#[test]
+fn a_failed_reviewer_of_a_card_that_left_review_is_not_the_latest() {
+    let (mut s, task) = in_review(at_once(3));
+    let r = &task.reference;
+    let runs = [claim(&mut s), claim(&mut s), claim(&mut s)];
+    s.end_run(runs[0].id, "exit 1").unwrap();
+    for (run, verdict) in [(&runs[1], Verdict::Changes), (&runs[2], Verdict::Approve)] {
+        s.review_task(&agent("reviewer"), r, verdict, "text", Some(run.id)).unwrap();
+        s.end_run(run.id, "exit 0").unwrap();
+    }
+    let detail = s.task_detail(r).unwrap();
+    assert_eq!(detail.task.status, Status::Todo);
+    assert!(!detail.is_latest_run(runs[0].id));
+}
