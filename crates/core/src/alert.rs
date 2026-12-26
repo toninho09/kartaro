@@ -1,0 +1,143 @@
+//! One alert and the command of the user that sends it (P-108).
+
+use std::ffi::OsStr;
+use std::path::Path;
+use std::time::Duration;
+
+use crate::config::AlertKind;
+use crate::{check, journal};
+
+/// The time limit of the command.
+const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The maximum number of characters of each value.
+const MAX_CHARS: usize = 1000;
+
+/// The commands that Settings offers, for a POSIX shell. The user fills the parts in `<>`. The text
+/// goes on stdin, so that curl does not read a file for a text that starts with `@`.
+pub const TEMPLATES: [(&str, &str); 3] = [
+    ("ntfy", r#"printf '%s' "$KARTARO_ALERT_TEXT" | curl -fsS --data-binary @- https://ntfy.sh/<topic>"#),
+    (
+        "Telegram",
+        r#"printf '%s' "$KARTARO_ALERT_TEXT" | curl -fsS --data-urlencode text@- --data-urlencode 'chat_id=<chat id>' 'https://api.telegram.org/bot<token>/sendMessage'"#,
+    ),
+    (
+        "Slack",
+        r#"printf '%s' "$KARTARO_ALERT_SLACK" | curl -fsS -H 'Content-Type: application/json' --data-binary @- '<webhook url>'"#,
+    ),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Alert {
+    pub kind: AlertKind,
+    pub project: String,
+    /// The reference of the card, for example `api#12`.
+    pub card: Option<String>,
+    pub title: String,
+    pub body: String,
+}
+
+/// Runs `command` in the data folder `dir`, with the alert in `KARTARO_ALERT_*` variables. The text
+/// of the alert is never a part of the command. The error has no part of the command or of its
+/// output, because they can have tokens.
+pub fn send(dir: &Path, command: &str, alert: &Alert) -> Result<(), String> {
+    send_within(dir, command, alert, TIMEOUT)
+}
+
+fn send_within(dir: &Path, command: &str, alert: &Alert, timeout: Duration) -> Result<(), String> {
+    let title = clean(&alert.title);
+    let body = clean(&alert.body);
+    let text = clean(&format!("{title}\n{body}"));
+    let escaped = text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let slack = serde_json::json!({ "text": escaped }).to_string();
+    let project = clean(&alert.project);
+    let card = clean(alert.card.as_deref().unwrap_or_default());
+    let env: [(&str, &OsStr); 7] = [
+        ("KARTARO_ALERT_KIND", alert.kind.as_str().as_ref()),
+        ("KARTARO_ALERT_PROJECT", project.as_ref()),
+        ("KARTARO_ALERT_CARD", card.as_ref()),
+        ("KARTARO_ALERT_TITLE", title.as_ref()),
+        ("KARTARO_ALERT_BODY", body.as_ref()),
+        ("KARTARO_ALERT_TEXT", text.as_ref()),
+        ("KARTARO_ALERT_SLACK", slack.as_ref()),
+    ];
+    let error = match check::run_with(dir, command, &env, None, timeout, || false) {
+        Some(outcome) if outcome.passed => return Ok(()),
+        Some(outcome) if outcome.timed_out => "timed out".to_string(),
+        Some(check::CheckOutcome { exit: Some(code), .. }) => format!("exit code {code}"),
+        // A signal ended the command, or it did not start.
+        _ => "no exit code".to_string(),
+    };
+    journal::warn("alert", &card, &error);
+    Err(error)
+}
+
+/// A variable cannot have a NUL.
+fn clean(value: &str) -> String {
+    value.chars().filter(|c| *c != '\0').take(MAX_CHARS).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alert(title: &str, body: &str) -> Alert {
+        Alert {
+            kind: AlertKind::Question,
+            project: "api".into(),
+            card: Some("api#12".into()),
+            title: title.into(),
+            body: body.into(),
+        }
+    }
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("kartaro-alert-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn read(dir: &Path, name: &str) -> String {
+        std::fs::read_to_string(dir.join(name)).unwrap()
+    }
+
+    #[test]
+    fn the_command_gets_the_text_as_it_is() {
+        let dir = temp_dir("vars");
+        let command = r#"for v in KIND PROJECT CARD TITLE BODY TEXT SLACK; do eval "printf '%s' \"\$KARTARO_ALERT_$v\"" > $v; done"#;
+        let title = r#"@file "a" 'b' $(touch bad) `touch bad`"#;
+        send(&dir, command, &alert(title, "<one> & two\nthree\0")).unwrap();
+        let body = "<one> & two\nthree";
+        assert_eq!(read(&dir, "KIND"), "question");
+        assert_eq!(read(&dir, "PROJECT"), "api");
+        assert_eq!(read(&dir, "CARD"), "api#12");
+        assert_eq!(read(&dir, "TITLE"), title);
+        assert_eq!(read(&dir, "BODY"), body);
+        assert_eq!(read(&dir, "TEXT"), format!("{title}\n{body}"));
+        let slack: serde_json::Value = serde_json::from_str(&read(&dir, "SLACK")).unwrap();
+        assert_eq!(slack["text"], format!("{title}\n&lt;one&gt; &amp; two\nthree"));
+        assert!(!&dir.join("bad").exists());
+    }
+
+    #[test]
+    fn a_long_text_is_cut() {
+        let dir = temp_dir("long");
+        send(&dir, r#"printf '%s' "$KARTARO_ALERT_TEXT" > TEXT"#, &alert("t", &"é".repeat(2000))).unwrap();
+        assert_eq!(read(&dir, "TEXT").chars().count(), MAX_CHARS);
+    }
+
+    #[test]
+    fn a_failure_does_not_show_the_command_or_its_output() {
+        let dir = temp_dir("failure");
+        let error = send(&dir, "echo secret-token; exit 7", &alert("t", "b")).unwrap_err();
+        assert_eq!(error, "exit code 7");
+    }
+
+    #[test]
+    fn the_time_limit_ends_the_command() {
+        let dir = temp_dir("timeout");
+        let limit = Duration::from_millis(200);
+        let error = send_within(&dir, "sleep 20", &alert("t", "b"), limit).unwrap_err();
+        assert_eq!(error, "timed out");
+    }
+}

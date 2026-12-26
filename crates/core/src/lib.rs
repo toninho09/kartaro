@@ -2,6 +2,7 @@
 //! The GUI, the MCP server and the CLI use only this crate to read and write.
 
 pub mod acp;
+pub mod alert;
 pub mod backup;
 pub mod check;
 pub mod config;

@@ -709,3 +709,10 @@
 - **Decision**: Kartaro writes the last error line of a failed `acp-exec` in the events of the conversation. The board starts only its own program: the file at the path of the running program, also after a new build. When the file does not exist, the start fails with an error. Kartaro does not use the `kartaro` of the PATH in its place.
 - **Reason**: The human asked for it (2026-12-25). A new build replaced the file of the open board. The board then started an older `kartaro` from the PATH, which could not open the database, and the conversation ended with no text.
 - **Consequence**: The program at the path can be newer than the open board. It can migrate the database.
+
+## P-108 — Alerts that go out of the computer use a command of the user
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: A command of the user sends an alert, with templates for ntfy, Slack and Telegram. It is off by default. The user selects when (`always`, `board_closed`, `unanswered`) and which events. The events are independent of the local notifications. An alert always has the title and the text. The text of the card goes in environment variables. An error has no part of the command or of its output.
+- **Reason**: No new HTTP dependency and no server of Kartaro. A card text in the command can run code, and the command can have tokens.
+- **Consequence**: The text passes through the service that the user selects. The GUI and the guide must say this.

@@ -101,7 +101,7 @@ pub(crate) fn set_up(
     if std::fs::read_to_string(mark).is_ok_and(|done| done == *command) {
         return Ok(Some(CheckOutcome { name: "setup", passed: true, exit: Some(0), ..Default::default() }));
     }
-    let outcome = check::run_with(folder, command, &[("KARTARO_REPO", repo)], sandbox, *limit, stop);
+    let outcome = check::run_with(folder, command, &[("KARTARO_REPO", repo.as_os_str())], sandbox, *limit, stop);
     let outcome = outcome.map(|o| CheckOutcome { name: "setup", ..o });
     if outcome.as_ref().is_some_and(|o| o.passed) {
         // The command can write in the git folder. A link that it left at `mark` must not move this write.

@@ -11,12 +11,14 @@ use crate::workflow::AgentChoice;
 use crate::{Error, Status, connect, platform, session};
 
 mod agents;
+mod alerts;
 mod gui;
 
 pub use agents::{
     AgentCommands, AgentDefaults, AgentOption, RUN_AGENTS, RunMode, default_command, fill_project_instructions,
     fill_prompt,
 };
+pub use alerts::{ALERT_DELAY_MINUTES, AlertKind, AlertWhen, AlertsConfig};
 pub use gui::{
     CODE_FONT_SIZES, GuiConfig, MenuBarFormat, NotificationKind, ProjectGroup, SavedView, TERMINAL_FONT_SIZES,
     TERMINAL_IDLE_SECONDS, TalkDetail, TerminalApp, ThemeChoice, ZOOM_STEP, ZOOMS,
@@ -74,6 +76,7 @@ impl Default for Config {
             agent_commands: HashMap::new(),
             agent_defaults: BTreeMap::new(),
             windows: WindowsConfig::default(),
+            alerts: AlertsConfig::default(),
         }
     }
 }
@@ -142,6 +145,9 @@ pub struct Config {
     /// The options that only Windows uses. The other systems keep them.
     #[serde(default, skip_serializing_if = "WindowsConfig::is_default")]
     pub windows: WindowsConfig,
+    /// The alerts that go out of the computer (P-108).
+    #[serde(default, skip_serializing_if = "AlertsConfig::is_default")]
+    pub alerts: AlertsConfig,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]

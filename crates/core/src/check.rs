@@ -1,5 +1,6 @@
 //! The check of a project (P-29): a shell command that an agent move to review must pass.
 
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::Stdio;
@@ -122,7 +123,7 @@ pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: impl Fn() -
 pub fn run_with(
     dir: &Path,
     command: &str,
-    env: &[(&str, &Path)],
+    env: &[(&str, &OsStr)],
     sandbox: Option<&Policy>,
     timeout: Duration,
     stop: impl Fn() -> bool,

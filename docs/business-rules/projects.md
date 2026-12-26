@@ -129,3 +129,14 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - The human can add writable folders and hidden paths. A path is absolute or starts with `~`, and has no `..`.
 - A writable folder cannot be `/`, the home or a folder above the home, also through a link.
 - The default secrets are hidden (`sandbox::SECRETS`). The human can allow one, for example `~/.ssh` for a push. Kartaro keeps this exception. To hide the secret again removes it.
+
+## 29. External alerts
+
+The core has the settings and the send of one alert (`crates/core/src/alert.rs`). The detection of the events is open work (kartaro#62).
+
+- The alerts are off by default: an empty `command` in `[alerts]` sends nothing (P-108).
+- The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. `muted` turns off an event. It is independent of the local notifications.
+- The command runs with the shell of the platform in the data folder. The time limit is 30 s, and then the whole process tree ends.
+- The command gets the alert only in variables: `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD` (empty with no card), `_TITLE`, `_BODY`, `_TEXT` (title, new line, body) and `_SLACK` (`{"text": ...}` with `&`, `<` and `>` escaped). Each value has no NUL and a maximum of 1000 characters. The text passes through the service that the user selects.
+- A failure gives only `exit code N`, `timed out` or `no exit code`, also in the service log. The command and its output can have tokens. The command is plain text in `config.toml`.
+- `alert::TEMPLATES` has commands for ntfy, Telegram and Slack, for a POSIX shell.
