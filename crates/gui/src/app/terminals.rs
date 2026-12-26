@@ -254,6 +254,7 @@ impl KartaroApp {
                 s.set_visible(shown, cx)
             });
         }
+        self.see_chat(cx);
     }
 
     /// The terminals of the task in the task dialog (G-90).

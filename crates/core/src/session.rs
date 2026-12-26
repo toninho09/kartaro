@@ -49,6 +49,8 @@ pub struct AgentSession {
     pub acp: bool,
     /// The turn of an ACP agent: `working`, or `idle` when it waits for a message. Else empty.
     pub turn: String,
+    /// A conversation of a project has an answer that the human did not see.
+    pub unread: bool,
 }
 
 impl AgentSession {

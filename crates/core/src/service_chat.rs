@@ -72,6 +72,20 @@ impl Service {
         self.sessions(tail, [project.id])
     }
 
+    /// The human saw the conversation `id`. A seen one writes nothing, so a reload does not make a new event.
+    pub fn mark_chat_seen(&mut self, id: i64) -> Result<(), Error> {
+        let unread: bool =
+            self.conn.query_row("SELECT unread FROM agent_sessions WHERE id = ?1", [id], |r| r.get(0))?;
+        if !unread {
+            return Ok(());
+        }
+        let tx = self.write()?;
+        tx.execute("UPDATE agent_sessions SET unread = 0 WHERE id = ?1", [id])?;
+        record_session(&tx, id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Deletes the text of the ended conversation `id`. Its cost stays in the project. Only the human can
     /// do it.
     pub fn delete_chat(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {

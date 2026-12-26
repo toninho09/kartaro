@@ -966,3 +966,30 @@ fn a_chat_and_a_card_with_its_own_alert_send_nothing() {
     b.close(chat, chat_process);
     b.close(id, process);
 }
+
+#[test]
+fn the_end_of_an_answer_of_a_chat_is_unread_until_the_human_sees_it() {
+    let mut b = Board::new("chat-unread");
+    let (id, process) = b.chat("one");
+    b.wait(id, "unread answer", |_, s| s.turn == "idle" && s.unread);
+    b.svc.mark_chat_seen(id).unwrap();
+    assert!(!b.svc.session(id).unwrap().unread);
+    let seq = b.svc.last_seq().unwrap();
+    b.svc.mark_chat_seen(id).unwrap();
+    assert_eq!(b.svc.last_seq().unwrap(), seq);
+    // The end of an idle conversation adds nothing.
+    b.close(id, process);
+    assert!(!b.svc.session(id).unwrap().unread);
+
+    // The process ends during an answer.
+    b.restart_chat(id, "die");
+    b.exec(id).join().unwrap();
+    let s = b.svc.session(id).unwrap();
+    assert!(!s.running && s.unread, "{}", b.events(id));
+
+    // A conversation of a card is never unread.
+    let (card, process) = b.talk("hi", false);
+    b.wait(card, "end of the turn", |_, s| s.turn == "idle");
+    assert!(!b.svc.session(card).unwrap().unread);
+    b.close(card, process);
+}

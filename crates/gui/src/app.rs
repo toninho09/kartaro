@@ -350,6 +350,7 @@ pub struct KartaroApp {
     costs: costs::CostsView,
     /// The page "Conversations" (P-89).
     chats: chats::ChatsView,
+    window_active: bool,
     /// The use of the agents of each card, by task ID.
     card_costs: HashMap<i64, kartaro_core::Spent>,
     /// What the notifications know from the last reads (G-154).

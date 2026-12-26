@@ -129,6 +129,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-109 | 2026-12-25 | Accepted | The queue of the external alerts is in SQLite and records no event. |
 | P-110 | 2026-12-25 | Accepted | A process apart sends the external alerts, with a claim in the database. |
 | P-111 | 2026-12-25 | Accepted | The newest conversation is first, and the context of the project is on by default. |
+| P-112 | 2026-12-25 | Accepted | A conversation of a project has unread answers. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -387,6 +388,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-172 | 2026-12-25 | Accepted | A conversation shows its open plan. |
 | G-173 | 2026-12-25 | Accepted | "New project" offers the first commit of a folder with no git. |
 | G-174 | 2026-12-25 | Accepted | The project settings have a page Sandbox. |
+| G-175 | 2026-12-25 | Accepted | A dot for unread answers replaces the count of conversations. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

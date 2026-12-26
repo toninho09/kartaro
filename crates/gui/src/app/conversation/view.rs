@@ -418,7 +418,7 @@ impl KartaroApp {
         let (title, text) = (t.title.clone(), t.state_text());
         let (delete, session) = (t.chat() && !running, t.session.id);
         let icon = match t.chat() {
-            true => chat_icon(t.state(), ("talk-header-state", id), cx),
+            true => chat_icon(t.state(), text, id, cx),
             false => state_icon(t.state(), ("talk-header-state", id), cx),
         };
         h_flex()

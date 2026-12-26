@@ -701,6 +701,8 @@ CREATE TABLE alert_cursor (
     seq INTEGER NOT NULL
 );
 "#,
+    // The answer of a conversation of a project that the human did not see (P-112).
+    "ALTER TABLE agent_sessions ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The version of the schema that this program writes.

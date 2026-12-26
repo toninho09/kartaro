@@ -738,3 +738,10 @@
 - **Decision**: The conversations of a project have the order of their creation, the newest first. A message, a new start or a different event does not change it. The checkbox that sends the instructions and the memory of the project is on for each new conversation. The human can clear it.
 - **Reason**: Request of the human (2026-12-25). A list that moves is difficult to use, and the human usually wants the agent to know the project.
 - **Consequence**: The age in a row is the time since the creation, not since the last start.
+
+## P-112 — Unread answers of the conversations of a project
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes P-89)
+- **Decision**: A conversation of a project is unread when the agent finished an answer, or its process ended during an answer, and the human did not see it after that. It is seen when it shows in an active window. This does not count in "Waiting for me" and does not change the notifications.
+- **Reason**: Request of the human (2026-12-25).
+- **Consequence**: Migration 61 adds `agent_sessions.unread`, so all windows show the same state. Old conversations stay seen. Cards, plans and schedules have no unread mark.

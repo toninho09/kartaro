@@ -1050,6 +1050,7 @@
 
 - **Date**: 2026-12-24 · **Status**: Accepted (changes G-159)
 - **Decision**: The sidebar of a project has the page "Conversations" below "Plans" (P-89). The list is on the left, and the conversation or a new one is on the right. These conversations are not in TERMINALS. The count is the number of conversations whose agent runs.
+- **Changed by**: G-175 (a dot for unread answers replaces the count).
 - **Reason**: Decision of the human (2026-12-24). The conversations stay after their end, and TERMINALS has only what is open.
 - **Consequence**: "Open" in "Waiting for me", "Agents" and the palette goes to this page. The page uses the same view as the conversation of a card.
 
@@ -1150,3 +1151,10 @@
 - **Decision**: The project settings have the page "Sandbox": the option, the path lists and the warnings. A run keeps whether its agent started in the sandbox, and the card dialog shows it. When the sandbox is not available, the switch can only go off.
 - **Reason**: The human sets the isolation and sees what it permits. With the option on and no sandbox, no agent starts.
 - **Consequence**: Migration 59 adds `runs.sandbox`. The command line can still set the option on.
+
+## G-175 — Unread answers in place of the count of conversations
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes G-160)
+- **Decision**: The item "Conversations" of the sidebar shows no count. It shows a dot when the project has an unread conversation (P-112). A row of an unread one has a semibold title and a dot. The icon of an open and idle conversation is green, and of an ended one is faint.
+- **Reason**: Request of the human (2026-12-25). The human wants to know if a message is not seen, not how many agents run. The two message icons looked almost the same.
+- **Consequence**: The sidebar does not tell how many agents run.

@@ -136,14 +136,7 @@ impl KartaroApp {
                 plans || plan_page,
                 Cmd::Plans,
             ),
-            (
-                "page-chats",
-                "Conversations",
-                Lucide::MessageSquare.into(),
-                count(self.chats_running()),
-                chats,
-                Cmd::Chats,
-            ),
+            ("page-chats", "Conversations", Lucide::MessageSquare.into(), None, chats, Cmd::Chats),
             (
                 "page-schedules",
                 "Schedules",
@@ -154,9 +147,14 @@ impl KartaroApp {
             ),
             ("page-costs", "Costs", Lucide::Coins.into(), None, costs, Cmd::Costs),
         ];
+        let unread = self.chats_unread();
         rows.into_iter()
             .map(|(key, label, icon, count, active, cmd)| {
-                nav_item(key.into(), mark(icon, cx), label.into(), count, active, cmd, cx).into_any_element()
+                nav_item(key.into(), mark(icon, cx), label.into(), count, active, cmd, cx)
+                    .when(key == "page-chats" && unread, |d| {
+                        d.child(div().flex_none().size(px(7.)).rounded_full().bg(theme::hex(theme::ACCENT)))
+                    })
+                    .into_any_element()
             })
             .collect()
     }

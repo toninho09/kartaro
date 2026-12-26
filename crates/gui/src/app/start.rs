@@ -154,6 +154,11 @@ impl KartaroApp {
                     this.add_step(window, cx);
                 }
             }),
+            // The conversation on the screen is seen when the window is active (P-112).
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.window_active = window.is_window_active();
+                this.see_chat(cx);
+            }),
             cx.observe_window_appearance(window, |this, window, cx| {
                 if this.theme == ThemeChoice::System {
                     theme::apply(ThemeChoice::System, Some(window), cx);
@@ -304,6 +309,7 @@ impl KartaroApp {
             schedule_form: None,
             costs: Default::default(),
             chats: Default::default(),
+            window_active: window.is_window_active(),
             card_costs: HashMap::new(),
             alerts: Default::default(),
             failed_runs: None,

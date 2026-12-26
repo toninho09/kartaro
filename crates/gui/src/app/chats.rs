@@ -2,7 +2,7 @@
 //! The list is on the left. The right side has the selected conversation, or the fields of a new one.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, Window, div};
+use gpui::{AnyElement, Context, Entity, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
@@ -14,7 +14,7 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, AgentChoice, AgentSession, age, connect, db, dispatch, now};
 
 use super::terminals::{TerminalState, state_icon};
-use super::{AgentMenu, AgentPicker, KartaroApp, Scope};
+use super::{AgentMenu, AgentPicker, KartaroApp, Scope, tooltip_text};
 use crate::theme;
 use crate::theme::px;
 
@@ -51,15 +51,17 @@ impl KartaroApp {
     }
 }
 
-/// The state of a conversation of a project. It has the icon of a message, not of a terminal.
-pub(super) fn chat_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gpui::App) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
-    let color = match state {
-        TerminalState::Idle => muted,
-        TerminalState::Exited(_) => muted.opacity(0.5),
-        _ => return state_icon(state, id, cx),
+/// The state of a conversation of a project. It has the icon of a message, not of a terminal. `text` is the
+/// tooltip of an agent that works or asks.
+pub(super) fn chat_icon(state: TerminalState, text: &'static str, key: u64, cx: &gpui::App) -> AnyElement {
+    let ended = cx.theme().muted_foreground.opacity(0.5);
+    let message = |color| Icon::new(Lucide::MessageSquare).small().text_color(color).into_any_element();
+    let (icon, text) = match state {
+        TerminalState::Idle => (message(theme::hex(theme::GREEN)), "Active"),
+        TerminalState::Exited(_) => (message(ended), "Ended"),
+        _ => (state_icon(state, ("chat-state", key), cx), text),
     };
-    Icon::new(Lucide::MessageSquare).small().text_color(color).into_any_element()
+    div().id(("chat-mark", key)).child(icon).tooltip(tooltip_text(text)).into_any_element()
 }
 
 impl KartaroApp {
@@ -67,9 +69,22 @@ impl KartaroApp {
         self.chats.open.is_some_and(|id| self.scope == Some(Scope::Project(id)))
     }
 
-    /// The number of conversations of the project whose agent runs.
-    pub(super) fn chats_running(&self) -> usize {
-        self.chats.list.iter().filter(|s| s.running).count()
+    /// `true` when a conversation of the current project has an answer that the human did not see.
+    pub(super) fn chats_unread(&self) -> bool {
+        self.chats.list.iter().any(|s| s.unread)
+    }
+
+    /// Marks the conversation on the screen as seen, when its window is active (P-112).
+    pub(super) fn see_chat(&mut self, cx: &mut Context<Self>) {
+        if !self.window_active || self.chat_talk(cx).is_none() {
+            return;
+        }
+        let Some(id) = self.chats.list.iter().find(|s| s.unread && self.chats.shown == Some(s.id)).map(|s| s.id) else {
+            return;
+        };
+        self.svc.mark_chat_seen(id).or_log("write.chat_seen");
+        self.reload_chats();
+        cx.notify();
     }
 
     /// Shows the page with the conversation `shown`, or with the fields of a new one.
@@ -284,12 +299,12 @@ impl KartaroApp {
     fn render_chat_row(&self, s: &AgentSession, cx: &mut Context<Self>) -> AnyElement {
         let (id, key, running) = (s.id, s.id as u64, s.running);
         let talk = self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == id && t.running());
-        let state = match talk {
-            Some(talk) => talk.state(),
-            None if running => TerminalState::Working,
-            None => TerminalState::Exited(0),
+        let (state, text) = match talk {
+            Some(talk) => (talk.state(), talk.state_text()),
+            None if running => (TerminalState::Working, "Working"),
+            None => (TerminalState::Exited(0), "Ended"),
         };
-        let mark = chat_icon(state, ("chat-state", key), cx);
+        let mark = chat_icon(state, text, key, cx);
         let theme = cx.theme();
         let (muted, hover, active) = (theme.muted_foreground, theme.accent, self.chats.shown == Some(id));
         let note = format!("{} · {}", self.agent_label(&s.agent), age(s.created_at, now()));
@@ -310,9 +325,19 @@ impl KartaroApp {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_sm().truncate().child(s.title.clone()))
+                    .child(
+                        div()
+                            .text_sm()
+                            .truncate()
+                            .when(s.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(s.title.clone()),
+                    )
                     .child(div().text_xs().text_color(muted).truncate().child(note)),
             )
+            .when(s.unread, |d| {
+                let dot = div().id(("chat-unread", key)).flex_none().self_center().size(px(6.)).rounded_full();
+                d.child(dot.bg(theme::hex(theme::ACCENT)).tooltip(tooltip_text("New messages")))
+            })
             .context_menu(move |menu, _, _| {
                 let app = app.clone();
                 // The agent must end first.
