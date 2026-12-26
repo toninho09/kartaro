@@ -179,3 +179,23 @@ fn a_broken_secrets_file_does_not_stop_the_command() {
     assert!(svc.pending_alerts().unwrap().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_token_that_is_not_valid_has_no_other_attempt() {
+    let (dir, mut svc) = board("telegram-token", "");
+    let mut config = config::read(&dir).unwrap();
+    config.integrations.telegram.enabled = true;
+    config.integrations.telegram.chat_id = "-100".into();
+    config::save(&dir, &config).unwrap();
+    // A token with this form makes no request.
+    secrets::set(&dir, secrets::Secret::TelegramToken, "secret/token").unwrap();
+    // The first collect only marks the present state as seen.
+    svc.collect_alerts(&AlertSettings::read(&dir).unwrap()).unwrap();
+    add_ntfy(&dir, &mut svc);
+    dispatch::exec_alerts(&mut svc, &dir).unwrap();
+    assert!(svc.pending_alerts().unwrap().is_empty());
+    let last = svc.last_deliveries().unwrap();
+    let telegram = last.iter().find(|d| d.destination == Destination::Telegram).unwrap();
+    assert_eq!(telegram.error.as_deref(), Some("the Telegram token is not valid"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
