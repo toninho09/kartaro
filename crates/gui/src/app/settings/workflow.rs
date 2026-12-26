@@ -301,6 +301,8 @@ impl KartaroApp {
     /// The note of a headless stage. Kartaro can propose a command for some CLIs (P-75). An agent that
     /// skips the permissions needs no note (P-79).
     fn permissions_banner(&self, choice: AgentChoice, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // A choice of a member has no agent until the core fills it (P-132).
+        let choice = self.svc.expand_choice(choice.clone()).unwrap_or(choice);
         let agent = self.config.resolve(choice, RunMode::Headless).agent;
         if self.config.skips_permissions(&agent, RunMode::Headless) {
             return None;
