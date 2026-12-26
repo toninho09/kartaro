@@ -852,3 +852,10 @@
 - **Decision**: `files.rs` in the core lists and searches the files of the folder of the conversation with git. At the send, each `@path` that is in this folder adds a `resource_link` block. Its name is the real path relative to the folder, so a symbolic link in the folder gives its target.
 - **Reason**: ACP has no search of files: the client does it. The link tells the agent which file the human means.
 - **Consequence**: The content of the file does not go in the message.
+
+## P-128 — The menu of `@` uses the menu of the commands
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: A word with `@` at the cursor shows the files of the core in the menu of P-126. The GUI reads the list and searches it out of the thread of the interface, and drops a late result. During a search, the rows of the text before stay. A folder with a space in its path keeps both quotes, with the cursor before the last one.
+- **Reason**: The rows do not flicker, and the mention of a folder stays valid after `esc`.
+- **Consequence**: A change of the files shows at the next opening of the menu.

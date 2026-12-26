@@ -630,10 +630,11 @@ impl KartaroApp {
                         this.show_terminal(id, window, cx);
                     }
                 }
-                // The same, with the menu of the commands open.
-                "talk-commands" => {
+                // The same, with the menu of the commands or of the files open.
+                "talk-commands" | "talk-files" => {
                     if let Some(talk) = this.talks.first().cloned() {
-                        talk.update(cx, |t, _| t.set_draft("/"));
+                        let draft = if target == "talk-files" { "@" } else { "/" };
+                        talk.update(cx, |t, _| t.set_draft(draft));
                         this.show_talk(&talk, window, cx);
                     }
                 }

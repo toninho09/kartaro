@@ -3,6 +3,7 @@
 //! A conversation has an ID of the terminals, so the sidebar, the tabs and the menus show it in the same way.
 
 mod events;
+mod mentions;
 mod menu;
 mod view;
 
@@ -58,9 +59,11 @@ pub(in crate::app) struct Conversation {
     /// The first render makes the field, because it needs the window.
     input: Option<Entity<TextareaState>>,
     focus_input: bool,
-    /// The text that the field gets when the first render makes it. Only `--open talk-commands` sets it.
+    /// The text that the field gets when the first render makes it. Only `--open talk-commands` and
+    /// `talk-files` set it.
     draft: Option<&'static str>,
     menu: menu::Menu,
+    mentions: mentions::Mentions,
     _read: Task<()>,
 }
 
@@ -90,6 +93,7 @@ impl Conversation {
             focus_input: false,
             draft: None,
             menu: Default::default(),
+            mentions: Default::default(),
             _read: Self::read(path, cx),
         }
     }

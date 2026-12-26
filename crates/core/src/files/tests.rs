@@ -54,6 +54,8 @@ fn the_search_puts_the_best_names_first() {
     let paths = ["a/m_a_i_n.rs", "main/x.rs", "src/domain.rs", "src/Main.rs", "main.rs", "other.rs"].map(String::from);
     assert_eq!(search(&paths, "MAIN"), ["main.rs", "src/Main.rs", "src/domain.rs", "main/x.rs", "a/m_a_i_n.rs"]);
     assert_eq!(search(&["src/".into(), "a/src.rs".into()], "src"), ["src/", "a/src.rs"]);
+    let tree = ["src/", "src/a.rs", "lib/src/b.rs"].map(String::from);
+    assert_eq!(search(&tree, "src/"), ["src/a.rs"]);
     let many: Vec<String> = (0..60).map(|i| format!("f{i}")).collect();
     assert_eq!(search(&many, "").len(), 50);
 }

@@ -27,11 +27,14 @@ pub fn list(folder: &Path) -> Vec<String> {
 
 /// At most 50 paths of `list` that have the letters of `text` in their order, with no difference of case.
 /// First the names that start with `text`, then the names that contain it, then the paths that contain
-/// it, then the others. In each part, the shortest path comes first.
+/// it, then the others. In each part, the shortest path comes first. A `text` that is a folder of the list,
+/// with its `/`, gives only the content of the folder.
 pub fn search<'a>(list: &'a [String], text: &str) -> Vec<&'a str> {
+    let folder = Some(text).filter(|t| t.ends_with('/') && list.iter().any(|path| path == t));
     let text = text.to_lowercase();
     let mut found: Vec<(u8, usize, &str)> = list
         .iter()
+        .filter(|path| folder.is_none_or(|f| path.starts_with(f) && *path != f))
         .filter_map(|path| {
             let lower = path.to_lowercase();
             let mut letters = lower.chars();

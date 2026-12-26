@@ -33,7 +33,7 @@ fn the_menu_is_only_for_the_first_word_of_a_command() {
 }
 
 /// A conversation in a window, with the focus in its field and the count of the sent messages.
-fn talk(
+pub(in crate::app::conversation) fn talk(
     cx: &mut TestAppContext,
 ) -> (Entity<Conversation>, Entity<TextareaState>, Rc<Cell<usize>>, &mut VisualTestContext) {
     cx.update(gpui_component::init);

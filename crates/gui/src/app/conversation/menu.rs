@@ -1,19 +1,21 @@
-//! The menu above the message field (P-126). `gpui-component` has no completion for a `Textarea`, so the
+//! The menu above the message field (P-126), for the commands and for `@`. `gpui-component` has no completion for a `Textarea`, so the
 //! menu takes its keys before the field does.
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ScrollHandle, Window, div};
 use gpui_component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
-use gpui_component::{ActiveTheme, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 
 use super::Conversation;
 use super::events::Command;
+use super::mentions::insert;
 use crate::theme::px;
 
 /// One row of the menu.
-#[derive(Debug, PartialEq)]
 pub(super) struct MenuItem {
-    /// The text of the row. A choice puts it in the field.
+    /// Only the rows of `@` have one.
+    pub icon: Option<IconName>,
+    /// The name. A choice of a command puts it in the field.
     pub label: String,
     pub detail: String,
 }
@@ -27,6 +29,11 @@ pub(super) struct Menu {
 }
 
 impl Menu {
+    /// The human closed the menu.
+    pub fn closed(&self) -> bool {
+        self.closed
+    }
+
     /// A new text opens the menu again, at its first row.
     pub fn text_changed(&mut self) {
         (self.selected, self.closed) = (0, false);
@@ -35,7 +42,7 @@ impl Menu {
 }
 
 /// The first word of `text` without its `/`, when the message is a command and the cursor is in that word.
-fn command_word(text: &str, cursor: usize) -> Option<&str> {
+pub(super) fn command_word(text: &str, cursor: usize) -> Option<&str> {
     let rest = text.strip_prefix('/')?;
     let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
     (cursor <= word.len() + 1).then_some(word)
@@ -55,6 +62,7 @@ fn matches(commands: &[Command], word: &str) -> Vec<MenuItem> {
     // The sort keeps the order of the agent in each part.
     found.sort_by_key(|(inside, _)| *inside);
     let item = |c: &Command| MenuItem {
+        icon: None,
         label: format!("/{}", c.name),
         detail: c.description.split_whitespace().collect::<Vec<_>>().join(" "),
     };
@@ -68,21 +76,30 @@ impl Conversation {
             return Vec::new();
         };
         let text = input.value();
-        command_word(&text, input.cursor()).map(|word| matches(&self.log.commands, word)).unwrap_or_default()
+        match command_word(&text, input.cursor()) {
+            Some(word) => matches(&self.log.commands, word),
+            None => self.mention_items(cx),
+        }
     }
 
-    /// Puts the row `ix` in the field, in the place of the first word. It does not send the message.
+    /// Puts the row `ix` in the field, in the place of the first word or of the word with `@`. It does not
+    /// send the message.
     fn choose(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = self.menu_items(cx).into_iter().nth(ix) else { return };
         let Some(input) = self.input.clone() else { return };
+        let mention = self.mention(cx);
         input.update(cx, |input, cx| {
             let text = input.value();
-            // At most one space goes away: the new lines after the word stay.
-            let rest = text.find(char::is_whitespace).map_or("", |at| &text[at..]);
-            let rest = rest.strip_prefix(' ').unwrap_or(rest);
-            let start = format!("{} ", item.label);
-            let end = start.len();
-            input.replace_all(start + rest, window, cx);
+            let (new, end) = if let Some(word) = mention {
+                insert(&text, word.range, &item.detail)
+            } else {
+                // At most one space goes away: the new lines after the word stay.
+                let rest = text.find(char::is_whitespace).map_or("", |at| &text[at..]);
+                let rest = rest.strip_prefix(' ').unwrap_or(rest);
+                let start = format!("{} ", item.label);
+                (format!("{start}{rest}"), start.len())
+            };
+            input.replace_all(new, window, cx);
             input.set_selected_range(end..end, cx);
             input.focus(window, cx);
         });
@@ -127,6 +144,7 @@ impl Conversation {
                 .text_sm()
                 .cursor_pointer()
                 .when(ix == selected, |d| d.bg(active))
+                .children(item.icon.map(|icon| Icon::new(icon).small().text_color(muted)))
                 .child(div().flex_none().child(item.label))
                 .child(div().flex_1().min_w_0().truncate().text_color(muted).child(item.detail))
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(ix, window, cx)))
@@ -157,6 +175,7 @@ impl Conversation {
             .capture_action(cx.listener(|this, _: &Escape, _, cx| {
                 if !this.menu_items(cx).is_empty() {
                     this.menu.closed = true;
+                    this.sync_mentions(cx);
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -168,4 +187,4 @@ impl Conversation {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

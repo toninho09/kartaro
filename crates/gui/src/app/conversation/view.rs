@@ -82,6 +82,7 @@ impl Conversation {
         cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::Change) {
                 this.menu.text_changed();
+                this.sync_mentions(cx);
                 cx.notify();
             }
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
@@ -93,6 +94,8 @@ impl Conversation {
             }
         })
         .detach();
+        // A move of the cursor changes the word of `@`, with no change of the text.
+        cx.observe(&input, |this, _, cx| this.sync_mentions(cx)).detach();
         if let Some(draft) = self.draft.take() {
             input.update(cx, |s, cx| {
                 s.replace_all(draft, window, cx);
@@ -100,6 +103,7 @@ impl Conversation {
             });
         }
         self.input = Some(input.clone());
+        self.sync_mentions(cx);
         input
     }
 
