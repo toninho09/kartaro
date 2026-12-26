@@ -19,6 +19,7 @@ use crate::app::chats::chat_icon;
 use crate::app::detail::markdown;
 use crate::app::question::{AnswerForm, answered_question};
 use crate::app::terminals::{TerminalState, state_icon};
+use crate::app::widgets::tooltip_text;
 use crate::theme;
 use crate::theme::px;
 
@@ -302,9 +303,6 @@ impl Conversation {
         if queued > 0 {
             notes.push(format!("{queued} waiting for the end of the turn"));
         }
-        if let Some((used, size)) = self.log.context.filter(|(_, size)| *size > 0) {
-            notes.push(format!("Context: {}%", used * 100 / size));
-        }
         let (id, session) = (self.id, self.session.id);
         let (send_app, stop_app) = (self.app.clone(), self.app.clone());
         let working = matches!(self.state(), TerminalState::Working | TerminalState::Asks);
@@ -314,20 +312,35 @@ impl Conversation {
         let stop = Button::new("talk-stop").label("Stop turn").outline().small().on_click(move |_, _, cx| {
             let _ = stop_app.update(cx, |app, cx| app.send_talk(session, AcpRequestKind::Cancel, cx));
         });
-        div()
-            .flex_none()
-            .px_4()
-            .py_2()
-            .child(
-                v_flex().w_full().max_w(px(TEXT_W)).mx_auto().gap_1p5().child(Textarea::new(input)).child(
-                    h_flex()
-                        .gap_2()
-                        .child(div().flex_1().text_xs().text_color(muted).child(notes.join(" · ")))
-                        .when(working, |d| d.child(stop))
-                        .child(send),
-                ),
-            )
-            .into_any_element()
+        let buttons = h_flex()
+            .gap_2()
+            .child(div().flex_1().text_xs().text_color(muted).child(notes.join(" · ")))
+            .when(working, |d| d.child(stop))
+            .child(send);
+        let column = v_flex().w_full().max_w(px(TEXT_W)).mx_auto().gap_1p5();
+        let column = column.child(Textarea::new(input)).child(buttons).child(self.render_facts(cx));
+        div().flex_none().px_4().py_2().child(column).into_any_element()
+    }
+
+    /// The line below the field: the agent, the model, the effort, the context and the cost.
+    fn render_facts(&self, cx: &App) -> Div {
+        let agent = &self.session.agent;
+        let name = self.app.read_with(cx, |app, _| app.agent_label(agent)).unwrap_or_else(|_| agent.clone());
+        // Each item starts with its separator, so a narrow window breaks the line between two items.
+        let item = |text: String| div().child(format!("· {text}"));
+        let cost = self.log.cost_text().map(|cost| {
+            item(cost).id("talk-cost").tooltip(tooltip_text(
+                "Total of this conversation, reported by the agent. With a subscription, it is not a charge.",
+            ))
+        });
+        h_flex()
+            .flex_wrap()
+            .gap_x_1()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(div().child(name))
+            .children(self.log.facts().into_iter().map(item))
+            .children(cost)
     }
 }
 

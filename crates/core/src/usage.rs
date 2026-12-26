@@ -257,7 +257,7 @@ pub(crate) fn by_cost(a: &Spent, b: &Spent) -> Ordering {
 }
 
 /// A short number: `950`, `3.4k`, `120k`, `1.2M`.
-pub(crate) fn count(n: i64) -> String {
+pub fn count(n: i64) -> String {
     let short = |v: f64, unit: &str| if v < 10. { format!("{v:.1}{unit}") } else { format!("{v:.0}{unit}") };
     match n {
         ..1_000 => n.to_string(),

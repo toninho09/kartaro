@@ -393,6 +393,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-174 | 2026-12-25 | Accepted | The project settings have a page Sandbox. |
 | G-175 | 2026-12-25 | Accepted | A dot for unread answers replaces the count of conversations. |
 | G-176 | 2026-12-25 | Accepted | The pinned conversations have a section at the top of the list. |
+| G-177 | 2026-12-26 | Accepted | A line below the field of a conversation shows the agent, the model, the effort, the context and the cost. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

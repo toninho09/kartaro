@@ -1165,3 +1165,11 @@
 - **Decision**: The list of the page "Conversations" shows the section PINNED and then CONVERSATIONS. With no pin, it has no section labels. "Pin" and "Unpin" are in the right click menu of a row.
 - **Reason**: Request of the human (2026-12-25). The important conversations stay at the top, independent of their age.
 - **Consequence**: There is no manual order and no limit of pins (P-113).
+
+## G-177 — A line below the field of a conversation shows the agent, the model and the cost
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: Each ACP conversation has a line below the field: agent, model, effort, context and cost, only when known. The model that the agent says it uses has priority over the chosen one. The cost is the last total in US dollars from the agent. Kartaro does not calculate prices.
+- **Reason**: Request of the human (2026-12-26).
+- **Consequence**: The data comes from the file of events. No database change. An agent with no cost has a line with no cost.
+

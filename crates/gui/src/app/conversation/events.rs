@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use kartaro_core::config::TalkDetail;
+use kartaro_core::usage::count;
 use kartaro_core::{Answer, Question};
 use serde_json::Value;
 
@@ -57,6 +58,13 @@ pub(super) struct Log {
     pub items: Vec<Item>,
     /// The tokens in the context and its size.
     pub context: Option<(i64, i64)>,
+    /// The values of the options `model` and `thought_level` of the agent.
+    model: Option<String>,
+    effort: Option<String>,
+    /// The model that answers, when the agent tells it (only Claude).
+    real_model: Option<String>,
+    /// The cost of the whole conversation in US dollars, from the agent.
+    cost: Option<f64>,
     /// The place of each tool call in `items`, by its ID.
     tools: HashMap<String, usize>,
 }
@@ -81,8 +89,36 @@ impl Log {
                 self.push(Item::Question { state, questions, answers })
             }
             "update" => self.update(&event["update"]),
+            "setup" => {
+                self.set_options(text_of(&event["model"]), text_of(&event["effort"]));
+                None
+            }
             _ => None,
         }
+    }
+
+    /// All the options of the agent. A new model makes the model that answered old.
+    fn set_options(&mut self, model: Option<String>, effort: Option<String>) {
+        if model != self.model {
+            self.real_model = None;
+        }
+        (self.model, self.effort) = (model, effort);
+    }
+
+    /// The model, the effort and the context, for the line below the field. Only what is known.
+    pub fn facts(&self) -> Vec<String> {
+        let model = self.real_model.clone().or_else(|| self.model.clone());
+        let context = self
+            .context
+            .filter(|(_, size)| *size > 0)
+            .map(|(used, size)| format!("Context: {}% ({}/{})", used * 100 / size, count(used), count(size)));
+        [model, self.effort.clone(), context].into_iter().flatten().collect()
+    }
+
+    /// The cost for the line below the field. `None`: not known, or zero.
+    pub fn cost_text(&self) -> Option<String> {
+        let cost = self.cost.filter(|c| *c > 0.)?;
+        Some(if cost < 0.01 { "<$0.01".into() } else { format!("${cost:.2}") })
     }
 
     /// The items around `ix` that are tool calls or thoughts with nothing between them.
@@ -165,12 +201,33 @@ impl Log {
                 }
             }
             "usage_update" => {
-                self.context = Some((update["used"].as_i64()?, update["size"].as_i64()?));
+                if let (Some(used), Some(size)) = (update["used"].as_i64(), update["size"].as_i64()) {
+                    self.context = Some((used, size));
+                }
+                if update["cost"]["currency"] == "USD"
+                    && let Some(amount) = update["cost"]["amount"].as_f64()
+                {
+                    self.cost = Some(amount);
+                }
+                if let Some(model) = text_of(&update["_meta"]["_claude/model"]) {
+                    self.real_model = Some(model);
+                }
+                None
+            }
+            "config_option_update" => {
+                let options = update["configOptions"].as_array()?;
+                let value =
+                    |category: &str| text_of(&options.iter().find(|o| o["category"] == category)?["currentValue"]);
+                self.set_options(value("model"), value("thought_level"));
                 None
             }
             _ => None,
         }
     }
+}
+
+fn text_of(value: &Value) -> Option<String> {
+    value.as_str().filter(|t| !t.is_empty()).map(Into::into)
 }
 
 /// The words for one kind of work in the line of a group: the text before the number, one, more than one.
@@ -440,6 +497,56 @@ mod tests {
         assert_eq!((tool.title.as_str(), tool.status.as_str(), tool.input.as_str()), ("Run", "completed", "ls"));
         assert_eq!(tool.parts, [Part::Text("ok".into())]);
         assert_eq!(log.items.len(), 2);
+    }
+
+    fn usage(cost: Value) -> Value {
+        json!({"sessionUpdate": "usage_update", "used": 66_000, "size": 1_000_000, "cost": cost})
+    }
+
+    fn usd(amount: f64) -> Value {
+        usage(json!({"amount": amount, "currency": "USD"}))
+    }
+
+    #[test]
+    fn the_line_has_the_model_and_the_effort_of_each_source() {
+        let mut log = Log::default();
+        log.apply(&json!({"kind": "setup", "model": "opus", "effort": "high"}));
+        assert_eq!(log.facts(), ["opus", "high"]);
+
+        // The model that answers wins, also with no `used` and `size`.
+        let real = json!({"sessionUpdate": "usage_update", "_meta": {"_claude/model": "claude-opus-5-6"}});
+        log.apply(&json!({"kind": "update", "update": real}));
+        assert_eq!(log.facts(), ["claude-opus-5-6", "high"]);
+        // A new start with the same model keeps it.
+        log.apply(&json!({"kind": "setup", "model": "opus", "effort": "high"}));
+        assert_eq!(log.facts(), ["claude-opus-5-6", "high"]);
+
+        let options = |list: Value| json!({"kind": "update", "update": {"sessionUpdate": "config_option_update", "configOptions": list}});
+        log.apply(&options(json!([
+            {"id": "m", "category": "model", "currentValue": "sonnet"},
+            {"id": "e", "category": "thought_level", "currentValue": "low"},
+        ])));
+        assert_eq!(log.facts(), ["sonnet", "low"]);
+        // A model with no effort levels has no effort option.
+        log.apply(&options(json!([{"id": "m", "category": "model", "currentValue": "haiku"}])));
+        assert_eq!(log.facts(), ["haiku"]);
+    }
+
+    #[test]
+    fn the_cost_stays_and_shows_only_when_it_is_more_than_zero() {
+        let mut log = log(&[usd(0.27)]);
+        assert_eq!(log.facts(), ["Context: 6% (66k/1.0M)"]);
+        assert_eq!(log.cost_text().as_deref(), Some("$0.27"));
+        // An update with no cost, or with a different currency, keeps the last one.
+        for cost in [Value::Null, json!({"amount": 9.0, "currency": "EUR"})] {
+            log.apply(&json!({"kind": "update", "update": usage(cost)}));
+            assert_eq!(log.cost_text().as_deref(), Some("$0.27"));
+        }
+        assert_eq!(self::log(&[usd(0.)]).cost_text(), None);
+        assert_eq!(self::log(&[usd(0.004)]).cost_text().as_deref(), Some("<$0.01"));
+        assert_eq!(self::log(&[usage(json!({"amount": 1.0, "currency": "EUR"}))]).cost_text(), None);
+        // An agent with no cost, for example Codex.
+        assert_eq!(self::log(&[usage(Value::Null)]).cost_text(), None);
     }
 
     #[test]
