@@ -122,14 +122,30 @@ impl Setup {
         }
     }
 
+    /// `true` while a process has the folder of the test in its command.
+    fn works(&self) -> bool {
+        let commands = kartaro_core::platform::all_commands().unwrap_or_default();
+        commands.contains(&*self.root.to_string_lossy())
+    }
+
     fn exists(&self, path: &str) -> bool {
         self.root.join(path).exists()
     }
 }
 
 impl Drop for Setup {
+    /// Stops the agents first: a conversation waits for a message with no end, so its processes stay after the test.
     fn drop(&mut self) {
+        for run in self.svc.active_runs().unwrap_or_default() {
+            let _ = self.svc.cancel_run(&Actor::Human, run.id);
+        }
+        let end = Instant::now() + Duration::from_secs(30);
+        while self.works() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let works = self.works();
         let _ = fs::remove_dir_all(&self.root);
+        assert!(!works || std::thread::panicking(), "a process of an agent still works");
     }
 }
 
