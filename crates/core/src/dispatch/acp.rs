@@ -49,7 +49,7 @@ pub(super) fn prepare(
     // A refused start, for example by the sandbox, must not leave an open conversation.
     // Only a new conversation gets the context of the member (P-133).
     let context = if new { svc.member_context(s.member)? } else { String::new() };
-    if let Err(e) = write_files(svc, home, exe, config, &s, choice, &context, prompt) {
+    if let Err(e) = write_files(svc, home, exe, config, &s, choice, [&context, ""], prompt) {
         cancel_start(svc, &s, e)?;
     }
     // The human also sees the messages before the change of the owner.
@@ -95,7 +95,7 @@ fn write_files(
     config: &Config,
     s: &AgentSession,
     choice: &AgentChoice,
-    context: &str,
+    [member_context, context]: [&str; 2],
     prompt: &str,
 ) -> Result<(), Error> {
     let (agent, runs, io) = (&choice.agent, runs_dir(home), start_error);
@@ -104,7 +104,8 @@ fn write_files(
     std::fs::create_dir_all(&runs).map_err(io)?;
     let stem = stem_of(s);
     let skip = config.skip_permissions.iter().any(|b| b == agent);
-    let job = Job { prompt: prompt.to_string(), context: context.to_string(), choice: choice.clone(), skip };
+    let (context, member_context) = (context.to_string(), member_context.to_string());
+    let job = Job { prompt: prompt.to_string(), context, member_context, choice: choice.clone(), skip };
     let job = serde_json::to_string(&job).map_err(|e| Error::Invalid(e.to_string()))?;
     std::fs::write(runs.join(format!("{stem}.json")), job).map_err(io)?;
     let sandbox = svc.sandbox_policy(&s.project, &s.folder, agent, home)?;
@@ -205,9 +206,8 @@ pub fn start_chat(
     let project_context = if context { svc.project_context(project)? } else { String::new() };
     let id = svc.open_chat(project, choice, message, folder)?;
     // The context of the member goes always; the option is only for the project.
-    let context = [svc.member_context(choice.member)?, project_context];
-    let context = context.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
-    launch_chat(svc, home, exe, config, id, choice, &context, message)?;
+    let member_context = svc.member_context(choice.member)?;
+    launch_chat(svc, home, exe, config, id, choice, [&member_context, &project_context], message)?;
     Ok(id)
 }
 
@@ -235,12 +235,12 @@ pub fn continue_chat(
     let message = message.trim();
     check_message(message)?;
     let s = svc.session(id)?;
-    let (choice, context) = saved_job(home, id).map_or_else(
-        || (config.resolve(AgentChoice::of(&s.agent), RunMode::Acp), String::new()),
-        |job| (job.choice, job.context),
+    let (choice, member_context, context) = saved_job(home, id).map_or_else(
+        || (config.resolve(AgentChoice::of(&s.agent), RunMode::Acp), String::new(), String::new()),
+        |job| (job.choice, job.member_context, job.context),
     );
     // The conversation of the agent has the context already, unless the first start failed.
-    let context = if s.session.is_empty() { context.as_str() } else { "" };
+    let context = if s.session.is_empty() { [member_context.as_str(), context.as_str()] } else { ["", ""] };
     check_command(config, &choice)?;
     // The old process saves the end of the conversation after its agent stops. That end would close the new start.
     if !s.running && alive(&runs_dir(home), &talk_stem(id)) {
@@ -258,7 +258,7 @@ fn launch_chat(
     config: &Config,
     id: i64,
     choice: &AgentChoice,
-    context: &str,
+    context: [&str; 2],
     message: &str,
 ) -> Result<(), Error> {
     let s = svc.session(id)?;

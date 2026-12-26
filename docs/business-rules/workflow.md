@@ -179,7 +179,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 **Context of a member** (P-133). Each new conversation of a member starts with a text of Kartaro: the name, the guideline, the notes with their IDs and the guidance about the memory (`Service::member_context`).
 
 - This applies to the runs of the workflow (terminal, headless and ACP), "Run agent", the schedules and the conversations of a project. A conversation that continues does not get the text again.
-- The text comes before the prompt. When the prompt is a command such as `/review`, the text comes after it. In an ACP conversation the view shows the text apart from the prompt.
+- The text comes before the prompt. When the prompt is a command such as `/review`, the text comes after it, also in an ACP conversation. In an ACP conversation the view shows the text apart from the prompt.
 - A conversation of a project always gets the context of the member. The option of the conversation controls only the instructions and the memory of the project.
 - A conversation keeps its member (`agent_sessions.member_id`), also when another card continues it. An archived member does not count.
 - The script of each start sets `KARTARO_MEMBER=<id>` for the member of the conversation. With no member, it removes the variable. The agent, the sandbox and `kartaro mcp-serve` get it from the script.
@@ -235,7 +235,7 @@ An agent can work in a conversation through the Agent Client Protocol (P-80). `c
 - When the card is complete, the process ends after 30 s with no turn.
 - The time limit does not count the time that the agent waits for a permission, an answer or a message.
 - **Commands** (P-125). The agent gives the list of its commands in `available_commands_update`, also during `session/load`. A process that has no list yet uses the last list in the file of events of the conversation. A message is a command when it starts with `/` and the first word, without the `/`, is a name in the list. `/home/x is wrong` is a normal message. With no list, each message is normal.
-  - A command goes alone: with no context, no news about the plans and no text about questions. The next normal message gets them.
+  - A command goes alone: with no context of the project, no news about the plans and no text about questions. The next normal message gets them. Only the context of a member goes with the first command, after it (P-133).
   - Limit: the first context is only in the memory of the process. When the process ends after a command and before a normal message, the agent does not get it.
 - **Files** (P-127). `crates/core/src/files.rs` has the list and the search of the files for `@`.
   - The list has the tracked and the new files of the folder of the conversation, without the ignored and the deleted ones, and the folders of these files. A folder without git has an empty list.

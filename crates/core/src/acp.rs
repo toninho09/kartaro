@@ -57,6 +57,9 @@ pub(crate) struct Job {
     /// The text before the first prompt (P-89). The view of the conversation shows it apart. Empty = none.
     #[serde(default)]
     pub context: String,
+    /// The context of the member (P-133). It goes with the first turn, also when that is a command. Empty = none.
+    #[serde(default)]
+    pub member_context: String,
     pub choice: AgentChoice,
     /// Kartaro permits each request one time (P-79).
     pub skip: bool,
@@ -177,10 +180,7 @@ impl<'a> Talk<'a> {
     /// Starts or continues the conversation `old`, sends the prompt and waits for its end.
     pub(crate) fn run(&mut self, job: &Job, old: &str, folder: &Path) -> End {
         self.folder = folder.to_path_buf();
-        let end = self
-            .open(&job.choice, old, folder)
-            .and_then(|()| self.turns(&job.context, &job.prompt))
-            .unwrap_or_else(|end| end);
+        let end = self.open(&job.choice, old, folder).and_then(|()| self.turns(job)).unwrap_or_else(|end| end);
         if let End::Failed(text) = &end {
             self.event(json!({"kind": "error", "text": text}));
         }
@@ -268,22 +268,23 @@ impl<'a> Talk<'a> {
         Ok(())
     }
 
-    fn turns(&mut self, context: &str, prompt: &str) -> Result<End, End> {
-        let mut context = context.to_string();
+    fn turns(&mut self, job: &Job) -> Result<End, End> {
+        let mut member = job.member_context.clone();
+        let mut context = job.context.clone();
         let mut hint = if self.asks == Asks::Env { ASK_HINT } else { "" };
-        let mut message = Some(prompt.to_string()).filter(|p| !p.is_empty());
+        let mut message = Some(job.prompt.clone()).filter(|p| !p.is_empty());
         let mut idle = Instant::now();
         loop {
             if let Some(text) = message.take_if(|m| self.is_command(m)) {
-                // A command goes alone. The context, the news and the hint wait for a normal message.
-                self.turn("", &text, "")?;
+                // A command goes first: only the context of the member goes with it, after it. The context of the
+                // project, the news and the hint wait for a normal message.
+                self.turn("", &text, &std::mem::take(&mut member), "")?;
                 idle = Instant::now();
             } else if let Some(text) = message.take() {
                 let news = self.svc.take_chat_news(self.row).map_err(failed)?;
-                if !news.is_empty() {
-                    context = if context.is_empty() { news } else { format!("{context}\n\n{news}") };
-                }
-                self.turn(&std::mem::take(&mut context), &text, std::mem::take(&mut hint))?;
+                let before = [std::mem::take(&mut member), std::mem::take(&mut context), news];
+                let before = before.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
+                self.turn(&before, &text, "", std::mem::take(&mut hint))?;
                 idle = Instant::now();
             }
             self.svc.set_talk_turn(self.row, "idle").map_err(failed)?;
@@ -337,14 +338,18 @@ impl<'a> Talk<'a> {
         close
     }
 
-    /// One prompt and its answer. The agent gets `context` before `text` and `hint` after it. The
-    /// conversation does not show `hint`. Each `@path` of `text` also goes as a link, but not with a command.
-    fn turn(&mut self, context: &str, text: &str, hint: &str) -> Result<(), End> {
+    /// One prompt and its answer. The agent gets `context` before `text`, then `after` and `hint` after it. The
+    /// conversation shows `context` and `after` apart, and does not show `hint`. Each `@path` of `text` also goes as a link, but not with a command.
+    fn turn(&mut self, context: &str, text: &str, after: &str, hint: &str) -> Result<(), End> {
         self.svc.set_talk_turn(self.row, "working").map_err(failed)?;
         let mut full = text.to_string();
         if !context.is_empty() {
             self.event(json!({"kind": "context", "text": context}));
             full = format!("{context}\n\n{text}");
+        }
+        if !after.is_empty() {
+            self.event(json!({"kind": "context", "text": after}));
+            full = format!("{full}\n\n{after}");
         }
         if !hint.is_empty() {
             full = format!("{full}\n\n{hint}");

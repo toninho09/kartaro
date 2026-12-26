@@ -1439,6 +1439,38 @@ fn an_acp_run_and_a_schedule_get_the_member() {
 }
 
 #[test]
+fn a_command_gets_the_context_of_the_member_after_it_one_time() {
+    let mut b = Board::new("member-command");
+    let ana = member(&mut b, "fake");
+    // The agent announces the command `compact`.
+    std::fs::write(b.dir.join("commands"), "").unwrap();
+    let dir = b.dir.clone();
+    b.svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let work = Rule { enabled: true, mode: Some(RunMode::Acp), prompt: "/compact".into(), choice: of(ana, "fake") };
+    b.svc.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    let step = dispatch::Dispatcher::new(dir, "true".into(), false, None).tick(&mut b.svc, &b.config);
+    assert!(step.errors.is_empty(), "{:?}", step.errors);
+    let run = step.started[0].0.id;
+    let process = exec_run(&b, run);
+    let id = b.svc.last_session(SessionOwner::Run(run)).unwrap().unwrap().id;
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    let (_, prompts) = b.seen();
+    assert_eq!(has_context(&prompts), 1, "{prompts}");
+    assert!(prompts.contains(r#""text":"/compact\n\nYou are Ana"#), "{prompts}");
+
+    // A conversation that starts with a command does not get the context again.
+    let id = b.start_chat(&of(ana, "fake"), "/compact").unwrap();
+    let process = b.exec(id);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.svc.send_acp(id, AcpRequestKind::Message, "hello").unwrap();
+    b.wait_text(id, "hello");
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    b.close(id, process);
+    assert_eq!(has_context(&b.seen().1), 2, "{}", b.seen().1);
+}
+
+#[test]
 fn run_agent_of_a_card_with_a_member_uses_the_member_for_its_cli() {
     let mut b = Board::new("member-run-agent");
     let ana = member(&mut b, "fake");
