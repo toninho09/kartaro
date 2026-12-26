@@ -66,7 +66,7 @@ fn load_notes(conn: &Connection, member: i64) -> Result<Vec<MemberNote>, Error> 
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// The ID of the project of a member that takes writes.
+/// The ID of the project of a member that is not archived.
 fn writable(conn: &Connection, member: i64) -> Result<i64, Error> {
     let (member, project) = find_member(conn, member)?;
     if member.archived_at.is_some() {
@@ -116,6 +116,12 @@ impl Service {
     /// The notes of a member, oldest first.
     pub fn member_notes(&self, member: i64) -> Result<Vec<MemberNote>, Error> {
         find_member(&self.conn, member)?;
+        load_notes(&self.conn, member)
+    }
+
+    /// The notes that a member reads. An archived member has no access to its memory.
+    pub fn active_member_notes(&self, member: i64) -> Result<Vec<MemberNote>, Error> {
+        writable(&self.conn, member)?;
         load_notes(&self.conn, member)
     }
 

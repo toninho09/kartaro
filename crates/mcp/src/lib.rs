@@ -82,7 +82,7 @@ pub struct KartaroMcp {
     remote: bool,
     /// The only project of an agent in a sandbox (M-42).
     scope: Option<String>,
-    /// The folder of the copies of the attachments, and its path in the sandbox (M-44).
+    /// The folder of the copies of the attachments, and its path in the sandbox (M-43).
     copies: Option<Copies>,
 }
 
@@ -792,9 +792,6 @@ impl KartaroMcp {
         let (member, _) = self.member.as_ref().ok_or("error: this server has no member")?;
         let member = *member;
         self.with(|svc| {
-            if svc.member(member)?.archived_at.is_some() {
-                return Err(Error::Invalid("the member is archived".into()));
-            }
             match (args.add, args.change, args.delete) {
                 (None, None, None) => {}
                 (Some(note), None, None) => {
@@ -804,7 +801,7 @@ impl KartaroMcp {
                 (None, None, Some(id)) => svc.delete_member_note(&actor, member, id)?,
                 _ => return Err(Error::Invalid("give only one of add, change or delete".into())),
             }
-            let notes = svc.member_notes(member)?;
+            let notes = svc.active_member_notes(member)?;
             Ok(Reply::new(format::my_memory(&notes), MyMemoryOut::new(&notes)))
         })
     }
