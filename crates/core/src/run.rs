@@ -130,6 +130,7 @@ pub struct HeadlessAgent {
     pub reference: String,
     pub agent: String,
     pub started_at: i64,
+    pub member: Option<i64>,
     script: PathBuf,
 }
 
@@ -161,6 +162,7 @@ pub fn headless_agents(runs: &Path) -> Vec<HeadlessAgent> {
                 reference: lines.next()?.to_string(),
                 agent: lines.next()?.to_string(),
                 started_at: lines.next()?.parse().ok()?,
+                member: lines.next().and_then(|line| line.parse().ok()),
                 script: platform::script_path(runs, &file.file_stem()?.to_string_lossy()),
             };
             let alive = process_runs(agent.pid, &agent.script);
@@ -212,7 +214,8 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
             let mut child = platform::spawn_tree(&mut command).map_err(io)?;
             // The view "Agents" finds the agent with this file (G-120).
             let file = script.with_extension("agent");
-            let text = format!("{}\n{}\n{}\n{}\n", child.id(), req.reference, req.bin, crate::now());
+            let member = req.member.map(|id| id.to_string()).unwrap_or_default();
+            let text = format!("{}\n{}\n{}\n{}\n{member}\n", child.id(), req.reference, req.bin, crate::now());
             let _ = std::fs::write(&file, text);
             // Collect the exit status, so the process does not stay as a zombie while the GUI runs.
             std::thread::spawn(move || {
@@ -436,6 +439,7 @@ mod tests {
         let mut req = request(RunMode::Headless, &dir, &dir);
         req.template = "sleep 30";
         req.exe = &exe;
+        req.member = Some(4);
         start(&req).unwrap();
         // `ps` shows the command of the parent until the shell starts.
         let end = Instant::now() + Duration::from_secs(5);
@@ -445,6 +449,7 @@ mod tests {
             list = headless_agents(&dir);
         }
         assert_eq!((list.len(), list[0].reference.as_str(), list[0].agent.as_str()), (1, "api#3", "claude"));
+        assert_eq!(list[0].member, Some(4));
         list[0].stop(Duration::from_secs(5));
         assert!(!platform::tree_alive(list[0].pid));
         assert!(headless_agents(&dir).is_empty());

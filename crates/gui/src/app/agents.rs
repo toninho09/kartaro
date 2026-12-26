@@ -339,7 +339,7 @@ impl KartaroApp {
                 id: format!("agent-headless-{}", a.pid).into(),
                 icon: run_icon(RunState::Running, cx).into_any_element(),
                 agent: a.agent.clone(),
-                member: None,
+                member: self.member_label(&a.agent, a.member),
                 title: card.map(|t| t.title.clone()).unwrap_or_default(),
                 reference,
                 project,

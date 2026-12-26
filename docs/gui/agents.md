@@ -97,7 +97,7 @@ The sidebar section TERMINALS has one item for each open terminal of the project
 - With a member, the fields of the profile, the model and the effort are hidden. A short text shows the preset: the CLI, then the profile, the model and the effort.
 - The members are in memory and a reload reads them. The render runs no SQL (G-67).
 - The warning "Ana can review their own work." shows below the reviewers when a member reviews (the stage is on) and is also the author of the stage "Author" or of a row of "Agents by card". The same warning shows below the agent of a card whose member reviews. It does not stop a save.
-- A member shows by name with the CLI as the second text: on the card (a chip, the tooltip has the CLI), in the runs and the reviewers of the task dialog, in the view "Agents", in the conversations, and in the list and the calendar of the schedules. An old run of an archived member keeps the name. With the reserve agent, the CLI is the one that works.
+- A member shows by name with the CLI as the second text: on the card (a chip, the tooltip has the CLI), in the runs and the reviewers of the task dialog, in the view "Agents", in the conversations, and in the list and the calendar of the schedules. An old run of an archived member keeps the name. With the reserve agent, the CLI is the one that works. A past start in the calendar has the member of its run, also a run that creates a card; when an entry has many runs, it is the run that gives the state.
 - "Run agent" of a card with a member runs as the member when the CLI is the one of the member (P-133).
 
 ## Sync with agents

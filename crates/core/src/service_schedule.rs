@@ -179,7 +179,11 @@ fn insert_run(
 ) -> Result<(), Error> {
     let (choice, prompt, mode) = match &s.draft.action {
         ScheduleAction::Agent { choice, prompt, mode } => (choice.clone(), prompt.as_str(), *mode),
-        ScheduleAction::Card(_) => Default::default(),
+        // The run keeps the member and the CLI of the card, so the calendar can show them later (G-119).
+        ScheduleAction::Card(card) => {
+            let AgentChoice { agent, member, .. } = expand(tx, card.choice.clone())?;
+            (AgentChoice { agent, member, ..Default::default() }, "", None)
+        }
     };
     let ts = now();
     tx.execute(

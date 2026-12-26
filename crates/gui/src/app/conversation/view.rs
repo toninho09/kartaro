@@ -341,7 +341,10 @@ impl Conversation {
     /// The line below the field: the agent, the model, the effort, the context, the cost and the limit.
     fn render_facts(&self, cx: &App) -> Div {
         let agent = &self.session.agent;
-        let name = self.app.read_with(cx, |app, _| app.agent_label(agent)).unwrap_or_else(|_| agent.clone());
+        let name = self
+            .app
+            .read_with(cx, |app, _| app.agent_name(agent, self.session.member))
+            .unwrap_or_else(|_| agent.clone());
         // Each item starts with its separator, so a narrow window breaks the line between two items.
         let item = |text: String| div().child(format!("· {text}"));
         let cost = self.log.cost_text().map(|cost| {

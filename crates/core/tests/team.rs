@@ -397,6 +397,9 @@ fn a_schedule_starts_with_the_preset_of_the_member() {
     s.run_schedule_now(&Actor::Human, cards.id).unwrap();
     let reference = s.schedule_runs(cards.id).unwrap()[0].reference.clone().unwrap();
     assert_eq!(s.task(&reference).unwrap().agent, Some(saved(ana)));
+    // The run of a card keeps the member and the CLI, also after a new preset.
+    let of_card = s.schedule_runs(cards.id).unwrap().remove(0).choice;
+    assert_eq!((of_card.member, of_card.agent), (Some(ana), preset(ana, "m1").agent));
     let run = s.claim_schedule_run("api", &config::Config::default()).unwrap().unwrap();
     assert_eq!(run.choice, preset(ana, "m1"));
 }
