@@ -809,3 +809,10 @@
 - **Decision**: An alert goes to ntfy as JSON to the root of the server. The priority is high for a question, a waiting agent, the failures, a stopped card, the daily budget and the usage limit. It is default for a card in review and a ready plan. A new topic is `kartaro-` and 24 random characters.
 - **Reason**: The human selected the events with high priority (2026-12-26). JSON accepts a title with any character.
 - **Consequence**: The GUI can offer a random topic. No error and no log line has the topic or the token.
+
+## P-122 — A project can have many reviewers
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: A project has 8 reviewers at most, and all of them must approve. `review` stays the first reviewer (ID 0) and its `enabled` turns the full step on or off. The reviewers run in sequence by default, and the human can select parallel. In sequence, the first `changes` stops the round. In parallel, the runs that work finish, the others do not start, and the card goes back to the author with all the comments. After the correction, all review again. Each run of a reviewer counts in `max_runs`. The card moves to `done` by itself only with `auto_approve` (P-84).
+- **Reason**: The human selected these rules (2026-12-26). The first reviewer in `review` lets an old workflow load with no migration.
+- **Consequence**: The preset needs `4 * (1 + reviewers) + 4` runs for a card. kartaro#87 only saves the configuration: the dispatcher starts the first reviewer.

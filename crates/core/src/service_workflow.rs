@@ -1,6 +1,8 @@
 //! The business rules of the workflow (P-32): which cards start an agent, and when a run ends.
 
 use super::*;
+use std::collections::HashSet;
+
 use crate::config::{Config, RunMode};
 use crate::schedule::{local_date, local_text, local_zone};
 use crate::session::{AgentSession, SessionOwner};
@@ -54,6 +56,48 @@ fn find_run(conn: &Connection, id: i64) -> Result<Run, Error> {
 pub(super) fn load_workflow(conn: &Connection, project_id: i64) -> Result<Workflow, Error> {
     let text: String = conn.query_row("SELECT workflow FROM projects WHERE id = ?1", [project_id], |r| r.get(0))?;
     serde_json::from_str(&text).map_err(|e| Error::Invalid(format!("the saved workflow is not valid: {e}")))
+}
+
+/// The reviewers with clean texts, or an error (P-122).
+fn clean_reviewers(wf: &mut Workflow) -> Result<(), Error> {
+    if wf.extra_reviewers.len() >= MAX_REVIEWERS {
+        return Err(Error::Invalid(format!("a project has at most {MAX_REVIEWERS} reviewers")));
+    }
+    wf.review_name = wf.review_name.trim().into();
+    let mut names = HashSet::from([wf.review_name.to_lowercase()]);
+    for reviewer in &mut wf.extra_reviewers {
+        reviewer.name = reviewer.name.trim().into();
+        if reviewer.name.is_empty() {
+            return Err(Error::Invalid("give each reviewer a name".into()));
+        }
+        if !names.insert(reviewer.name.to_lowercase()) {
+            return Err(Error::Invalid(format!("two reviewers have the name '{}'", reviewer.name)));
+        }
+        reviewer.prompt = reviewer.prompt.trim().into();
+        reviewer.choice = std::mem::take(&mut reviewer.choice).cleaned()?;
+    }
+    Ok(())
+}
+
+/// Gives an ID and `since` to each new reviewer. The others keep the saved `since`.
+fn number_reviewers(old: &Workflow, wf: &mut Workflow) -> Result<(), Error> {
+    wf.last_reviewer_id = old.last_reviewer_id;
+    let mut ids = HashSet::new();
+    for reviewer in &mut wf.extra_reviewers {
+        if reviewer.id == 0 {
+            wf.last_reviewer_id += 1;
+            reviewer.id = wf.last_reviewer_id;
+            reviewer.since = now();
+        } else {
+            let saved = old.extra_reviewers.iter().find(|r| r.id == reviewer.id);
+            let id = reviewer.id;
+            reviewer.since = saved.ok_or_else(|| Error::Invalid(format!("no reviewer has the ID {id}")))?.since;
+        }
+        if !ids.insert(reviewer.id) {
+            return Err(Error::Invalid(format!("two reviewers have the ID {}", reviewer.id)));
+        }
+    }
+    Ok(())
 }
 
 fn save_workflow(tx: &Transaction, project_id: i64, mut wf: Workflow) -> Result<(), Error> {
@@ -679,6 +723,7 @@ impl Service {
             rule.prompt = rule.prompt.trim().into();
             rule.choice = std::mem::take(&mut rule.choice).cleaned()?;
         }
+        clean_reviewers(&mut wf)?;
         if wf.routes.len() > MAX_ROUTES {
             return Err(Error::Invalid(format!("a project has at most {MAX_ROUTES} rules for the agents")));
         }
@@ -699,6 +744,7 @@ impl Service {
         wf.base_branch = wf.base_branch.trim().into();
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
+        number_reviewers(&load_workflow(&tx, p.id)?, &mut wf)?;
         save_workflow(&tx, p.id, wf)?;
         tx.commit()?;
         Ok(())

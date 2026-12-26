@@ -8,6 +8,15 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Rules of a project.** Each rule is on or off and has an agent, a mode (default, terminal in Kartaro, conversation or headless; P-80) and a prompt. All rules are off by default. A rule with no prompt uses the default prompt of `config.toml` at the time the agent starts (G-112). A prompt puts the instructions of the project where it has `{project_instructions}` (P-69): the line `Instructions of the project:`, a line break, and the text. When the project has no instructions, the field disappears with the blank line before it, and no title stays. A prompt with no field gets no instructions. The text of the instructions is literal, and Kartaro reads it when it makes the prompt.
 
+**Reviewers** (P-122, `Workflow::reviewers`). A project can have 8 reviewers at most. The rule `review` is the first one, with the ID 0 and the name `review_name`, which can be empty. Its `enabled` turns the full step on or off. The others are in `extra_reviewers`. Each one has a name, an agent, a model, an effort, a profile, a mode, a prompt and `since`. `review_order` is `sequence` (default) or `parallel`. At this time, the dispatcher starts only the first reviewer.
+
+`Service::set_workflow` checks the reviewers:
+
+- Each reviewer after the first one needs a name. No two reviewers have the same name; uppercase and lowercase are equal.
+- The agent and the prompt have the same checks as in a rule.
+- A new reviewer has the ID 0 in the request. Kartaro gives it the next ID and the present time in `since`. A saved reviewer keeps its `since`.
+- A different ID is an error. An ID of a removed reviewer does not come back (`last_reviewer_id`).
+
 **Moves in the prompt** (M-37, `Service::run_moves`). Kartaro replaces `{moves}` in the prompt of a workflow run when the agent starts. The default prompts `work`, `changes`, `review` and `continue` have the field. The text changes no rule. It says:
 
 - For the author: the check command that runs before `review`, who reviews next (an agent or the human), and if the project permits `done` and `archived`.
@@ -20,7 +29,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | `work`, `changes`, `review` | off | on | on |
 | `auto_approve` | off | off | on |
 | `review_rounds` | stays | 3 when it is 0 | 3 when it is 0 |
-| `max_runs` | stays | 12 or more | 12 or more |
+| `max_runs` | stays | `4 * (1 + reviewers) + 4` or more: 12 with one reviewer | the same as Assisted |
 | Concurrency | stays | worktrees | worktrees |
 | `agents_can_finish` | stays | off | off |
 

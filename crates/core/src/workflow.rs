@@ -173,6 +173,36 @@ impl From<RuleText> for Rule {
     }
 }
 
+/// A reviewer of the step `review` (P-122).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reviewer {
+    /// Stable. The first reviewer is 0. In `Workflow::extra_reviewers`, 0 = a new reviewer.
+    pub id: i64,
+    pub name: String,
+    pub choice: AgentChoice,
+    /// `None`: the default of the agent, as in `Rule`.
+    pub mode: Option<RunMode>,
+    /// Empty = the default prompt of `Config::prompt`.
+    pub prompt: String,
+    /// The time the reviewer was added. It does not review cards that were in review before.
+    pub since: i64,
+}
+
+/// The order of the reviewers (P-122).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewOrder {
+    /// One after the other.
+    #[default]
+    Sequence,
+    /// At the same time.
+    Parallel,
+}
+
+/// The limit of the reviewers of a project, with the first one.
+pub const MAX_REVIEWERS: usize = 8;
+
 /// How many runs a project has at the same time, and in which folder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -230,8 +260,9 @@ pub struct AutonomySetup {
 
 /// The review rounds of a preset, when the project has none.
 const PRESET_ROUNDS: i64 = 3;
-/// 3 rounds use 8 runs. The others are for the merges that come back.
-const PRESET_MIN_RUNS: i64 = 12;
+/// 3 rounds use 4 runs of the author and 4 of each reviewer. These others are for the merges that
+/// come back.
+const PRESET_SPARE_RUNS: i64 = 4;
 
 /// The values that `Workflow::max_parallel`, `max_runs` and `review_rounds` can have.
 pub const PARALLEL_RANGE: RangeInclusive<i64> = 1..=16;
@@ -247,7 +278,15 @@ pub const MINUTES_RANGE: RangeInclusive<i64> = 0..=1440;
 pub struct Workflow {
     pub work: Rule,
     pub changes: Rule,
+    /// The first reviewer. `enabled` turns the full step on or off.
     pub review: Rule,
+    /// The name of the first reviewer. It can be empty.
+    pub review_name: String,
+    /// The reviewers after the first one. Read all of them with `Workflow::reviewers`.
+    pub extra_reviewers: Vec<Reviewer>,
+    pub review_order: ReviewOrder,
+    /// The largest reviewer ID that the project used: an ID does not come back.
+    pub last_reviewer_id: i64,
     pub concurrency: Concurrency,
     pub max_parallel: i64,
     /// The maximum runs of a card after the last move by the human.
@@ -285,6 +324,10 @@ impl Default for Workflow {
             work: Rule::default(),
             changes: Rule::default(),
             review: Rule::default(),
+            review_name: String::new(),
+            extra_reviewers: Vec::new(),
+            review_order: ReviewOrder::Sequence,
+            last_reviewer_id: 0,
             concurrency: Concurrency::Sequential,
             max_parallel: 2,
             max_runs: 5,
@@ -322,7 +365,8 @@ impl Workflow {
         if self.review_rounds == 0 {
             self.review_rounds = PRESET_ROUNDS;
         }
-        self.max_runs = self.max_runs.max(PRESET_MIN_RUNS);
+        let runs_of_a_round = 1 + self.reviewers().len() as i64;
+        self.max_runs = self.max_runs.max(4 * runs_of_a_round + PRESET_SPARE_RUNS);
         // A second CLI gives a second opinion. With one CLI, the default agent does the two stages.
         if self.review.choice.agent.is_empty()
             && let Some(other) = setup.installed.iter().find(|bin| **bin != setup.author)
@@ -330,6 +374,19 @@ impl Workflow {
             self.review.choice = AgentChoice::of(other.clone());
         }
         self
+    }
+
+    /// All the reviewers in order. The first one comes from the rule `review`.
+    pub fn reviewers(&self) -> Vec<Reviewer> {
+        let first = Reviewer {
+            id: 0,
+            name: self.review_name.clone(),
+            choice: self.review.choice.clone(),
+            mode: self.review.mode,
+            prompt: self.review.prompt.clone(),
+            since: self.review_since,
+        };
+        std::iter::once(first).chain(self.extra_reviewers.iter().cloned()).collect()
     }
 
     /// The preset that the values match. `None`: the human changed them ("Custom").
@@ -592,6 +649,49 @@ mod tests {
         assert_eq!((own.work.prompt.as_str(), own.max_runs, own.review_rounds), ("Mine", 30, 1));
         let off = own.with_autonomy(&setup(Autonomy::Off, &bins), true);
         assert_eq!((off.enabled(), off.max_runs, off.concurrency), (false, 30, Concurrency::Worktree));
+    }
+
+    #[test]
+    fn an_old_json_has_one_reviewer() {
+        let wf: Workflow =
+            serde_json::from_str(r#"{"review":{"enabled":true,"agent":"codex","prompt":"Read"},"review_since":7}"#)
+                .unwrap();
+        assert_eq!((wf.review_order, wf.last_reviewer_id, wf.review_name.as_str()), (ReviewOrder::Sequence, 0, ""));
+        let first =
+            Reviewer { choice: AgentChoice::of("codex"), prompt: "Read".into(), since: 7, ..Default::default() };
+        assert_eq!(wf.reviewers(), [first]);
+    }
+
+    #[test]
+    fn the_reviewers_stay_in_the_json() {
+        let extra = Reviewer {
+            id: 2,
+            name: "Security".into(),
+            choice: AgentChoice::of("claude"),
+            mode: Some(RunMode::Headless),
+            prompt: "Check".into(),
+            since: 9,
+        };
+        let wf = Workflow {
+            review_name: "Code".into(),
+            extra_reviewers: vec![extra.clone()],
+            review_order: ReviewOrder::Parallel,
+            last_reviewer_id: 2,
+            ..Default::default()
+        };
+        let back: Workflow = serde_json::from_str(&serde_json::to_string(&wf).unwrap()).unwrap();
+        assert_eq!(back, wf);
+        assert_eq!(back.reviewers()[0].name, "Code");
+        assert_eq!(back.reviewers()[1], extra);
+    }
+
+    #[test]
+    fn a_preset_gives_runs_to_each_reviewer() {
+        let setup = AutonomySetup { mode: Autonomy::Assisted, ..Default::default() };
+        for (extra, runs) in [(0, 12), (2, 20)] {
+            let wf = Workflow { extra_reviewers: vec![Reviewer::default(); extra], ..Default::default() };
+            assert_eq!(wf.with_autonomy(&setup, true).max_runs, runs);
+        }
     }
 
     #[test]

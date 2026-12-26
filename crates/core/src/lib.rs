@@ -57,8 +57,9 @@ pub use service::{
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};
 pub use workflow::{
-    AgentChoice, Autonomy, AutonomySetup, COST_RANGE, Candidate, Concurrency, MINUTES_RANGE, PARALLEL_RANGE,
-    ROUNDS_RANGE, RUNS_RANGE, Route, Rule, RuleKind, Run, RunState, TOKENS_RANGE, Verdict, Workflow,
+    AgentChoice, Autonomy, AutonomySetup, COST_RANGE, Candidate, Concurrency, MAX_REVIEWERS, MINUTES_RANGE,
+    PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, ReviewOrder, Reviewer, Route, Rule, RuleKind, Run, RunState,
+    TOKENS_RANGE, Verdict, Workflow,
 };
 
 #[derive(Debug, thiserror::Error)]
