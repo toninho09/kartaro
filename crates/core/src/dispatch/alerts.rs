@@ -5,9 +5,9 @@ use std::sync::mpsc;
 
 use super::*;
 use crate::alert::Alert;
-use crate::config::{AlertWhen, Destination};
+use crate::config::{AlertWhen, Destination, SlackMode};
 use crate::gui_client::{self, Reply};
-use crate::integrations::telegram;
+use crate::integrations::{slack, telegram};
 use crate::secrets::Secret;
 use crate::{AlertSettings, QueuedAlert, SendResult};
 
@@ -102,7 +102,8 @@ fn send(home: &Path, settings: &AlertSettings, destination: Destination, alert: 
             Err(error) => SendResult::Retry { error, wait: None },
         },
         Destination::Telegram => send_telegram(settings, alert),
-        Destination::Slack | Destination::Ntfy => {
+        Destination::Slack => send_slack(settings, alert),
+        Destination::Ntfy => {
             SendResult::Failed { error: format!("this version cannot send to {} yet", destination.as_str()) }
         }
     }
@@ -111,10 +112,28 @@ fn send(home: &Path, settings: &AlertSettings, destination: Destination, alert: 
 fn send_telegram(settings: &AlertSettings, alert: &Alert) -> SendResult {
     let token = settings.secrets.get(Secret::TelegramToken).unwrap_or_default();
     let chat = &settings.config.integrations.telegram.chat_id;
-    match telegram::Bot::new(telegram::API, token).and_then(|bot| bot.send_alert(chat, alert)) {
-        Ok(()) => SendResult::Sent,
-        Err(e) if e.can_try_again() => SendResult::Retry { error: e.to_string(), wait: e.wait() },
-        Err(e) => SendResult::Failed { error: e.to_string() },
+    let sent = telegram::Bot::new(telegram::API, token).and_then(|bot| bot.send_alert(chat, alert));
+    result(sent, |e| (e.can_try_again(), e.wait()))
+}
+
+fn send_slack(settings: &AlertSettings, alert: &Alert) -> SendResult {
+    let secret = |secret| settings.secrets.get(secret).unwrap_or_default();
+    let slack = &settings.config.integrations.slack;
+    let sent = match slack.mode {
+        SlackMode::Webhook => slack::Webhook::new(slack::WEBHOOKS, secret(Secret::SlackWebhook))
+            .and_then(|webhook| webhook.send_alert(alert)),
+        SlackMode::Bot => slack::Bot::new(slack::API, secret(Secret::SlackBotToken))
+            .and_then(|bot| bot.send_alert(&slack.channel_id, alert)),
+    };
+    result(sent, |e| (e.can_try_again(), e.wait()))
+}
+
+/// `retry` tells if another attempt can work, and the wait that the service asks for.
+fn result<E: std::fmt::Display>(sent: Result<(), E>, retry: fn(&E) -> (bool, Option<Duration>)) -> SendResult {
+    let Err(e) = sent else { return SendResult::Sent };
+    match retry(&e) {
+        (true, wait) => SendResult::Retry { error: e.to_string(), wait },
+        (false, _) => SendResult::Failed { error: e.to_string() },
     }
 }
 

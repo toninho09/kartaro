@@ -134,7 +134,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 The core has the settings, the send of one alert (`crates/core/src/alert.rs`), the queue (`service_alert.rs`) and the process that sends (`dispatch/alerts.rs`).
 
-- The alerts are off by default: no destination is ready (P-108, P-118). A destination is `command`, `telegram`, `slack` or `ntfy`. `architecture.md` says when each one is ready. This version sends only to `command` and `telegram`: a send to another one fails at once.
+- The alerts are off by default: no destination is ready (P-108, P-118). A destination is `command`, `telegram`, `slack` or `ntfy`. `architecture.md` says when each one is ready. This version sends only to `command`, `telegram` and `slack`: a send to `ntfy` fails at once.
 - The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. Each destination has its own `muted` list, which turns off an event for it; `[alerts] muted` is for the command. It is independent of the local notifications. `when` and `delay_minutes` apply to all destinations.
 - The command runs with the shell of the platform in the data folder. The time limit is 30 s, and then the whole process tree ends.
 - The command gets the alert only in variables: `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD` (empty with no card), `_TITLE`, `_BODY`, `_TEXT` (title, new line, body) and `_SLACK` (`{"text": ...}` with `&`, `<` and `>` escaped). Each value has no NUL and a maximum of 1000 characters. The text passes through the service that the user selects.
@@ -147,6 +147,13 @@ Telegram (`integrations/telegram.rs`, P-119):
 - A message is the title in bold, the text and the card, or the project with no card. It is HTML with `&`, `<` and `>` escaped. The title and the text have 1000 characters together, below the 4096 of Telegram.
 - The errors say: the token is not valid, the bot is blocked or not in the chat, the chat does not exist, Telegram refuses the request, another program or a webhook reads the updates of the bot (409). No error has the token, a URL or a text of the service.
 - A send with status 400, 401, 403 or 404 has no other attempt. A status 429 waits the time that Telegram gives.
+
+Slack (`integrations/slack.rs`, P-120):
+
+- Webhook mode: `save_webhook` accepts only an address that starts with `https://hooks.slack.com/`. A send is a POST to it.
+- Bot mode: `Bot::workspace` checks the token with `auth.test` and gives the name of the workspace. `Bot::channels` reads all the pages of `conversations.list` (50 pages of 200 at most) and gives the channels that are not archived, by name. The private channels come only when the token has `groups:read`. A send is `chat.postMessage`.
+- The two ways send the same message: a block for the title, one for the text, one for the card or the project, and a plain `text` for the system notification. `&`, `<` and `>` are escaped and the blocks are `verbatim`, so a card text cannot mention `@channel`. The title and the text have 1000 characters together, and a block has 3000 at most.
+- A reply with status 200 and `ok: false` is an error. The errors say: the token is not valid or was revoked, a scope is missing (and which one), the bot is not in the channel, the channel is archived or does not exist, the webhook was removed. They have no other attempt, the same as each refusal of Slack. A status 429 waits `Retry-After`. No error has the token, the webhook or a text of the service.
 
 The queue (`Service::collect_alerts`, P-109):
 

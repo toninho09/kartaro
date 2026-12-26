@@ -794,3 +794,10 @@
 - **Decision**: The user connects a chat with a link that has a random code, and Kartaro reads `getUpdates` in polls of 2 s for 5 minutes at most. It accepts only the message with this code. The messages use the parse mode HTML.
 - **Reason**: The user does not look for the chat ID, and another person who finds the bot cannot become the destination. HTML needs only 3 escaped characters.
 - **Consequence**: During the connection, Kartaro reads and confirms the other messages that wait for the bot. A cancel can take the time of one poll.
+
+## P-120 — How Kartaro sends to Slack
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The webhook and the bot send the same blocks with `mrkdwn` and `verbatim`. A webhook must start with `https://hooks.slack.com/`, also at the send. A bot reads 50 pages of channels at most. Each error that Slack does not mark as temporary has no other attempt.
+- **Reason**: The request of the human asks for the two ways (2026-12-26). `verbatim` stops the automatic mentions, and the check of the address stops a send of a card to another host.
+- **Consequence**: A webhook of GovSlack (`slack-gov.com`) does not work.

@@ -1,44 +1,20 @@
-use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
-use std::sync::{Mutex, mpsc};
+use std::sync::mpsc;
 
 use super::*;
+use crate::alert::{MAX_CHARS, notice};
+use crate::config::AlertKind;
+use crate::integrations::server::{self, Requests};
 
 const TOKEN: &str = "123:fake-token_x";
 
-type Requests = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
-
-/// A local server. `answer` gets the method and the body of each request, and gives the status and the
-/// body of the reply.
+/// `answer` gets the method and the body of each request, and gives the status and the body of the reply.
 fn serve(answer: impl Fn(&str, &serde_json::Value) -> (u16, String) + Send + 'static) -> (Bot, Requests) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let requests = Requests::default();
-    let seen = requests.clone();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut got = Vec::new();
-            let mut buffer = [0; 4096];
-            let (path, body) = loop {
-                let n = stream.read(&mut buffer).unwrap();
-                got.extend_from_slice(&buffer[..n]);
-                let text = String::from_utf8_lossy(&got);
-                let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
-                let path = head.split(' ').nth(1).unwrap().to_string();
-                if let Ok(body) = serde_json::from_str::<serde_json::Value>(body) {
-                    break (path, body);
-                }
-                assert!(n > 0, "a request with no body");
-            };
-            let method = path.strip_prefix(&format!("/bot{TOKEN}/")).unwrap().to_string();
-            let (status, reply) = answer(&method, &body);
-            seen.lock().unwrap().push((method, body));
-            let head = format!("HTTP/1.1 {status} x\r\nContent-Length: {}\r\nConnection: close", reply.len());
-            let _ = stream.write_all(format!("{head}\r\n\r\n{reply}").as_bytes());
-        }
+    let (base, requests) = server::serve(move |request| {
+        let method = request.path.strip_prefix(&format!("/bot{TOKEN}/")).unwrap();
+        let (status, reply) = answer(method, &request.json());
+        (status, String::new(), reply)
     });
     (Bot::with(Client::direct(), &base, TOKEN).unwrap(), requests)
 }
@@ -92,7 +68,7 @@ fn only_the_right_code_connects_a_chat() {
     let chat = run(&bot, &link("abc"), CONNECT_LIMIT).unwrap();
     assert_eq!(chat, Chat { id: "-100".into(), name: "Team".into() });
     let requests = requests.lock().unwrap();
-    assert_eq!(requests.last().unwrap().1["offset"], 11);
+    assert_eq!(requests.last().unwrap().json()["offset"], 11);
 }
 
 #[test]
@@ -138,15 +114,13 @@ fn the_message_is_escaped_and_cut() {
     bot.send_alert("-100", &alert).unwrap();
     bot.send_test("-100").unwrap();
     let requests = requests.lock().unwrap();
-    let (method, body) = &requests[0];
-    assert_eq!(
-        (method.as_str(), &body["chat_id"], &body["parse_mode"]),
-        ("sendMessage", &json!("-100"), &json!("HTML"))
-    );
+    assert!(requests[0].path.ends_with("/sendMessage"));
+    let body = requests[0].json();
+    assert_eq!((&body["chat_id"], &body["parse_mode"]), (&json!("-100"), &json!("HTML")));
     // The title has 9 characters.
     let rest = "x".repeat(MAX_CHARS - 9);
     assert_eq!(body["text"], format!("<b>a &lt;b&gt; &amp; 🚀</b>\n{rest}\napi#12"));
-    assert_eq!(requests[1].1["text"], format!("<b>{}</b>\n{}", notice::TEST_TITLE, notice::TEST_TEXT));
+    assert_eq!(requests[1].json()["text"], format!("<b>{}</b>\n{}", notice::TEST_TITLE, notice::TEST_TEXT));
 }
 
 #[test]

@@ -9,8 +9,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::alert::{Alert, MAX_CHARS, clean, notice};
-use crate::config::AlertKind;
+use super::{escape, parts, test_alert};
+use crate::alert::Alert;
 use crate::http::{Client, HttpError, Payload, Reply};
 use crate::platform;
 
@@ -208,29 +208,15 @@ impl Bot {
         }
     }
 
-    fn send(&self, chat_id: &str, title: &str, body: &str, footer: &str) -> Result<(), TelegramError> {
-        let query = json!({ "chat_id": chat_id, "text": message(title, body, footer), "parse_mode": "HTML" });
-        self.call::<serde_json::Value>("sendMessage", &query).map(drop)
-    }
-
     /// Sends the alert, with its card or its project at the end.
     pub fn send_alert(&self, chat_id: &str, alert: &Alert) -> Result<(), TelegramError> {
-        let footer = alert.card.as_deref().unwrap_or(&alert.project);
-        self.send(chat_id, &alert.title, &alert.body, footer)
+        let query = json!({ "chat_id": chat_id, "text": message(alert), "parse_mode": "HTML" });
+        self.call::<serde_json::Value>("sendMessage", &query).map(drop)
     }
 
     /// Sends the test alert.
     pub fn send_test(&self, chat_id: &str) -> Result<(), TelegramError> {
-        self.send_alert(
-            chat_id,
-            &Alert {
-                kind: AlertKind::Question,
-                project: String::new(),
-                card: None,
-                title: notice::TEST_TITLE.into(),
-                body: notice::TEST_TEXT.into(),
-            },
-        )
+        self.send_alert(chat_id, &test_alert())
     }
 }
 
@@ -246,23 +232,17 @@ fn is_start(text: &str, link: &Link) -> bool {
     to_bot && code == link.code
 }
 
-/// The text for the parse mode HTML. The title and the body have 1000 characters together, which is below
-/// the 4096 of the service.
-fn message(title: &str, body: &str, footer: &str) -> String {
-    let title = clean(title);
-    let body: String = clean(body).chars().take(MAX_CHARS - title.chars().count()).collect();
+/// The text for the parse mode HTML. Its length is below the 4096 characters of the service.
+fn message(alert: &Alert) -> String {
+    let [title, body, footer] = parts(alert);
     let mut text = format!("<b>{}</b>", escape(&title));
-    for part in [body, clean(footer)] {
+    for part in [body, footer] {
         if !part.is_empty() {
             text.push('\n');
             text.push_str(&escape(&part));
         }
     }
     text
-}
-
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
 /// The result of a method, or the error of its reply. The description of the service only selects the

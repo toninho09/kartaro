@@ -199,3 +199,32 @@ fn a_token_that_is_not_valid_has_no_other_attempt() {
     assert_eq!(telegram.error.as_deref(), Some("the Telegram token is not valid"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_slack_secret_that_is_not_valid_has_no_other_attempt() {
+    use config::SlackMode;
+    // These secrets make no request.
+    let cases = [
+        (SlackMode::Webhook, secrets::Secret::SlackWebhook, "https://example.com/secret", "not a Slack webhook"),
+        (SlackMode::Bot, secrets::Secret::SlackBotToken, "secret token", "token is not valid"),
+    ];
+    for (mode, secret, value, expected) in cases {
+        let (dir, mut svc) = board("slack-secret", "");
+        let mut config = config::read(&dir).unwrap();
+        config.integrations.slack.enabled = true;
+        config.integrations.slack.mode = mode;
+        config.integrations.slack.channel_id = "C1".into();
+        config::save(&dir, &config).unwrap();
+        secrets::set(&dir, secret, value).unwrap();
+        // The first collect only marks the present state as seen.
+        svc.collect_alerts(&AlertSettings::read(&dir).unwrap()).unwrap();
+        add_ntfy(&dir, &mut svc);
+        dispatch::exec_alerts(&mut svc, &dir).unwrap();
+        assert!(svc.pending_alerts().unwrap().is_empty());
+        let last = svc.last_deliveries().unwrap();
+        let slack = last.iter().find(|d| d.destination == Destination::Slack).unwrap();
+        let error = slack.error.as_deref().unwrap();
+        assert!(error.contains(expected) && !error.contains("secret"), "{error}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
