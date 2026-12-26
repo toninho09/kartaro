@@ -349,6 +349,33 @@ The reflog is not sufficient when the branch was deleted (git removes its reflog
 | Export | `kartaro export --md` prints all the tasks as Markdown. |
 | See the keys | Press `?`. The list is in [gui.md, Keyboard](gui/input.md#keyboard). |
 
+### Alerts away from the computer
+
+Kartaro can send an alert to your phone or to a chat. The alerts are off until you save a command. Kartaro has no server for this: your command sends each alert.
+
+1. Open Settings → Notifications → "Away from the computer".
+2. Click a template, replace the parts in `<>` and click "Save":
+   - **ntfy**: replace `<topic>`, then subscribe to the same topic in the ntfy app. **Anyone who knows the name of a public topic can read it.** Use a long name that nobody can guess.
+   - **Slack**: make an incoming webhook for a channel and replace `<webhook url>`.
+   - **Telegram**: make a bot with `@BotFather` and send it one message. Replace `<token>` with the token of the bot and `<chat id>` with the ID of your chat.
+3. Click "Send a test".
+
+The templates need `curl` and a POSIX shell, thus Windows has none. You can write your own command. It gets the alert in the variables `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD`, `_TITLE`, `_BODY`, `_TEXT` (the title and the body) and `_SLACK` (the JSON for Slack).
+
+"Send" selects one of three modes:
+
+| Mode | An alert goes out |
+|---|---|
+| Always | For each event. |
+| Only when the board is closed | When no board runs. On macOS, a hidden window counts as open. |
+| When nobody acts | When you do nothing for the minutes in "Wait" (1 to 1440). |
+
+Each of the 11 events has its own switch, all on by default: a question, a card in review, a conversation that waits for you (for example for a permission), a failed agent, a stopped card, a failed merge, a ready plan, a failed planning, a failed schedule, the daily budget and the usage limit. The switches do not change the local notifications.
+
+An alert always has the title and the text, for example the question of the agent. **This text goes through the service that you select.** The command, with its token, is in plain text in the `[alerts]` section of `config.toml` in the data folder (`~/.kartaro`).
+
+The board or `kartaro work` must run. When both are closed, nothing goes out.
+
 ## 10. Troubleshoot
 
 | Problem | Cause | Fix |
