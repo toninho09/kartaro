@@ -281,7 +281,9 @@ fn reserve_for(
     // The reserve agent can have no conversation, so it uses its own default in place of `Acp`.
     let mode = config.schedule_mode(&wf.reserve, run.mode.filter(|m| *m != RunMode::Acp));
     let free = service_workflow::can_replace(conn, config, &wf, mode, limited)?;
-    Ok(free.then(|| (config.resolve(wf.reserve, mode), mode)))
+    // The run keeps its member (P-134).
+    let reserve = AgentChoice { member: run.choice.member, ..wf.reserve };
+    Ok(free.then(|| (config.resolve(reserve, mode), mode)))
 }
 
 impl Service {

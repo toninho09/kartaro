@@ -894,3 +894,8 @@
 - **Decision**: The core puts the guideline and the memory of the member before the first prompt of each new conversation. The script of each start sets or removes `KARTARO_MEMBER`. "Run agent" of a card with a member runs as the member when the CLI is the one of the member (decision of the human). A prompt that is a command stays first.
 - **Reason**: The script is the one path of all the run modes and of the sandbox. A command after other text does not run.
 - **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md) ("Context of a member"). Migration 69 adds `agent_sessions.member_id`.
+
+## P-134 — A member stays when a conversation continues and with the reserve agent
+- **Decision** (2026-12-26): The `changes` of a card continue a conversation only with the same member. In a plan with one agent, each member continues its own conversation. A card has a member when the card, "Agents by card" or the rule gives one (decision of the human). The reserve agent takes the CLI, the model and the effort, and the run keeps the member.
+- **Reason**: Two members with the same CLI must not share a conversation. The identity and the memory belong to the work, not to the CLI.
+- **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md).

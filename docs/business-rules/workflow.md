@@ -126,12 +126,13 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 **Reserve agent** (P-95). `reserve` of the workflow, empty by default. When the agent of a card is at its usage limit, the reserve agent does the work, in all the stages. This applies to a run that waits and to a new card.
 
 - The same run continues. It keeps its folder, its branch and its log, and it does not count again for the run limit. The other causes in the table still stop it.
+- The run keeps the member of the team (P-134). It has the agent, the model and the effort of the reserve agent. The new conversation gets the guideline and the memory of the member, and writes in the same list. This applies to runs and to schedules.
 - The reserve agent always starts a new conversation, with the prompt of the rule and `resume` for a run that worked before. So one conversation never writes code and reviews it. The same CLI can do the two, in two conversations.
 - The run of an author clears the owner of the card, so the reserve agent can take the card. The work log tells the change.
 - The mode is the mode of the rule.
 - The run waits for the reset when the reserve agent is at its limit too, is not installed or is hidden. A card also waits while the terminal of its author is open. A run of the reserve agent waits for the reset of the reserve agent.
 - The `changes` of the card continue the conversation of the reserve agent (P-61). A new card uses the first agent again after the reset.
-- In a plan with one agent (P-72), the agent of the first run of the plan does the next cards. This is the reserve agent when it took that run.
+- In a plan with one agent (P-72), the agent of the first run of the plan does the next cards with no member. This is the reserve agent when it took that run. A card with a member uses the preset of the member again after the reset. It continues only a conversation that its CLI can open.
 - The agents of the schedules use it too (rule 23). A run of a schedule that reaches the limit goes back to the queue only when the reserve agent can start.
 
 **Quiet agents and the time limit** (P-57).
@@ -153,13 +154,15 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - A failed plan continues in the same way, with the prompt `plan_continue`. "Ask for changes" with a closed terminal also continues the conversation.
 - **Changes in the same conversation** (P-61). `keep_conversation` of the workflow, on by default, also in the projects from before this option. A new run of the rule `changes` continues the last conversation of the author of the card: a run of `work` or `changes`, or "Run agent". It never continues the conversation of the reviewer.
   - The agent gets the prompt of the rule `changes`, in the mode of the rule.
+  - The member must be the same (P-134). When the human selected another member on the card, or changed between a member and a standalone agent, the run makes a new conversation, also with the same CLI.
   - The run gets a new conversation when the ID is not known, the folder is different, or the command cannot continue. With worktrees, a conversation of "Run agent" does not fit.
   - While the process of the conversation is open, the card waits: `waits for the terminal of claude to close`. This is the last check. When no other cause holds the card, the board closes the terminal in Kartaro. Kartaro does not stop a "Run agent" that is headless or in another terminal app: the card waits for its end.
   - A new `work` or `changes` run also waits when it makes a new conversation or uses another agent (P-104). Then the board does not close the terminal: the human closes it, or "Close finished terminals" does. A review does not wait.
   - The old run or "Run agent" cannot continue the conversation anymore. The use of the new run is only its own part.
 - **One agent for the cards of a plan** (P-72). `plans.same_agent`, which the human selects when the plan creates its cards. `plan_same_agent` of the workflow is the first value, off by default. It does not change after that.
   - The first run of an author in the plan gives the agent and its options. The next `work` and `changes` runs of the plan continue the last conversation of its authors with this CLI, also with `keep_conversation` off. The conditions are the ones of P-61. When no conversation fits, the run makes a new one, and the next cards continue that one.
-  - "Agents by card" applies only to the first card. When the human selected another CLI on a card, this card has its own conversation, and the plan keeps its own.
+  - A card with a member uses that member, not the agent of the first card (P-134). The member can come from the card, from "Agents by card" or from the rule. Each member continues its own last conversation of an author in the plan. The first bullet and the next one apply to the cards with no member: they share among themselves, and never use the conversation of a member.
+  - "Agents by card" with a standalone agent applies only to the first card with no member. When the human selected another CLI on a card, this card has its own conversation, and the plan keeps its own.
   - The runs of the plan work one at a time, also the reviews. The next card starts when the card before it goes to `review`. The start order of the project does not change, and the free slots go to other cards. A card with a run in the queue also holds the plan when the human marks it for a human.
   - A failed run holds the plan while its card is in `doing` or `awaiting_human`, because the folder can have changes with no commit.
   - "Send again" (P-71) makes a new conversation with the agent of the plan. `next_task` ignores the option.
@@ -205,7 +208,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - A run that waits in the queue with its values keeps them.
 - A new run can take the choice of an old run: a `changes` run that continues a conversation, and the next card of a plan with one agent. When the member of that choice is archived, the run keeps the CLI and the options and has no member.
 - A member on a card is a choice of the human on the card (point 1 above). The rule `review` uses only its reviewers.
-- The reserve agent is a standalone agent. A plan cannot have a member.
+- The reserve agent is a standalone agent, but its run keeps the member of the card (P-134). A plan cannot have a member.
 
 | CLI | Profile | Model | Effort |
 |---|---|---|---|

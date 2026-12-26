@@ -515,3 +515,186 @@ fn an_old_saved_choice_has_no_member() {
     assert_eq!(choice, AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") });
     assert!(!serde_json::to_string(&choice).unwrap().contains("member"));
 }
+
+/// A member with the CLI `claude`, which gets the ID of its conversation at the start.
+fn claude(s: &mut Service, name: &str) -> i64 {
+    s.create_member(&Actor::Human, "api", draft(name)).unwrap()
+}
+
+/// All the rules on, in the folder of the repository.
+fn shared_board(s: &mut Service, edit: impl FnOnce(&mut Workflow)) {
+    s.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    s.set_workflow(&Actor::Human, "api", workflow(edit)).unwrap();
+}
+
+fn candidate(s: &Service, reference: &str) -> Candidate {
+    kartaro_core::dispatch::queue(s, "api", &config::Config::default())
+        .unwrap()
+        .into_iter()
+        .find(|c| c.reference == reference)
+        .unwrap()
+}
+
+/// Starts the run of the card with its conversation, then ends it. Gives the ID of the conversation that the
+/// run uses.
+fn work(s: &mut Service, reference: &str) -> i64 {
+    let found = candidate(s, reference);
+    let run = s.claim_run(&found, &config::Config::default()).unwrap().unwrap_or_else(|| panic!("{found:?}"));
+    let owner = SessionOwner::Run(run.id);
+    let id = match &found.from {
+        Some(kept) => kept.id,
+        None => {
+            let folder = std::path::Path::new("/");
+            let mode = config::RunMode::Kartaro;
+            let member = run.choice.member;
+            session::prepare(s, owner, &run.choice.agent, "claude {prompt}", mode, folder, false, member).unwrap();
+            s.last_session(owner).unwrap().unwrap().id
+        }
+    };
+    s.end_run(run.id, "").unwrap();
+    end_conversation(s, id);
+    id
+}
+
+/// The process of the conversation ends. A file of the CLI keeps its ID.
+fn end_conversation(s: &mut Service, id: i64) {
+    let Some(open) = s.unfinished_sessions().unwrap().into_iter().find(|o| o.id == id) else { return };
+    let dir = std::env::temp_dir().join(format!("kartaro-team-store-{}-{}", std::process::id(), open.session));
+    std::fs::create_dir_all(dir.join("-api")).unwrap();
+    std::fs::write(dir.join(format!("-api/{}.jsonl", open.session)), "").unwrap();
+    let mut stores = session::Stores::from_env();
+    stores.claude = dir.clone();
+    session::finish(s, &stores, &open, None).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn finish(s: &mut Service, reference: &str) -> i64 {
+    let id = work(s, reference);
+    move_to(s, reference, Status::Done);
+    id
+}
+
+fn plan(s: &mut Service, members: &[Option<i64>]) -> Vec<String> {
+    let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items: Vec<_> =
+        (0..members.len()).map(|i| PlanItem { title: format!("card {i}"), ..Default::default() }).collect();
+    s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    for (task, member) in tasks.iter().zip(members) {
+        if let Some(id) = member {
+            let up = TaskUpdate { agent: Some(Some(of_member(*id))), ..Default::default() };
+            s.update_task(&Actor::Human, &task.reference, up).unwrap();
+        }
+    }
+    tasks.into_iter().map(|t| t.reference).collect()
+}
+
+#[test]
+fn each_member_continues_its_own_conversation_in_a_plan() {
+    let mut s = setup();
+    shared_board(&mut s, |_| ());
+    let (ana, bo) = (claude(&mut s, "Ana"), claude(&mut s, "Bo"));
+    let cards = plan(&mut s, &[Some(ana), Some(bo), Some(ana), Some(bo)]);
+    let first = finish(&mut s, &cards[0]);
+    let second = finish(&mut s, &cards[1]);
+    assert_ne!(first, second);
+    assert_eq!(finish(&mut s, &cards[2]), first);
+    assert_eq!(finish(&mut s, &cards[3]), second);
+}
+
+#[test]
+fn the_cards_with_no_member_of_a_plan_do_not_use_the_conversation_of_a_member() {
+    let mut s = setup();
+    shared_board(&mut s, |_| ());
+    let ana = claude(&mut s, "Ana");
+    let cards = plan(&mut s, &[Some(ana), None, Some(ana), None]);
+    let of_ana = finish(&mut s, &cards[0]);
+    assert_eq!(candidate(&s, &cards[1]).choice.member, None);
+    let other = finish(&mut s, &cards[1]);
+    assert_ne!(of_ana, other);
+    assert_eq!(finish(&mut s, &cards[2]), of_ana);
+    assert_eq!(finish(&mut s, &cards[3]), other);
+}
+
+#[test]
+fn a_member_of_the_rule_has_its_own_conversation_in_a_plan() {
+    let mut s = setup();
+    let ana = claude(&mut s, "Ana");
+    shared_board(&mut s, |wf| wf.work.choice = of_member(ana));
+    let bo = claude(&mut s, "Bo");
+    let cards = plan(&mut s, &[Some(bo), None, None]);
+    let of_bo = finish(&mut s, &cards[0]);
+    assert_eq!(candidate(&s, &cards[1]).choice.member, Some(ana));
+    let of_ana = finish(&mut s, &cards[1]);
+    assert_ne!(of_bo, of_ana);
+    assert_eq!(finish(&mut s, &cards[2]), of_ana);
+}
+
+#[test]
+fn the_changes_continue_only_the_conversation_of_the_same_member() {
+    let mut s = setup();
+    shared_board(&mut s, |_| ());
+    let (ana, bo) = (claude(&mut s, "Ana"), claude(&mut s, "Bo"));
+    let solo = AgentChoice::of("claude");
+    for (first, then, continues) in [
+        (of_member(ana), of_member(ana), true),
+        (of_member(ana), of_member(bo), false),
+        (of_member(ana), solo.clone(), false),
+        (solo.clone(), of_member(ana), false),
+        (solo.clone(), solo, true),
+    ] {
+        let reference = card(&mut s, &[], None);
+        let up = |choice| TaskUpdate { agent: Some(Some(choice)), ..Default::default() };
+        s.update_task(&Actor::Human, &reference, up(first)).unwrap();
+        let id = work(&mut s, &reference);
+        move_to(&mut s, &reference, Status::Review);
+        s.update_task(&Actor::Human, &reference, up(then.clone())).unwrap();
+        move_to(&mut s, &reference, Status::Todo);
+        let found = candidate(&s, &reference);
+        assert_eq!(found.rule, RuleKind::Changes);
+        assert_eq!(found.from.map(|s| s.id), continues.then_some(id), "{then:?}");
+        move_to(&mut s, &reference, Status::Done);
+    }
+}
+
+/// A database in a new folder, with the usage limit of the CLI `codex`.
+fn limited_board(name: &str) -> (Service, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("kartaro-team-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    shared_board(&mut s, |wf| wf.reserve = AgentChoice::of("claude"));
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    let until = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + 3600;
+    conn.execute("INSERT INTO agent_limits (agent, until) VALUES ('codex', ?1)", [until as i64]).unwrap();
+    (s, dir)
+}
+
+#[test]
+fn the_reserve_agent_keeps_the_member() {
+    let (mut s, dir) = limited_board("reserve");
+    let ana = coder(&mut s, "api", "Ana", "m1");
+    let reserve = AgentChoice { member: Some(ana), ..AgentChoice::of("claude") };
+
+    // A new run, and a run that waits.
+    let new = card(&mut s, &[], Some(ana));
+    let start = |s: &mut Service, reference: &str| {
+        let found = candidate(s, reference);
+        s.claim_run(&found, &config::Config::default()).unwrap().unwrap_or_else(|| panic!("{found:?}"))
+    };
+    let run = start(&mut s, &new);
+    assert_eq!(run.choice, reserve);
+    s.end_run(run.id, "").unwrap();
+    let queued = card(&mut s, &[], Some(ana));
+    s.send_to_agent(&Actor::Human, &queued, RuleKind::Work, &config::Config::default()).unwrap();
+    let run = start(&mut s, &queued);
+    assert_eq!(run.choice, reserve);
+    s.end_run(run.id, "").unwrap();
+
+    let schedule = schedule(&mut s, agent_action(ana));
+    s.run_schedule_now(&Actor::Human, schedule.id).unwrap();
+    let run = s.claim_schedule_run("api", &config::Config::default()).unwrap().unwrap();
+    assert_eq!(run.choice, reserve);
+    let _ = std::fs::remove_dir_all(&dir);
+}

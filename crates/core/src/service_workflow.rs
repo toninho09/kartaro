@@ -426,7 +426,7 @@ fn candidates(
                     (id, mode, choice) = (reviewer.id, reviewer.mode, reviewer.choice);
                 }
                 let planned = match plan {
-                    Some(id) if kind != RuleKind::Review => plan_agent(conn, &task, id, wf)?,
+                    Some(id) if kind != RuleKind::Review => plan_agent(conn, &task, id, wf, kind)?,
                     _ => None,
                 };
                 if let Some(found) = planned {
@@ -458,7 +458,9 @@ fn candidates(
                 && can_replace(conn, config, wf, config.run_mode(&wf.reserve, own_mode), agent)?
             {
                 replaces = Some(limit_text(agent, *until));
-                (kept, mode, choice, limit) = (None, own_mode, wf.reserve.clone(), None);
+                // The run keeps its member: the new agent gets its guideline and writes in its memory (P-134).
+                let reserve = AgentChoice { member: choice.member, ..wf.reserve.clone() };
+                (kept, mode, choice, limit) = (None, own_mode, reserve, None);
             }
             let human = last_human_entry(conn, task.id)?;
             let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
@@ -602,7 +604,7 @@ fn clear_owner(tx: &Transaction, task: &Task, actor: &Actor) -> Result<(), Error
 }
 
 /// The conversation that a new `changes` run continues, and the agent for it (P-61). The human can
-/// select another CLI on the card: then the run makes a new conversation.
+/// select another CLI or another member on the card: then the run makes a new conversation (P-134).
 fn kept_conversation(
     conn: &Connection,
     task: &Task,
@@ -619,11 +621,11 @@ fn kept_conversation(
     }
     let own = task.agent.clone().map(|own| expand(conn, own)).transpose()?;
     let choice = match own {
-        Some(own) if own.agent != s.agent => return Ok(None),
+        Some(own) if own.agent != s.agent || own.member != s.member => return Ok(None),
         Some(own) => own,
         None => match run {
             Some(run) => without_archived(conn, run.choice.clone())?,
-            None => AgentChoice::of(&s.agent),
+            None => AgentChoice { member: s.member, ..AgentChoice::of(&s.agent) },
         },
     };
     Ok(Some((s, choice)))
@@ -687,24 +689,36 @@ pub(super) fn same_agent_plan(conn: &Connection, task_id: i64) -> Result<Option<
     Ok(conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?)
 }
 
-/// The agent of the plan and the conversation that the card continues (P-72). The first author of the
-/// plan gives the agent. `None`: no card of the plan started, or the human selected another CLI on the
-/// card. No conversation: the run makes a new one with the same agent.
+/// The agent of the plan and the conversation that the card continues (P-72). A card with a member (its
+/// own, by its tags or by the rule) uses that member, which continues its own last conversation in the plan
+/// (P-134). The other cards get the agent of the first author with no member. `None`: no such author
+/// started, or the human selected another CLI on the card. No conversation: the run makes a new one.
 fn plan_agent(
     conn: &Connection,
     task: &Task,
     plan_id: i64,
     wf: &Workflow,
+    kind: RuleKind,
 ) -> Result<Option<(Option<AgentSession>, AgentChoice)>, Error> {
-    let first = load_runs(conn, "WHERE t.plan_id = ?1 AND r.rule <> 'review' ORDER BY r.id LIMIT 1", plan_id)?.pop();
-    let Some(first) = first else { return Ok(None) };
-    let own = task.agent.clone().map(|own| expand(conn, own)).transpose()?;
-    let choice = match own {
-        Some(own) if own.agent != first.choice.agent => return Ok(None),
-        Some(own) => own,
-        None => without_archived(conn, first.choice)?,
+    let chosen = expand(conn, wf.agent_for(task, kind))?;
+    // An archived member does not count.
+    let other = if chosen.member.is_some() {
+        ""
+    } else {
+        "AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.id = r.member_id AND m.archived_at IS NULL)"
     };
-    let mut session = service_session::plan_session(conn, plan_id, &choice.agent)?;
+    let clause = format!("WHERE t.plan_id = ?1 AND r.rule <> 'review' {other} ORDER BY r.id LIMIT 1");
+    let Some(first) = load_runs(conn, &clause, plan_id)?.pop() else { return Ok(None) };
+    let choice = if chosen.member.is_some() {
+        chosen
+    } else {
+        match task.agent.clone() {
+            Some(own) if own.agent != first.choice.agent => return Ok(None),
+            Some(own) => own,
+            None => without_archived(conn, first.choice)?,
+        }
+    };
+    let mut session = service_session::plan_session(conn, plan_id, &choice.agent, choice.member)?;
     if let Some(SessionOwner::Run(id)) = session.as_ref().map(|s| s.owner) {
         let worktree = find_run(conn, id)?.branch.is_some();
         // The same conditions as in `kept_conversation`.
@@ -1249,7 +1263,7 @@ impl Service {
             clear_owner(&tx, &task, actor)?;
         }
         let planned = match same_agent_plan(&tx, task.id)? {
-            Some(id) if rule != RuleKind::Review => plan_agent(&tx, &task, id, &wf)?,
+            Some(id) if rule != RuleKind::Review => plan_agent(&tx, &task, id, &wf, rule)?,
             _ => None,
         };
         let choice = planned.map_or_else(|| wf.agent_for(&task, rule), |(_, choice)| choice);
