@@ -132,7 +132,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 ## 29. External alerts
 
-The core has the settings, the send of one alert (`crates/core/src/alert.rs`) and the queue (`service_alert.rs`). No process collects or sends yet. The events of conversations, plans and schedules are open work (kartaro#63).
+The core has the settings, the send of one alert (`crates/core/src/alert.rs`) and the queue (`service_alert.rs`). No process collects or sends yet.
 
 - The alerts are off by default: an empty `command` in `[alerts]` sends nothing (P-108).
 - The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. `muted` turns off an event. It is independent of the local notifications.
@@ -151,11 +151,18 @@ The queue (`Service::collect_alerts`, P-109):
 | `card_stopped` | `stalled_cards` | card and reason. A card that goes on and stops again gives a new one. |
 | `day_budget` | `over_day_budget` | project and day |
 | `usage_limit` | A queued run with a later `resume_at` | CLI and time |
+| `agent_waiting` | A permission or a question with no answer in an open ACP conversation of a run, "Run agent", a plan or a schedule | request |
+| `agent_waiting` | A turn on a card that ended and waits for a message (`notice::card_waits_for_message`), with no message in the queue | turn |
+| `plan_ready` | A plan in `ready` | plan and revision |
+| `plan_failed` | A plan in `failed` | plan and the start of its last agent. A plan that starts again and fails again gives a new one. |
+| `schedule_failed` | A run of a schedule in `failed` | run of the schedule |
+
+- A chat of a project sends no `agent_waiting`. A card in `awaiting_human` or `review` sends none for its conversation: `question` or `review` covers it. A permission that "Skip permissions" or Kartaro answers is not a request, so it sends none.
 
 - The titles are the titles of the local notifications (`alert::notice`).
 - The first collect, also after the alerts were off, marks the present state as seen. With an empty command, the queue is empty.
 - An event in `muted`, or of an archived project, is marked as seen. To turn it on again sends nothing old.
 - When the cursor is older than the events, the collect goes on from the last event.
 - A collect reads with no lock. It writes only for news, in one `IMMEDIATE` transaction. A unique key gives one alert for each event, also with two processes.
-- `alert_is_current` tells if a waiting alert is still true: the event is on, and the card, the run, the budget or the limit did not change.
+- `alert_is_current` tells if a waiting alert is still true: the event is on, and the card, the run, the budget, the limit, the request, the conversation, the draft or the failure did not change.
 - A finished alert goes away after 7 days, when its state is not there.

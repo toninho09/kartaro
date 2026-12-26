@@ -5,6 +5,7 @@ mod calendar;
 mod date_field;
 mod form;
 
+use kartaro_core::alert::notice;
 use std::collections::HashSet;
 
 use gpui::prelude::*;
@@ -117,7 +118,7 @@ impl KartaroApp {
         let ids = runs.iter().filter(failed).map(|r| r.id).collect();
         if let Some(old) = self.schedules.failed.replace(ids) {
             for run in runs.iter().filter(failed).filter(|r| !old.contains(&r.id)) {
-                let title = format!("The schedule {} failed", run.name);
+                let title = notice::schedule_failed_title(&run.name);
                 self.notify_if(NotificationKind::ScheduleFailed, title, run.reason.clone());
             }
         }

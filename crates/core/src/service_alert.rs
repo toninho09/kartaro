@@ -3,11 +3,12 @@
 
 use std::collections::{BTreeMap, HashSet};
 
+use super::service_plan::load_plans;
 use super::*;
-use crate::RunState;
 use crate::alert::{Alert, notice};
 use crate::config::{AlertKind, AlertsConfig};
 use crate::schedule::{local_date, local_zone};
+use crate::{PlanState, RunState, ScheduleState, SessionOwner};
 
 /// The seconds that a finished alert stays.
 const RETENTION_SECS: i64 = 7 * 24 * 3600;
@@ -152,10 +153,9 @@ impl Service {
             AlertKind::CardStopped => Ok(self.stopped_cards()?.iter().any(|f| f.key == queued.key)),
             AlertKind::DayBudget => Ok(self.spent_budgets()?.iter().any(|f| f.key == queued.key)),
             AlertKind::UsageLimit => Ok(self.usage_limits()?.iter().any(|f| f.key == queued.key)),
-            // No source puts these in the queue yet (kartaro#63).
-            AlertKind::AgentWaiting | AlertKind::PlanReady | AlertKind::PlanFailed | AlertKind::ScheduleFailed => {
-                Ok(false)
-            }
+            AlertKind::AgentWaiting => Ok(self.waiting_talks()?.iter().any(|f| f.key == queued.key)),
+            AlertKind::PlanReady | AlertKind::PlanFailed => Ok(self.plan_states()?.iter().any(|f| f.key == queued.key)),
+            AlertKind::ScheduleFailed => Ok(self.failed_schedules()?.iter().any(|f| f.key == queued.key)),
         }
     }
 
@@ -178,6 +178,9 @@ impl Service {
         states.extend(self.stopped_cards()?);
         states.extend(self.spent_budgets()?);
         states.extend(self.usage_limits()?);
+        states.extend(self.waiting_talks()?);
+        states.extend(self.plan_states()?);
+        states.extend(self.failed_schedules()?);
         let current: HashSet<String> = states.iter().map(|f| f.key.clone()).collect();
 
         let mut stmt = self.conn.prepare_cached("SELECT id, key, kind, state, created_at FROM alerts")?;
@@ -188,8 +191,9 @@ impl Service {
         let old = now() - RETENTION_SECS;
         for row in rows {
             let (id, key, kind, state, created_at): (i64, _, _, _, i64) = row?;
-            // A card that goes on and stops again gives a new alert.
-            let recovered = kind == AlertKind::CardStopped.as_str() && !current.contains(&key);
+            // A card or a plan that goes on and stops again gives a new alert.
+            let again = [AlertKind::CardStopped, AlertKind::PlanFailed].iter().any(|k| kind == k.as_str());
+            let recovered = again && !current.contains(&key);
             let expired = state != PENDING && created_at < old && !current.contains(&key);
             if recovered || expired {
                 changes.delete.push(id);
@@ -355,6 +359,118 @@ impl Service {
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
+
+    /// The ACP conversations that wait for the human: a permission, a question or a message (P-80). A
+    /// chat of a project sends none. A question or a review of the card covers its conversation.
+    fn waiting_talks(&self) -> Result<Vec<Found>, Error> {
+        let mut found = Vec::new();
+        for s in self.open_talks()? {
+            let task_id = match s.owner {
+                SessionOwner::Chat(_) => continue,
+                SessionOwner::Task(id) => Some(id),
+                SessionOwner::Run(id) => Some(self.run(id)?.task_id),
+                SessionOwner::Plan(_) | SessionOwner::Schedule(_) => None,
+            };
+            let task = match task_id {
+                Some(id) => self.task_by_id(id)?,
+                None => None,
+            };
+            if task.as_ref().is_some_and(|t| matches!(t.status, Status::AwaitingHuman | Status::Review)) {
+                continue;
+            }
+            let title = notice::talk_title(
+                &s.agent,
+                task.as_ref().map(|t| t.reference.as_str()),
+                Some(&s.project),
+                matches!(s.owner, SessionOwner::Plan(_)),
+            );
+            let alert = |key: String, body: String| Found {
+                key,
+                kind: AlertKind::AgentWaiting,
+                project: s.project.clone(),
+                task_id,
+                title: title.clone(),
+                body,
+                mark: s.id,
+            };
+            let requests = self.acp_requests(s.id)?;
+            let mut asks = false;
+            for r in requests.iter().filter(|r| r.waits()) {
+                asks = true;
+                found.push(alert(format!("request:{}", r.id), request_text(r)));
+            }
+            // A message that waits starts the next turn, so the agent does not wait.
+            let queued = requests.iter().any(|r| r.kind == AcpRequestKind::Message);
+            if !asks && !queued && s.turn == "idle" && task.is_some_and(|t| notice::card_waits_for_message(t.status)) {
+                // Each turn after the first starts with a message, so the last one names the turn.
+                let turn: i64 = self.conn.query_row(
+                    "SELECT COALESCE(MAX(id), 0) FROM acp_requests WHERE session_id = ?1 AND kind = 'message'",
+                    [s.id],
+                    |r| r.get(0),
+                )?;
+                let key = format!("turn:{}:{}:{turn}", s.id, s.started_at);
+                found.push(alert(key, notice::MESSAGE_TEXT.into()));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The drafts that wait for the human and the plans that failed. It has the archived projects too, so
+    /// that a project that comes back sends nothing old.
+    fn plan_states(&self) -> Result<Vec<Found>, Error> {
+        let mut found = Vec::new();
+        for p in load_plans(&self.conn, "l.id > ?1 AND l.state IN ('ready', 'failed') ORDER BY l.id", 0)? {
+            let (key, kind, title, body) = if p.state == PlanState::Ready {
+                let (title, body) = notice::plan_ready(&p.project, p.items.len());
+                (format!("plan_ready:{}:{}", p.id, p.revision), AlertKind::PlanReady, title, body)
+            } else {
+                // A plan can start again and fail again: the start of its last agent is in the key.
+                let start: i64 = self.conn.query_row(
+                    "SELECT COALESCE(MAX(started_at), 0) FROM agent_sessions WHERE plan_id = ?1",
+                    [p.id],
+                    |r| r.get(0),
+                )?;
+                let title = notice::plan_failed_title(&p.project);
+                (format!("plan_failed:{}:{start}", p.id), AlertKind::PlanFailed, title, p.reason.clone())
+            };
+            found.push(Found { key, kind, title, body, mark: p.id, task_id: None, project: p.project });
+        }
+        Ok(found)
+    }
+
+    fn failed_schedules(&self) -> Result<Vec<Found>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT r.id, s.name, r.reason, p.key FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id \
+             JOIN projects p ON p.id = s.project_id WHERE r.state = ?1",
+        )?;
+        let rows = stmt.query_map([ScheduleState::Failed.as_str()], |r| {
+            let (id, name): (i64, String) = (r.get(0)?, r.get(1)?);
+            Ok(Found {
+                key: format!("schedule:{id}"),
+                kind: AlertKind::ScheduleFailed,
+                project: r.get(3)?,
+                task_id: None,
+                title: notice::schedule_failed_title(&name),
+                body: r.get(2)?,
+                mark: id,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+/// The question, or what the agent wants to do.
+fn request_text(r: &AcpRequest) -> String {
+    if let Some(ask) = r.question() {
+        return match ask.questions.first() {
+            _ if !ask.message.is_empty() => ask.message.clone(),
+            Some(q) => q.question.clone(),
+            None => notice::PERMISSION_TEXT.into(),
+        };
+    }
+    let body: Option<serde_json::Value> = serde_json::from_str(&r.body).ok();
+    let title = body.as_ref().and_then(|b| b["toolCall"]["title"].as_str());
+    title.map_or_else(|| notice::PERMISSION_TEXT.into(), |t| format!("{}: {t}", notice::PERMISSION_TEXT))
 }
 
 #[cfg(test)]

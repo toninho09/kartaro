@@ -16,7 +16,7 @@ const WAITS: &str = concat!(
      FROM (SELECT waits_on_id FROM plan_deps WHERE plan_id = l.id ORDER BY waits_on_id) d)"
 );
 
-fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
+pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
                 l.edits, l.asked, l.previous, l.summary, l.model, l.effort, l.profile, \

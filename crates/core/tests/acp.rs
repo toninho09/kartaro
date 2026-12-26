@@ -870,3 +870,78 @@ fn only_the_agent_of_a_chat_starts_a_plan() {
     assert!(b.svc.start_chat_plan(&Actor::agent("fake").unwrap(), card, "Goal").is_err());
     b.close(card, process);
 }
+
+fn alerts_on() -> config::AlertsConfig {
+    config::AlertsConfig { command: "true".into(), ..Default::default() }
+}
+
+/// Collects and gives the key, the title and the text of each alert of a conversation.
+fn talk_alerts(b: &mut Board) -> Vec<(String, String, String)> {
+    b.svc.collect_alerts(&alerts_on()).unwrap();
+    let pending = b.svc.pending_alerts().unwrap().into_iter();
+    let talks = pending.filter(|a| a.alert.kind == config::AlertKind::AgentWaiting);
+    talks.map(|a| (a.key, a.alert.title, a.alert.body)).collect()
+}
+
+fn current(b: &Board, key: &str) -> bool {
+    let queued = b.svc.pending_alerts().unwrap().into_iter().find(|a| a.key == key).unwrap();
+    b.svc.alert_is_current(&alerts_on(), &queued).unwrap()
+}
+
+#[test]
+fn a_permission_a_question_and_a_wait_send_alerts() {
+    let mut b = Board::new("alerts");
+    assert!(talk_alerts(&mut b).is_empty());
+    let (id, process) = b.talk_with("claude", "ask me", false);
+    b.wait(id, "permission", |b, _| !b.svc.acp_requests(id).unwrap().is_empty());
+    let alerts = talk_alerts(&mut b);
+    assert_eq!(alerts.len(), 1);
+    assert_eq!((alerts[0].1.as_str(), alerts[0].2.as_str()), ("claude api#1", "Waits for your permission: touch x"));
+    assert!(current(&b, &alerts[0].0));
+
+    // The answer comes before the send.
+    let request = b.svc.acp_requests(id).unwrap().remove(0);
+    b.svc.answer_permission(request.id, "no").unwrap();
+    assert!(!current(&b, &alerts[0].0));
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    let alerts = talk_alerts(&mut b);
+    assert_eq!((alerts.len(), alerts[1].2.as_str()), (2, "Waits for your message"));
+    let first = alerts[1].0.clone();
+    assert!(current(&b, &first));
+
+    // The next wait is a new alert.
+    b.svc.send_acp(id, AcpRequestKind::Message, "form").unwrap();
+    let question = b.question(id);
+    let alerts = talk_alerts(&mut b);
+    assert_eq!((alerts.len(), alerts[2].2.as_str()), (3, "Which color?"));
+    assert!(!current(&b, &first));
+    b.svc.decline_question(question.id).unwrap();
+    b.wait_text(id, "got decline");
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    let alerts = talk_alerts(&mut b);
+    assert_eq!(alerts.len(), 4);
+    assert_ne!(alerts[3].0, first);
+    b.close(id, process);
+    assert!(!current(&b, &alerts[3].0));
+}
+
+#[test]
+fn a_chat_and_a_card_with_its_own_alert_send_nothing() {
+    let mut b = Board::new("alerts-quiet");
+    assert!(talk_alerts(&mut b).is_empty());
+    let (chat, chat_process) = b.chat("ask me");
+    b.wait(chat, "permission", |b, _| !b.svc.acp_requests(chat).unwrap().is_empty());
+    assert!(talk_alerts(&mut b).is_empty());
+
+    let project = b.svc.task("api#1").unwrap().project_id;
+    b.svc.next_task("claude-code", project, "").unwrap().unwrap();
+    let question = Question { header: "Auth".into(), question: "Which one?".into(), ..Default::default() };
+    b.svc.ask_human("claude-code", "api#1", &[question]).unwrap();
+    let (id, process) = b.talk("ask me", false);
+    b.wait(id, "permission", |b, _| !b.svc.acp_requests(id).unwrap().is_empty());
+    assert!(talk_alerts(&mut b).is_empty());
+    let pending = b.svc.pending_alerts().unwrap();
+    assert_eq!(pending.iter().map(|a| a.alert.kind).collect::<Vec<_>>(), [config::AlertKind::Question]);
+    b.close(chat, chat_process);
+    b.close(id, process);
+}

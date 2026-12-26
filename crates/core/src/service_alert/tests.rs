@@ -1,4 +1,5 @@
 use super::*;
+use crate::PlanItem;
 
 fn agent() -> Actor {
     Actor::Agent("claude-code".into())
@@ -248,4 +249,76 @@ fn two_connections_collect_one_alert() {
     second.collect_alerts(&on()).unwrap();
     assert_eq!(first.data_version().unwrap(), version);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn each_draft_and_each_failure_of_a_plan_sends_an_alert() {
+    let mut s = setup();
+    collect(&mut s, &on());
+    let plan = s.start_plan(&Actor::Human, "api", "Add a login", AgentChoice::of("claude")).unwrap().id;
+    let item = PlanItem { title: "a".into(), ..Default::default() };
+    s.propose_plan(&agent(), plan, None, std::slice::from_ref(&item)).unwrap();
+    let alerts = collect(&mut s, &on());
+    assert_eq!(kinds(&alerts), [AlertKind::PlanReady]);
+    assert_eq!(
+        (alerts[0].alert.title.as_str(), alerts[0].alert.body.as_str()),
+        ("The plan for api is ready", "1 cards to review")
+    );
+    assert!(s.alert_is_current(&on(), &alerts[0]).unwrap());
+
+    s.propose_plan(&agent(), plan, None, &[item]).unwrap();
+    let alerts = collect(&mut s, &on());
+    assert_eq!(kinds(&alerts), [AlertKind::PlanReady, AlertKind::PlanReady]);
+    assert!(!s.alert_is_current(&on(), &alerts[0]).unwrap());
+    assert!(s.alert_is_current(&on(), &alerts[1]).unwrap());
+    s.discard_plan(&Actor::Human, plan).unwrap();
+    assert!(!s.alert_is_current(&on(), &alerts[1]).unwrap());
+
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;
+    s.fail_plan(plan, "no credits").unwrap();
+    let failed = collect(&mut s, &on()).pop().unwrap();
+    assert_eq!(
+        (failed.alert.title.as_str(), failed.alert.body.as_str()),
+        ("The planning for api failed", "no credits")
+    );
+    assert!(s.alert_is_current(&on(), &failed).unwrap());
+    s.retry_plan(&Actor::Human, plan).unwrap();
+    assert!(!s.alert_is_current(&on(), &failed).unwrap());
+    assert!(!kinds(&collect(&mut s, &on())).contains(&AlertKind::PlanFailed));
+    s.fail_plan(plan, "no credits").unwrap();
+    assert!(kinds(&collect(&mut s, &on())).contains(&AlertKind::PlanFailed));
+}
+
+#[test]
+fn a_failed_schedule_sends_one_alert() {
+    let mut s = setup();
+    s.conn
+        .execute_batch(
+            "INSERT INTO schedules (project_id, name, action, timing, catch_up, overlap, created_at, updated_at) \
+             VALUES (1, 'Nightly', '{}', '{}', 0, 0, 1, 1)",
+        )
+        .unwrap();
+    let fail = |s: &Service| {
+        s.conn
+            .execute_batch(
+                "INSERT INTO schedule_runs (schedule_id, due_at, state, reason, agent, model, effort, profile, prompt, \
+                 created_at) VALUES (1, 1, 'failed', 'boom', 'claude', '', '', '', '', 1)",
+            )
+            .unwrap();
+    };
+    fail(&s);
+    // The first collect sends nothing old.
+    assert!(collect(&mut s, &on()).is_empty());
+    fail(&s);
+    // An event wakes no one here, so the state alone gives the alert.
+    let alerts = collect(&mut s, &on());
+    assert_eq!(kinds(&alerts), [AlertKind::ScheduleFailed]);
+    assert_eq!(
+        (alerts[0].alert.title.as_str(), alerts[0].alert.body.as_str()),
+        ("The schedule Nightly failed", "boom")
+    );
+    assert!(s.alert_is_current(&on(), &alerts[0]).unwrap());
+    s.conn.execute("DELETE FROM schedule_runs", []).unwrap();
+    assert!(!s.alert_is_current(&on(), &alerts[0]).unwrap());
+    assert_eq!(collect(&mut s, &on()).len(), 1);
 }

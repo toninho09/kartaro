@@ -79,6 +79,37 @@ pub mod notice {
         format!("{title}: {reason}")
     }
 
+    pub const PERMISSION_TEXT: &str = "Waits for your permission";
+    pub const MESSAGE_TEXT: &str = "Waits for your message";
+
+    /// The name of a conversation of a card, a plan or a schedule.
+    pub fn talk_title(agent: &str, card: Option<&str>, project: Option<&str>, plan: bool) -> String {
+        match (card, project) {
+            (Some(card), _) => format!("{agent} {card}"),
+            (None, Some(project)) if plan => format!("{agent} plan {project}"),
+            (None, Some(project)) => format!("{agent} {project}"),
+            _ => agent.to_string(),
+        }
+    }
+
+    /// `true` when the end of a turn on a card with this status waits for a message of the human. A
+    /// question and a review of the card have their own notices.
+    pub fn card_waits_for_message(status: Status) -> bool {
+        !matches!(status, Status::AwaitingHuman | Status::Review | Status::Done | Status::Archived)
+    }
+
+    pub fn plan_ready(project: &str, cards: usize) -> (String, String) {
+        (format!("The plan for {project} is ready"), format!("{cards} cards to review"))
+    }
+
+    pub fn plan_failed_title(project: &str) -> String {
+        format!("The planning for {project} failed")
+    }
+
+    pub fn schedule_failed_title(name: &str) -> String {
+        format!("The schedule {name} failed")
+    }
+
     pub fn budget_title(project: &str) -> String {
         format!("{project} reached its budget of today")
     }

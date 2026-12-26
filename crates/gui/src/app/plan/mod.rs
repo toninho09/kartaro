@@ -12,6 +12,7 @@ mod progress;
 mod stages;
 mod waits;
 
+use kartaro_core::alert::notice;
 use std::collections::HashMap;
 
 use gpui::prelude::*;
@@ -226,17 +227,14 @@ impl KartaroApp {
         let revisions: HashMap<i64, i64> = plans.iter().map(|p| (p.id, p.revision)).collect();
         if let Some(old) = self.plan_revisions.replace(revisions) {
             for p in plans.iter().filter(|p| p.revision > old.get(&p.id).copied().unwrap_or(0)) {
-                self.notify_if(
-                    NotificationKind::PlanReady,
-                    format!("The plan for {} is ready", p.project),
-                    format!("{} cards to review", p.items.len()),
-                );
+                let (title, body) = notice::plan_ready(&p.project, p.items.len());
+                self.notify_if(NotificationKind::PlanReady, title, body);
             }
         }
         let failed = || plans.iter().filter(|p| p.state == PlanState::Failed);
         let new = self.alerts.failed_plans.update(failed().map(|p| p.id));
         for p in failed().filter(|p| new.contains(&p.id)) {
-            let title = format!("The planning for {} failed", p.project);
+            let title = notice::plan_failed_title(&p.project);
             self.notify_if(NotificationKind::PlanFailed, title, p.reason.clone());
         }
         self.plans = plans;
