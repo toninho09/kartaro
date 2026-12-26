@@ -132,7 +132,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 ## 29. External alerts
 
-The core has the settings and the send of one alert (`crates/core/src/alert.rs`). The detection of the events is open work (kartaro#62).
+The core has the settings, the send of one alert (`crates/core/src/alert.rs`) and the queue (`service_alert.rs`). No process collects or sends yet. The events of conversations, plans and schedules are open work (kartaro#63).
 
 - The alerts are off by default: an empty `command` in `[alerts]` sends nothing (P-108).
 - The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. `muted` turns off an event. It is independent of the local notifications.
@@ -140,3 +140,22 @@ The core has the settings and the send of one alert (`crates/core/src/alert.rs`)
 - The command gets the alert only in variables: `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD` (empty with no card), `_TITLE`, `_BODY`, `_TEXT` (title, new line, body) and `_SLACK` (`{"text": ...}` with `&`, `<` and `>` escaped). Each value has no NUL and a maximum of 1000 characters. The text passes through the service that the user selects.
 - A failure gives only `exit code N`, `timed out` or `no exit code`, also in the service log. The command and its output can have tokens. The command is plain text in `config.toml`.
 - `alert::TEMPLATES` has commands for ntfy, Telegram and Slack, for a POSIX shell.
+
+The queue (`Service::collect_alerts`, P-109):
+
+| Event | Source | One alert for each |
+|---|---|---|
+| `question`, `review` | The last `task.moved` of a card, to `awaiting_human` or `review`. A move of the human sends none. A review that the reviewer agent approves sends none. | event |
+| `merge_failed` | `merge.failed`, `plan.merge_failed` | event |
+| `agent_failed` | A run in `failed` | run and time of its end |
+| `card_stopped` | `stalled_cards` | card and reason. A card that goes on and stops again gives a new one. |
+| `day_budget` | `over_day_budget` | project and day |
+| `usage_limit` | A queued run with a later `resume_at` | CLI and time |
+
+- The titles are the titles of the local notifications (`alert::notice`).
+- The first collect, also after the alerts were off, marks the present state as seen. With an empty command, the queue is empty.
+- An event in `muted`, or of an archived project, is marked as seen. To turn it on again sends nothing old.
+- When the cursor is older than the events, the collect goes on from the last event.
+- A collect reads with no lock. It writes only for news, in one `IMMEDIATE` transaction. A unique key gives one alert for each event, also with two processes.
+- `alert_is_current` tells if a waiting alert is still true: the event is on, and the card, the run, the budget or the limit did not change.
+- A finished alert goes away after 7 days, when its state is not there.

@@ -37,6 +37,53 @@ pub struct Alert {
     pub body: String,
 }
 
+/// The titles and texts that the local notifications and the alerts share.
+pub mod notice {
+    use crate::{Comment, CommentKind, Status, Task};
+
+    pub const PLAN_NOT_MERGED: (&str, &str) = ("A plan did not merge", "Open its page to see the reason");
+    pub const LIMIT_TITLE: &str = "An agent is at its usage limit";
+
+    /// The reason a card waits for the user.
+    pub fn waiting_title(t: &Task) -> String {
+        match t.status {
+            Status::AwaitingHuman => format!("{} asks you", t.reference),
+            Status::Review => format!("{} is ready for review", t.reference),
+            _ => format!("{} is {}", t.reference, t.status.label()),
+        }
+    }
+
+    /// The first question of the last questions of a card, or `fallback`.
+    pub fn question_text(comments: &[Comment], fallback: &str) -> String {
+        let q = comments.iter().rev().find(|c| c.kind == CommentKind::Question);
+        match q.and_then(|c| c.questions.first()) {
+            Some(q) if q.header.is_empty() => q.question.clone(),
+            Some(q) => format!("{}: {}", q.header, q.question),
+            None => fallback.to_string(),
+        }
+    }
+
+    pub fn not_merged_title(reference: &str) -> String {
+        format!("{reference} did not merge")
+    }
+
+    pub fn failed_title(agent: &str, reference: &str) -> String {
+        format!("{agent} failed on {reference}")
+    }
+
+    pub fn stopped_title(reference: &str) -> String {
+        format!("{reference} stopped")
+    }
+
+    pub fn stopped_body(title: &str, reason: &str) -> String {
+        format!("{title}: {reason}")
+    }
+
+    pub fn budget_title(project: &str) -> String {
+        format!("{project} reached its budget of today")
+    }
+}
+
 /// Runs `command` in the data folder `dir`, with the alert in `KARTARO_ALERT_*` variables. The text
 /// of the alert is never a part of the command. The error has no part of the command or of its
 /// output, because they can have tokens.

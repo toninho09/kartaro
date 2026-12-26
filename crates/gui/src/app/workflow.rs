@@ -1,6 +1,7 @@
 //! The workflow in the board (P-32, G-103): the dispatcher, the mark of a card and the runs in
 //! the task dialog.
 
+use kartaro_core::alert::notice;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -278,7 +279,7 @@ impl KartaroApp {
         let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
         if let Some(old) = self.failed_runs.replace(failed) {
             for run in runs.iter().filter(|r| r.state == RunState::Failed && !old.contains(&r.id)) {
-                let title = format!("{} failed on {}", run.choice.agent, run.reference);
+                let title = notice::failed_title(&run.choice.agent, &run.reference);
                 self.notify_if(NotificationKind::AgentFailed, title, run.reason.clone());
             }
         }

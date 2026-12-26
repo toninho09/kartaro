@@ -1,5 +1,6 @@
 //! The reads of the board: the watcher, the sounds and the reload of the cards.
 
+use kartaro_core::alert::notice;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -34,17 +35,14 @@ impl KartaroApp {
                     self.cursor_seq = self.cursor_seq.max(ev.seq);
                     if ev.kind == "merge.failed" {
                         if let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) {
-                            let title = format!("{} did not merge", t.reference);
+                            let title = notice::not_merged_title(&t.reference);
                             self.notify_if(NotificationKind::MergeFailed, title, t.title);
                         }
                         continue;
                     }
                     if ev.kind == "plan.merge_failed" {
-                        self.notify_if(
-                            NotificationKind::MergeFailed,
-                            "A plan did not merge".into(),
-                            "Open its page to see the reason".into(),
-                        );
+                        let (title, body) = notice::PLAN_NOT_MERGED;
+                        self.notify_if(NotificationKind::MergeFailed, title.into(), body.into());
                         continue;
                     }
                     if ev.kind != "task.moved" {
@@ -56,9 +54,7 @@ impl KartaroApp {
                         continue;
                     }
                     // The reviewer approves this card. `notify_stalled` tells when it needs the human (P-84).
-                    let automatic = t.status == Status::Review
-                        && !t.human
-                        && self.svc.auto_approves(&t.project).or_log("read.workflow").unwrap_or_default();
+                    let automatic = self.svc.reviews_itself(&t).or_log("read.workflow").unwrap_or_default();
                     if automatic {
                         human_moved.push(t.reference);
                         continue;
@@ -71,7 +67,7 @@ impl KartaroApp {
                     } else {
                         t.title.clone()
                     };
-                    notify::send(self.waiting_text(&t), body);
+                    notify::send(notice::waiting_title(&t), body);
                 }
             }
             Ok(None) => self.cursor_seq = self.svc.last_seq().or_log("read.last_seq").unwrap_or(self.cursor_seq),
@@ -95,8 +91,8 @@ impl KartaroApp {
         if let Some(old) = &self.stalled {
             for (id, reason) in cards.iter().filter(|(id, _)| !old.contains(*id)) {
                 if let Some(Some(t)) = self.svc.task_by_id(*id).or_log("read.task") {
-                    let title = format!("{} stopped", t.reference);
-                    self.notify_if(NotificationKind::CardStopped, title, format!("{}: {reason}", t.title));
+                    let title = notice::stopped_title(&t.reference);
+                    self.notify_if(NotificationKind::CardStopped, title, notice::stopped_body(&t.title, reason));
                 }
             }
         }
@@ -171,21 +167,7 @@ impl KartaroApp {
     /// The header and text of the first open question of a task, or `fallback`.
     pub(super) fn first_question(&mut self, reference: &str, fallback: String) -> String {
         let Some(d) = journal::found("read.task_detail", self.svc.task_detail(reference)) else { return fallback };
-        let q = d.comment_list.iter().rev().find(|c| c.kind == kartaro_core::CommentKind::Question);
-        match q.and_then(|c| c.questions.first()) {
-            Some(q) if q.header.is_empty() => q.question.clone(),
-            Some(q) => format!("{}: {}", q.header, q.question),
-            None => fallback,
-        }
-    }
-
-    /// The reason a card waits for the user, for the notifications and the menu bar.
-    pub(super) fn waiting_text(&self, t: &Task) -> String {
-        match t.status {
-            Status::AwaitingHuman => format!("{} asks you", t.reference),
-            Status::Review => format!("{} is ready for review", t.reference),
-            _ => format!("{} is {}", t.reference, t.status.label()),
-        }
+        notice::question_text(&d.comment_list, &fallback)
     }
 
     /// Puts the database in the GUI: the counts, then the full board.
@@ -332,7 +314,7 @@ impl KartaroApp {
         self.menu_cards = waiting
             .iter()
             .map(|t| crate::menubar::WaitingCard {
-                text: format!("{} · {}", self.waiting_text(t), t.title),
+                text: format!("{} · {}", notice::waiting_title(t), t.title),
                 reference: t.reference.clone(),
             })
             .collect::<Vec<_>>();

@@ -126,6 +126,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-106 | 2026-12-25 | Accepted | Kartaro can make the first commit of a folder, only after a click of the user. |
 | P-107 | 2026-12-25 | Accepted | A conversation shows why its process failed. The board starts only its own program. |
 | P-108 | 2026-12-25 | Accepted | Alerts that go out of the computer use a command of the user; off by default. |
+| P-109 | 2026-12-25 | Accepted | The queue of the external alerts is in SQLite and records no event. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

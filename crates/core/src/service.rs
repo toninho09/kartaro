@@ -37,6 +37,8 @@ pub const LEASE_SECS: i64 = 7_200;
 
 #[path = "service_acp.rs"]
 mod service_acp;
+#[path = "service_alert.rs"]
+mod service_alert;
 #[path = "service_approval.rs"]
 mod service_approval;
 #[path = "service_attachment.rs"]
@@ -79,6 +81,7 @@ mod service_storage;
 mod service_workflow;
 pub(crate) use service_acp::check_message;
 pub use service_acp::{AcpRequest, AcpRequestKind, TalkAnswer, TalkQuestion};
+pub use service_alert::QueuedAlert;
 pub(crate) use service_approval::PlanMerge;
 pub(crate) use service_attachment::guess_mime;
 use service_attachment::*;

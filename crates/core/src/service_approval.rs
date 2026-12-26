@@ -269,6 +269,11 @@ impl Service {
         Ok(found)
     }
 
+    /// `true` for a card in `review` that the reviewer agent approves: the human has no news of it (P-84).
+    pub fn reviews_itself(&self, task: &Task) -> Result<bool, Error> {
+        Ok(task.status == Status::Review && !task.human && self.auto_approves(&task.project)?)
+    }
+
     /// `true` when Kartaro approves the cards of the project by itself (P-84).
     pub fn auto_approves(&self, key: &str) -> Result<bool, Error> {
         Ok(self.workflow(key)?.auto_approve)

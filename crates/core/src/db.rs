@@ -679,6 +679,28 @@ CREATE INDEX plans_chat ON plans(chat_id) WHERE chat_id IS NOT NULL;
     "ALTER TABLE projects ADD COLUMN sandbox TEXT NOT NULL DEFAULT '{}';",
     // 59: whether the agent of a run started in the sandbox.
     "ALTER TABLE runs ADD COLUMN sandbox INTEGER NOT NULL DEFAULT 0;",
+    // 60: the queue of the alerts that go out of the computer (P-109). `mark` is what `still valid` reads:
+    // the status change of a card, a run or the time of a restart. `alert_cursor` is the last event read.
+    r#"
+CREATE TABLE alerts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    key         TEXT NOT NULL UNIQUE,
+    kind        TEXT NOT NULL,
+    project     TEXT NOT NULL,
+    task_id     INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    mark        INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    next_try_at INTEGER NOT NULL DEFAULT 0,
+    state       TEXT NOT NULL
+);
+CREATE TABLE alert_cursor (
+    id  INTEGER PRIMARY KEY CHECK (id = 1),
+    seq INTEGER NOT NULL
+);
+"#,
 ];
 
 /// The version of the schema that this program writes.

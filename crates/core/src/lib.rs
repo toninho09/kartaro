@@ -47,8 +47,8 @@ pub use service::ProjectSandbox;
 pub use service::{
     AcpRequest, AcpRequestKind, CardBranch, CardMerge, CardRequest, CardRevert, CheckCommand, Cleanup, Digest,
     DigestItem, ImportedIssue, IssueLink, LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MEMORY_RULE,
-    MergeOrder, Note, OldBranch, PlanRevert, QueuedMerge, RequestOf, RequestStart, ReviewHistory, ReviewNote, Service,
-    StorageUse, TalkAnswer, TalkQuestion, answer_note, memory_text, review_note,
+    MergeOrder, Note, OldBranch, PlanRevert, QueuedAlert, QueuedMerge, RequestOf, RequestStart, ReviewHistory,
+    ReviewNote, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note, memory_text, review_note,
 };
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};

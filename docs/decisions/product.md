@@ -716,3 +716,10 @@
 - **Decision**: A command of the user sends an alert, with templates for ntfy, Slack and Telegram. It is off by default. The user selects when (`always`, `board_closed`, `unanswered`) and which events. The events are independent of the local notifications. An alert always has the title and the text. The text of the card goes in environment variables. An error has no part of the command or of its output.
 - **Reason**: No new HTTP dependency and no server of Kartaro. A card text in the command can run code, and the command can have tokens.
 - **Consequence**: The text passes through the service that the user selects. The GUI and the guide must say this.
+
+## P-109 — The queue of the external alerts is in SQLite and records no event
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The table `alerts`, with a unique key, holds the alerts, and `alert_cursor` holds the last event read. Writes of these tables are internal control: they record **no event**. This is an exception to rule 2 of `AGENTS.md`.
+- **Reason**: The GUI and `kartaro work` can collect at the same time, and each event must give one alert. An event for a write of the queue would wake another collect.
+- **Consequence**: A board that only watches events does not see a change of the queue.

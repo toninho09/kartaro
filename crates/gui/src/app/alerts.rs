@@ -1,5 +1,6 @@
 //! The notifications that compare the board with the last read (G-154). The first read sends none.
 
+use kartaro_core::alert::notice;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
@@ -124,7 +125,7 @@ impl KartaroApp {
         if let Some(mut over) = self.svc.over_day_budget().or_log("read.over_day_budget") {
             for key in self.alerts.budgets.update(over.keys().cloned()) {
                 let reason = over.remove(&key).unwrap_or_default();
-                self.notify_if(NotificationKind::DayBudget, format!("{key} reached its budget of today"), reason);
+                self.notify_if(NotificationKind::DayBudget, notice::budget_title(&key), reason);
             }
         }
         self.check_idle();
@@ -161,7 +162,7 @@ impl KartaroApp {
     pub(super) fn warn_limits(&mut self, runs: &[Run]) {
         let limited = runs.iter().filter(|r| r.state == RunState::Queued && r.resume_at.is_some_and(|at| at > now()));
         for text in self.alerts.limits.update(limited.map(|r| r.reason.clone())) {
-            self.notify_if(NotificationKind::UsageLimit, "An agent is at its usage limit".into(), text);
+            self.notify_if(NotificationKind::UsageLimit, notice::LIMIT_TITLE.into(), text);
         }
     }
 
