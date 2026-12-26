@@ -723,3 +723,10 @@
 - **Decision**: The table `alerts`, with a unique key, holds the alerts, and `alert_cursor` holds the last event read. Writes of these tables are internal control: they record **no event**. This is an exception to rule 2 of `AGENTS.md`.
 - **Reason**: The GUI and `kartaro work` can collect at the same time, and each event must give one alert. An event for a write of the queue would wake another collect.
 - **Consequence**: A board that only watches events does not see a change of the queue.
+
+## P-110 — A process apart sends the external alerts, with a claim in the database
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The step of the dispatcher collects the alerts and starts `kartaro alert-exec`. It reads `[alerts]` from `config.toml`, not the config that the GUI has in memory. The process claims each alert for 90 s before the send.
+- **Reason**: A command can take 30 s. An old empty command in an open board would empty the queue. The claim lets another process send the alert of a dead one.
+- **Consequence**: An alert can go out two times when the process dies after the send and before it writes the result.

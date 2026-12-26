@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod acp;
+mod alerts;
 mod exec;
 mod logs;
 mod merges;
@@ -31,6 +32,7 @@ mod requests;
 
 pub(crate) use acp::chat_choice;
 pub use acp::{continue_chat, exec_talk, start_chat, start_talk};
+pub use alerts::exec_alerts;
 pub use exec::{exec, exec_schedule, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
@@ -123,6 +125,8 @@ impl Dispatcher {
             let result = self.start_project(svc, config, &project.key, &mut tick.started);
             tick.check("project", &project.key, result);
         }
+        // After the other parts, so that their events go out in this step.
+        tick.check("alerts", "", self.start_alerts(svc));
         tick
     }
 
@@ -190,6 +194,7 @@ impl Dispatcher {
             return Ok(BUSY_PAUSE);
         }
         let next = next_at.map_or(IDLE_PAUSE, |at| Duration::from_secs((at - crate::now()).max(1) as u64));
+        let next = self.alert_pause(svc)?.map_or(next, |alert| alert.min(next));
         Ok(next.min(IDLE_PAUSE))
     }
 

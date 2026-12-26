@@ -37,6 +37,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/usage.rs` | The tokens and the cost from the files of the CLIs (P-40). |
 | `crates/core/src/service_queue.rs`, `dispatch/merges.rs` | The merge queue and its process (P-67). |
 | `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`, and the import of issues (P-90, P-91). |
+| `crates/core/src/alert.rs`, `service_alert.rs`, `dispatch/alerts.rs` | The external alerts: the queue, the rules of the send and the process that sends (P-108, P-109, P-110). |
 | `crates/core/src/request.rs`, `service_request.rs`, `dispatch/requests.rs` | The pull requests: the push, the rules and the follow-up (P-92, P-93). |
 | `crates/core/src/service_digest.rs` | What happened while the human was away (P-68). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
@@ -145,6 +146,7 @@ The runs of Codex and Antigravity CLI did not use "Skip permissions".
 - `kartaro` with no command opens the GUI.
 - Each agent CLI starts its own `kartaro mcp` process. In the sandbox, this process only relays to `kartaro mcp-serve` (M-41).
 - There is no permanent server process. The GUI can be closed. Agents still work.
+- Each step of the dispatcher, in the GUI or in `kartaro work`, collects the external alerts and starts `kartaro alert-exec` when one is due. The step does not wait for the command. With the GUI and `kartaro work` closed, no alert goes out.
 - Set `KARTARO_HOME` to use a different data folder.
 
 ## IPC

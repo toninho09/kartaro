@@ -329,6 +329,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         }
         Cmd::Work { project } => work(project, svc)?,
         Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
+        Cmd::AlertExec => dispatch::exec_alerts(svc, &db::home_dir())?,
         Cmd::MergeExec { key } => dispatch::exec_merges(svc, &db::home_dir(), &key)?,
         Cmd::RequestExec { key } => dispatch::exec_requests(svc, &db::home_dir(), &key)?,
         Cmd::AcpExec { id } => dispatch::exec_talk(svc, &db::home_dir(), id)?,

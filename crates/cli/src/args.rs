@@ -224,6 +224,9 @@ pub(super) enum Cmd {
     /// The process of one agent of a schedule. Kartaro starts it.
     #[command(hide = true)]
     ScheduleExec { id: i64 },
+    /// The process that sends the alerts. Kartaro starts it.
+    #[command(hide = true)]
+    AlertExec,
     /// The process of the merge queue of a project. Kartaro starts it.
     #[command(hide = true)]
     MergeExec { key: String },

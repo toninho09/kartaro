@@ -132,7 +132,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 ## 29. External alerts
 
-The core has the settings, the send of one alert (`crates/core/src/alert.rs`) and the queue (`service_alert.rs`). No process collects or sends yet.
+The core has the settings, the send of one alert (`crates/core/src/alert.rs`) the queue (`service_alert.rs`) and the process that sends (`dispatch/alerts.rs`).
 
 - The alerts are off by default: an empty `command` in `[alerts]` sends nothing (P-108).
 - The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. `muted` turns off an event. It is independent of the local notifications.
@@ -166,3 +166,11 @@ The queue (`Service::collect_alerts`, P-109):
 - A collect reads with no lock. It writes only for news, in one `IMMEDIATE` transaction. A unique key gives one alert for each event, also with two processes.
 - `alert_is_current` tells if a waiting alert is still true: the event is on, and the card, the run, the budget, the limit, the request, the conversation, the draft or the failure did not change.
 - A finished alert goes away after 7 days, when its state is not there.
+
+The send (P-110):
+
+- Each step of the dispatcher reads `[alerts]` from `config.toml`, collects, and starts `kartaro alert-exec` when an alert is due. Only one of these processes works. An error here does not stop the cards.
+- Before a send, `alert-exec` claims the alert in one transaction for 90 s. When the process dies, another one sends the alert after this time.
+- `when = always`: the alert is due at once. `board_closed`: the same, but with a GUI that listens on the socket, the alert is dropped. `unanswered`: the alert is due `delay_minutes` after its creation.
+- An alert that is due and not current is dropped, in all modes. An alert of an event that is off is due at once.
+- A command that fails has 3 attempts, 1 minute apart. Then the alert is failed, and the service log has an error with no part of the command.

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use super::service_plan::load_plans;
 use super::*;
 use crate::alert::{Alert, notice};
-use crate::config::{AlertKind, AlertsConfig};
+use crate::config::{AlertKind, AlertWhen, AlertsConfig};
 use crate::schedule::{local_date, local_zone};
 use crate::{PlanState, RunState, ScheduleState, SessionOwner};
 
@@ -16,6 +16,16 @@ const RETENTION_SECS: i64 = 7 * 24 * 3600;
 const PENDING: &str = "pending";
 /// The alert goes to no place: the state was there before, or its event is off.
 const SEEN: &str = "seen";
+const SENT: &str = "sent";
+/// The alert was not valid at its time, or the board was open.
+const DROPPED: &str = "dropped";
+const FAILED: &str = "failed";
+
+/// The time that a process has to send an alert that it claimed. It is longer than the limit of the
+/// command. After it, another process sends the alert: the first one is dead.
+const CLAIM_SECS: i64 = 90;
+const RETRY_SECS: i64 = 60;
+const MAX_ATTEMPTS: u32 = 3;
 
 /// An alert that waits for its send.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +38,22 @@ pub struct QueuedAlert {
     pub mark: i64,
     pub attempts: u32,
     pub next_try_at: i64,
+    pub created_at: i64,
+}
+
+impl QueuedAlert {
+    /// The time of the next step of the alert: its send or its removal.
+    fn due_at(&self, config: &AlertsConfig) -> i64 {
+        // An event that is off goes away at once, so that it does not go out when it is on again.
+        if !config.sends(self.alert.kind) {
+            return 0;
+        }
+        let wait = match config.when {
+            AlertWhen::Unanswered => self.created_at + config.delay().as_secs() as i64,
+            AlertWhen::Always | AlertWhen::BoardClosed => 0,
+        };
+        wait.max(self.next_try_at)
+    }
 }
 
 /// One event or state of the board that can send an alert.
@@ -103,7 +129,7 @@ impl Service {
     pub fn pending_alerts(&self) -> Result<Vec<QueuedAlert>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT a.id, a.key, a.kind, a.project, p.key || '#' || t.number, a.title, a.body, a.task_id, a.mark, \
-             a.attempts, a.next_try_at FROM alerts a LEFT JOIN tasks t ON t.id = a.task_id \
+             a.attempts, a.next_try_at, a.created_at FROM alerts a LEFT JOIN tasks t ON t.id = a.task_id \
              LEFT JOIN projects p ON p.id = t.project_id WHERE a.state = ?1 ORDER BY a.id",
         )?;
         let rows = stmt.query_map([PENDING], |r| {
@@ -118,9 +144,59 @@ impl Service {
                 mark: r.get(8)?,
                 attempts: r.get(9)?,
                 next_try_at: r.get(10)?,
+                created_at: r.get(11)?,
             }))
         })?;
         Ok(rows.filter_map(Result::transpose).collect::<Result<_, _>>()?)
+    }
+
+    /// The time of the next send or removal in the queue. `None`: the queue is empty.
+    pub fn next_alert_at(&self, config: &AlertsConfig) -> Result<Option<i64>, Error> {
+        Ok(self.pending_alerts()?.iter().map(|a| a.due_at(config)).min())
+    }
+
+    /// Takes the oldest alert that must go out now, so that no other process sends it. It removes the
+    /// alerts that are due and not valid anymore and, with `when = board_closed`, those of an open board.
+    pub fn claim_alert(&mut self, config: &AlertsConfig, board_open: bool) -> Result<Option<QueuedAlert>, Error> {
+        let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+        let now = now();
+        let mut claimed = None;
+        for queued in self.pending_alerts()? {
+            if queued.due_at(config) > now {
+                continue;
+            }
+            let covered = config.when == AlertWhen::BoardClosed && board_open;
+            if covered || !self.alert_is_current(config, &queued)? {
+                tx.execute("UPDATE alerts SET state = ?1 WHERE id = ?2", params![DROPPED, queued.id])?;
+                continue;
+            }
+            tx.execute("UPDATE alerts SET next_try_at = ?1 WHERE id = ?2", params![now + CLAIM_SECS, queued.id])?;
+            claimed = Some(queued);
+            break;
+        }
+        tx.commit()?;
+        Ok(claimed)
+    }
+
+    /// Writes the result of the send of a claimed alert. `true`: it failed for the last time.
+    pub fn finish_alert(&mut self, id: i64, sent: bool) -> Result<bool, Error> {
+        let tx = self.write()?;
+        let attempts: Option<u32> = tx
+            .query_row("SELECT attempts FROM alerts WHERE id = ?1 AND state = ?2", params![id, PENDING], |r| r.get(0))
+            .optional()?;
+        // The human turned the alerts off during the send.
+        let Some(attempts) = attempts.map(|a| a + 1) else { return Ok(false) };
+        let state = match sent {
+            true => SENT,
+            false if attempts >= MAX_ATTEMPTS => FAILED,
+            false => PENDING,
+        };
+        tx.execute(
+            "UPDATE alerts SET state = ?1, attempts = ?2, next_try_at = ?3 WHERE id = ?4",
+            params![state, attempts, now() + RETRY_SECS, id],
+        )?;
+        tx.commit()?;
+        Ok(state == FAILED)
     }
 
     /// `true` while the alert still tells the truth and its event is on.

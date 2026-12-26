@@ -1,5 +1,6 @@
 use super::*;
 use crate::PlanItem;
+use crate::config::AlertWhen;
 
 fn agent() -> Actor {
     Actor::Agent("claude-code".into())
@@ -321,4 +322,92 @@ fn a_failed_schedule_sends_one_alert() {
     s.conn.execute("DELETE FROM schedule_runs", []).unwrap();
     assert!(!s.alert_is_current(&on(), &alerts[0]).unwrap());
     assert_eq!(collect(&mut s, &on()).len(), 1);
+}
+
+fn due(s: &mut Service, config: &AlertsConfig, board_open: bool) -> Option<QueuedAlert> {
+    s.claim_alert(config, board_open).unwrap()
+}
+
+/// A queue with one question.
+fn one_question(s: &mut Service) {
+    collect(s, &on());
+    claim(s, "a");
+    ask(s, "api#1");
+    collect(s, &on());
+}
+
+fn state(s: &Service) -> String {
+    s.conn.query_row("SELECT state FROM alerts", [], |r| r.get(0)).unwrap()
+}
+
+/// The claim and the retry end.
+fn pass_time(s: &Service) {
+    s.conn.execute("UPDATE alerts SET next_try_at = 0", []).unwrap();
+}
+
+#[test]
+fn when_says_the_time_of_the_send() {
+    for (when, board_open, sends) in
+        [(AlertWhen::Always, true, true), (AlertWhen::BoardClosed, false, true), (AlertWhen::BoardClosed, true, false)]
+    {
+        let mut s = setup();
+        one_question(&mut s);
+        let config = AlertsConfig { when, ..on() };
+        assert_eq!(due(&mut s, &config, board_open).is_some(), sends, "{when:?} {board_open}");
+        assert_eq!(state(&s), if sends { "pending" } else { "dropped" });
+    }
+    let mut s = setup();
+    one_question(&mut s);
+    let config = AlertsConfig { when: AlertWhen::Unanswered, ..on() };
+    assert_eq!(due(&mut s, &config, true), None);
+    assert!(s.next_alert_at(&config).unwrap().unwrap() >= now() + 299);
+    s.conn.execute("UPDATE alerts SET created_at = created_at - 300", []).unwrap();
+    assert!(due(&mut s, &config, true).is_some());
+}
+
+#[test]
+fn an_answer_or_an_event_that_is_off_drops_the_alert() {
+    let mut s = setup();
+    one_question(&mut s);
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Doing), ..Default::default() }).unwrap();
+    assert_eq!(due(&mut s, &on(), false), None);
+    assert_eq!(state(&s), "dropped");
+
+    // Off with an alert that still waits for its time.
+    let mut s = setup();
+    one_question(&mut s);
+    let config = AlertsConfig { when: AlertWhen::Unanswered, muted: vec![AlertKind::Question], ..on() };
+    assert_eq!(s.next_alert_at(&config).unwrap(), Some(0));
+    assert_eq!(due(&mut s, &config, false), None);
+    assert_eq!(state(&s), "dropped");
+}
+
+#[test]
+fn a_claim_keeps_other_processes_out_until_it_ends() {
+    let mut s = setup();
+    one_question(&mut s);
+    let first = due(&mut s, &on(), false).unwrap();
+    assert_eq!(due(&mut s, &on(), false), None);
+    // The process died.
+    pass_time(&s);
+    assert_eq!(due(&mut s, &on(), false).unwrap().id, first.id);
+    assert!(!s.finish_alert(first.id, true).unwrap());
+    pass_time(&s);
+    assert_eq!((due(&mut s, &on(), false), state(&s).as_str()), (None, "sent"));
+}
+
+#[test]
+fn an_alert_fails_after_three_attempts() {
+    let mut s = setup();
+    one_question(&mut s);
+    for attempt in 1..=3 {
+        let id = due(&mut s, &on(), false).unwrap().id;
+        assert_eq!(s.finish_alert(id, false).unwrap(), attempt == 3);
+        if attempt < 3 {
+            assert!(s.next_alert_at(&on()).unwrap().unwrap() >= now() + 59);
+            assert_eq!(due(&mut s, &on(), false), None);
+            pass_time(&s);
+        }
+    }
+    assert_eq!((state(&s).as_str(), s.next_alert_at(&on()).unwrap()), ("failed", None));
 }
