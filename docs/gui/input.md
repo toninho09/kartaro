@@ -25,6 +25,7 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Move a task | Drag the card, or the Status menu in the task dialog. |
 | Release a task | "Release" next to the owner in the task dialog. |
 | Edit a task | Task dialog fields, then "Save". |
+| Open the plan of a card | Click the plan mark (`#21`) of the card. It does not open the task or change the selected card (G-179). A batch selection clears, because the board is no longer on the screen. |
 | Filter by tag or priority | Click a tag or the priority of a card: the filter box gets `tag:<tag>` or `priority:P<n>`, or loses the term when it is already there (G-33). |
 | Approve a review task | Task dialog "Approve", or the check button on the card (hover or selected). The task goes to Done. |
 | Request changes on a review task | Enter a comment in the task dialog. Select "Request changes" to save the comment and move the task to Todo. |

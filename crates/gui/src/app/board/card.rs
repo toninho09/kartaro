@@ -106,6 +106,8 @@ pub(super) struct CardMarks {
     pub(super) approval: Option<gpui::AnyElement>,
     /// The cost of its agents (P-52).
     pub(super) cost: Option<gpui::AnyElement>,
+    /// The plan of the card (G-179).
+    pub(super) plan: Option<gpui::AnyElement>,
 }
 
 /// One card: ID and priority, the title, then tags and the owner.
@@ -118,7 +120,7 @@ pub(super) fn card(
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
-    let CardMarks { unread, run: run_mark, next, conflict, queue, since, approve_label, request, approval, cost } =
+    let CardMarks { unread, run: run_mark, next, conflict, queue, since, approve_label, request, approval, cost, plan } =
         marks;
     let muted = cx.theme().muted_foreground;
     let next_mark = next.map(|tooltip| {
@@ -157,7 +159,10 @@ pub(super) fn card(
                 .child(div().font_family(mono.clone()).child(parent.clone())),
         );
     }
-    let crowded = t.code_stat.is_some() || t.children.1 > 0 || (t.status != Status::Doing && !t.steps.is_empty());
+    let crowded = plan.is_some()
+        || t.code_stat.is_some()
+        || t.children.1 > 0
+        || (t.status != Status::Doing && !t.steps.is_empty());
     let (shown, more) = t.tags.split_at(t.tags.len().min(if crowded { 1 } else { CARD_TAGS }));
     for tag in shown {
         meta = meta.child(tag_chip(&actions_group, tag, cx));
@@ -431,6 +436,8 @@ pub(super) fn card(
                     h_flex()
                         .gap_2()
                         .h(px(18.))
+                        // Outside `meta`, which clips its end on a full card.
+                        .children(plan)
                         .child(div().flex_1().min_w_0().child(meta))
                         .children(code)
                         .children(approval)
@@ -511,6 +518,37 @@ pub(in crate::app) fn pill(text: SharedString, color: gpui::Hsla, cx: &gpui::App
 /// The bar on the left of a card with a question. It is inside the card, away from the round corners (G-133).
 pub(in crate::app) fn attention_bar(color: gpui::Hsla) -> gpui::Div {
     div().absolute().left(px(4.)).top(px(10.)).bottom(px(10.)).w(px(3.)).rounded_full().bg(color)
+}
+
+impl KartaroApp {
+    /// The mark of the plan of a card: its number. A click opens the progress of the plan (G-179).
+    pub(super) fn plan_mark(&self, t: &Task, base: &str, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (id, project_id) = (t.plan?, t.project_id);
+        // The views of all the projects do not have the goals of all the plans.
+        let tooltip = match self.project_plans.iter().find(|p| p.plan.id == id) {
+            Some(p) => format!("Plan #{id}: {}", p.plan.goal.lines().next().unwrap_or_default()),
+            None => format!("Plan #{id}"),
+        };
+        let hover = cx.theme().accent;
+        let mark = h_flex()
+            .id(SharedString::from(format!("card-plan-{base}")))
+            .flex_none()
+            .gap_0p5()
+            .items_center()
+            .rounded(px(4.))
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .cursor_pointer()
+            .hover(move |d| d.bg(hover))
+            .tooltip(tooltip_text(tooltip))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.open_plan_of_card(id, project_id, window, cx);
+            }))
+            .child(Icon::new(gpui_kit_assets::IconName::ListOrdered).xsmall())
+            .child(div().font_family(cx.theme().mono_font_family.clone()).child(format!("#{id}")));
+        Some(mark.into_any_element())
+    }
 }
 
 /// A tag chip of a card, in the color of the tag. A click toggles `tag:<tag>` in the filter box (G-33).

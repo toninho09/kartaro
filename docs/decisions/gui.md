@@ -1180,3 +1180,10 @@
 - **Decision**: A card of a plan has the property "Plan": the number of the plan, the first line of its goal and the position of the card. A click opens the progress page of the plan, with one function that all the places use. A card with no plan shows nothing new.
 - **Reason**: Request of the human: see the plan of a card and go to it.
 - **Consequence**: The data is in `TaskDetail.plan`. No database change, and no change to MCP or the CLI.
+
+## G-179 — The board card shows its plan and opens it
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: A card of a plan has a mark on its last line: the plan icon and the number of the plan. The tooltip has the goal. A click opens the progress page of the plan with the function of G-178. The mark does not shrink and stays outside the part of the line that is cut.
+- **Reason**: Request of the human: see the plan of a card on the board and go to it.
+- **Consequence**: `Task.plan` has the plan. It is not in the JSON of the CLI and of MCP. A card with a plan shows at most one tag.

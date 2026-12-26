@@ -21,7 +21,8 @@ pub(super) const TASK_COLUMNS: &str = concat!(
      (SELECT group_concat(id, ' ') FROM (SELECT l.id FROM plan_deps d JOIN plans l ON l.id = d.waits_on_id \
         WHERE d.plan_id = t.plan_id AND ",
     open_plan_sql!(),
-    " ORDER BY l.id))"
+    " ORDER BY l.id)), \
+     t.plan_id"
 );
 
 /// The SQL that gives the board order: status, then position.
@@ -84,6 +85,7 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         waits_on: split(r.get(15)?),
         waits_on_plans: split(r.get(29)?).iter().filter_map(|id| id.parse().ok()).collect(),
         steps: r.get::<_, String>(18).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+        plan: r.get(30)?,
         waiting: false,
         comments: r.get(16)?,
         status_at: r.get(17)?,
@@ -124,7 +126,7 @@ pub(super) fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
 
 pub(super) fn task_row(r: &Row) -> rusqlite::Result<Task> {
     let mut t = task_from_row(r)?;
-    t.waiting = r.get(30)?;
+    t.waiting = r.get(31)?;
     Ok(t)
 }
 

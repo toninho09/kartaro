@@ -286,6 +286,9 @@ pub struct Task {
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on: Vec<String>,
+    /// The plan that made the card. Only the GUI shows it (G-179).
+    #[serde(skip)]
+    pub plan: Option<i64>,
     /// The plans that hold the plan of the task: they are not finished (P-85).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on_plans: Vec<i64>,

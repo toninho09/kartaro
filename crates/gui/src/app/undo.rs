@@ -198,6 +198,7 @@ pub(super) mod tests {
             tags: vec!["a".into()],
             waits_on: Vec::new(),
             waits_on_plans: Vec::new(),
+            plan: None,
             parent: None,
             children: (0, 0),
             last_log: None,

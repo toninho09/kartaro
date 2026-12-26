@@ -269,6 +269,7 @@ impl KartaroApp {
             request: self.request_mark(t.id, cx),
             approval: self.approval_mark(t.id, cx),
             cost: self.card_cost(t.id, format!("card-cost-{id}-{}", lane.unwrap_or(usize::MAX)), cx),
+            plan: self.plan_mark(t, &actions_group, cx),
         };
         div()
             .id(element_id)
@@ -338,6 +339,7 @@ mod tests {
             tags: tags.iter().map(|t| t.to_string()).collect(),
             waits_on: Vec::new(),
             waits_on_plans: Vec::new(),
+            plan: None,
             steps: Vec::new(),
             parent: None,
             children: (0, 0),

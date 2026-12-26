@@ -69,6 +69,20 @@ fn a_draft_becomes_cards_only_after_the_approval() {
 }
 
 #[test]
+fn a_listed_card_has_its_plan() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "Add login", AgentChoice::of("claude")).unwrap();
+    s.create_task(&Actor::Human, "api", NewTask { title: "by hand".into(), ..Default::default() }).unwrap();
+    let items = [item("a", &[]), item("b", &[1])];
+    s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    let cards = s.list_tasks(None, "", None).unwrap();
+    let plans: Vec<_> = cards.iter().map(|t| (t.title.as_str(), t.plan)).collect();
+    assert_eq!(plans.len(), 3);
+    assert!(plans.iter().all(|(title, p)| *p == (*title != "by hand").then_some(plan.id)), "{plans:?}");
+}
+
+#[test]
 fn a_bad_draft_changes_nothing() {
     let mut s = setup();
     let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
