@@ -621,3 +621,27 @@ fn the_dispatcher_runs_parallel_reviewers_at_the_same_time() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn two_starts_run_the_setup_of_a_worktree_one_time() {
+    let dir = std::env::temp_dir().join(format!("kartaro-one-setup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(std::process::Command::new("git").args(["init", "-q"]).arg(&dir).status().unwrap().success());
+    let command = ("sleep 0.5; echo x >> setups".to_string(), Duration::from_secs(20));
+    let start = |stop: bool| one_setup(&dir, &dir, &dir, &command, None, || stop).unwrap();
+    std::thread::scope(|scope| {
+        let both = [scope.spawn(|| start(false)), scope.spawn(|| start(false))];
+        for one in both {
+            assert!(one.join().unwrap().unwrap().passed);
+        }
+    });
+    assert_eq!(std::fs::read_to_string(dir.join("setups")).unwrap(), "x\n");
+    // A stopped run does not wait for the other one.
+    let name = dir.file_name().unwrap().to_string_lossy();
+    let held = std::fs::File::open(runs_dir(&dir).join(format!("setup-{name}.lock"))).unwrap();
+    held.lock().unwrap();
+    assert!(start(true).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}

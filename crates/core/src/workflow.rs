@@ -376,7 +376,7 @@ impl Workflow {
         self
     }
 
-    /// `true` when two or more reviewers work at the same time (P-123).
+    /// `true` when two or more reviewers work at the same time (P-124).
     pub(crate) fn parallel_reviewers(&self) -> bool {
         self.review_order == ReviewOrder::Parallel && !self.extra_reviewers.is_empty()
     }

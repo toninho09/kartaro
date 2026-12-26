@@ -485,3 +485,27 @@ fn parallel_approvals_approve_the_card_in_any_order() {
     b.merge();
     assert_eq!(b.status(&r), Status::Done);
 }
+
+#[test]
+fn a_card_that_goes_back_to_the_author_is_not_stalled_by_a_failed_reviewer() {
+    let mut b = Bench::new("parallel-failed", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.concurrency = Concurrency::Parallel;
+    wf.max_parallel = 2;
+    wf.review_order = ReviewOrder::Parallel;
+    wf.extra_reviewers = vec![Reviewer {
+        name: "second".into(),
+        choice: AgentChoice::of("codex"),
+        mode: wf.review.mode,
+        ..Default::default()
+    }];
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let r = b.card("a");
+    b.work(&r, "b", "two\n");
+    b.tick();
+    let runs = b.s.active_runs().unwrap();
+    b.s.end_run(runs[1].id, "exit 1").unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Changes, "fix", Some(runs[0].id)).unwrap();
+    assert_eq!(b.status(&r), Status::Todo);
+    assert!(b.s.stalled_cards().unwrap().is_empty());
+}

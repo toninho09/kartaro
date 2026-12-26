@@ -2,7 +2,11 @@
 
 use super::acp::talk;
 use super::*;
+use crate::CheckCommand;
 use crate::acp::{End, Limits};
+use crate::sandbox::Policy;
+use std::fs::TryLockError;
+use std::time::SystemTime;
 
 /// The work time of an agent (P-57). The time while the card waits for the human does not count.
 pub(super) struct WorkTimer {
@@ -190,7 +194,35 @@ fn set_up(svc: &Service, home: &Path, run: &Run, stop: impl Fn() -> bool) -> Res
     }
     let folder = Path::new(folder);
     let sandbox = svc.project_sandbox(&run.project)?.map(|s| s.policy(folder, "", home, Some(&repo))).transpose()?;
-    worktree::set_up(&repo, folder, &command, sandbox.as_ref(), stop)
+    one_setup(home, &repo, folder, &command, sandbox.as_ref(), stop)
+}
+
+/// Runs `worktree::set_up` in one process at a time for each worktree: the reviewers of a card can start
+/// together (P-124). The next process then finds that the command passed. `None`: `stop` ended the wait or
+/// the command.
+pub(super) fn one_setup(
+    home: &Path,
+    repo: &Path,
+    folder: &Path,
+    command: &CheckCommand,
+    sandbox: Option<&Policy>,
+    stop: impl Fn() -> bool,
+) -> Result<Option<CheckOutcome>, Error> {
+    let failed = |e: std::io::Error| Error::Invalid(format!("cannot lock the worktree: {e}"));
+    let runs = runs_dir(home);
+    std::fs::create_dir_all(&runs).map_err(failed)?;
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let lock = lock_file(&runs, &format!("setup-{name}")).map_err(failed)?;
+    // The cleanup of the old run files must not delete a lock in use.
+    lock.set_modified(SystemTime::now()).map_err(failed)?;
+    while let Err(e) = lock.try_lock() {
+        match e {
+            TryLockError::Error(e) => return Err(failed(e)),
+            TryLockError::WouldBlock if stop() => return Ok(None),
+            TryLockError::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    worktree::set_up(repo, folder, command, sandbox, stop)
 }
 
 /// Saves the output of a failed setup in the work log of the card. The error is the reason of the run.

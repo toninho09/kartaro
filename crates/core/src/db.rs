@@ -730,7 +730,7 @@ ALTER TABLE alerts DROP COLUMN state;
 ALTER TABLE runs ADD COLUMN reviewer INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN round INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 65: the reviewers of a card can work at the same time (P-123).
+    // 65: the reviewers of a card can work at the same time (P-124).
     r#"
 DROP INDEX runs_active;
 CREATE UNIQUE INDEX runs_active ON runs(task_id, reviewer) WHERE state IN ('queued', 'starting', 'running', 'waiting');
