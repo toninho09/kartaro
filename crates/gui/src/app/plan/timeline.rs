@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, Hsla, ScrollHandle, Window, div, relative};
+use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, Hsla, ScrollHandle, Window, canvas, div, relative};
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
@@ -73,6 +73,11 @@ pub(in crate::app) struct Zoom {
 impl Zoom {
     pub(super) fn go_to_end(&self) {
         self.to_end.set(true);
+    }
+
+    /// Removes the highlight. A row that leaves the screen does not report that the pointer left it.
+    pub(super) fn unhover(&mut self) {
+        self.hovered = None;
     }
 
     fn set(&mut self, scale: Scale) {
@@ -221,6 +226,21 @@ pub(super) fn chart(
     let width = period.and_then(|p| current.width(p)).map(|w| w * f32::from(px(1.)));
     let end = f32::from(px(END_W));
     let left = state.left(width.map_or(0., |w| w + end));
+    // The render uses the bounds of the last frame. The layout of this frame can change them, for
+    // example when the window becomes wider: the axis then needs one more frame to stay with the bars.
+    let scroll = state.scroll.clone();
+    let used = (f32::from(scroll.bounds().size.width), left);
+    let follow = canvas(
+        move |_, window, _| {
+            let real = (f32::from(scroll.bounds().size.width), -f32::from(scroll.offset().x));
+            if (real.0 - used.0).abs() > 1. || (real.1 - used.1).abs() > 1. {
+                window.request_animation_frame();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0();
     let theme = cx.theme();
     let (muted, border, foreground, hover) =
         (theme.muted_foreground, theme.border, theme.foreground, theme.muted.opacity(0.5));
@@ -374,7 +394,7 @@ pub(super) fn chart(
         .size_full()
         .child(h_flex().flex_none().pr_4().child(div().flex_1().child(legend(cx))).child(buttons))
         .child(head)
-        .child(div().relative().flex_1().min_h_0().child(body).child(bar))
+        .child(div().relative().flex_1().min_h_0().child(body).child(follow).child(bar))
         .into_any_element()
 }
 
