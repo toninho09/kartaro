@@ -89,6 +89,17 @@ The sidebar section TERMINALS has one item for each open terminal of the project
 - `Esc` goes back to the board. The palette has "Conversations of `<project>`" and "New conversation in `<project>`". The menu of a project in the switcher has "New conversation…".
 - `--open chats` shows a new conversation in a screenshot, `--open chat` the last conversation.
 
+## Members of the team in the agent fields (P-138)
+
+`app/agent_picker.rs` and `app/members.rs`. A project with no team looks as before.
+
+- The menu of the agent fields shows the empty choice (when there is one), then the active members (`Ana · Claude Code`), then the CLIs. These places have it: the agent of a card, the stages and the reviewers, "Agents by card", the schedules (card and agent) and a new conversation. The reserve agent, Settings → Agents, the page "Team" and the plan dialog do not.
+- With a member, the fields of the profile, the model and the effort are hidden. A short text shows the preset: the CLI, then the profile, the model and the effort.
+- The members are in memory and a reload reads them. The render runs no SQL (G-67).
+- The warning "Ana can review their own work." shows below the reviewers when a member reviews (the stage is on) and is also the author of the stage "Author" or of a row of "Agents by card". The same warning shows below the agent of a card whose member reviews. It does not stop a save.
+- A member shows by name with the CLI as the second text: on the card (a chip, the tooltip has the CLI), in the runs and the reviewers of the task dialog, in the view "Agents", in the conversations, and in the list and the calendar of the schedules. An old run of an archived member keeps the name. With the reserve agent, the CLI is the one that works.
+- "Run agent" of a card with a member runs as the member when the CLI is the one of the member (P-133).
+
 ## Sync with agents
 
 See [architecture.md](../architecture.md#change-detection). The GUI waits for a change of the database (A-24) and reloads the projects, the menu bar item, the counts, the activity, and the open task. After a write, the GUI changes only the cards of the tasks in the events of the write, of the tasks that wait on them and of their parents (G-142), when the view is one project with no filter (G-66). A filter, the views "My tasks" and "Waiting for me", an event of a project, a deleted task, a new parent, and a cursor that is too old read the full board. The result is the same. The full read costs more time.

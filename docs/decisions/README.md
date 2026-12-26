@@ -446,3 +446,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-129 | 2026-12-26 | Accepted | The timeline of a plan comes from the history of the cards. A card that left `done` has no mark until the next `done`. |
 | P-137 | 2026-12-26 | Accepted | The page "Team" shows and edits the memory of a member, with its history. |
 | P-136 | 2026-12-26 | Accepted | The project settings have the page "Team": the members, their form, archive with the uses, and restore. |
+| P-138 | 2026-12-26 | Accepted | The agent fields offer the members before the CLIs; a warning shows when a member can review their own work. |

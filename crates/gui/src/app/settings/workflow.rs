@@ -59,7 +59,7 @@ pub(in crate::app) struct WorkflowForm {
 
 impl WorkflowForm {
     pub fn new(window: &mut Window, cx: &mut Context<KartaroApp>) -> Self {
-        let stage_picker = AgentPicker::new(AgentMenu::OrEmpty("Default agent"), window, cx);
+        let stage_picker = AgentPicker::with_team(AgentMenu::OrEmpty("Default agent"), window, cx);
         cx.subscribe_in(&stage_picker, window, |this, _, AgentPicked(choice), _, cx| {
             let (kind, choice) = (this.workflow_form.selected, choice.clone());
             let id = this.shown_reviewer();
@@ -83,7 +83,7 @@ impl WorkflowForm {
             reserve_picker,
             route: Route::default(),
             route_tag: cx.new(|cx| InputState::new(window, cx).placeholder("Any tag")),
-            route_picker: AgentPicker::new(AgentMenu::Agents, window, cx),
+            route_picker: AgentPicker::with_team(AgentMenu::Agents, window, cx),
             route_cards: Vec::new(),
             confirm: None,
             setup: None,
@@ -382,7 +382,7 @@ impl KartaroApp {
             }
             when.extend(route.priority.map(|p| format!("P{p}")));
             let cards = form.route_cards.get(i).copied().unwrap_or(0);
-            let mut agent = self.agent_label(&route.choice.agent);
+            let mut agent = self.agent_name(&route.choice.agent, route.choice.member);
             if !route.choice.options().is_empty() {
                 agent += &format!(" · {}", route.choice.options());
             }
@@ -472,6 +472,9 @@ impl KartaroApp {
 
     /// The agent of a stage: its profile, or the name of the CLI.
     pub(super) fn choice_label(&self, choice: &AgentChoice) -> String {
+        if choice.member.is_some() {
+            return self.agent_name(&choice.agent, choice.member);
+        }
         match (choice.agent.is_empty(), choice.profile.is_empty()) {
             (true, _) => self.agent_label(&self.config.default_agent()),
             (_, true) => self.agent_label(&choice.agent),
@@ -549,7 +552,7 @@ impl KartaroApp {
 
         // The changes have no agent of their own when they continue the conversation (P-63).
         if self.workflow_form.saved.agent_rule(kind) == kind {
-            let mode = self.config.run_mode(&rule.choice, rule.mode);
+            let mode = self.config.run_mode(&self.member_preset(&rule.choice), rule.mode);
             let project = self.edited_project().map(|p| p.key.clone());
             let picker = &self.workflow_form.stage_picker;
             picker.update(cx, |p, cx| p.sync(&rule.choice, Some(mode), project.as_deref(), cx));

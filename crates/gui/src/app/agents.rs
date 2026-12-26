@@ -17,7 +17,7 @@ use kartaro_core::{
 };
 
 use super::terminals::TerminalState;
-use super::workflow::{run_icon, run_text};
+use super::workflow::run_icon;
 use super::{KartaroApp, Scope, count_pill, owner_chip, tooltip_text};
 use crate::theme;
 use crate::theme::px;
@@ -71,6 +71,8 @@ pub(super) struct Row {
     pub(super) id: SharedString,
     pub(super) icon: AnyElement,
     pub(super) agent: String,
+    /// The member of the team and the name of its CLI. With it, the row shows them in place of `agent`.
+    pub(super) member: Option<(String, String)>,
     pub(super) reference: Option<String>,
     pub(super) title: String,
     pub(super) project: String,
@@ -287,6 +289,7 @@ impl KartaroApp {
             let row = Row {
                 id: format!("agent-terminal-{id}").into(),
                 icon: super::terminals::state_icon(state, ("agent-terminal-state", id), cx),
+                member: self.member_label(&agent, s.member),
                 agent,
                 reference,
                 title,
@@ -314,6 +317,7 @@ impl KartaroApp {
                 id: format!("agent-talk-{id}").into(),
                 icon: super::terminals::state_icon(t.state(), ("agent-talk-state", id), cx),
                 agent: t.session.agent.clone(),
+                member: self.member_label(&t.session.agent, t.session.member),
                 reference: t.reference.clone(),
                 title: if t.chat() { t.title.clone() } else { String::new() },
                 project: t.project.clone().unwrap_or_default(),
@@ -335,6 +339,7 @@ impl KartaroApp {
                 id: format!("agent-headless-{}", a.pid).into(),
                 icon: run_icon(RunState::Running, cx).into_any_element(),
                 agent: a.agent.clone(),
+                member: None,
                 title: card.map(|t| t.title.clone()).unwrap_or_default(),
                 reference,
                 project,
@@ -352,6 +357,7 @@ impl KartaroApp {
                 id: format!("agent-task-{}", t.id).into(),
                 icon: run_icon(RunState::Running, cx).into_any_element(),
                 agent: t.owner.clone().unwrap_or_default(),
+                member: None,
                 reference: Some(t.reference.clone()),
                 title: t.title.clone(),
                 project: t.project.clone(),
@@ -370,6 +376,7 @@ impl KartaroApp {
             id: format!("agent-queue-{}", t.id).into(),
             icon: run_icon(RunState::Queued, cx).into_any_element(),
             agent: String::new(),
+            member: None,
             reference: Some(t.reference.clone()),
             title: t.title.clone(),
             project: t.project.clone(),
@@ -514,10 +521,11 @@ impl KartaroApp {
             id: format!("agent-run-{}", run.id).into(),
             icon: div()
                 .id(("agent-run-state", run.id as u64))
-                .tooltip(tooltip_text(run_text(run)))
+                .tooltip(tooltip_text(self.run_text(run)))
                 .child(run_icon(run.state, cx))
                 .into_any_element(),
             agent: run.choice.agent.clone(),
+            member: self.member_label(&run.choice.agent, run.choice.member),
             reference: Some(run.reference.clone()),
             title: self.agents_view.titles.get(&run.reference).cloned().unwrap_or_default(),
             project: run.project.clone(),
@@ -539,6 +547,7 @@ impl KartaroApp {
             id: format!("agent-schedule-{}", run.id).into(),
             icon: super::schedules::state_icon(run.state, cx).into_any_element(),
             agent: run.choice.agent.clone(),
+            member: self.member_label(&run.choice.agent, run.choice.member),
             reference: None,
             title: run.name.clone(),
             project: run.project.clone(),
@@ -641,8 +650,20 @@ pub(super) fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) ->
         )
         // Each cell has a fixed width, so the cells of all the rows are in line (G-133).
         .child(div().flex_none().w(px(96.)).truncate().text_right().text_xs().text_color(muted).child(row.label))
-        .child(h_flex().flex_none().w(px(104.)).when(!row.agent.is_empty(), |d| {
-            d.child(owner_chip(&row.agent, SharedString::from(format!("{}-agent", row.id)), cx))
+        .child(h_flex().flex_none().w(px(104.)).map(|d| {
+            let id = SharedString::from(format!("{}-agent", row.id));
+            match row.member {
+                // The name of the member first, then the CLI as a smaller text.
+                Some((name, cli)) => d.child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .child(owner_chip(&name, id, cx))
+                        .child(div().truncate().text_xs().text_color(muted).child(cli)),
+                ),
+                None if !row.agent.is_empty() => d.child(owner_chip(&row.agent, id, cx)),
+                None => d,
+            }
         }))
         .child(div().flex_none().w(px(56.)).text_right().text_xs().text_color(muted).child(row.time))
         .child(h_flex().flex_none().min_w(px(112.)).justify_end().gap_1().children(row.actions))

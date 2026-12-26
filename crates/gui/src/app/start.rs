@@ -60,9 +60,9 @@ impl KartaroApp {
         let title_input =
             cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
-        let card_picker = AgentPicker::new(AgentMenu::OrEmpty("By the workflow"), window, cx);
+        let card_picker = AgentPicker::with_team(AgentMenu::OrEmpty("By the workflow"), window, cx);
         cx.subscribe_in(&card_picker, window, |this, _, AgentPicked(choice), _, cx| {
-            let choice = (!choice.agent.is_empty()).then(|| choice.clone());
+            let choice = (!choice.agent.is_empty() || choice.member.is_some()).then(|| choice.clone());
             this.update_selected(TaskUpdate { agent: Some(choice), ..Default::default() }, cx);
         })
         .detach();
@@ -367,6 +367,8 @@ impl KartaroApp {
             failed_runs: None,
             title_input,
             tags_input,
+            members: Vec::new(),
+            reviewing: HashSet::new(),
             card_picker,
             agent_lists: HashMap::new(),
             default_pickers: Vec::new(),

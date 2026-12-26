@@ -254,11 +254,11 @@ fn reviewer_progress(
             }
         };
         let name = if r.name.is_empty() { "Reviewer".into() } else { r.name };
-        let agent = match last {
-            Some(run) => run.choice.agent.clone(),
-            None => expand(conn, r.choice)?.agent,
+        let choice = match last {
+            Some(run) => run.choice.clone(),
+            None => expand(conn, r.choice)?,
         };
-        Ok(ReviewerProgress { name, agent, state })
+        Ok(ReviewerProgress { name, agent: choice.agent, member: choice.member, state })
     };
     required_reviewers(wf, &done, status_at).into_iter().map(progress).collect()
 }

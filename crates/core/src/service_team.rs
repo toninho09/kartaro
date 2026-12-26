@@ -246,6 +246,14 @@ impl Service {
         load_members(&self.conn, "m.project_id = ?1 AND m.archived_at IS NOT NULL", project.id)
     }
 
+    /// The members of all the projects, also the archived ones. The GUI shows their names.
+    pub fn all_members(&self) -> Result<Vec<Member>, Error> {
+        let own = scope(&self.conn)?;
+        let mut members = load_members(&self.conn, "?1 = 0", 0)?;
+        members.retain(|m| own.as_deref().is_none_or(|key| key == m.project));
+        Ok(members)
+    }
+
     /// One member, active or archived.
     pub fn member(&self, id: i64) -> Result<Member, Error> {
         Ok(find_member(&self.conn, id)?.0)

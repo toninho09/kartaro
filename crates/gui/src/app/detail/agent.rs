@@ -145,7 +145,7 @@ impl KartaroApp {
                     }
                     return;
                 };
-                self.set_terminal_conversation(id, saved, cx);
+                self.set_terminal_conversation(id, saved, choice.member, cx);
                 match reference {
                     Some(reference) => self.show_task_terminal(reference, id, window, cx),
                     None => self.show_terminal(id, window, cx),
@@ -265,15 +265,21 @@ impl KartaroApp {
         let agent = (task.project, Some(reference.to_string()));
         let id = self.start_terminal(format!("{} {reference}", s.agent), &s.folder, Some(program), Some(agent), cx);
         match id {
-            Some(id) => self.set_terminal_conversation(id, Some(s.id), cx),
+            Some(id) => self.set_terminal_conversation(id, Some(s.id), s.member, cx),
             None => session::end(&mut self.svc, s.id)?,
         }
         Ok(id)
     }
 
-    fn set_terminal_conversation(&self, id: u64, conversation: Option<i64>, cx: &mut Context<Self>) {
+    fn set_terminal_conversation(
+        &self,
+        id: u64,
+        conversation: Option<i64>,
+        member: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(t) = self.terminal(id, cx) {
-            t.update(cx, |t, _| t.conversation = conversation);
+            t.update(cx, |t, _| (t.conversation, t.member) = (conversation, member));
         }
     }
 
@@ -326,7 +332,7 @@ impl KartaroApp {
             .gap_2()
             .text_sm()
             .child(Icon::new(Lucide::Bot).small().text_color(cx.theme().muted_foreground))
-            .child(self.agent_label(&s.agent))
+            .child(self.agent_name(&s.agent, s.member))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(text))
             .child(div().flex_1())
             .children(button.map(|b| b.outline().xsmall()));

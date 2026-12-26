@@ -270,6 +270,7 @@ impl KartaroApp {
             approval: self.approval_mark(t.id, cx),
             cost: self.card_cost(t.id, format!("card-cost-{id}-{}", lane.unwrap_or(usize::MAX)), cx),
             plan: self.plan_mark(t, &actions_group, cx),
+            member: self.member_mark(t, &actions_group, cx),
         };
         div()
             .id(element_id)

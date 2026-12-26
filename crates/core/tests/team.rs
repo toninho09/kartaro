@@ -672,6 +672,40 @@ fn limited_board(name: &str) -> (Service, std::path::PathBuf) {
 }
 
 #[test]
+fn all_the_members_have_the_archived_ones_of_all_projects() {
+    let mut s = setup();
+    let ana = s.create_member(&Actor::Human, "api", draft("Ana")).unwrap();
+    s.create_member(&Actor::Human, "web", draft("Bo")).unwrap();
+    s.archive_member(&Actor::Human, ana).unwrap();
+    assert_eq!(names(&s.all_members().unwrap()), ["Ana", "Bo"]);
+    s.restrict("api").unwrap();
+    assert_eq!(names(&s.all_members().unwrap()), ["Ana"]);
+}
+
+#[test]
+fn a_member_that_works_and_reviews_can_review_its_own_work() {
+    let member = |id| AgentChoice { member: Some(id), ..Default::default() };
+    let mut wf = Workflow::default();
+    wf.work.choice = member(1);
+    wf.routes = vec![
+        Route { tag: "a".into(), choice: member(2), ..Default::default() },
+        Route { tag: "b".into(), choice: member(1), ..Default::default() },
+    ];
+    wf.review.choice = member(1);
+    wf.extra_reviewers = vec![
+        Reviewer { id: 1, choice: member(2), ..Default::default() },
+        Reviewer { id: 2, choice: member(3), ..Default::default() },
+    ];
+    // With no review, no member reviews.
+    assert_eq!(wf.self_reviewers(), Vec::<i64>::new());
+    assert!(!wf.reviews(1));
+    wf.review.enabled = true;
+    assert_eq!(wf.self_reviewers(), [1, 2]);
+    // A member that only reviews is a reviewer, but it has no own work.
+    assert!(wf.reviews(3) && !wf.reviews(4));
+}
+
+#[test]
 fn the_reserve_agent_keeps_the_member() {
     let (mut s, dir) = limited_board("reserve");
     let ana = coder(&mut s, "api", "Ana", "m1");

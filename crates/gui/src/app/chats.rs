@@ -130,7 +130,7 @@ impl KartaroApp {
             }
         })
         .detach();
-        let picker = AgentPicker::new(AgentMenu::Agents, window, cx);
+        let picker = AgentPicker::with_team(AgentMenu::Agents, window, cx);
         let choice = AgentChoice::of(self.config.default_agent());
         picker.update(cx, |p, cx| p.sync(&choice, Some(RunMode::Acp), Some(&project), cx));
         ChatForm { project, picker, input, context: true }
@@ -167,7 +167,9 @@ impl KartaroApp {
         if self.config.run_agents().is_empty() {
             return self.error("Connect an agent CLI, or show one in Settings > Agents", cx);
         }
-        let choice = self.config.resolve(form.picker.read(cx).choice.clone(), RunMode::Acp);
+        // The preset of a member, before the defaults of its CLI (P-132).
+        let choice = self.member_preset(&form.picker.read(cx).choice);
+        let choice = self.config.resolve(choice, RunMode::Acp);
         let folder = match self.svc.repo_path(&project) {
             Ok(Some(folder)) => folder,
             Ok(None) => return self.error("Link the repository folder first", cx),
@@ -324,7 +326,7 @@ impl KartaroApp {
         let mark = chat_icon(state, text, key, cx);
         let theme = cx.theme();
         let (muted, hover, active) = (theme.muted_foreground, theme.accent, self.chats.shown == Some(id));
-        let note = format!("{} · {}", self.agent_label(&s.agent), age(s.created_at, now()));
+        let note = format!("{} · {}", self.agent_name(&s.agent, s.member), age(s.created_at, now()));
         let app = cx.weak_entity();
         h_flex()
             .id(("chat-row", key))

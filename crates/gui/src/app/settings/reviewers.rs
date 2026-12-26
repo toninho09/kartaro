@@ -7,12 +7,13 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
-use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config::RunMode;
 use kartaro_core::{AgentChoice, ReviewOrder, Reviewer, RuleKind, Workflow};
 
 use super::{choice, setting_block};
 use crate::app::KartaroApp;
+use crate::app::members::warning_line;
 use crate::theme;
 
 /// The fields of the reviewers. The key is the ID of the reviewer; 0 is the first one.
@@ -160,8 +161,9 @@ impl KartaroApp {
             .outline()
             .small()
             .on_click(cx.listener(|this, _, window, cx| this.add_reviewer(window, cx)));
+        let own_work = self.self_review_text(&wf.self_reviewers()).map(warning_line);
         if !many {
-            return h_flex().py_2().child(add).into_any_element();
+            return v_flex().py_2().gap_1p5().child(h_flex().child(add)).children(own_work).into_any_element();
         }
         let selected = self.shown_reviewer();
         let (border, muted_fg) = (cx.theme().border, cx.theme().muted_foreground);
@@ -230,20 +232,15 @@ impl KartaroApp {
 
         let needed = 1 + reviewers.len();
         let warning = (wf.max_runs < needed as i64).then(|| {
-            h_flex()
-                .gap_2()
-                .text_xs()
-                .child(Icon::new(IconName::TriangleAlert).xsmall().text_color(theme::question_color()))
-                .child(format!(
-                    "A round cannot end: \"Runs of a card\" is {}. Set it to {needed} or more.",
-                    wf.max_runs
-                ))
+            let text =
+                format!("A round cannot end: \"Runs of a card\" is {}. Set it to {needed} or more.", wf.max_runs);
+            warning_line(text)
         });
         let block = v_flex()
             .child(setting_block(
                 "Reviewers",
                 Some("All of them must approve. The fields below are for the selected one."),
-                v_flex().gap_1p5().child(list).child(h_flex().child(add)).children(warning),
+                v_flex().gap_1p5().child(list).child(h_flex().child(add)).children(warning).children(own_work),
                 cx,
             ))
             .child(setting_block("Order", Some(order_text), order, cx));

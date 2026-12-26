@@ -108,6 +108,8 @@ pub(super) struct CardMarks {
     pub(super) cost: Option<gpui::AnyElement>,
     /// The plan of the card (G-179).
     pub(super) plan: Option<gpui::AnyElement>,
+    /// The member of the team of the card (P-138).
+    pub(super) member: Option<gpui::AnyElement>,
 }
 
 /// One card: ID and priority, the title, then tags and the owner.
@@ -120,8 +122,20 @@ pub(super) fn card(
     actions_group: SharedString,
     cx: &mut Context<KartaroApp>,
 ) -> impl IntoElement + use<> {
-    let CardMarks { unread, run: run_mark, next, conflict, queue, since, approve_label, request, approval, cost, plan } =
-        marks;
+    let CardMarks {
+        unread,
+        run: run_mark,
+        next,
+        conflict,
+        queue,
+        since,
+        approve_label,
+        request,
+        approval,
+        cost,
+        plan,
+        member,
+    } = marks;
     let muted = cx.theme().muted_foreground;
     let next_mark = next.map(|tooltip| {
         let color = theme::status_color(Status::Doing, cx);
@@ -449,6 +463,7 @@ pub(super) fn card(
                         .children(run_mark)
                         .children(no_signal)
                         .when(!doing, |d| d.child(in_column))
+                        .children(member)
                         .children(owner),
                 )
                 .children(progress),

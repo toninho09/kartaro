@@ -128,19 +128,6 @@ pub(super) fn approved_count(reviewers: &[ReviewerProgress]) -> usize {
     reviewers.iter().filter(|r| r.state == ReviewerState::Approved).count()
 }
 
-/// The label of a run, for example `review by claude: running`.
-pub(super) fn run_text(run: &Run) -> String {
-    let agent = run.choice.text();
-    let mut text = format!("{} by {}: {}", run.rule.as_str(), agent, run.state.as_str());
-    if let Some(verdict) = run.verdict {
-        text += &format!(" ({})", verdict.as_str());
-    }
-    if !run.reason.is_empty() {
-        text += &format!(" ({})", run.reason);
-    }
-    text
-}
-
 fn reviewer_icon(state: ReviewerState, cx: &gpui::App) -> Icon {
     let run = match state {
         ReviewerState::ToDo => RunState::Queued,
@@ -169,6 +156,31 @@ pub(super) fn run_icon(state: RunState, cx: &gpui::App) -> Icon {
 }
 
 impl KartaroApp {
+    /// The label of a run, for example `review by claude: running`. A member shows with its CLI.
+    pub(super) fn run_text(&self, run: &Run) -> String {
+        let agent = match run.choice.member {
+            Some(_) => self.agent_name(&run.choice.agent, run.choice.member),
+            None => run.choice.text(),
+        };
+        let mut text = format!("{} by {}: {}", run.rule.as_str(), agent, run.state.as_str());
+        if let Some(verdict) = run.verdict {
+            text += &format!(" ({})", verdict.as_str());
+        }
+        if !run.reason.is_empty() {
+            text += &format!(" ({})", run.reason);
+        }
+        text
+    }
+
+    /// For example `Reviewer (Ana · Claude Code): approved`.
+    fn reviewer_text(&self, r: &ReviewerProgress) -> String {
+        let agent = match r.member {
+            Some(_) => self.agent_name(&r.agent, r.member),
+            None => r.agent.clone(),
+        };
+        format!("{} ({agent}): {}", r.name, r.state.text())
+    }
+
     /// Starts the loop of the dispatcher. `changes` has a message for each change of the database and
     /// each few seconds (`watch_database`).
     pub(super) fn start_dispatcher(&self, changes: async_channel::Receiver<()>, cx: &mut Context<Self>) {
@@ -346,7 +358,7 @@ impl KartaroApp {
     pub(super) fn approval_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
         let progress = self.review_progress.get(&task_id);
         let count = progress.map(|list| {
-            let lines = list.iter().map(|r| format!("{} ({}): {}", r.name, r.agent, r.state.text()));
+            let lines = list.iter().map(|r| self.reviewer_text(r));
             let tip = lines.collect::<Vec<_>>().join("\n");
             let text = format!("{}/{}", approved_count(list), list.len());
             let color = cx.theme().muted_foreground;
@@ -379,9 +391,9 @@ impl KartaroApp {
             (Some(run), _) => match self.quiet_text(run) {
                 Some(quiet) => {
                     let icon = Icon::new(Lucide::TriangleAlert).xsmall().text_color(theme::question_color());
-                    (icon, format!("Workflow: {}, {quiet}", run_text(run)))
+                    (icon, format!("Workflow: {}, {quiet}", self.run_text(run)))
                 }
-                None => (run_icon(run.state, cx), format!("Workflow: {}", run_text(run))),
+                None => (run_icon(run.state, cx), format!("Workflow: {}", self.run_text(run))),
             },
             (None, Some(reason)) => (run_icon(RunState::Queued, cx), format!("Workflow: {reason}")),
             _ => return None,
@@ -466,7 +478,7 @@ impl KartaroApp {
             list = list.child(h_flex().gap_2().text_sm().child(icon).child(format!("Not started: {reason}")));
         }
         for r in self.review_progress.get(&d.task.id).into_iter().flatten() {
-            let text = format!("{} ({}): {}", r.name, r.agent, r.state.text());
+            let text = self.reviewer_text(r);
             let row = h_flex().gap_2().text_sm().child(reviewer_icon(r.state, cx));
             list = list.child(row.child(div().min_w_0().child(text)));
         }
@@ -475,7 +487,7 @@ impl KartaroApp {
                 .gap_2()
                 .text_sm()
                 .child(run_icon(run.state, cx))
-                .child(div().min_w_0().child(run_text(run)))
+                .child(div().min_w_0().child(self.run_text(run)))
                 .child(div().flex_none().text_xs().text_color(muted).child(format!("{} ago", age(run.started_at, now))))
                 .children(run.sandbox.then(|| sandbox_mark(cx)))
                 .child(div().flex_1());

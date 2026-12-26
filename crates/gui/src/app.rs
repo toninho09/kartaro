@@ -26,6 +26,7 @@ mod guide;
 mod header;
 mod inbox;
 mod issues;
+mod members;
 mod memory;
 mod merge;
 mod merge_queue;
@@ -389,6 +390,10 @@ pub struct KartaroApp {
     /// The title wraps, so a long title shows in full.
     title_input: Entity<TextareaState>,
     tags_input: Entity<InputState>,
+    /// The members of all the teams, also the archived ones (P-138).
+    members: Vec<kartaro_core::Member>,
+    /// The members that review in the workflow of their project.
+    reviewing: HashSet<i64>,
     /// The agent of the open card (P-41).
     card_picker: Entity<AgentPicker>,
     /// The models and the profiles that the agent CLIs gave (P-44).

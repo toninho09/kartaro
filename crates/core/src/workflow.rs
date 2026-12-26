@@ -209,6 +209,8 @@ impl ReviewerState {
 pub struct ReviewerProgress {
     pub name: String,
     pub agent: String,
+    /// The member of the team that reviews, when the reviewer is a member.
+    pub member: Option<i64>,
     pub state: ReviewerState,
 }
 
@@ -432,6 +434,21 @@ impl Workflow {
             since: self.review_since,
         };
         std::iter::once(first).chain(self.extra_reviewers.iter().cloned()).collect()
+    }
+
+    /// `true` when the member is a reviewer of a review that is on.
+    pub fn reviews(&self, member: i64) -> bool {
+        self.review.enabled && self.reviewers().iter().any(|r| r.choice.member == Some(member))
+    }
+
+    /// The members that can review their own work: they review, and the rule `work` or a route gives them
+    /// cards. Each member shows one time.
+    pub fn self_reviewers(&self) -> Vec<i64> {
+        let authors = std::iter::once(&self.work.choice).chain(self.routes.iter().map(|r| &r.choice));
+        let mut found: Vec<i64> = authors.filter_map(|c| c.member).filter(|m| self.reviews(*m)).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     /// The preset that the values match. `None`: the human changed them ("Custom").

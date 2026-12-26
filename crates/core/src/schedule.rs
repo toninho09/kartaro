@@ -301,7 +301,7 @@ pub enum ScheduleAction {
 
 impl ScheduleAction {
     /// The choice of the agent: of the card or of the agent.
-    pub(crate) fn choice(&self) -> &AgentChoice {
+    pub fn choice(&self) -> &AgentChoice {
         match self {
             Self::Card(card) => &card.choice,
             Self::Agent { choice, .. } => choice,

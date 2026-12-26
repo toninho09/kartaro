@@ -134,6 +134,8 @@ pub struct TerminalSession {
     pub pid: Option<u32>,
     /// The saved conversation of "Run agent" that runs here (P-45).
     pub conversation: Option<i64>,
+    /// The member of the team of that conversation.
+    pub member: Option<i64>,
     /// The run of the workflow in this terminal.
     pub run: Option<i64>,
     /// The title that the program sets (OSC 0 or 2).
@@ -223,6 +225,7 @@ impl TerminalSession {
             plan: None,
             pid,
             conversation: None,
+            member: None,
             run: None,
             program_title: None,
             bell: false,

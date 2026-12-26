@@ -136,6 +136,7 @@ impl KartaroApp {
             id: SharedString::from(format!("review-{}", t.id)),
             icon: theme::status_icon(Status::Review, cx).xsmall().into_any_element(),
             agent: t.owner.clone().unwrap_or_default(),
+            member: None,
             reference: Some(t.reference.clone()),
             title: t.title.clone(),
             project: t.project.clone(),

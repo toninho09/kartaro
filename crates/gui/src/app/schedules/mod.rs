@@ -130,7 +130,7 @@ impl KartaroApp {
                 self.notify_if(
                     NotificationKind::ScheduleDone,
                     title,
-                    format!("{} in {}", run.choice.agent, run.project),
+                    format!("{} in {}", self.agent_name(&run.choice.agent, run.choice.member), run.project),
                 );
             }
         }
@@ -251,6 +251,13 @@ impl KartaroApp {
         )
     }
 
+    /// The name of the member that the schedule `id` uses, and the name of its CLI.
+    fn schedule_member(&self, id: i64) -> Option<(String, String)> {
+        let (schedule, _) = self.schedules.list.iter().find(|(s, _)| s.id == id)?;
+        let choice = schedule.draft.action.choice();
+        self.member_label(&choice.agent, choice.member)
+    }
+
     /// When the schedules start.
     fn schedule_note(&self) -> &'static str {
         if self.project().is_some_and(|p| p.paused) {
@@ -265,7 +272,13 @@ impl KartaroApp {
         let muted = cx.theme().muted_foreground;
         let open = self.schedules.history == Some(id);
         let action = match &s.draft.action {
-            ScheduleAction::Card(card) => format!("Card: {}", card.title),
+            ScheduleAction::Card(card) => match self.schedule_member(id) {
+                Some((name, cli)) => format!("Card: {} · {name} · {cli}", card.title),
+                None => format!("Card: {}", card.title),
+            },
+            ScheduleAction::Agent { choice, .. } if choice.member.is_some() => {
+                format!("Agent: {}", self.agent_name(&choice.agent, choice.member))
+            }
             ScheduleAction::Agent { choice, .. } if choice.agent.is_empty() => "Agent: the default agent".into(),
             ScheduleAction::Agent { choice, .. } => format!("Agent: {}", choice.text()),
         };

@@ -218,6 +218,7 @@ impl KartaroApp {
             Err(e) => self.error(e.to_string(), cx),
         }
         self.agent_names = self.svc.agents().or_log("read.agents").unwrap_or_default();
+        self.reload_members();
         self.reload_runs();
         self.reload_merge(cx);
         // The Settings dialog reads no SQL at each render: a reload reads its lists while it is open.

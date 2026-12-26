@@ -23,6 +23,7 @@ use kartaro_core::{
 use kartaro_core::{config, connect, run, session};
 
 use super::dialogs::{PendingDiscard, TASK_W};
+use super::members::warning_line;
 use crate::theme::px;
 
 mod agent;
@@ -727,7 +728,10 @@ impl KartaroApp {
     fn agent_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
         let choice = t.agent.clone().unwrap_or_default();
         self.card_picker.update(cx, |p, cx| p.sync(&choice, None, Some(&t.project), cx));
-        self.card_picker.clone().into_any_element()
+        // A member of the card that is also a reviewer can review its own work (P-138).
+        let reviewer = choice.member.filter(|id| self.reviewing.contains(id));
+        let warning = reviewer.and_then(|id| self.self_review_text(&[id])).map(warning_line);
+        v_flex().w_full().gap_1().child(self.card_picker.clone()).children(warning).into_any_element()
     }
 
     // --------------------------------------------------------- new card dialog

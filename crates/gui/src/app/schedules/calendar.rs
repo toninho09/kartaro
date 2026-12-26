@@ -261,11 +261,16 @@ impl KartaroApp {
     fn render_entry(&self, e: &Entry, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let (id, color, base) = (e.schedule, theme::tag_color(&e.name), cx.theme().background);
         let result = e.state.map_or("next", ScheduleState::as_str);
-        let tip = if e.count == 1 {
+        let mut tip = if e.count == 1 {
             format!("{} at {} · {result}", e.name, clock(e.at))
         } else {
             format!("{}: {} starts, the first at {} · {result}", e.name, e.count, clock(e.at))
         };
+        let mut text = entry_text(e);
+        if let Some((name, cli)) = self.schedule_member(id) {
+            text += &format!(" · {name}");
+            tip += &format!(" · {name} · {cli}");
+        }
         h_flex()
             .id(SharedString::from(format!("entry-{ix}-{id}-{}", e.state.is_some())))
             .flex_none()
@@ -282,7 +287,7 @@ impl KartaroApp {
             .cursor_pointer()
             .text_xs()
             .children(e.state.map(|state| state_icon(state, cx)))
-            .child(div().min_w_0().truncate().child(entry_text(e)))
+            .child(div().min_w_0().truncate().child(text))
             .tooltip(tooltip_text(tip))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // The day below the entry makes a new schedule.
