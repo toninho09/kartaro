@@ -1,12 +1,18 @@
-//! A chart of rows on a time axis (G-185). It does not know what a row is.
+//! A chart of rows on a time axis (G-185) with a scale (G-187). It does not know what a row is.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, ClickEvent, FontWeight, Hsla, Window, div, relative};
+use gpui::{AnyElement, App, ClickEvent, Context, FontWeight, Hsla, ScrollHandle, Window, div, relative};
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::timeline::{Span, ticks, time_label};
+use kartaro_core::timeline::{Span, Tick, ticks, time_label};
 use kartaro_core::{Spent, Status};
 
+use crate::app::KartaroApp;
+use crate::app::detail::segment;
 use crate::app::widgets::tooltip_text;
 use crate::theme;
 use crate::theme::px;
@@ -15,10 +21,88 @@ const LABEL_W: f32 = 260.;
 /// The room for the mark and the axis label at the end of the period.
 const END_W: f32 = 56.;
 const ROW_H: f32 = 30.;
-/// The largest number of marks of the axis. Their labels have room also in a narrow window.
+/// The largest number of marks of the axis in "Fit". Their labels have room also in a narrow window.
 const MARKS: usize = 7;
+/// The smallest room between two marks of the axis with a fixed scale.
+const MARK_GAP: f32 = 60.;
 
-pub(super) type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub(super) type Click = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// How much time one part of the width has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum Scale {
+    /// The period fits the width.
+    #[default]
+    Fit,
+    Hour,
+    Day,
+    Week,
+}
+
+impl Scale {
+    const ALL: [(Scale, &'static str); 4] =
+        [(Scale::Fit, "Fit"), (Scale::Hour, "Hour"), (Scale::Day, "Day"), (Scale::Week, "Week")];
+
+    /// The seconds of the unit and its width. `None`: no fixed width.
+    fn unit(self) -> Option<(i64, f32)> {
+        match self {
+            Scale::Fit => None,
+            Scale::Hour => Some((3600, 60.)),
+            Scale::Day => Some((86_400, 120.)),
+            Scale::Week => Some((7 * 86_400, 140.)),
+        }
+    }
+
+    /// The width of the period, before the zoom of the window.
+    fn width(self, (from, to): (i64, i64)) -> Option<f32> {
+        self.unit().map(|(secs, width)| ((to - from) as f64 / secs as f64) as f32 * width)
+    }
+}
+
+/// The scale and the horizontal position of one chart. They stay only in memory.
+#[derive(Default)]
+pub(in crate::app) struct Zoom {
+    scale: Scale,
+    scroll: ScrollHandle,
+    /// The next render goes to the end of the period.
+    to_end: Cell<bool>,
+    /// The row under the pointer, and its half: the label or the plot.
+    hovered: Option<(usize, &'static str)>,
+}
+
+impl Zoom {
+    pub(super) fn go_to_end(&self) {
+        self.to_end.set(true);
+    }
+
+    fn set(&mut self, scale: Scale) {
+        self.scale = scale;
+        self.go_to_end();
+    }
+
+    /// The position of a content of `width` in the view, from its left side.
+    fn left(&self, width: f32) -> f32 {
+        let view = f32::from(self.scroll.bounds().size.width);
+        // Before the first layout the view has no width. The scroll list then limits the position.
+        let max = (width - view).max(0.);
+        if self.to_end.take() {
+            self.scroll.set_offset(gpui::point(gpui::px(-max), gpui::px(0.)));
+        }
+        (-f32::from(self.scroll.offset().x)).clamp(0., max)
+    }
+
+    fn view(&self) -> f32 {
+        let view = f32::from(self.scroll.bounds().size.width);
+        if view > 0. { view } else { 4000. }
+    }
+}
+
+/// The marks in the part of `view` pixels that starts at `left`, in a period of `width` pixels. The
+/// label of a mark can start before the view.
+fn visible(marks: Vec<Tick>, period: (i64, i64), width: f32, left: f32, view: f32) -> Vec<Tick> {
+    let seen = |at| (left - MARK_GAP..=left + view).contains(&(place(at, period) * width));
+    marks.into_iter().filter(|tick| seen(tick.at)).collect()
+}
 
 pub(super) struct ChartRow {
     /// The title of a group of rows.
@@ -108,16 +192,56 @@ fn legend(cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// The rows with their labels, the axis of `period` and a line at `now` when a phase is open.
-pub(super) fn chart(rows: Vec<ChartRow>, period: Option<(i64, i64)>, now: i64, cx: &App) -> AnyElement {
+/// The buttons of the scale of the chart that `zoom` gives.
+fn scales(current: Scale, zoom: fn(&mut KartaroApp) -> &mut Zoom, cx: &mut Context<KartaroApp>) -> gpui::Div {
+    let buttons = Scale::ALL.map(|(scale, label)| {
+        segment(label, label, current == scale, cx).on_click(cx.listener(move |this, _, _, cx| {
+            zoom(this).set(scale);
+            cx.notify();
+        }))
+    });
+    let theme = cx.theme();
+    h_flex().flex_none().p(px(2.)).rounded(theme.radius).bg(theme.muted).children(buttons)
+}
+
+/// The rows with their labels, the axis of `period` and a line at `now` when a phase is open. `state`
+/// is the scale of this chart and `zoom` gets it for a change. The labels do not move with the
+/// horizontal scroll.
+pub(super) fn chart(
+    rows: Vec<ChartRow>,
+    period: Option<(i64, i64)>,
+    now: i64,
+    state: &Zoom,
+    zoom: fn(&mut KartaroApp) -> &mut Zoom,
+    cx: &mut Context<KartaroApp>,
+) -> AnyElement {
+    let current = state.scale;
+    let buttons = scales(current, zoom, cx);
+    // The widths of the screen: of the period, and of the period with the room at its end.
+    let width = period.and_then(|p| current.width(p)).map(|w| w * f32::from(px(1.)));
+    let end = f32::from(px(END_W));
+    let left = state.left(width.map_or(0., |w| w + end));
     let theme = cx.theme();
     let (muted, border, foreground, hover) =
         (theme.muted_foreground, theme.border, theme.foreground, theme.muted.opacity(0.5));
-    let marks = period.map(|p| (p, ticks(p.0, p.1, MARKS)));
+    let marks = period.map(|p| {
+        let marks = match width {
+            Some(w) => {
+                let max = (w / f32::from(px(MARK_GAP))) as usize + 1;
+                visible(ticks(p.0, p.1, max), p, w, left, state.view())
+            }
+            None => ticks(p.0, p.1, MARKS),
+        };
+        (p, marks)
+    });
     let now_at = period.filter(|_| rows.iter().any(ChartRow::open)).map(|p| place(now, p));
 
     // The labels of the axis, and the word "Now" above them.
-    let mut axis = div().relative().flex_1().h_full().text_xs().text_color(muted);
+    let mut axis = div().absolute().top_0().bottom_0().text_xs().text_color(muted);
+    axis = match width {
+        Some(w) => axis.left(gpui::px(-left)).w(gpui::px(w)),
+        None => axis.left_0().right(px(END_W)),
+    };
     if let Some((p, marks)) = &marks {
         axis = axis.children(marks.iter().map(|tick| {
             div().absolute().bottom_1().left(relative(place(tick.at, *p))).whitespace_nowrap().child(tick.label.clone())
@@ -130,23 +254,21 @@ pub(super) fn chart(rows: Vec<ChartRow>, period: Option<(i64, i64)>, now: i64, c
     let head = h_flex()
         .flex_none()
         .h(px(36.))
-        .pr(px(END_W))
         .border_b_1()
         .border_color(border)
         .child(div().flex_none().w(px(LABEL_W)))
-        .child(axis);
+        .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().child(axis));
 
     let line = |left: f32, color: Hsla| div().absolute().top_0().bottom_0().left(relative(left)).w(px(1.)).bg(color);
-    let mut grid = div().absolute().top_0().bottom_0().left(px(LABEL_W)).right(px(END_W));
+    let mut grid = div().absolute().top_0().bottom_0().left_0().right(px(END_W));
     if let Some((p, marks)) = &marks {
         grid = grid.children(marks.iter().map(|tick| line(place(tick.at, *p), border)));
     }
     grid = grid.children(now_at.map(|left| line(left, foreground.opacity(0.6))));
 
     let lines = rows.into_iter().enumerate().map(|(i, row)| {
-        let label = h_flex()
-            .flex_none()
-            .w(px(LABEL_W))
+        let name = h_flex()
+            .size_full()
             .gap_1p5()
             .px_4()
             .overflow_hidden()
@@ -190,25 +312,70 @@ pub(super) fn chart(rows: Vec<ChartRow>, period: Option<(i64, i64)>, now: i64, c
                 .children(row.check.map(|at| mark(place(at, p), check_icon()).ml(px(1.))))
                 .children(row.milestone.map(|at| mark(place(at, p), diamond(foreground))));
         }
-        h_flex()
-            .id(("timeline-row", i))
-            .flex_none()
-            .h(px(ROW_H))
-            .pr(px(END_W))
-            .text_sm()
-            .when(row.header, |d| d.border_t_1().border_color(border))
-            .when(row.faint, |d| d.opacity(0.45))
-            .when_some(row.on_click, |d, click| d.cursor_pointer().hover(move |d| d.bg(hover)).on_click(click))
-            .child(label)
-            .child(plot)
+        // The two halves of a row are in different columns. They look and act as one row.
+        let clickable = row.on_click.is_some();
+        let hovered = clickable && state.hovered.is_some_and(|(n, _)| n == i);
+        let half = |id: &'static str| {
+            let click = row.on_click.clone();
+            let hover_change = cx.listener(move |this, inside: &bool, _, cx| {
+                let state = zoom(this);
+                if *inside {
+                    state.hovered = Some((i, id));
+                } else if state.hovered == Some((i, id)) {
+                    state.hovered = None;
+                }
+                cx.notify();
+            });
+            div()
+                .id((id, i))
+                .flex_none()
+                .h(px(ROW_H))
+                .text_sm()
+                .when(row.header, |d| d.border_t_1().border_color(border))
+                .when(row.faint, |d| d.opacity(0.45))
+                .when(hovered, |d| d.bg(hover))
+                .when_some(click, |d, click| {
+                    d.cursor_pointer()
+                        .on_hover(hover_change)
+                        .on_click(move |event, window, cx| click(event, window, cx))
+                })
+        };
+        (half("timeline-row").child(name), half("timeline-plot").flex().pr(px(END_W)).child(plot))
     });
+    let (names, plots): (Vec<_>, Vec<_>) = lines.unzip();
+    let mut content = div().relative().flex_none().child(grid).child(v_flex().children(plots));
+    content = match width {
+        Some(w) => content.w(gpui::px(w + end)),
+        None => content.w_full(),
+    };
+    // Each list scrolls in one direction only.
+    let plots = div()
+        .id("timeline-plots")
+        .flex_1()
+        .min_w_0()
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .track_scroll(&state.scroll)
+        .child(content);
     let body = div()
         .id("timeline-rows")
-        .flex_1()
-        .min_h_0()
+        .size_full()
         .overflow_y_scroll()
-        .child(div().relative().child(grid).child(v_flex().children(lines)));
-    v_flex().size_full().child(legend(cx)).child(head).child(body).into_any_element()
+        .restrict_scroll_to_axis()
+        .child(h_flex().items_start().child(v_flex().flex_none().w(px(LABEL_W)).children(names)).child(plots));
+    let bar = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(LABEL_W))
+        .right_0()
+        .child(Scrollbar::horizontal(&state.scroll).id("timeline-scrollbar").mode(ScrollbarMode::Always));
+    v_flex()
+        .size_full()
+        .child(h_flex().flex_none().pr_4().child(div().flex_1().child(legend(cx))).child(buttons))
+        .child(head)
+        .child(div().relative().flex_1().min_h_0().child(body).child(bar))
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -239,6 +406,29 @@ mod tests {
         let done = row(&[(20, Some(30))], Some(30), Some(40));
         assert_eq!(period(&[done, row(&[(10, Some(15))], None, None)], 100), Some((10, 40)));
         assert_eq!(period(&[row(&[(20, None)], None, None)], 100), Some((20, 100)));
+    }
+
+    #[test]
+    fn a_scale_gives_a_fixed_width_to_the_period() {
+        let day = (0, 86_400);
+        assert_eq!(Scale::Fit.width(day), None);
+        assert_eq!(Scale::Hour.width(day), Some(24. * 60.));
+        assert_eq!(Scale::Day.width(day), Some(120.));
+        assert_eq!(Scale::Week.width(day), Some(20.));
+        assert_eq!(Scale::Hour.width((10, 10)), Some(0.));
+    }
+
+    #[test]
+    fn only_the_marks_of_the_view_stay() {
+        let marks: Vec<_> = (0..=10).map(|n| Tick { at: n * 100, label: String::new() }).collect();
+        let seen = |left, view| {
+            let marks = visible(marks.clone(), (0, 1000), 1000., left, view);
+            marks.iter().map(|t| t.at).collect::<Vec<_>>()
+        };
+        // The mark before the view has its label in it.
+        assert_eq!(seen(450., 200.), [400, 500, 600]);
+        assert_eq!(seen(0., 100.), [0, 100]);
+        assert_eq!(seen(1000., 100.), [1000]);
     }
 
     #[test]

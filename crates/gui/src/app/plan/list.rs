@@ -45,6 +45,7 @@ impl KartaroApp {
         self.leave_chats();
         self.plans_view = Some(PlansView { project, open, timeline: false });
         self.load_plan_timelines();
+        self.plan_zoom.go_to_end();
         // The board and its selection are not on the screen.
         self.selection.clear();
         cx.notify();

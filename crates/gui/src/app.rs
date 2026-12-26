@@ -360,6 +360,9 @@ pub struct KartaroApp {
     plans_view: Option<plan::PlansView>,
     /// The list of the plans shows the chart "Timeline".
     plans_roadmap: bool,
+    /// The scales of the charts of one plan and of all the plans.
+    plan_zoom: plan::Zoom,
+    roadmap_zoom: plan::Zoom,
     /// The plans that show their cards on that chart.
     expanded_plans: std::collections::HashSet<i64>,
     /// The section "Archived" of the tab "Plans" is open. It is not saved.

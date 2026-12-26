@@ -350,6 +350,8 @@ impl KartaroApp {
             plan_timelines: Default::default(),
             plans_view: None,
             plans_roadmap: false,
+            plan_zoom: Default::default(),
+            roadmap_zoom: Default::default(),
             expanded_plans: Default::default(),
             archived_plans_open: false,
             archive_confirm: None,

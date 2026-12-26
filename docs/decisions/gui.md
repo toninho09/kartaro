@@ -1236,3 +1236,10 @@
 - **Decision**: The tab has the selector "List | Timeline". The chart uses the component of G-185, with one violet bar for each plan and the card rows of the chart of one plan. The core gives the plans, their order and their bars. The selection and the open plans stay only in memory. The axis also has a step of 4 days.
 - **Reason**: Decision of the human (plan of kartaro#98). Violet is not the color of a phase, and the accent is only for the interaction (G-131). Without the step of 4 days, a period of two weeks had one mark.
 - **Consequence**: See [gui/agents.md](../gui/agents.md).
+
+## G-187 — The charts "Timeline" have fixed scales with a horizontal scroll
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: Both charts have "Fit | Hour | Day | Week" (60, 120 and 140 px for one unit). The labels are in a column that does not scroll horizontally. The scale stays only in memory, one for each chart, and not in `config.toml`.
+- **Reason**: Decision of the human (plan of kartaro#99). The plans take from some minutes to many days, and with "Fit" a short plan is only a line on the chart of all the plans.
+- **Consequence**: No zoom with the wheel or with gestures, no keys and no selection of a period. See [gui/agents.md](../gui/agents.md).

@@ -1,8 +1,10 @@
 //! The chart "Timeline" of all the plans of a project (G-186).
 
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, div};
-use gpui_component::{ActiveTheme, v_flex};
+use gpui_component::ActiveTheme;
 use kartaro_core::timeline::{Span, roadmap};
 use kartaro_core::{PlanProgress, Status, now};
 
@@ -50,7 +52,7 @@ impl KartaroApp {
         }
         let now = now();
         let period = period(&rows, now);
-        v_flex().size_full().child(chart(rows, period, now, cx)).into_any_element()
+        chart(rows, period, now, &self.roadmap_zoom, |app| &mut app.roadmap_zoom, cx)
     }
 
     fn plan_row(
@@ -61,12 +63,12 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) -> ChartRow {
         let id = p.plan.id;
-        let click: Click = Box::new(cx.listener(move |this, _, window, cx| {
+        let click: Click = Rc::new(cx.listener(move |this, _, window, cx| {
             // The search field leaves the screen: Esc must go to the board.
             this.focus_main(window, cx);
             this.show_plans(Some(id), cx);
         }));
-        let toggle: Click = Box::new(cx.listener(move |this, _, _, cx| this.toggle_roadmap_plan(id, cx)));
+        let toggle: Click = Rc::new(cx.listener(move |this, _, _, cx| this.toggle_roadmap_plan(id, cx)));
         ChartRow {
             header: true,
             label: format!("#{id} {}", p.plan.goal.lines().next().unwrap_or_default()),

@@ -1,5 +1,7 @@
 //! The page of a plan with cards (P-38): the progress, what needs the user and the stages with the real cards.
 
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, div};
 use gpui_component::button::{Button, ButtonVariants};
@@ -278,7 +280,7 @@ impl KartaroApp {
         }
         let now = now();
         let period = period(&rows, now);
-        chart(rows, period, now, cx)
+        chart(rows, period, now, &self.plan_zoom, |app| &mut app.plan_zoom, cx)
     }
 
     /// The row of a card on a chart.
@@ -287,7 +289,7 @@ impl KartaroApp {
         let spans = line.map(|l| l.spans.clone()).unwrap_or_default();
         let delivered = line.is_some_and(|l| l.delivered);
         let reference = t.reference.clone();
-        let click: Click = Box::new(cx.listener(move |this, _, window, cx| {
+        let click: Click = Rc::new(cx.listener(move |this, _, window, cx| {
             let _ = this.open_reference(&reference, window, cx);
         }));
         ChartRow {

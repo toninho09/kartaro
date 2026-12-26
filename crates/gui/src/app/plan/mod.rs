@@ -35,6 +35,7 @@ use crate::theme::px;
 pub(super) use goal::GoalForm;
 pub(super) use list::PlansView;
 pub(super) use page::{PlanPage, PlanTab};
+pub(super) use timeline::Zoom;
 
 impl KartaroApp {
     fn start_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
