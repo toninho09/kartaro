@@ -31,6 +31,7 @@ pub mod revert;
 pub mod run;
 pub mod sandbox;
 pub mod schedule;
+pub mod secrets;
 mod service;
 pub mod session;
 pub mod usage;

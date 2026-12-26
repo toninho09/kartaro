@@ -133,6 +133,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-113 | 2026-12-25 | Accepted | The human can pin a conversation of a project. |
 | P-114 | 2026-12-25 | Accepted | An idle conversation of a project closes after 1 hour. |
 | P-115 | 2026-12-26 | Accepted | The file of events of an ACP conversation has the model and the effort in use. |
+| P-116 | 2026-12-26 | Accepted | The secrets of the integrations are in a private file of the data folder, not in the keyring. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |

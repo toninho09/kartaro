@@ -6,7 +6,8 @@
 //!   `command_of`, `all_commands`, `leave_console`. A process tree is an agent or a check with all its children.
 //! - Shell: `shell_command`, `quote`, `script_text`, `script_path`, `new_script_path`, `script_program`, `login_shell_path`,
 //!   `shell_ready`, `use_shell`.
-//! - Files: `user_home`, `env_path`, `program_in`, `make_executable`, `make_private`, `real_path`, `root_dir`, `random_bytes`,
+//! - Files: `user_home`, `env_path`, `program_in`, `make_executable`, `make_private`, `create_private`,
+//!   `restrict_to_user`, `real_path`, `root_dir`, `random_bytes`,
 //!   `open_log`, `current_exe`.
 //! - `ipc`: the connection to the GUI.
 //! - Sandbox: `sandbox_ready`, `sandbox_exec`. Linux and macOS have one.

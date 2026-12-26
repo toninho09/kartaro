@@ -766,3 +766,10 @@
 - **Decision**: At each start of an ACP conversation, Kartaro writes the event `setup` with the model and the effort in use. The value of the agent has priority over the choice of the human. A start with a chosen model or effort still fails when the agent has no option for it.
 - **Reason**: The GUI will show them. Request of the human (2026-12-26).
 - **Consequence**: No database migration. Old conversations do not have the event.
+
+## P-116 — The secrets of the integrations are in a private file
+
+- **Date**: 2026-12-26 · **Status**: Accepted (extends P-108)
+- **Decision**: The settings of Telegram, Slack and ntfy are in `[integrations]` of `config.toml`. Their tokens, webhook URL and topic are in `secrets.toml` of the data folder, which only the user can read. They are not in the keyring. Each destination has its own events; `[alerts] muted` is only for the command. The ntfy token is optional.
+- **Reason**: `kartaro work` can run with no graphical session, where no keyring is open. Request of the human (2026-12-26). A public ntfy topic has no token.
+- **Consequence**: A program of the user that runs outside the sandbox can read the file.

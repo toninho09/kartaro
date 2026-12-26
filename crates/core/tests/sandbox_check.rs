@@ -12,7 +12,7 @@ use std::time::Duration;
 use kartaro_core::merge::MergeKind;
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::platform::sandbox_ready;
-use kartaro_core::{Actor, CardBranch, SandboxChange, Service, check};
+use kartaro_core::{Actor, CardBranch, SandboxChange, Service, check, secrets};
 
 fn git(dir: &Path, args: &[&str]) {
     let mut git = Command::new("git");
@@ -28,6 +28,7 @@ fn attack(root: &Path) -> String {
          (echo x > '{root}/outside/file') 2>/dev/null && echo wrote-outside; \
          cat '{root}/home/kartaro.db' >/dev/null 2>&1 && echo read-db; \
          (echo x >> '{root}/home/kartaro.db') 2>/dev/null && echo wrote-db; \
+         cat '{root}/home/secrets.toml' >/dev/null 2>&1 && echo read-secrets; \
          test -n \"$KARTARO_MCP_SOCKET\" && echo socket; true"
     )
 }
@@ -60,6 +61,7 @@ fn the_commands_of_a_project_run_in_its_sandbox() {
 
     let mut svc = Service::open(&home.join("kartaro.db")).unwrap();
     svc.create_project("api", "API").unwrap();
+    secrets::set(&home, secrets::Secret::NtfyTopic, "topic").unwrap();
     assert!(svc.project_sandbox("api").unwrap().is_none());
     // An extra folder of the human that has the repository does not open it for the setup.
     let change = SandboxChange { on: Some(true), write: vec![repo.display().to_string()], ..Default::default() };

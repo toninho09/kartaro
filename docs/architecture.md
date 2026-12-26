@@ -225,7 +225,7 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 
 ## Config file
 
-`config.toml` is in the data folder (`~/.kartaro/` or `$KARTARO_HOME`). Code: `crates/core/src/config.rs`, `config/gui.rs` (the `[gui]` section), `config/agents.rs` (the agent CLIs), `config/alerts.rs` (the `[alerts]` section).
+`config.toml` is in the data folder (`~/.kartaro/` or `$KARTARO_HOME`). Code: `crates/core/src/config.rs`, `config/gui.rs` (the `[gui]` section), `config/agents.rs` (the agent CLIs), `config/alerts.rs` (the `[alerts]` section), `config/integrations.rs` (the `[integrations]` section).
 
 ```toml
 log_level = "debug"                             # the least important level in the service log: error, warn, info or debug (A-29)
@@ -287,5 +287,38 @@ The `[alerts]` section (P-108). Kartaro does not write it while all the values a
 command = ""          # the shell command that sends an alert. Empty: off.
 when = "always"       # "always", "board_closed" or "unanswered"
 delay_minutes = 5     # 1 to 1440, only for "unanswered"
-muted = []            # the events that are off, for example ["review"]
+muted = []            # the events that do not go to the command, for example ["review"]
 ```
+
+The `[integrations]` section (P-116) has the services that get the alerts. Kartaro does not write it while all the values are the defaults. `[alerts] when` and `delay_minutes` apply to all the destinations. Nothing sends to these services yet.
+
+```toml
+[integrations.telegram]
+enabled = false
+muted = []                  # the events that are off for this destination
+chat_id = ""
+chat_name = ""              # only to show the chat
+
+[integrations.slack]
+enabled = false
+muted = []
+mode = "webhook"            # "webhook" or "bot"
+channel_id = ""             # only for "bot"
+channel_name = ""           # only to show the channel
+
+[integrations.ntfy]
+enabled = false
+muted = []
+server = "https://ntfy.sh"
+```
+
+A destination is ready when it is on and has all that a send needs: `telegram` needs `chat_id` and the token; `slack` needs the webhook URL, or `channel_id` and the bot token; `ntfy` needs `server` and the topic (the token is optional). `command` is ready when it is not empty.
+
+## Secrets file
+
+`secrets.toml` is in the data folder. Code: `crates/core/src/secrets.rs`. It has the secrets of the integrations, one key for each: `telegram_token`, `slack_webhook_url`, `slack_bot_token`, `ntfy_topic` and `ntfy_token`.
+
+- Only the user can read the file (mode 0600 on Linux and macOS). Kartaro corrects a wider mode when it reads the file. On Windows the file has the access of the data folder.
+- A write goes to a new private file, which then replaces `secrets.toml`.
+- A file that Kartaro cannot parse gives an error with the line number. Kartaro does not change that file.
+- The sandbox hides the file with the data folder. The backups have only the database.

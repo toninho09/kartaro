@@ -102,7 +102,7 @@ pub struct AlertsConfig {
     pub when: AlertWhen,
     /// Only for `AlertWhen::Unanswered`. `delay()` clamps it.
     pub delay_minutes: u32,
-    /// The events that send no alert.
+    /// The events that do not go to the command. Each integration has its own list.
     pub muted: Vec<AlertKind>,
 }
 
