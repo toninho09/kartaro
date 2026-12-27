@@ -137,3 +137,4 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - The sandbox in the project settings and the mark on a run (2026-12-25, G-174): `settings/sandbox.rs`, migration 59.
 - The escape tests of the sandbox, the texts of the barrier and the runs of the real CLIs (2026-12-25, A-43). Pi: `~/.pi/pi-acp` is writable.
 - CI is green with the sandbox on Linux and macOS, with no test skipped (2026-12-25, A-43).
+- The task dialog shows and changes the reviewers of a card (2026-12-27, P-142, G-191): `app/reviewer_picker.rs`.

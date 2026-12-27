@@ -167,6 +167,11 @@ fn the_warnings_of_the_reviewers() {
 
     workflow(&mut s, |wf| wf.work.choice = AgentChoice { member: Some(ana), ..Default::default() });
     assert_eq!(warnings(&s), [ReviewerWarning::AuthorReviews("Ana".into())]);
+    // A reviewer of the project with its own name: the warning still names the member.
+    let before = s.workflow("api").unwrap().extra_reviewers;
+    workflow(&mut s, |wf| wf.extra_reviewers[0].choice = AgentChoice { member: Some(ana), ..Default::default() });
+    assert_eq!(warnings(&s), [ReviewerWarning::AuthorReviews("Ana".into())]);
+    workflow(&mut s, |wf| wf.extra_reviewers = before);
     workflow(&mut s, |wf| {
         wf.work.choice = AgentChoice::default();
         wf.max_runs = 3;

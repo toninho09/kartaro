@@ -1,6 +1,6 @@
 //! The reviewers of one card (P-142): the checks of the choice, its text and the read for the GUI.
 
-use super::service_team::active_team;
+use super::service_team::{Member, active_team};
 use super::service_workflow::load_workflow;
 use super::*;
 use crate::workflow::{CardReviewers, MAX_REVIEWERS, ReviewOrder, Reviewer, RuleKind, Workflow};
@@ -138,14 +138,16 @@ pub(super) fn reviewers_text(conn: &Connection, project: i64, choice: Option<&Ca
     Ok(if parts.is_empty() { by_project() } else { parts.join(", ") })
 }
 
-fn warnings(wf: &Workflow, task: &Task, reviewers: &[Reviewer]) -> Vec<ReviewerWarning> {
+fn warnings(wf: &Workflow, task: &Task, reviewers: &[Reviewer], team: &[Member]) -> Vec<ReviewerWarning> {
     let mut found = Vec::new();
     if reviewers.is_empty() {
         return found;
     }
     let author = wf.agent_for(task, RuleKind::Work).member;
     if let Some(own) = reviewers.iter().find(|r| author.is_some() && r.choice.member == author) {
-        found.push(ReviewerWarning::AuthorReviews(own.label().into()));
+        // The human knows the member by its name, not by the name of the reviewer of the project.
+        let name = team.iter().find(|m| Some(m.id) == author).map_or(own.label(), |m| m.name.as_str());
+        found.push(ReviewerWarning::AuthorReviews(name.into()));
     }
     let needed = 1 + reviewers.len() as i64;
     if wf.max_runs < needed {
@@ -204,8 +206,9 @@ impl Service {
     pub fn card_reviewers(&self, reference: &str) -> Result<EffectiveReviewers, Error> {
         let task = find_task(&self.conn, reference)?;
         let wf = load_workflow(&self.conn, task.project_id)?;
-        let reviewers = wf.card_reviewers(task.reviewers.as_ref(), &active_team(&self.conn, task.project_id)?);
-        let warnings = warnings(&wf, &task, &reviewers);
+        let team = active_team(&self.conn, task.project_id)?;
+        let reviewers = wf.card_reviewers(task.reviewers.as_ref(), &team);
+        let warnings = warnings(&wf, &task, &reviewers, &team);
         Ok(EffectiveReviewers { reviewers, warnings })
     }
 }
