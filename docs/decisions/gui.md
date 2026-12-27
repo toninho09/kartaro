@@ -1250,3 +1250,10 @@
 - **Decision**: The chart of one plan shows the stages from the last to the first. In each stage, and in an open plan on the chart of all the plans, the card with the latest first start is first. Cards with no start are before the cards that started. Ties and cards with no start have the reverse order of the draft. This changes the order of the cards of G-186.
 - **Reason**: Decision of the human (plan of kartaro#111). The chart of all the plans already had the newest plan at the top, and the chart of one plan did the contrary.
 - **Consequence**: The order of the plans, the view "Stages", the list of plans and the direction of the time axis do not change. See [gui/agents.md](../gui/agents.md).
+
+## G-189 — The header of the board has a "Member" menu
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: The menu writes the filter text: one group of `member:` terms with `OR`. It has no state of its own and does not save the selection in `config.toml`. Only the board of a project with active members shows it.
+- **Reason**: Decision of the human (plan of kartaro#113): select the members with the mouse. With the text as the only state, the menu, the chips and the typed terms always agree.
+- **Consequence**: See [gui/layout.md](../gui/layout.md). A click on the label of a card does not filter, and the board does not group by member.

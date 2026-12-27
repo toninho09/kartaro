@@ -4,7 +4,10 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div};
+use gpui_component::button::Button;
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex};
+use kartaro_core::filter::{clear_members, selected_members, toggle_member};
 use kartaro_core::journal::OrLog;
 use kartaro_core::{AgentChoice, Member, Task, Workflow};
 
@@ -49,6 +52,47 @@ impl KartaroApp {
     /// The members that a picker of the project offers.
     pub(super) fn team_of(&self, project: &str) -> Vec<&Member> {
         self.members.iter().filter(|m| m.project == project && m.archived_at.is_none()).collect()
+    }
+
+    /// The "Member" menu of the header (G-189). The filter text is its only state. `None`: the view is not
+    /// the board of a project, or the project has no active member.
+    pub(super) fn render_member_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let project = self.board_project()?;
+        // The search syntax cannot write a name with a quote.
+        let names: Vec<String> =
+            self.team_of(&project.key).into_iter().filter(|m| !m.name.contains('"')).map(|m| m.name.clone()).collect();
+        if names.is_empty() {
+            return None;
+        }
+        let selected = selected_members(&self.search.read(cx).value());
+        let label = member_menu_label(&selected, self.narrow);
+        let weak = cx.entity().downgrade();
+        let button = Button::new("member-filter")
+            .label(label)
+            .outline()
+            .small()
+            .tooltip("Show the cards that a member worked on or is assigned to");
+        Some(button.dropdown_menu(move |mut menu, _, _| {
+            // `None` is "All members".
+            let item = |label: String, marked: bool, name: Option<String>| {
+                let weak = weak.clone();
+                PopupMenuItem::new(label).checked(marked).on_click(move |_, window, cx| {
+                    let _ = weak.update(cx, |this, cx| {
+                        let text = this.search.read(cx).value();
+                        let next = match &name {
+                            Some(name) => toggle_member(&text, name),
+                            None => clear_members(&text),
+                        };
+                        this.set_filter(next, window, cx);
+                    });
+                })
+            };
+            menu = menu.item(item("All members".into(), selected.is_empty(), None));
+            for name in &names {
+                menu = menu.item(item(name.clone(), selected.contains(name), Some(name.clone())));
+            }
+            menu
+        }))
     }
 
     /// The name of an agent in the UI. `bin` is the CLI that works; with the reserve agent, it is not the CLI
@@ -97,5 +141,30 @@ impl KartaroApp {
     pub(super) fn self_review_text(&self, members: &[i64]) -> Option<String> {
         let names: Vec<&str> = members.iter().filter_map(|id| self.member_of(*id)).map(|m| m.name.as_str()).collect();
         (!names.is_empty()).then(|| format!("{} can review their own work.", names.join(" and ")))
+    }
+}
+
+/// The text of the button of the menu "Member". A long name gets shorter, so the header keeps its controls.
+fn member_menu_label(selected: &[String], narrow: bool) -> String {
+    let max = if narrow { 10 } else { 20 };
+    match selected {
+        [] => "Member".to_string(),
+        [name] if name.chars().count() > max => format!("{}…", name.chars().take(max - 1).collect::<String>()),
+        [name] => name.clone(),
+        names => format!("{} members", names.len()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_button_names_the_selection() {
+        let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(member_menu_label(&[], false), "Member");
+        assert_eq!(member_menu_label(&names(&["Ana Maria"]), false), "Ana Maria");
+        assert_eq!(member_menu_label(&names(&["Ana", "Bo"]), false), "2 members");
+        assert_eq!(member_menu_label(&names(&["Maximiliano Silva"]), true), "Maximilia…");
     }
 }

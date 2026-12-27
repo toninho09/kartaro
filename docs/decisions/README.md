@@ -412,6 +412,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-186 | 2026-12-26 | Accepted | The tab "Plans" has the selector "List \| Timeline", with a chart of all the plans. |
 | G-187 | 2026-12-26 | Accepted | The charts "Timeline" have the scales "Fit \| Hour \| Day \| Week" with a horizontal scroll. |
 | G-188 | 2026-12-26 | Accepted | The charts "Timeline" show the newest first: the last stage and the latest start. |
+| G-189 | 2026-12-27 | Accepted | The header of the board has a "Member" menu that writes the `member:` terms. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

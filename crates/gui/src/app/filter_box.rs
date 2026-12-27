@@ -44,6 +44,14 @@ impl KartaroApp {
         self.reload(cx);
     }
 
+    /// Writes the filter text that the menu "Member" made, and reloads the board (G-189).
+    pub(super) fn set_filter(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.suggestions = None;
+        self.reload(cx);
+        cx.notify();
+    }
+
     /// Recomputes the filter suggestions for the text and the caret (G-35).
     pub(super) fn update_suggestions(&mut self, cx: &mut Context<Self>) {
         let (text, caret) = {
@@ -314,7 +322,7 @@ pub(super) fn suggestion_prefix(text: &str, caret: usize) -> Option<(String, Str
 
 /// The value as the term has it: a member name with a space has quotes.
 pub(super) fn term_value(prefix: &str, value: &str) -> String {
-    if prefix == "member" && value.contains(char::is_whitespace) { format!("\"{value}\"") } else { value.to_string() }
+    if prefix == "member" { kartaro_core::filter::member_value(value) } else { value.to_string() }
 }
 
 /// The key of the suggestion list, when it has no modifier (G-35).

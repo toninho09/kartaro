@@ -167,6 +167,60 @@ pub fn groups(query: &str) -> Vec<String> {
     out
 }
 
+/// The value of a `member:` term: a name with a space has quotes.
+pub fn member_value(name: &str) -> String {
+    if name.contains(char::is_whitespace) { format!("\"{name}\"") } else { name.to_string() }
+}
+
+/// The names of a group that has only `member:` terms with `OR` between them. `None`: another group. A
+/// negated term and a quoted text are not `member:` terms.
+fn member_group(group: &str) -> Option<Vec<String>> {
+    let terms = terms(group);
+    let joined = terms.len() % 2 == 1 && terms.iter().skip(1).step_by(2).all(|t| t == OR);
+    let names = terms.iter().step_by(2).map(|t| t.strip_prefix("member:").map(|v| v.replace('"', "")));
+    names.collect::<Option<_>>().filter(|_| joined)
+}
+
+/// The members that the member groups of a query name, each one time. The menu "Member" marks them (G-189).
+pub fn selected_members(query: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in groups(query).iter().filter_map(|g| member_group(g)).flatten() {
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// Adds the member to the selection of the query, or removes it (G-189).
+pub fn toggle_member(query: &str, name: &str) -> String {
+    let mut names = selected_members(query);
+    match names.iter().position(|n| n == name) {
+        Some(i) => drop(names.remove(i)),
+        None => names.push(name.to_string()),
+    }
+    with_members(query, &names)
+}
+
+/// Removes the member groups of the query (G-189).
+pub fn clear_members(query: &str) -> String {
+    with_members(query, &[])
+}
+
+/// Makes one member group with `names` at the place of the first member group, else at the end. The other
+/// groups do not change.
+fn with_members(query: &str, names: &[String]) -> String {
+    let mut groups = groups(query);
+    // All the groups before the first member group stay, thus its place does not change.
+    let place = groups.iter().position(|g| member_group(g).is_some());
+    groups.retain(|g| member_group(g).is_none());
+    if !names.is_empty() {
+        let terms: Vec<String> = names.iter().map(|n| format!("member:{}", member_value(n))).collect();
+        groups.insert(place.unwrap_or(groups.len()), terms.join(&format!(" {OR} ")));
+    }
+    groups.join(" ")
+}
+
 /// The terms without their quotes. The first mark is for literal text: a term that starts with a quote. The
 /// second one is for a term with a `-` before it, not in its quotes.
 fn tokenize(query: &str) -> Vec<(String, bool, bool)> {

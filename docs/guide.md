@@ -342,6 +342,7 @@ The reflog is not sufficient when the branch was deleted (git removes its reflog
 | Set the statuses that wait for you | Settings → Notifications: select the statuses and the format of the menu bar counters. The menu bar counters and the Dock badge use this list. Switches turn off the Dock badge, the sounds and the menu bar counters. |
 | Change the terminals | Settings → Terminals: the font size (10 to 20) and the idle time (2 to 60 s). The open terminals change at once. |
 | Filter the board | Type in the search box (`/`), for example `tag:auth is:open priority:<=P1` or `-is:human -has:deps`. The box suggests the values. |
+| See the cards of a member of the team | The "Member" menu of the header of the board. You can select more than one member. It shows the cards that a member worked on or is assigned to. |
 | Save a filter | The bookmark button next to the search box → "Save current filter…". The filter shows in the sidebar with the cards of the open project, and in the bookmark menu for the current board. |
 | Group the cards | The "Group" menu of the header: Priority, Owner or Tag. |
 | Organize many projects | Right-click a project → "Pin", or "Move to group" → "New group…". Drag a project onto a group header. Type in "Find a project" above the projects and press `Enter`. |

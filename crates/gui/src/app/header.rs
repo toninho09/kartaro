@@ -230,6 +230,7 @@ impl KartaroApp {
                     )
                     .children(filter_count)
                     .child(self.render_views_menu(cx))
+                    .children(self.render_member_menu(cx))
                     // The feed has no columns, so it has no lanes.
                     .when(!matches!(self.scope, Some(Scope::Inbox | Scope::Review)), |d| {
                         d.child(self.render_group_menu(cx))
