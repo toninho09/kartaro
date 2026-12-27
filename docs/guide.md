@@ -247,6 +247,7 @@ A workflow starts an agent when a card moves. You write the cards and approve th
 3. Turn on "Changes" to start the author again after "Request changes".
 4. Turn on "Reviewer" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Review rounds" to 1 or more.
    For more than one reviewer, click "Add reviewer". Each one has its own name, agent and prompt, and all of them must approve. They work one after the other. Select "At the same time" to start them together: each one uses a slot of "Maximum agents". Set "Runs of a card" to 1 + the number of reviewers or more.
+   To choose who reviews one card, use "Reviewers" in the card or in "New card": the reviewers of the project and the members of the team. A card with no reviewer waits for your approval.
 5. To work on many cards at the same time, select "Worktrees" in "Limits". Each card has its own folder and the branch `kartaro/<key>-<number>`. "Base branch" is where new worktrees start.
 6. To use another agent or a cheaper model for some cards, add a row in "Agents by card", for example the tag `docs`. For one card, use "Agent" in the card.
    To send the reviews to an agent that you made in the CLI, for example the agent `review` of OpenCode: click "Reviewer", select "OpenCode", then select `review` in "Profile". This agent needs permission for the tools of Kartaro. In OpenCode, give it the mode `primary` or `all`.

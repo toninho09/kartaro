@@ -535,3 +535,181 @@ fn a_card_that_goes_back_to_the_author_is_not_stalled_by_a_failed_reviewer() {
     assert_eq!(b.status(&r), Status::Todo);
     assert!(b.s.stalled_cards().unwrap().is_empty());
 }
+
+// The whole path of the reviewers of a card, from the draft of a plan to the merge (P-142 to P-144).
+
+/// The reviewers "Reviewer" (0), "Security" (1) and "Docs" (2) of the project, and the members Ana and Bia.
+fn team_of_reviewers(b: &mut Bench, order: ReviewOrder) -> (i64, i64) {
+    let mut wf = b.s.workflow("api").unwrap();
+    let headless = |name: &str| Reviewer { name: name.into(), mode: Some(RunMode::Headless), ..Default::default() };
+    wf.extra_reviewers = vec![headless("Security"), headless("Docs")];
+    wf.review_order = order;
+    // The preset has worktrees: each card has its own branch, so it goes through the merge queue.
+    assert_eq!(wf.concurrency, Concurrency::Worktree);
+    wf.max_parallel = 3;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let mut member = |name: &str| {
+        let draft = MemberDraft { name: name.into(), choice: AgentChoice::of("codex"), ..Default::default() };
+        b.s.create_member(&Actor::Human, "api", draft).unwrap()
+    };
+    (member("Ana"), member("Bia"))
+}
+
+/// The agent proposes one card for each list of names, the human changes the choice of the first card in the
+/// draft and approves. The cards are in `backlog`: the test starts one at a time.
+fn planned(b: &mut Bench, names: &[Option<&[&str]>], human: CardReviewers) -> Vec<String> {
+    let plan = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items: Vec<PlanItem> = names
+        .iter()
+        .enumerate()
+        .map(|(i, names)| {
+            let names = names.map(|n| n.iter().map(ToString::to_string).collect::<Vec<_>>());
+            let reviewers = names.map(|n| b.s.plan_reviewers(plan, &n).unwrap());
+            PlanItem { title: format!("card {i}"), reviewers, ..Default::default() }
+        })
+        .collect();
+    let ready = b.s.propose_plan(&Actor::Agent("claude".into()), plan, None, &items).unwrap();
+    let mut draft = ready.draft();
+    draft.items[0].item.reviewers = Some(human);
+    let saved = b.s.save_draft(&Actor::Human, plan, Some(&draft)).unwrap();
+    let chosen = saved.draft().selected();
+    let cards = b.s.approve_plan(&Actor::Human, plan, "", &chosen, Status::Backlog, false).unwrap();
+    cards.into_iter().map(|t| t.reference).collect()
+}
+
+fn start(b: &mut Bench, r: &str) {
+    let up = TaskUpdate { status: Some(Status::Todo), ..Default::default() };
+    b.s.update_task(&Actor::Human, r, up).unwrap();
+}
+
+fn reviews_at_work(b: &mut Bench, r: &str) -> Vec<Run> {
+    b.tick();
+    let mut runs = b.s.active_runs().unwrap();
+    runs.retain(|run| run.reference == r && run.rule == RuleKind::Review);
+    runs.sort_by_key(|run| run.id);
+    runs
+}
+
+/// One review round: the reviewer `changes` asks for changes, all others approve. Gives the reviewers that
+/// ran, in the order of their start.
+fn round_of_reviews(b: &mut Bench, r: &str, changes: Option<i64>) -> Vec<i64> {
+    let mut ran = Vec::new();
+    loop {
+        let runs = reviews_at_work(b, r);
+        if runs.is_empty() {
+            return ran;
+        }
+        for run in runs {
+            let verdict = if changes == Some(run.reviewer) { Verdict::Changes } else { Verdict::Approve };
+            let agent = Actor::Agent("codex".into());
+            b.s.review_task(&agent, r, verdict, "text", Some(run.id)).unwrap();
+            ran.push(run.reviewer);
+        }
+        b.s.settle_runs(|_| false).unwrap();
+    }
+}
+
+#[test]
+fn a_planned_card_goes_from_the_draft_to_the_merge_with_its_reviewers() {
+    for order in [ReviewOrder::Sequence, ReviewOrder::Parallel] {
+        let mut b = Bench::new(&format!("e2e-{order:?}"), Autonomy::Automatic);
+        let (ana, bia) = team_of_reviewers(&mut b, order);
+        let human = CardReviewers { project: Some(vec![1]), members: vec![bia, ana] };
+        let names: [Option<&[&str]>; 3] = [Some(&["Reviewer"]), None, Some(&[])];
+        let cards = planned(&mut b, &names, human.clone());
+        let [chosen, follows, nobody] = <[String; 3]>::try_from(cards).unwrap();
+        assert_eq!(b.s.task(&chosen).unwrap().reviewers, Some(human));
+        let expected = [1, -bia, -ana];
+
+        start(&mut b, &chosen);
+        b.work(&chosen, "f", "one\n");
+        if order == ReviewOrder::Parallel {
+            let at_once: Vec<i64> = reviews_at_work(&mut b, &chosen).iter().map(|r| r.reviewer).collect();
+            assert_eq!(at_once, expected);
+        }
+        // In sequence, a `changes` of the second reviewer stops the round.
+        let first = round_of_reviews(&mut b, &chosen, Some(-bia));
+        let ran = if order == ReviewOrder::Sequence { &expected[..2] } else { &expected[..] };
+        assert_eq!(first, ran, "{order:?}");
+        assert_eq!(b.status(&chosen), Status::Todo);
+        b.merge();
+        assert!(b.s.merge_queue().unwrap().is_empty());
+
+        // The author corrects the code, and the new round has all the reviewers again.
+        b.work(&chosen, "f", "two\n");
+        assert_eq!(round_of_reviews(&mut b, &chosen, None), expected, "{order:?}");
+        b.tick();
+        assert_eq!(b.s.merge_queue().unwrap().len(), 1, "{order:?}");
+        b.merge();
+        assert_eq!(b.status(&chosen), Status::Done, "{order:?}");
+
+        // A card of the same plan with no choice follows the project.
+        start(&mut b, &follows);
+        b.work(&follows, "g", "x\n");
+        assert_eq!(round_of_reviews(&mut b, &follows, None), [0, 1, 2], "{order:?}");
+        b.merge();
+        assert_eq!(b.status(&follows), Status::Done);
+
+        // A card with no reviewer never merges by itself, so the plan does not merge either.
+        start(&mut b, &nobody);
+        b.work(&nobody, "h", "x\n");
+        assert_eq!(round_of_reviews(&mut b, &nobody, None), Vec::<i64>::new());
+        b.merge();
+        b.merge();
+        assert_eq!(b.status(&nobody), Status::Review);
+        assert!(b.s.merge_queue().unwrap().is_empty());
+        let id = b.s.task(&nobody).unwrap().id;
+        assert_eq!(b.s.stalled_cards().unwrap()[&id], "no reviewer; the card waits for your approval");
+        // Each card of the plan merged alone: the plan has no agent of its own.
+        assert!(b.repo.join("f").exists() && b.repo.join("g").exists() && !b.repo.join("h").exists());
+    }
+}
+
+#[test]
+fn with_the_step_reviewer_off_only_the_chosen_card_merges_by_itself() {
+    let mut b = Bench::new("e2e-step-off", Autonomy::Automatic);
+    let (ana, _) = team_of_reviewers(&mut b, ReviewOrder::Sequence);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.review.enabled = false;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let human = CardReviewers { project: Some(vec![2]), members: vec![ana] };
+    let cards = planned(&mut b, &[None, None], human);
+    let [chosen, follows] = <[String; 2]>::try_from(cards).unwrap();
+
+    start(&mut b, &chosen);
+    b.work(&chosen, "f", "one\n");
+    assert_eq!(round_of_reviews(&mut b, &chosen, Some(2)), [2]);
+    assert_eq!(b.status(&chosen), Status::Todo);
+    b.work(&chosen, "f", "two\n");
+    assert_eq!(round_of_reviews(&mut b, &chosen, None), [2, -ana]);
+    b.merge();
+    assert_eq!(b.status(&chosen), Status::Done);
+
+    start(&mut b, &follows);
+    b.work(&follows, "g", "x\n");
+    assert_eq!(round_of_reviews(&mut b, &follows, None), Vec::<i64>::new());
+    b.merge();
+    assert_eq!(b.status(&follows), Status::Review);
+    assert!(b.s.merge_queue().unwrap().is_empty());
+}
+
+#[test]
+fn with_the_step_changes_off_a_planned_card_waits_in_review() {
+    let mut b = Bench::new("e2e-changes-off", Autonomy::Automatic);
+    let (ana, _) = team_of_reviewers(&mut b, ReviewOrder::Sequence);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.changes.enabled = false;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let human = CardReviewers { project: Some(vec![1]), members: vec![ana] };
+    let r = planned(&mut b, &[None], human).remove(0);
+
+    start(&mut b, &r);
+    b.work(&r, "f", "x\n");
+    assert_eq!(round_of_reviews(&mut b, &r, Some(1)), [1]);
+    b.merge();
+    assert_eq!(b.status(&r), Status::Review);
+    assert!(b.s.merge_queue().unwrap().is_empty());
+    assert!(b.last_run(&r).rule == RuleKind::Review, "an author started again");
+    let id = b.s.task(&r).unwrap().id;
+    assert_eq!(b.s.stalled_cards().unwrap()[&id], "the reviewer still asks for changes");
+}
