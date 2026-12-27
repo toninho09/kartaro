@@ -437,11 +437,6 @@ impl Workflow {
         self
     }
 
-    /// `true` when two or more reviewers work at the same time (P-124).
-    pub(crate) fn parallel_reviewers(&self) -> bool {
-        self.review_order == ReviewOrder::Parallel && !self.extra_reviewers.is_empty()
-    }
-
     /// All the reviewers in order. The first one comes from the rule `review`.
     pub fn reviewers(&self) -> Vec<Reviewer> {
         let first = Reviewer {
@@ -474,6 +469,10 @@ impl Workflow {
         let mut list = self.reviewers();
         if let Some(ids) = &choice.project {
             list.retain(|r| ids.contains(&r.id));
+        }
+        // The human chose the first reviewer, so the time when the step was turned on does not count.
+        if let Some(first) = list.iter_mut().find(|r| r.id == 0) {
+            first.since = 0;
         }
         for member in choice.members.iter().filter_map(|id| team.iter().find(|m| m.id == *id)) {
             if list.iter().all(|r| r.choice.member != Some(member.id)) {

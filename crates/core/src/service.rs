@@ -110,7 +110,7 @@ pub use service_queue::{MergeOrder, QueuedMerge};
 pub use service_request::{CardRequest, RequestOf, RequestStart};
 pub use service_revert::{CardRevert, PlanRevert};
 pub use service_reviewers::{EffectiveReviewers, ReviewerWarning};
-use service_reviewers::{check_card_reviewers, reviewers_text, set_task_reviewers};
+use service_reviewers::{check_card_reviewers, pin_reviewers, reviewers_text, set_task_reviewers};
 use service_scope::*;
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_team::expand;
@@ -265,6 +265,9 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
     }
     if new.reviewers.is_some() {
         set_task_reviewers(tx, id, new.reviewers.as_ref())?;
+        if status == Status::Review {
+            pin_reviewers(tx, id)?;
+        }
     }
     // Only a new subtask can close a cycle: its parent waits on it. The error drops the transaction.
     if parent_id.is_some()

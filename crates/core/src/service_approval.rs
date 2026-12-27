@@ -270,6 +270,16 @@ impl Service {
                 let (id, reason) = row?;
                 found.insert(id, reason);
             }
+            // A card with no reviewer by the choice of the human: no agent approves it (P-143).
+            let sql = "SELECT id FROM tasks WHERE project_id = ?1 AND status = 'review' AND human_only = 0 \
+                       AND round_reviewers IS NOT NULL \
+                       AND NOT EXISTS (SELECT 1 FROM merge_queue q WHERE q.task_id = tasks.id)";
+            for id in column::<i64>(&self.conn, sql, project.id)? {
+                let task = load_task(&self.conn, id)?;
+                if !self.card_reviews(&task)? {
+                    found.entry(id).or_insert_with(|| "no reviewer; the card waits for your approval".to_string());
+                }
+            }
             // An approved card that the dispatcher does not finish (P-123).
             let next: HashSet<String> = self.auto_approvals(&project.key)?.into_iter().map(|a| a.reference).collect();
             let queued = service_queue::load_queue(&self.conn, "t.project_id = ?1", project.id)?;

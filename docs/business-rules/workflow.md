@@ -10,16 +10,20 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Reviewers** (P-122, `Workflow::reviewers`). A project can have 8 reviewers at most. The rule `review` is the first one, with the ID 0 and the name `review_name`, which can be empty. Its `enabled` turns the full step on or off. The others are in `extra_reviewers`. Each one has a name, an agent, a model, an effort, a profile, a mode, a prompt and `since`. `review_order` is `sequence` (default) or `parallel`. The section "Review" says how they work.
 
-**Reviewers of a card** (P-142, `Workflow::card_reviewers`, `service_reviewers.rs`). The human can choose the reviewers of one card. This choice is saved and read (`Service::card_reviewers`), but the runs do not use it yet: see [pending.md](../pending.md).
+**Reviewers of a card** (P-142, `Workflow::card_reviewers`, `service_reviewers.rs`). The human can choose the reviewers of one card. The runs use this choice (P-143). `Service::card_reviewers` reads it.
 
 - A card with no choice follows the project: all its reviewers, or none when the step "Reviewer" is off.
 - A choice has reviewers of the project (all of them, also the ones that the project gets later, or a fixed list) and members of the team, in the order of the selection. The reviewers of the project are first.
 - Two empty lists mean that the card has no reviewer. It waits for the human, also in an automatic project.
-- A choice with reviewers gives reviewers also when the step "Reviewer" is off. It does not turn on the step "Changes".
+- A choice with reviewers gives reviewers also when the step "Reviewer" is off. It does not turn on the step "Changes". With "Changes" off, or with no review round left, a `changes` leaves the card in `review` with the comment, and the human decides.
 - A member of the card has the negative ID of the member, the default prompt and the preset of the member. A member does not review two times.
 - An archived member and a removed reviewer are ignored. When a choice with reviewers has none that exists, the card follows the project.
 - A card has 8 reviewers at most. A write with more is an error. When the project gets a reviewer later, the last members stay out.
 - Only the human sets the choice, on a new card or on a change. The history of the card has the names (`reviewers`). A subtask, a card of a schedule and a new card of a plan have no choice.
+- A member that only the card has uses the default mode and the default prompt of a review, with the preset, the guideline and the memory of the member. In `runs.reviewer`, its ID is the negative ID of the member.
+- A round keeps the choice that the card had at its start (`tasks.round_reviewers`): the move to `review` or "Send to reviewer". A change of the choice counts in the next round.
+- A card with reviewers of its own also starts a review when it went to `review` before the step "Reviewer" was turned on.
+- A card with no reviewer has no review run, no "Send to reviewer" and no automatic approval. In an automatic project, `stalled_cards` gives it: `no reviewer; the card waits for your approval`.
 - The warnings (they stop nothing): the author also reviews; `max_runs` is less than 1 + the number of reviewers; a `changes` does not go to an agent, because the step "Changes" is off or there is no review round.
 
 `Service::set_workflow` checks the reviewers:
@@ -358,7 +362,7 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 - After a `changes`, no other reviewer starts, and the runs of the round in the queue stop. The reviewers at work continue. The card goes back to `todo` when the last one gives its verdict, fails or is stopped, also when it approves.
 - The setup of a worktree (P-64) runs in one process at a time. The other reviewers wait for it, and then do not run it again. A stopped run does not wait.
 - An author and a reviewer of a card never work at the same time. The reviewers of a card use one folder, so their build commands can wait for each other. Two reviewers with the same CLI that does not accept a conversation ID (for example Codex) and that start at the same time can lose the usage and "Continue" of their conversations.
-- A reviewer that was added after the start of a round does not review in it. A round starts when the card goes to `review`, or at the send of the human. A removed reviewer is not necessary. When the removal leaves all the other reviewers approved, the card shows the approval and waits for the human, also with `auto_approve`: only an `approve` merges.
+- A reviewer that was added after the start of a round does not review in it. A round starts when the card goes to `review`, or at the send of the human. A removed reviewer and an archived member are not necessary. When a round has no required reviewer, the card has no approval. When the removal leaves all the other reviewers approved, the card shows the approval and waits for the human, also with `auto_approve`: only an `approve` merges.
 - Each run uses the agent, the mode and the prompt of its reviewer, also with the reserve agent (P-95) and after "Try again".
 - `review_rounds` counts the rounds with a `changes`, not the verdicts. `max_runs` counts each run.
 - `{moves}` tells the reviewer the number of its run, that its `approve` is 1 of N, and if the next reviewer starts after it or the reviewers work at the same time.

@@ -939,3 +939,9 @@
 - **Decision** (2026-12-27): `tasks.reviewers` has the choice of the human: reviewers of the project and members. NULL = the card follows the project. Two empty lists = no reviewer. A choice with reviewers also applies when the step "Reviewer" is off.
 - **Reason**: Decision of the human (plan of kartaro#115): choose the reviewers of each card.
 - **Consequence**: An archived member and a removed reviewer stay in the saved choice and are ignored, so a restored member comes back. At the limit of 8, the reviewers of the project stay and the last members stay out. See [business-rules/workflow.md](../business-rules/workflow.md).
+
+## P-143 — A review round keeps the reviewers of its start
+
+- **Decision** (2026-12-27): The runs use the reviewers of the card (P-142). A round keeps the choice of its start, so a change counts in the next round. With no required reviewer, a card has no approval and no automatic merge. A choice with reviewers does not turn on the step "Changes".
+- **Reason**: Decision of the human (plan of kartaro#115). A change during a round must not change who must approve it, and an empty list is not an approval.
+- **Consequence**: `tasks.round_reviewers` has the choice of the present round. A card that follows the project keeps the behavior of P-123. See [business-rules/workflow.md](../business-rules/workflow.md).

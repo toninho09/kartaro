@@ -793,6 +793,15 @@ ALTER TABLE plans ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DE
 "#,
     // The reviewers that the human chose for a card, as JSON. NULL: the card follows the project (P-142).
     "ALTER TABLE tasks ADD COLUMN reviewers TEXT;",
+    // The choice of the reviewers that the present review round uses. A card gets it when it goes to
+    // `review` (P-143).
+    r#"
+ALTER TABLE tasks ADD COLUMN round_reviewers TEXT;
+UPDATE tasks SET round_reviewers = reviewers;
+CREATE TRIGGER tasks_round_reviewers AFTER UPDATE OF status ON tasks
+WHEN NEW.status = 'review' AND OLD.status <> 'review'
+BEGIN UPDATE tasks SET round_reviewers = reviewers WHERE id = NEW.id; END;
+"#,
 ];
 
 /// The version of the schema that this program writes.

@@ -3,7 +3,7 @@
 use super::service_team::active_team;
 use super::service_workflow::load_workflow;
 use super::*;
-use crate::workflow::{CardReviewers, MAX_REVIEWERS, Reviewer, RuleKind, Workflow};
+use crate::workflow::{CardReviewers, MAX_REVIEWERS, ReviewOrder, Reviewer, RuleKind, Workflow};
 
 /// Something that the human must know about the reviewers of a card. It does not stop a write.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +55,56 @@ pub(super) fn set_task_reviewers(tx: &Transaction, id: i64, choice: Option<&Card
     Ok(())
 }
 
+/// The reviewers of one review round of a card (P-143).
+pub(super) struct Round {
+    /// A card that follows the project also has them when the step "Reviewer" is off: a round that
+    /// started before keeps them.
+    pub reviewers: Vec<Reviewer>,
+    /// The card has reviewers of its own choice.
+    pub own: bool,
+    /// A review can start.
+    pub on: bool,
+}
+
+/// The round of a card with the choice `choice`.
+pub(super) fn round_of(
+    conn: &Connection,
+    wf: &Workflow,
+    project: i64,
+    choice: Option<&CardReviewers>,
+) -> Result<Round, Error> {
+    let Some(choice) = choice else {
+        return Ok(Round { reviewers: wf.reviewers(), own: false, on: wf.review.enabled });
+    };
+    let team = active_team(conn, project)?;
+    let reviewers = wf.card_reviewers(Some(choice), &team);
+    let own = !wf.chosen_reviewers(choice, &team).is_empty();
+    Ok(Round { own, on: !reviewers.is_empty(), reviewers })
+}
+
+/// The saved choice of the column `reviewers` or `round_reviewers`.
+pub(super) fn parse_choice(text: Option<String>) -> Result<Option<CardReviewers>, Error> {
+    let parse = |text: String| serde_json::from_str(&text);
+    text.map(parse).transpose().map_err(|e| Error::Invalid(format!("the saved reviewers are not valid: {e}")))
+}
+
+/// The choice of the present review round of a card.
+pub(super) fn round_choice(conn: &Connection, task_id: i64) -> Result<Option<CardReviewers>, Error> {
+    parse_choice(conn.query_row("SELECT round_reviewers FROM tasks WHERE id = ?1", [task_id], |r| r.get(0))?)
+}
+
+/// The round of the present review round of a card.
+pub(super) fn present_reviewers(conn: &Connection, wf: &Workflow, task: &Task) -> Result<Round, Error> {
+    round_of(conn, wf, task.project_id, round_choice(conn, task.id)?.as_ref())
+}
+
+/// A new review round starts: it uses the present choice of the card. The trigger of the database does the
+/// same when a card goes to `review`.
+pub(super) fn pin_reviewers(tx: &Transaction, task_id: i64) -> Result<(), Error> {
+    tx.execute("UPDATE tasks SET round_reviewers = reviewers WHERE id = ?1", [task_id])?;
+    Ok(())
+}
+
 fn reviewer_name(reviewer: &Reviewer) -> &str {
     if reviewer.name.is_empty() { "Reviewer" } else { &reviewer.name }
 }
@@ -94,6 +144,24 @@ fn warnings(wf: &Workflow, task: &Task, reviewers: &[Reviewer]) -> Vec<ReviewerW
 }
 
 impl Service {
+    /// `true` when an agent can review the card in its present round, or a run of it is active.
+    pub(crate) fn card_reviews(&self, task: &Task) -> Result<bool, Error> {
+        let wf = load_workflow(&self.conn, task.project_id)?;
+        let active: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND state IN ('queued', 'starting', 'running', 'waiting'))",
+            [task.id],
+            |r| r.get(0),
+        )?;
+        Ok(active || present_reviewers(&self.conn, &wf, task)?.on)
+    }
+
+    /// `true` when two or more reviewers of the card work at the same time (P-124).
+    pub(crate) fn parallel_review(&self, task_id: i64) -> Result<bool, Error> {
+        let task = load_task(&self.conn, task_id)?;
+        let wf = load_workflow(&self.conn, task.project_id)?;
+        Ok(wf.review_order == ReviewOrder::Parallel && present_reviewers(&self.conn, &wf, &task)?.reviewers.len() > 1)
+    }
+
     /// The reviewers of the card `reference` with its choice and the present workflow, and the warnings.
     pub fn card_reviewers(&self, reference: &str) -> Result<EffectiveReviewers, Error> {
         let task = find_task(&self.conn, reference)?;

@@ -342,6 +342,10 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     let description = up.description.as_deref().unwrap_or(&task.description);
     check_task_text(&new_title, description, new_tags.as_deref().unwrap_or(&task.tags), steps)?;
     let steps = serde_json::to_string(steps).map_err(|e| Error::Invalid(e.to_string()))?;
+    // Before the status: a card that goes to `review` now uses the new choice.
+    if let Some(choice) = &up.reviewers {
+        set_task_reviewers(tx, task.id, choice.as_ref())?;
+    }
     tx.execute(
         "UPDATE tasks SET title = ?1, description = ?2, status = ?3, position = ?4, priority = ?5,
                           human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9, steps = ?10,
@@ -367,9 +371,6 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     }
     if let Some(choice) = &agent {
         set_task_agent(tx, task.id, choice.as_ref())?;
-    }
-    if let Some(choice) = &up.reviewers {
-        set_task_reviewers(tx, task.id, choice.as_ref())?;
     }
     if let Some(tags) = &new_tags {
         tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [task.id])?;

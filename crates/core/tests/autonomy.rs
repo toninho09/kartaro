@@ -206,6 +206,32 @@ fn a_card_merges_after_the_approval_of_all_reviewers() {
 }
 
 #[test]
+fn the_reviewers_of_the_card_decide_the_merge() {
+    let mut b = Bench::new("card-reviewers", Autonomy::Automatic);
+    let draft = MemberDraft { name: "Ana".into(), choice: AgentChoice::of("codex"), ..Default::default() };
+    let ana = b.s.create_member(&Actor::Human, "api", draft).unwrap();
+    let mut card = |title: &str, project: Vec<i64>, members: Vec<i64>| {
+        let reviewers = Some(CardReviewers { project: Some(project), members });
+        let new = NewTask { title: title.into(), reviewers, ..Default::default() };
+        b.s.create_task(&Actor::Human, "api", new).unwrap().reference
+    };
+    let (two, nobody) = (card("two", vec![0], vec![ana]), card("nobody", vec![], vec![]));
+    b.work(&two, "f", "x\n");
+    b.verdict(&two, Verdict::Approve);
+    // One approval of two: no merge.
+    b.merge();
+    assert_eq!(b.status(&two), Status::Review);
+    b.verdict(&two, Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status(&two), Status::Done);
+
+    b.work(&nobody, "g", "y\n");
+    b.merge();
+    assert_eq!(b.status(&nobody), Status::Review);
+    assert!(b.last_run(&nobody).rule != RuleKind::Review);
+}
+
+#[test]
 fn an_approval_after_a_removal_waits_for_the_human() {
     let mut b = Bench::new("removal", Autonomy::Automatic);
     let mut wf = b.s.workflow("api").unwrap();

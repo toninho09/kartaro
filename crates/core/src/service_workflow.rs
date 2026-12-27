@@ -1,5 +1,6 @@
 //! The business rules of the workflow (P-32): which cards start an agent, and when a run ends.
 
+use super::service_reviewers::{parse_choice, present_reviewers, round_choice, round_of};
 use super::*;
 use crate::TaskDetail;
 use std::collections::HashSet;
@@ -216,13 +217,13 @@ fn present_round(runs: &[Run], entry: i64) -> (i64, Vec<&Run>) {
 /// The reviewers that must approve a round with the runs `runs`. A reviewer that was added after the start
 /// of the round is not one of them. A round that the human sent (`round` > 0) starts at its first run, and
 /// it always has the first reviewer. The other rounds start when the card goes to `review`.
-fn required_reviewers(wf: &Workflow, runs: &[&Run], status_at: i64) -> Vec<Reviewer> {
+fn required_reviewers(reviewers: Vec<Reviewer>, runs: &[&Run], status_at: i64) -> Vec<Reviewer> {
     let sent = runs.iter().filter(|r| r.round > 0).map(|r| r.created_at).min();
     let in_round = |r: &Reviewer| match sent {
         Some(at) => r.id == 0 || r.since <= at,
         None => r.since <= status_at,
     };
-    wf.reviewers().into_iter().filter(in_round).collect()
+    reviewers.into_iter().filter(in_round).collect()
 }
 
 fn approved(runs: &[&Run], reviewer: i64) -> bool {
@@ -232,7 +233,7 @@ fn approved(runs: &[&Run], reviewer: i64) -> bool {
 /// `runs` has the runs of one card. A reviewer without a name is the first one.
 fn reviewer_progress(
     conn: &Connection,
-    wf: &Workflow,
+    reviewers: Vec<Reviewer>,
     runs: &[Run],
     entry: i64,
     status_at: i64,
@@ -260,7 +261,7 @@ fn reviewer_progress(
         };
         Ok(ReviewerProgress { name, agent: choice.agent, member: choice.member, state })
     };
-    required_reviewers(wf, &done, status_at).into_iter().map(progress).collect()
+    required_reviewers(reviewers, &done, status_at).into_iter().map(progress).collect()
 }
 
 /// `true` when the run `id` is the last one of its step, so it can start again. Each reviewer of the
@@ -278,14 +279,20 @@ fn is_latest(runs: &[Run], id: i64) -> bool {
 /// The reviewers that can get a new run now (P-123). No reviewer starts after a `changes` in the round. In
 /// sequence, only the first one without an approval starts, and only when it has no run. In parallel, all the
 /// reviewers without a run start.
-fn open_reviewers(wf: &Workflow, runs: &[Run], entry: i64, status_at: i64) -> Vec<Reviewer> {
+fn open_reviewers(
+    order: ReviewOrder,
+    reviewers: Vec<Reviewer>,
+    runs: &[Run],
+    entry: i64,
+    status_at: i64,
+) -> Vec<Reviewer> {
     let done = present_round(runs, entry).1;
     if done.iter().any(|r| r.verdict == Some(Verdict::Changes)) {
         return Vec::new();
     }
     let new = |r: &Reviewer| done.iter().all(|run| run.reviewer != r.id);
-    let mut list = required_reviewers(wf, &done, status_at).into_iter();
-    match wf.review_order {
+    let mut list = required_reviewers(reviewers, &done, status_at).into_iter();
+    match order {
         ReviewOrder::Parallel => list.filter(new).collect(),
         ReviewOrder::Sequence => list.find(|r| !approved(&done, r.id)).filter(new).into_iter().collect(),
     }
@@ -318,6 +325,10 @@ fn close_round(tx: &Transaction, task_id: i64, actor: Option<&Actor>) -> Result<
 
 /// The mode and the prompt of a run: of the reviewer for a review, else of the rule.
 fn run_setup(wf: &Workflow, rule: RuleKind, reviewer: i64) -> (Option<RunMode>, String) {
+    // A member that only the card has: the default mode and prompt of a review.
+    if rule == RuleKind::Review && reviewer < 0 {
+        return (None, String::new());
+    }
     let found = (rule == RuleKind::Review).then(|| wf.reviewers().into_iter().find(|r| r.id == reviewer)).flatten();
     found.map_or_else(|| (wf.rule(rule).mode, wf.rule(rule).prompt.clone()), |r| (r.mode, r.prompt))
 }
@@ -397,18 +408,20 @@ fn candidates(
             _ => RuleKind::Work,
         };
         let mut active = runs.iter().filter(|r| r.state.active());
-        if !wf.rule(kind).enabled {
-        } else if kind == RuleKind::Review {
+        if kind == RuleKind::Review {
+            let round = present_reviewers(conn, wf, &task)?;
             let free = match wf.review_order {
                 ReviewOrder::Parallel => active.all(|r| r.rule == RuleKind::Review),
                 ReviewOrder::Sequence => active.next().is_none(),
             };
-            let old = present_round(&runs, entry).0 == 0 && task.status_at < wf.review_since;
-            if free && !old {
-                let open = open_reviewers(wf, &runs, entry, task.status_at);
+            // A card with its own reviewers does not depend on the time when the step was turned on.
+            let old = !round.own && present_round(&runs, entry).0 == 0 && task.status_at < wf.review_since;
+            if round.on && free && !old {
+                let open = open_reviewers(wf.review_order, round.reviewers, &runs, entry, task.status_at);
                 starts.extend(open.into_iter().map(|r| (None, Some(r))));
             }
-        } else if active.next().is_none()
+        } else if wf.rule(kind).enabled
+            && active.next().is_none()
             && task.owner.is_none()
             && !runs.iter().any(|r| r.entry == entry && r.rule == kind)
         {
@@ -839,7 +852,12 @@ fn send_rule_in(conn: &Connection, task: &Task, project: &Project) -> Result<Opt
         _ => return Ok(None),
     };
     let wf = load_workflow(conn, project.id)?;
-    Ok(wf.rule(kind).enabled.then_some(kind))
+    // A send to the reviewers opens a new round, so it uses the present choice of the card.
+    let on = match kind {
+        RuleKind::Review => round_of(conn, &wf, project.id, task.reviewers.as_ref())?.on,
+        _ => wf.rule(kind).enabled,
+    };
+    Ok(on.then_some(kind))
 }
 
 fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Result<(), Error> {
@@ -1035,7 +1053,8 @@ impl Service {
     }
 
     /// The reviewers of each card in `review` that has 2 or more of them and a review run in the present
-    /// stay (P-124). It reads all the cards with a fixed number of queries, and one for each project.
+    /// stay (P-124). It reads all the cards with a fixed number of queries, one for each project and one for
+    /// each card with its own reviewers.
     pub fn review_progress(&self) -> Result<HashMap<i64, Vec<ReviewerProgress>>, Error> {
         let mut runs: HashMap<i64, Vec<Run>> = HashMap::new();
         let tail = "WHERE r.id > ?1 AND r.rule = 'review' AND t.status = 'review' ORDER BY r.id";
@@ -1044,12 +1063,14 @@ impl Service {
         }
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.id, t.project_id, t.status_at, COALESCE((SELECT MAX(id) FROM task_changes \
-                 WHERE task_id = t.id AND field = 'status'), 0) FROM tasks t WHERE t.status = 'review'",
+                 WHERE task_id = t.id AND field = 'status'), 0), t.round_reviewers \
+                 FROM tasks t WHERE t.status = 'review'",
         )?;
-        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
         let mut workflows = HashMap::new();
         let mut found = HashMap::new();
-        for (task_id, project_id, status_at, entry) in rows.collect::<Result<Vec<(i64, i64, i64, i64)>, _>>()? {
+        for row in rows.collect::<Result<Vec<(i64, i64, i64, i64, Option<String>)>, _>>()? {
+            let (task_id, project_id, status_at, entry, choice) = row;
             let Some(runs) = runs.get(&task_id).filter(|runs| runs.iter().any(|r| r.entry == entry)) else {
                 continue;
             };
@@ -1057,7 +1078,8 @@ impl Service {
                 Entry::Occupied(wf) => wf.into_mut(),
                 Entry::Vacant(slot) => slot.insert(load_workflow(&self.conn, project_id)?),
             };
-            let reviewers = reviewer_progress(&self.conn, wf, runs, entry, status_at)?;
+            let round = round_of(&self.conn, wf, project_id, parse_choice(choice)?.as_ref())?;
+            let reviewers = reviewer_progress(&self.conn, round.reviewers, runs, entry, status_at)?;
             if reviewers.len() > 1 {
                 found.insert(task_id, reviewers);
             }
@@ -1088,7 +1110,10 @@ impl Service {
             let runs = load_runs(&self.conn, "WHERE r.task_id = ?1 ORDER BY r.id", task_id)?;
             let done = present_round(&runs, last_entry(&self.conn, task_id)?.0).1;
             let changes = done.iter().any(|r| r.verdict == Some(Verdict::Changes));
-            let all = required_reviewers(&wf, &done, status_at).iter().all(|r| approved(&done, r.id));
+            let round = round_of(&self.conn, &wf, project_id, round_choice(&self.conn, task_id)?.as_ref())?;
+            let required = required_reviewers(round.reviewers, &done, status_at);
+            // With no required reviewer, nobody approved the card: `all` of an empty list is `true`.
+            let all = !required.is_empty() && required.iter().all(|r| approved(&done, r.id));
             if done.is_empty() || changes || !all {
                 continue;
             }
@@ -1266,16 +1291,22 @@ impl Service {
             Some(id) if rule != RuleKind::Review => plan_agent(&tx, &task, id, &wf, rule)?,
             _ => None,
         };
-        let choice = planned.map_or_else(|| wf.agent_for(&task, rule), |(_, choice)| choice);
+        let mut choice = planned.map_or_else(|| wf.agent_for(&task, rule), |(_, choice)| choice);
+        let mut reviewer = 0;
         let entry = last_entry(&tx, task.id)?.0;
         // A send to the reviewers opens a round, from the first one (P-123).
         let round = if rule == RuleKind::Review {
+            pin_reviewers(&tx, task.id)?;
+            // `send_rule_in` refused a card with no reviewer.
+            if let Some(first) = present_reviewers(&tx, &wf, &task)?.reviewers.into_iter().next() {
+                (reviewer, choice) = (first.id, first.choice);
+            }
             let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
             present_round(&runs, entry).0 + 1
         } else {
             0
         };
-        let new = NewRun { task_id: task.id, rule, entry, reviewer: 0, round };
+        let new = NewRun { task_id: task.id, rule, entry, reviewer, round };
         let id = queue_run(&tx, &wf, new, choice, config)?;
         set_state(&tx, &find_run(&tx, id)?, RunState::Queued, "")?;
         tx.commit()?;
@@ -1527,12 +1558,13 @@ impl Service {
         let mut lines = vec!["The moves of this card, with the settings of the project now:".to_string()];
         if run.rule == RuleKind::Review {
             let runs = load_runs(&self.conn, "WHERE r.task_id = ?1 ORDER BY r.id DESC", run.task_id)?;
-            let status_at = load_task(&self.conn, run.task_id)?.status_at;
+            let task = load_task(&self.conn, run.task_id)?;
             let done: Vec<&Run> = runs
                 .iter()
                 .filter(|r| r.rule == RuleKind::Review && (r.entry, r.round) == (run.entry, run.round))
                 .collect();
-            let required = required_reviewers(&wf, &done, status_at);
+            let round = present_reviewers(&self.conn, &wf, &task)?;
+            let required = required_reviewers(round.reviewers, &done, task.status_at);
             let next = required.iter().any(|r| r.id != run.reviewer && !approved(&done, r.id));
             let parallel = wf.review_order == ReviewOrder::Parallel;
             let count = required.len();
@@ -1570,8 +1602,9 @@ impl Service {
                 project.check_command
             );
         }
-        review +=
-            if wf.review.enabled { " Then an agent reviews the code." } else { " Then the human reviews the code." };
+        let choice = load_task(&self.conn, run.task_id)?.reviewers;
+        let agent = round_of(&self.conn, &wf, project.id, choice.as_ref())?.on;
+        review += if agent { " Then an agent reviews the code." } else { " Then the human reviews the code." };
         lines.push(review);
         lines.push(if project.agents_can_finish {
             "- done and archived: the project permits them, but this work ends in review.".into()
@@ -1619,9 +1652,8 @@ impl Service {
             updated = moved;
         }
         let done = present_round(&runs, run.entry).1;
-        let completes = required_reviewers(&wf, &done, task.status_at)
-            .iter()
-            .all(|r| r.id == run.reviewer || approved(&done, r.id));
+        let required = required_reviewers(present_reviewers(&tx, &wf, &task)?.reviewers, &done, task.status_at);
+        let completes = !required.is_empty() && required.iter().all(|r| r.id == run.reviewer || approved(&done, r.id));
         if verdict == Verdict::Approve && wf.auto_approve && completes {
             // The dispatcher merges the card (P-84).
             tx.execute("UPDATE runs SET auto_approve = 1 WHERE id = ?1", [run.id])?;

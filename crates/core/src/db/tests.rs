@@ -397,7 +397,7 @@ fn migration_63_keeps_a_pending_alert_for_the_command() {
 #[test]
 fn a_card_from_before_the_reviewers_follows_the_project() {
     let conn = Connection::open_in_memory().unwrap();
-    let last = MIGRATIONS.len() - 1;
+    let last = MIGRATIONS.len() - 2;
     conn.execute_batch(&MIGRATIONS[..last].join("\n")).unwrap();
     conn.execute_batch(
         "INSERT INTO projects (key, name, position) VALUES ('api', 'API', 1); \
@@ -405,7 +405,7 @@ fn a_card_from_before_the_reviewers_follows_the_project() {
          updated_at, status_at) VALUES (1, 1, 't', '', 'todo', 1, 'human', 1, 1, 1)",
     )
     .unwrap();
-    conn.execute_batch(MIGRATIONS[last]).unwrap();
+    conn.execute_batch(&MIGRATIONS[last..].join("\n")).unwrap();
     let saved: Option<String> = conn.query_row("SELECT reviewers FROM tasks", [], |r| r.get(0)).unwrap();
     assert_eq!(saved, None);
 }

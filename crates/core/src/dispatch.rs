@@ -408,7 +408,7 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
         part.replace("{ref}", &run.reference).replace("{moves}", &moves)
     });
     // A prompt with no `{moves}` must still have the number: reviewers can work at the same time.
-    if moves.is_empty() && run.rule == crate::RuleKind::Review && svc.workflow(&run.project)?.parallel_reviewers() {
+    if moves.is_empty() && run.rule == crate::RuleKind::Review && svc.parallel_review(run.task_id)? {
         prompt += "\n\n";
         prompt += &crate::service::run_number_line(run.id);
     }
