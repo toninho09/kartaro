@@ -414,6 +414,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-188 | 2026-12-26 | Accepted | The charts "Timeline" show the newest first: the last stage and the latest start. |
 | G-189 | 2026-12-27 | Accepted | The header of the board has a "Member" menu that writes the `member:` terms. |
 | G-190 | 2026-12-27 | Accepted | The task dialog has a section "Timeline" with the phases of its card. |
+| G-191 | 2026-12-27 | Accepted | The task dialog chooses the reviewers of a card in a menu of check boxes. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

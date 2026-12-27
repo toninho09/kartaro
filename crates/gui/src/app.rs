@@ -40,6 +40,7 @@ mod reload;
 mod request;
 mod revert;
 mod review;
+mod reviewer_picker;
 mod schedules;
 mod selection;
 mod settings;
@@ -399,6 +400,10 @@ pub struct KartaroApp {
     reviewing: HashSet<i64>,
     /// The agent of the open card (P-41).
     card_picker: Entity<AgentPicker>,
+    /// The "Reviewers" field of the task dialog (P-142).
+    reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
+    /// The workflow of the open card and its reviewers.
+    detail_reviewers: Option<(kartaro_core::Workflow, kartaro_core::EffectiveReviewers)>,
     /// The models and the profiles that the agent CLIs gave (P-44).
     agent_lists: HashMap<AgentListKey, AgentList>,
     /// The defaults of each CLI in Settings → Agents (P-44).

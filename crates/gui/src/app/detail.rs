@@ -24,6 +24,7 @@ use kartaro_core::{config, connect, run, session};
 
 use super::dialogs::{PendingDiscard, TASK_W};
 use super::members::warning_line;
+use super::reviewer_picker::warning_text;
 use crate::theme::px;
 
 mod agent;
@@ -185,6 +186,9 @@ impl KartaroApp {
             .child(property(Lucide::CircleUser, "Owner", owner, cx))
             .child(property(Lucide::User, "Human only", human.into_any_element(), cx))
             .when(self.detail_agent, |d| d.child(property(Lucide::Bot, "Agent", self.agent_field(t, cx), cx)))
+            .when(self.detail_agent || t.reviewers.is_some(), |d| {
+                d.child(property(Lucide::Users, "Reviewers", self.reviewers_field(t, cx), cx))
+            })
             .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
             .child(property(Lucide::Link, "Waits on", self.waits_field(Some(t), cx), cx))
             .child(property(Lucide::ListChecks, "Steps", self.steps_field(cx), cx));
@@ -730,10 +734,25 @@ impl KartaroApp {
     fn agent_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
         let choice = t.agent.clone().unwrap_or_default();
         self.card_picker.update(cx, |p, cx| p.sync(&choice, None, Some(&t.project), cx));
-        // A member of the card that is also a reviewer can review its own work (P-138).
-        let reviewer = choice.member.filter(|id| self.reviewing.contains(id));
-        let warning = reviewer.and_then(|id| self.self_review_text(&[id])).map(warning_line);
-        v_flex().w_full().gap_1().child(self.card_picker.clone()).children(warning).into_any_element()
+        self.card_picker.clone().into_any_element()
+    }
+
+    /// The reviewers of this card and the warnings of the core (P-142).
+    fn reviewers_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let Some((wf, now)) = &self.detail_reviewers else { return muted("Cannot read the reviewers.", cx) };
+        self.reviewer_picker.update(cx, |p, _| p.sync(&t.project, wf, t.reviewers.as_ref()));
+        let warnings = now.warnings.iter().map(|w| warning_line(warning_text(w)));
+        let color = cx.theme().muted_foreground;
+        let next = (t.status == Status::Review)
+            .then(|| div().text_xs().text_color(color).child("A change applies to the next review round."));
+        v_flex()
+            .w_full()
+            .py_1()
+            .gap_1()
+            .child(self.reviewer_picker.clone())
+            .children(warnings)
+            .children(next)
+            .into_any_element()
     }
 
     // --------------------------------------------------------- new card dialog

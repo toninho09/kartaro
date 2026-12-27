@@ -1264,3 +1264,11 @@
 - **Decision**: The section "Timeline" is before "Activity" and uses the chart component of G-185 as a section: the height of its rows, no vertical scroll, and a column of labels of 140 px. The first row is the card and the other rows are its phases. A card that did not start has no section.
 - **Reason**: Decision of the human (plan of kartaro#114). One row for each phase makes the rounds of review visible. The task side of the split dialog can be 360 px wide.
 - **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md). The small card, MCP and the CLI have no timeline.
+
+## G-191 — The task dialog chooses the reviewers of a card
+
+- **Date**: 2026-12-27
+- **Status**: Accepted
+- **Decision**: "Reviewers" is below "Agent". It is a popover with check boxes that stays open, not a menu that closes after each selection. The picker is one component (`app/reviewer_picker.rs`), so that the plan and the dialog "New card" can use it. A change saves at once, as the field "Agent". The warnings of the core are under the field and replace the warning of P-138 under "Agent".
+- **Reason**: The human marks more than one reviewer, and one click for each opening is slow. The warning of the core uses the reviewers of the card and its route, so it is correct for a card with its own reviewers.
+- **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md).

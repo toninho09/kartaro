@@ -469,6 +469,7 @@ impl KartaroApp {
             }
             self.read_revertable();
             self.read_card_line();
+            self.read_card_reviewers();
             self.sync_code(cx);
         }
         if let Some((_, view)) = &self.floating {
@@ -505,6 +506,15 @@ impl KartaroApp {
         ok
     }
 
+    /// Reads the reviewers of the open card. The renders run no SQL (G-67).
+    fn read_card_reviewers(&mut self) {
+        let read = self.detail.as_ref().and_then(|d| {
+            let wf = self.svc.workflow(&d.task.project).or_log("read.workflow")?;
+            Some((wf, self.svc.card_reviewers(&d.task.reference).or_log("read.card_reviewers")?))
+        });
+        self.detail_reviewers = read;
+    }
+
     /// Puts the task and its activity in the task dialog fields.
     pub(super) fn fill_detail(&mut self, d: TaskDetail, window: &mut Window, cx: &mut Context<Self>) {
         let tags = d.task.tags.join(", ");
@@ -538,6 +548,7 @@ impl KartaroApp {
         self.detail_baseline = Some(baseline);
         self.read_revertable();
         self.read_card_line();
+        self.read_card_reviewers();
         self.card_zoom.go_to_end();
         self.card_zoom.unhover();
         self.sync_code(cx);

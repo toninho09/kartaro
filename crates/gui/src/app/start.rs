@@ -1,5 +1,6 @@
 //! The start of the board: the state, the watcher and the screenshot.
 
+use super::reviewer_picker::{ReviewerPicker, ReviewersPicked};
 use super::*;
 
 impl KartaroApp {
@@ -64,6 +65,11 @@ impl KartaroApp {
         cx.subscribe_in(&card_picker, window, |this, _, AgentPicked(choice), _, cx| {
             let choice = (!choice.agent.is_empty() || choice.member.is_some()).then(|| choice.clone());
             this.update_selected(TaskUpdate { agent: Some(choice), ..Default::default() }, cx);
+        })
+        .detach();
+        let reviewer_picker = ReviewerPicker::new(cx);
+        cx.subscribe_in(&reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
+            this.update_selected(TaskUpdate { reviewers: Some(choice.clone()), ..Default::default() }, cx);
         })
         .detach();
         let custom_models_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example gpt-6, opus"));
@@ -372,6 +378,8 @@ impl KartaroApp {
             members: Vec::new(),
             reviewing: HashSet::new(),
             card_picker,
+            reviewer_picker,
+            detail_reviewers: None,
             agent_lists: HashMap::new(),
             default_pickers: Vec::new(),
             custom_models_input,
