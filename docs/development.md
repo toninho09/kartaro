@@ -103,6 +103,7 @@ A push of a `v*` tag publishes the release. Do these steps for each version:
 | `crates/core/src/filter.rs` (unit) | Search parser. |
 | `crates/core/src/repo.rs` (unit) | Remote normalization. |
 | `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |
+| `crates/web/tests/server.rs` | The web interface with real requests: the login, the headers, the escaped text, no write, the events. |
 | `crates/cli/tests/cli.rs` | Each CLI command on a temporary data folder: `project add/link/list/rename/archive/delete`, `add`, `list`, `move`, `done`, `comment`, `log`, `export`, the default project of a linked repo, and the errors. |
 
 ## Manual runs without touching your data

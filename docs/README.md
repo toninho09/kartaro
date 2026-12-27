@@ -11,6 +11,7 @@ This folder has the reference of Kartaro: the rules, the tools, the GUI, the dat
 | [mcp.md](mcp.md) | Agents and users | The MCP server: the tools, the questions, the code rounds, the plans, the reply format, real replies, the agent loop. |
 | [search.md](search.md) | All | The search syntax of the GUI, the MCP and the CLI. |
 | [cli.md](cli.md) | Users | The commands of the `kartaro` binary. |
+| [web.md](web.md) | Users | The board in a browser: the start, the login, the access from another computer. |
 
 ## Reference
 

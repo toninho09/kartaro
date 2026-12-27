@@ -15,7 +15,7 @@ CARGO_SHORT := --quiet --message-format short
 # macOS (3.81) ignores `.SHELLFLAGS`.
 TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
 
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-app test-mcp test-cli build release run timing seed perf shot docs-shots landing-images coverage clean
+.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-app test-mcp test-web test-cli build release run timing seed perf shot docs-shots landing-images coverage clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -46,6 +46,9 @@ test-core: ## Core tests only (no GPUI build, fast)
 
 test-app: ## Tests of the code that the interfaces share (no GPUI build)
 	@set -o pipefail; cargo test --quiet -p kartaro-app 2>&1 | $(TEST_FILTER)
+
+test-web: ## Tests of the web interface (no GPUI build)
+	@set -o pipefail; cargo test --quiet -p kartaro-web 2>&1 | $(TEST_FILTER)
 
 test-mcp: ## MCP tests only (no GPUI build)
 	@set -o pipefail; cargo test --quiet -p kartaro-mcp 2>&1 | $(TEST_FILTER)

@@ -2,7 +2,7 @@
 
 ## P-01 — Kanban for humans and agents, with a native GUI
 
-- **Date**: 2026-12-19 · **Status**: Accepted
+- **Date**: 2026-12-19 · **Status**: Accepted, changed in part by P-146 (a web interface next to the GUI)
 - **Decision**: Make a kanban board like [kanzo](https://github.com/emanuele-em/kanzo). Use a native GPUI GUI, not a web UI. The board is the interface between AI agents and humans.
 - **Reason**: Performance is a requirement. MCP is part of the core from the start.
 
@@ -957,3 +957,15 @@
 - **Decision** (2026-12-27): A member has an agent and, if the human wants, a reserve agent. During a usage limit the order is: the agent of the member, its reserve agent, the reserve agent of the project (P-95). A run waits for the reset only when none of them can start. All the other rules of P-95 and P-134 apply.
 - **Reason**: Decision of the human (2026-12-27). The members have different work, so one reserve agent for the project is not correct for all of them.
 - **Consequence**: `team_members.reserve` has the choice. `find_reserve` in `crates/core/src/service_workflow.rs` selects the agent, for the cards and the schedules. See [business-rules/workflow.md](../business-rules/workflow.md).
+
+## P-146 — A web interface next to the native GUI
+
+- **Decision** (2026-12-27): `kartaro serve` shows the projects, the board and the cards in a browser. This changes P-01: the native GUI stays the main interface. The first version only reads: it changes no card, marks no card as seen and starts no agent. The server makes the HTML in Rust (`axum`, `maud`), and htmx puts the changes in the page.
+- **Reason**: Request of the human (2026-12-27): use the board from another computer, alone, with the native GUI still in use. HTML from the server uses the Rust types directly. A client in WebAssembly needs a second model with JSON, because the core uses SQLite, git and processes.
+- **Consequence**: One binary has the two interfaces, and it needs no other file. The code that they share is in `kartaro-app` (A-45). See [web.md](../web.md).
+
+## P-147 — The web interface always needs a token and listens only on this computer
+
+- **Decision** (2026-12-27): Each page needs a login with the token of `secrets.toml` (`web_token`), also on `localhost`. The server listens only on `127.0.0.1`, with no option for another address. The access from outside goes through SSH or Tailscale. The browser gets a random session, not the token.
+- **Reason**: The board starts processes on the computer of the human. The sandbox keeps the network open, so an agent can open the port, but it cannot read the data folder. A tunnel gives the encryption, and Kartaro does not have to keep certificates.
+- **Consequence**: A session ends when the server stops. The command prints the host `kartaro.localhost`, because a browser sends a cookie to all the ports of a host name. See [web.md](../web.md#security).

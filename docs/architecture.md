@@ -13,7 +13,8 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `kartaro-mcp` | `crates/mcp` | MCP server over stdio (`rmcp`), text replies. | core |
 | `kartaro-app` | `crates/app` | What each interface for a human needs, with no user interface: the content of the views, the flows, the notices (A-45). | core |
 | `kartaro-gui` | `crates/gui` | GPUI app and notifications. On macOS also the menu bar item and the Dock badge, on Linux the tray icon. | core, app, `gpui`, `gpui-component`, `objc2-app-kit`, `ksni` |
-| `kartaro` | `crates/cli` | The binary. `clap` commands. | core, mcp, gui |
+| `kartaro-web` | `crates/web` | The web interface of `kartaro serve`, to read only (P-146). See [web.md](web.md). | core, app, `axum`, `maud` |
+| `kartaro` | `crates/cli` | The binary. `clap` commands. | core, mcp, gui, web |
 
 `kartaro-core` has no GPUI dependency. The core and MCP tests compile without the GUI.
 
@@ -149,6 +150,7 @@ The runs of Codex and Antigravity CLI did not use "Skip permissions".
 ```
 
 - `kartaro` with no command opens the GUI.
+- `kartaro serve` is one more process that opens the same database. It serves the web interface on `127.0.0.1` (P-146).
 - Each agent CLI starts its own `kartaro mcp` process. In the sandbox, this process only relays to `kartaro mcp-serve` (M-41).
 - There is no permanent server process. The GUI can be closed. Agents still work.
 - Each step of the dispatcher, in the GUI or in `kartaro work`, collects the external alerts and starts `kartaro alert-exec` when one is due. The step does not wait for the command. With the GUI and `kartaro work` closed, no alert goes out.
@@ -190,7 +192,7 @@ The GUI and `kartaro mcp` make one copy of the database each day in `backups/` a
 
 All the Kartaro processes write `logs/kartaro.log` in the data folder (A-29, `crates/core/src/journal.rs`). It is not in the database: it also has the errors of the database, and a line does not wake the processes that wait for a change. "Settings → Log" shows it (G-128).
 
-One line has the time, the level, the source (`gui`, `mcp` or `cli`), the process ID, the operation, the card or project, and the text, with a tab between them.
+One line has the time, the level, the source (`gui`, `mcp`, `web` or `cli`), the process ID, the operation, the card or project, and the text, with a tab between them.
 
 | Level | Content |
 |---|---|
@@ -218,6 +220,7 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
   When the view is one project with no filter and each event is of one task, the GUI loads only the tasks of
   the events (`task_by_id`) and puts their cards in the columns. Each other change reads the full board.
   After its own writes, the GUI moves its cursor to `last_seq()`. So it does not notify the user about the user's own actions.
+- **Web**: `watch_database` sends the number of the last event to each open page, and the page reads its content again.
 - **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and wait for a change until the answer comes or the timeout ends. Other tools of the same server keep working.
 
 - **Dispatcher** (the GUI and `kartaro work`): an error in one part of a step, for example in one project, does not stop the other parts (A-30). One step after a change, at most one each second. Without a change, `Dispatcher::pause` gives the time to the next step: 5 s while an agent works or a card waits for one, else the time of the next schedule, 60 s at most. The GUI looks at this time each 5 s.
@@ -335,7 +338,7 @@ A destination is ready when it is on and has all that a send needs: `telegram` n
 
 ## Secrets file
 
-`secrets.toml` is in the data folder. Code: `crates/core/src/secrets.rs`. It has the secrets of the integrations, one key for each: `telegram_token`, `slack_webhook_url`, `slack_bot_token`, `ntfy_topic` and `ntfy_token`.
+`secrets.toml` is in the data folder. Code: `crates/core/src/secrets.rs`. It has the secrets of the integrations, one key for each: `telegram_token`, `slack_webhook_url`, `slack_bot_token`, `ntfy_topic` and `ntfy_token`. `web_token` is the login of the web interface (P-147).
 
 - Only the user can read the file (mode 0600 on Linux and macOS). Kartaro corrects a wider mode when it reads the file. On Windows the file has the access of the data folder.
 - A write goes to a new private file, which then replaces `secrets.toml`.

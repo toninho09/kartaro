@@ -409,6 +409,10 @@ An alert always has the title and the text, for example the question of the agen
 
 The board or `kartaro work` must run. When both are closed, nothing goes out.
 
+### See the board in a browser
+
+`kartaro serve` shows the board in a browser, to read only. It prints the address and the token of the login. To open it from your phone or another computer, see [web.md](web.md#access-from-another-computer).
+
 ## 10. Troubleshoot
 
 | Problem | Cause | Fix |

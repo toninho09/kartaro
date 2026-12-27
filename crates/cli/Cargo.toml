@@ -13,6 +13,7 @@ path = "src/main.rs"
 kartaro-core.workspace = true
 kartaro-mcp.workspace = true
 kartaro-gui.workspace = true
+kartaro-web.workspace = true
 clap = { version = "4.6", features = ["derive"] }
 serde_json.workspace = true
 anyhow.workspace = true

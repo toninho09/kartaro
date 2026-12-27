@@ -18,7 +18,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 
 | ID | Date | Status | Decision |
 |---|---|---|---|
-| P-01 | 2026-12-19 | Accepted | Kanban for humans and agents, like kanzo, with a native GPUI GUI. |
+| P-01 | 2026-12-19 | Accepted | Kanban for humans and agents, like kanzo, with a native GPUI GUI. P-146 adds a web interface. |
 | P-02 | 2026-12-19 | Changed | macOS only in v1. Replaced by G-95. |
 | P-03 | 2026-12-19 | Accepted | Seven fixed columns, with `awaiting_human`. |
 | P-04 | 2026-12-19 | Accepted | After the human answers, the task goes back to `doing` with the same agent. |
@@ -227,6 +227,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-42 | 2026-12-25 | Accepted | The sandbox closes the services of the system, and the CLIs of the keyring keep the session D-Bus. |
 | A-43 | 2026-12-25 | Accepted | A hostile agent proves the sandbox, and CI cannot skip it. |
 | A-44 | 2026-12-27 | Accepted | The human can block programs in the sandbox. |
+| A-45 | 2026-12-27 | Accepted | The code that the interfaces share is in `kartaro-app`. |
+| A-46 | 2026-12-27 | Accepted | A save of `config.toml` writes only the changed values. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -466,3 +468,5 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-143 | 2026-12-27 | Accepted | A review round keeps the reviewers that the card had at its start. |
 | P-144 | 2026-12-27 | Accepted | A plan can choose the reviewers of each card. |
 | P-145 | 2026-12-27 | Accepted | A member can have its own reserve agent; it comes before the one of the project. |
+| P-146 | 2026-12-27 | Accepted | A web interface next to the native GUI, first to read only. |
+| P-147 | 2026-12-27 | Accepted | The web interface always needs a token and listens only on this computer. |

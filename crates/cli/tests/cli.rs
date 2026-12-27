@@ -766,3 +766,28 @@ esac
     assert!(list.contains("#7 T  -> api#1") && list.contains("#50 T  [bug]"), "{list}");
     run(&["request-exec", "api"]);
 }
+
+#[test]
+fn serve_prints_its_address_and_asks_for_the_token() {
+    use std::io::{BufRead, BufReader, Read, Write};
+
+    let home = Home::new("serve");
+    let mut server = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .args(["serve", "--port", "0"])
+        .env("KARTARO_HOME", &home.dir)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let lines = BufReader::new(server.stdout.take().unwrap()).lines().map(Result::unwrap);
+    let lines: Vec<String> = lines.take(3).collect();
+    let token = lines[0].strip_prefix("the token of the login is ").unwrap();
+    assert_eq!(home.ok(&["serve", "--show-token"]), token);
+    let port = lines[2].strip_prefix("open http://kartaro.localhost:").unwrap();
+    let mut page = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+    page.write_all(b"GET / HTTP/1.1\r\nHost: kartaro.localhost\r\nConnection: close\r\n\r\n").unwrap();
+    let mut reply = String::new();
+    page.read_to_string(&mut reply).unwrap();
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert!(reply.starts_with("HTTP/1.1 401") && !reply.contains(token), "{reply}");
+}

@@ -34,6 +34,19 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 - The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/app/src/copy.rs`). A local time is easier to read. Decide the format before the change.
 - `is:mine` and `owner:me` work in the MCP tools only (`replace_mine` in `crates/mcp/src/lib.rs`). The GUI and the CLI do not replace them. This needs a rule: the GUI is the human, and the CLI has no agent name.
 
+## Web interface
+
+Open points of the first version (P-146).
+
+- Write from the browser: move a card, comment, answer a question, approve. The flows are in `kartaro-app`. A request that writes needs a check of its origin. **missing**.
+- The conversations of the agents (ACP) in the browser. `crates/app/src/conversation.rs` reads them. The terminals stay in the GUI. **missing**.
+- Markdown, the images and the code rounds on the page of a card. **missing**.
+- Notifications in the browser, and the choice of a folder for a new project. **missing**.
+- More than one user. **Decision**.
+- The GUI does not apply a change of `config.toml` by another process before its next start (A-46). This is necessary when the web interface changes the config. **missing**.
+- Test `tailscale serve` (P-147): the login must have the `Secure` cookie. **not verified**.
+- Test the merge, the pull request and the revert of `kartaro-app` with a real git server. The tests use a local repository and a false server. **not verified**.
+
 ## Dependencies
 
 - `zbus` 5 (T-27): `deny.toml` ignores `RUSTSEC-2026-0724`, because GPUI 0.3.0 and `ksni` need `zbus` 5 and only 6.9.0 has the fix. At each update of GPUI, run `cargo tree -i zbus@5 --target all`. When no crate uses `zbus` 5, remove the exception. **missing**.

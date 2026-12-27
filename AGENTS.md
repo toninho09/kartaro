@@ -11,7 +11,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 |---|---|
 | All checks (run before you finish) | `make check` |
 | Format | `make fmt` |
-| Fast tests while you work on core, the shared code, MCP or the CLI | `make test-core`, `make test-app`, `make test-mcp`, `make test-cli` |
+| Fast tests while you work on core, the shared code, MCP, the web or the CLI | `make test-core`, `make test-app`, `make test-mcp`, `make test-web`, `make test-cli` |
 | Line coverage (all the crates but the GUI, ≥ 90% for each file) | `make coverage` |
 | Check the dependencies (run after you change one) | `make deny` |
 | Build the binary | `make build` |
@@ -22,7 +22,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Make a release (only when the user asks) | `docs/development.md`, "Make a release" |
 | List all targets | `make` |
 
-`make test-core`, `make test-app` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
+`make test-core`, `make test-app`, `make test-mcp` and `make test-web` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
 
 ## Context budget
 
@@ -56,6 +56,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/gui/src/app/{detail,board}/` | Parts of the task dialog (`agent`, `attachments`, `new_card`, `fields`, `menus`, `text`) and of the board (`card`, `column`, `lanes`). |
 | `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
 | `crates/core/src/config.rs` | `config.toml`. `config/gui.rs` has the `[gui]` section, `config/agents.rs` the agent CLIs. `prompts.rs` has the default prompts. |
+| `crates/web/src/` | The web interface of `kartaro serve`, to read only (P-146). `lib.rs` has the server and the routes, `login.rs` the token, `pages.rs` the HTML. See `docs/web.md`. |
 | `crates/cli/src/main.rs` | CLI commands. `args.rs` has their arguments, `watch.rs` has `kartaro watch`. |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Plan with an agent: the draft of the cards. |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs, to continue an agent. |
