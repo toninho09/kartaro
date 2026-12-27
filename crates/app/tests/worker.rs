@@ -55,6 +55,35 @@ fn a_step_tells_why_the_cards_wait() {
 }
 
 #[test]
+fn an_error_of_one_project_does_not_stop_the_others() {
+    let dir = temp("error");
+    let db = dir.join("kartaro.db");
+    let mut s = Service::open(&db).unwrap();
+    s.create_project("bad", "Bad").unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    s.set_wip_limit(&Actor::Human, "api", 1).unwrap();
+    let busy = add(&mut s, "Login");
+    let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+    s.update_task(&Actor::Human, &busy.reference, up).unwrap();
+    let card = add(&mut s, "Tokens").id;
+    let conn = kartaro_core::db::open(&db).unwrap();
+    conn.execute("UPDATE projects SET workflow = 'bad' WHERE key = 'bad'", []).unwrap();
+
+    let mut worker = Worker::new(&db, dir.clone(), "/nowhere/kartaro".into()).unwrap();
+    // After an error, each step tries again, also with no change of the database.
+    for _ in 0..2 {
+        let step = worker.step(&Config::default()).unwrap().expect("a new try");
+        assert!(step.errors.iter().any(|e| e.starts_with("bad: ")), "{:?}", step.errors);
+        assert_eq!(step.flow.queue, [card]);
+    }
+    drop(worker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_watch_tells_about_a_write_until_the_interface_stops() {
     let dir = temp("watch");
     let db = dir.join("kartaro.db");

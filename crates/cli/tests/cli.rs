@@ -791,3 +791,12 @@ fn serve_prints_its_address_and_asks_for_the_token() {
     server.wait().unwrap();
     assert!(reply.starts_with("HTTP/1.1 401") && !reply.contains(token), "{reply}");
 }
+
+#[test]
+fn serve_fails_when_the_port_is_in_use() {
+    let home = Home::new("serve-port");
+    let other = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = other.local_addr().unwrap().port().to_string();
+    let error = home.error(&["serve", "--port", &port]);
+    assert!(error.contains(&format!("cannot listen on port {port}")), "{error}");
+}

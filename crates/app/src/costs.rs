@@ -52,4 +52,12 @@ mod tests {
         assert_eq!(text, [("Oct 2026", 1), ("Nov 2026", 0), ("Dec 2026", 2)]);
         assert!(bars(&[], None, date(2026, 12, 3)).is_empty());
     }
+
+    #[test]
+    fn the_facts_have_only_the_known_time() {
+        let mut spent = Spent { sessions: 1, ..Default::default() };
+        assert_eq!(facts(&spent), "tokens not reported · 1 conversation");
+        spent.add(&Spent { secs: Some(90), input: 5, output: 7, sessions: 1, with_tokens: 1, ..Default::default() });
+        assert_eq!(facts(&spent), "1m · 5+ in · 7+ out · 0+ cache · 2 conversations");
+    }
 }

@@ -70,3 +70,32 @@ fn a_change_after_it_stops_an_undo() {
     assert_eq!(stack.undo(&mut b.s).unwrap_err(), "api#2 does not exist; nothing to undo");
     assert_eq!(stack.undo(&mut b.s).unwrap_err(), "api#1 moved since; nothing to undo");
 }
+
+#[test]
+fn each_field_of_an_edit_comes_back() {
+    let mut b = Bench::new("undo-fields");
+    b.card("a");
+    b.card("b");
+    let old = b.s.task("api#1").unwrap();
+    let nobody = CardReviewers { project: Some(Vec::new()), members: Vec::new() };
+    let up = TaskUpdate {
+        title: Some("New".into()),
+        description: Some("Text".into()),
+        tags: Some(vec!["x".into()]),
+        priority: Some(Some(0)),
+        waits_on: Some(vec!["api#2".into()]),
+        human: Some(true),
+        agent: Some(Some(AgentChoice::of("fake"))),
+        reviewers: Some(Some(nobody)),
+        ..Default::default()
+    };
+    let fields = |t: Task| (t.title, t.description, t.tags, t.priority, t.waits_on, t.human, t.agent, t.reviewers);
+    let mut stack = UndoStack::default();
+    edit(&mut b, &mut stack, "api#1", up, None);
+    let new = fields(b.s.task("api#1").unwrap());
+    let old = fields(old);
+    assert!(new.0 != old.0 && new.1 != old.1 && new.2 != old.2 && new.3 != old.3, "{new:?}");
+    assert!(new.4 != old.4 && new.5 != old.5 && new.6 != old.6 && new.7 != old.7, "{new:?}");
+    assert_eq!(stack.undo(&mut b.s).unwrap().text, "Restored api#1");
+    assert_eq!(fields(b.s.task("api#1").unwrap()), old);
+}
