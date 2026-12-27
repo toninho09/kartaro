@@ -68,8 +68,12 @@ impl Setup {
 
     /// `kartaro sandbox-exec` with a shell script in the worktree.
     fn command(&self, script: &str) -> Command {
+        self.command_with(&self.policy("work"), script)
+    }
+
+    fn command_with(&self, policy: &Policy, script: &str) -> Command {
         let file = self.path("policy.json");
-        fs::write(&file, serde_json::to_string(&self.policy("work")).unwrap()).unwrap();
+        fs::write(&file, serde_json::to_string(policy).unwrap()).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
         command.arg("sandbox-exec").arg(file).args(["--", "sh", "-c", script]);
         command.env("KARTARO_HOME", self.path("board")).env("ROOT", &self.root);
@@ -109,6 +113,18 @@ fn writes_only_in_the_allowed_folders_and_reads_no_secret() {
     assert!(out.stdout.is_empty());
     // The command does not open the database.
     assert!(!setup.path("board").exists());
+}
+
+#[test]
+fn does_not_run_a_hidden_program() {
+    let Some(setup) = Setup::new("program") else { return };
+    // With the path, the shell does not use its own `echo`.
+    setup.passes("/bin/echo ran");
+    let mut policy = setup.policy("work");
+    policy.hidden.push(Path::new("/bin/echo").canonicalize().unwrap());
+    let out = setup.command_with(&policy, "echo started; /bin/echo ran").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "started\n");
+    assert!(!out.status.success());
 }
 
 #[test]

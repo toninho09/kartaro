@@ -84,7 +84,7 @@ pub struct Policy {
     pub writable: Vec<PathBuf>,
     /// These stay read only also in a writable folder.
     pub read_only: Vec<PathBuf>,
-    /// The agent cannot read these.
+    /// The agent cannot read or run these.
     pub hidden: Vec<PathBuf>,
     /// The paths in a hidden folder that the agent can use.
     #[serde(default)]

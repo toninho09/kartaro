@@ -297,3 +297,10 @@
 - **Decision**: `crates/cli/tests/sandbox_escape.rs` runs a hostile fake agent through the dispatcher. It looks at the host, not at what the agent says. When `CI` is set and the computer has no sandbox, the test fails. The Linux job installs `bubblewrap` and permits user namespaces.
 - **Reason**: A test that skips in silence proves nothing.
 - **Consequence**: A change that opens one of these ways out fails the test. The test runs itself again with a `HOME` of its own, for a secret of the default list.
+
+## A-44: The human can block programs in the sandbox
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: The sandbox choice of a project has the list `blocked`: names or paths of programs. Each start finds the files of a name in `PATH` and adds them to the hidden paths of the policy. On macOS a hidden path also denies `process-exec*`.
+- **Reason**: Request of the human. A hidden file already does not run on Linux, where `/dev/null` covers it. On macOS the profile permitted the run, because it is not a read.
+- **Consequence**: The list prevents a mistake, not a hostile agent: a copy of the program in another folder runs. The sandbox does not see the arguments, so it cannot block only `docker push`.

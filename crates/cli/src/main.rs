@@ -546,17 +546,20 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             svc.set_setup(&Actor::Human, &key, &command, timeout)?;
             out!("ok");
         }
-        ProjectCmd::Sandbox { key, value, write, no_write, hide, unhide } => {
+        ProjectCmd::Sandbox { key, value, write, no_write, hide, unhide, block, unblock } => {
             let on = value.map(|v| matches!(v, OnOff::On));
-            let change = SandboxChange { on, write, no_write, hide, unhide };
+            let change = SandboxChange { on, write, no_write, hide, unhide, block, unblock };
             let changed = on.is_some()
-                || [&change.write, &change.no_write, &change.hide, &change.unhide].iter().any(|l| !l.is_empty());
+                || [&change.write, &change.no_write, &change.hide, &change.unhide, &change.block, &change.unblock]
+                    .iter()
+                    .any(|l| !l.is_empty());
             let sandbox =
                 if changed { svc.set_sandbox(&Actor::Human, &key, &change)? } else { svc.project(&key)?.sandbox };
             let list = |paths: &[String]| if paths.is_empty() { "-".into() } else { paths.join("  ") };
             out!("sandbox: {}", if sandbox.on { "on" } else { "off" });
             out!("write: {}", list(&sandbox.writable));
             out!("hide: {}", list(&sandbox.hidden));
+            out!("block: {}", list(&sandbox.blocked));
             let secrets = SECRETS.iter().map(|s| format!("~/{s}"));
             let (allowed, hidden): (Vec<_>, Vec<_>) = secrets.partition(|s| sandbox.allowed.contains(s));
             out!("hidden secrets: {}", list(&hidden));

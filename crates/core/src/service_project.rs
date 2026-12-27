@@ -118,7 +118,10 @@ impl ProjectSandbox {
             let p = real(p);
             !p.starts_with(&hidden_data) && !keep.as_ref().is_some_and(|k| p.starts_with(k) || k.starts_with(&p))
         });
-        sandbox::policy(run_dir, agent, &writable, &full(&self.settings.hidden), &self.settings.allowed)
+        // The sandbox does not let the agent run a file that it cannot read.
+        let mut hidden = full(&self.settings.hidden);
+        hidden.extend(blocked_files(&self.settings.blocked, platform::login_shell_path(), &home));
+        sandbox::policy(run_dir, agent, &writable, &hidden, &self.settings.allowed)
             .and_then(|mut policy| {
                 policy.hide_data(data)?;
                 Ok(Policy { project: key.clone(), ..policy })
@@ -635,7 +638,51 @@ fn change_sandbox(sandbox: &mut SandboxSettings, change: &SandboxChange, home: &
             None => return Err(Error::Invalid(format!("{path} is not in the hidden list"))),
         }
     }
+    for program in &change.block {
+        let program = blocked_entry(program)?;
+        if !sandbox.blocked.iter().any(|entry| same_program(entry, &program, home)) {
+            sandbox.blocked.push(program);
+        }
+    }
+    for program in &change.unblock {
+        let (program, len) = (blocked_entry(program)?, sandbox.blocked.len());
+        sandbox.blocked.retain(|entry| !same_program(entry, &program, home));
+        if sandbox.blocked.len() == len {
+            return Err(Error::Invalid(format!("{program} is not in the blocked list")));
+        }
+    }
     Ok(())
+}
+
+/// `true` when the entry of the blocked list is a name to search in `PATH`, not a path.
+fn is_name(program: &str) -> bool {
+    !program.contains('/') && !program.starts_with('~')
+}
+
+/// The text that the blocked list keeps: a path as in `sandbox_path`, or the name of a program.
+fn blocked_entry(text: &str) -> Result<String, Error> {
+    let name = text.trim();
+    if !is_name(name) {
+        return sandbox_path(name);
+    }
+    // `docker push` would block nothing: the sandbox does not see the arguments.
+    if name.is_empty() || name == "." || name == ".." || name.contains(char::is_whitespace) {
+        return Err(Error::Invalid(format!("'{text}' is not the name or the path of one program")));
+    }
+    Ok(name.into())
+}
+
+fn same_program(a: &str, b: &str, home: &Path) -> bool {
+    a == b || (!is_name(a) && !is_name(b) && full_path(a, home) == full_path(b, home))
+}
+
+/// The files of the blocked programs. A name gives its file in each folder of `path`.
+fn blocked_files(blocked: &[String], path: &str, home: &Path) -> Vec<PathBuf> {
+    let files = |program: &String| match is_name(program) {
+        true => std::env::split_paths(path).map(|dir| dir.join(program)).filter(|file| file.is_file()).collect(),
+        false => vec![full_path(program, home)],
+    };
+    blocked.iter().flat_map(files).collect()
 }
 
 /// The path that the list keeps: no `.` part and no `/` at the end.
@@ -739,6 +786,39 @@ mod tests {
         .unwrap();
         assert!(s.on && s.hidden.is_empty() && s.allowed.is_empty());
         assert_eq!(s.writable, ["/srv/data"]);
+    }
+
+    #[test]
+    fn blocks_a_program_by_name_or_path() {
+        let mut s = SandboxSettings::default();
+        change(&mut s, |c| {
+            c.block = vec![" docker ".into(), "docker".into(), "~/bin/tool".into(), "/nohome/u/bin/tool".into()];
+        })
+        .unwrap();
+        assert_eq!(s.blocked, ["docker", "~/bin/tool"]);
+        for program in ["", "docker push", "..", "bin/tool", "~bob", "/a/../b"] {
+            assert!(change(&mut s, |c| c.block = vec![program.into()]).is_err(), "{program}");
+        }
+        assert!(change(&mut s, |c| c.unblock = vec!["podman".into()]).is_err());
+        change(&mut s, |c| c.unblock = vec!["docker".into(), "/nohome/u/bin/tool".into()]).unwrap();
+        assert!(s.blocked.is_empty());
+    }
+
+    #[test]
+    fn a_blocked_name_gives_the_file_of_each_folder_of_the_path() {
+        let root = std::env::temp_dir().join(format!("kartaro-blocked-{}", std::process::id()));
+        for folder in ["a", "b", "c/tool"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let files = ["a/tool", "b/tool"].map(|f| root.join(f));
+        for file in &files {
+            std::fs::write(file, "").unwrap();
+        }
+        let path = std::env::join_paths(["a", "b", "c", "none"].map(|f| root.join(f))).unwrap();
+        let blocked = ["tool".to_string(), "missing".into(), "~/x".into()];
+        let found = blocked_files(&blocked, path.to_str().unwrap(), Path::new("/nohome/u"));
+        assert_eq!(found, [files[0].clone(), files[1].clone(), "/nohome/u/x".into()]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

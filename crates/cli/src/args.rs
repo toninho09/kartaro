@@ -315,6 +315,12 @@ pub(super) enum ProjectCmd {
         /// Let the agents read a path, also a default secret.
         #[arg(long, value_name = "PATH")]
         unhide: Vec<String>,
+        /// A program that the agents cannot run: a name in PATH or a path. You can repeat it.
+        #[arg(long, value_name = "PROGRAM")]
+        block: Vec<String>,
+        /// Remove a program from the blocked list.
+        #[arg(long, value_name = "PROGRAM")]
+        unblock: Vec<String>,
     },
     /// Show or change the git server of a project (GitHub or GitLab). With no option, it only shows it.
     Forge {

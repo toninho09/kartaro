@@ -318,6 +318,8 @@ To turn it on, open "Project settings" → "Sandbox", or run `kartaro project sa
 
 To let the agents write in one more folder, add it in "Extra writable folders", or run `kartaro project sandbox <key> --write ~/folder`.
 
+To stop the agents from running a program, add it in "Blocked commands", or run `kartaro project sandbox <key> --block docker`. Give a name or a path. This prevents a mistake, not a hostile agent: a copy of the program in another folder still runs. When the name is a link, its target is blocked, so the other commands that use the same file stop too (for example `cargo` and `rustc` of `rustup`). Do not block `sh`, `env` or the CLI of the agent: the agent then does not start.
+
 | Problem | Fix |
 |---|---|
 | A build fails with "Read-only file system" in a toolchain cache | The usual caches are writable (`~/.cargo`, `~/.rustup`, `~/.npm`, `~/.cache`, `~/.bun`, `~/.gradle`, `~/.m2`, `~/go/pkg`, `~/.local/share/pnpm`). Add the other folder as an extra writable folder. Some files in them stay read only, for example `~/.cargo/bin`. |

@@ -15,16 +15,18 @@ use super::{hint, page, rows, setting_row, settings_group};
 use crate::app::KartaroApp;
 use crate::theme::px;
 
-/// The list that a field adds a path to.
+/// The list that a field adds a path or a program to.
 #[derive(Clone, Copy)]
 enum PathList {
     Writable,
     Hidden,
+    Blocked,
 }
 
 pub(in crate::app) struct SandboxForm {
     write: Entity<InputState>,
     hide: Entity<InputState>,
+    block: Entity<InputState>,
     /// The result of the test of this computer. `None`: the test runs.
     ready: Option<Result<(), String>>,
 }
@@ -33,7 +35,8 @@ impl SandboxForm {
     pub(in crate::app) fn new(window: &mut Window, cx: &mut Context<KartaroApp>) -> Self {
         let write = cx.new(|cx| InputState::new(window, cx).placeholder("~/folder"));
         let hide = cx.new(|cx| InputState::new(window, cx).placeholder("~/folder or file"));
-        for (input, list) in [(&write, PathList::Writable), (&hide, PathList::Hidden)] {
+        let block = cx.new(|cx| InputState::new(window, cx).placeholder("docker or /path/to/program"));
+        for (input, list) in [(&write, PathList::Writable), (&hide, PathList::Hidden), (&block, PathList::Blocked)] {
             cx.subscribe_in(input, window, move |this, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => cx.notify(),
                 InputEvent::PressEnter { .. } => this.add_sandbox_path(list, window, cx),
@@ -41,7 +44,7 @@ impl SandboxForm {
             })
             .detach();
         }
-        Self { write, hide, ready: None }
+        Self { write, hide, block, ready: None }
     }
 }
 
@@ -52,7 +55,8 @@ impl KartaroApp {
         if self.project_edit_key.is_none() {
             return;
         }
-        for input in [self.sandbox_form.write.clone(), self.sandbox_form.hide.clone()] {
+        let form = &self.sandbox_form;
+        for input in [form.write.clone(), form.hide.clone(), form.block.clone()] {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }
         self.sandbox_form.ready = None;
@@ -69,7 +73,8 @@ impl KartaroApp {
 
     /// `true` when a path in a field is not in its list.
     pub(super) fn sandbox_has_changes(&self, cx: &gpui::App) -> bool {
-        [&self.sandbox_form.write, &self.sandbox_form.hide].iter().any(|i| !i.read(cx).value().trim().is_empty())
+        let form = &self.sandbox_form;
+        [&form.write, &form.hide, &form.block].iter().any(|i| !i.read(cx).value().trim().is_empty())
     }
 
     fn change_sandbox(&mut self, change: SandboxChange, cx: &mut Context<Self>) -> bool {
@@ -81,6 +86,7 @@ impl KartaroApp {
         let input = match list {
             PathList::Writable => self.sandbox_form.write.clone(),
             PathList::Hidden => self.sandbox_form.hide.clone(),
+            PathList::Blocked => self.sandbox_form.block.clone(),
         };
         let path = input.read(cx).value().trim().to_string();
         if path.is_empty() {
@@ -89,6 +95,7 @@ impl KartaroApp {
         let change = match list {
             PathList::Writable => SandboxChange { write: vec![path], ..Default::default() },
             PathList::Hidden => SandboxChange { hide: vec![path], ..Default::default() },
+            PathList::Blocked => SandboxChange { block: vec![path], ..Default::default() },
         };
         if self.change_sandbox(change, cx) {
             input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -207,10 +214,22 @@ impl KartaroApp {
         }));
         hidden.push(self.path_field(PathList::Hidden, cx));
 
+        let mut blocked = vec![hint(
+            "The agents cannot run these programs. Give a name in PATH or a path. A copy of the program in another \
+             folder still runs.",
+            cx,
+        )];
+        blocked.extend(sandbox.blocked.iter().enumerate().map(|(i, program)| {
+            let change = SandboxChange { unblock: vec![program.clone()], ..Default::default() };
+            self.path_row(("sandbox-blocked", i), program.clone().into(), change, cx)
+        }));
+        blocked.push(self.path_field(PathList::Blocked, cx));
+
         page([
             settings_group(Icon::new(Lucide::Shield), "Sandbox", rows(main, cx), cx),
             settings_group(Icon::new(IconName::Folder), "Extra writable folders", rows(writable, cx), cx),
             settings_group(Icon::new(Lucide::EyeOff), "Hidden secrets", rows(hidden, cx), cx),
+            settings_group(Icon::new(Lucide::Ban), "Blocked commands", rows(blocked, cx), cx),
         ])
     }
 
@@ -234,6 +253,7 @@ impl KartaroApp {
         let (id, input) = match list {
             PathList::Writable => ("sandbox-add-writable", &self.sandbox_form.write),
             PathList::Hidden => ("sandbox-add-hidden", &self.sandbox_form.hide),
+            PathList::Blocked => ("sandbox-add-blocked", &self.sandbox_form.block),
         };
         let add = Button::new(id)
             .label("Add")

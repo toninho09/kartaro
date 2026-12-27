@@ -57,6 +57,8 @@ pub(super) fn profile(policy: &Policy, temp: &[PathBuf]) -> Result<String, Strin
     }
     for path in &policy.hidden {
         rules.push(format!("(deny file-read* file-write* (subpath {}))", text(path)?));
+        // To run a file is not a read of it.
+        rules.push(format!("(deny process-exec* (subpath {}))", text(path)?));
         rules.push(format!("(deny network-outbound (remote unix-socket (subpath {})))", text(path)?));
     }
     rules.extend(SERVICES.map(String::from));
@@ -113,8 +115,10 @@ mod tests {
             DEVICES,
             r#"(deny file-write* (subpath "/w/git/hooks"))"#,
             r#"(deny file-read* file-write* (subpath "/home/.ssh"))"#,
+            r#"(deny process-exec* (subpath "/home/.ssh"))"#,
             r#"(deny network-outbound (remote unix-socket (subpath "/home/.ssh")))"#,
             r#"(deny file-read* file-write* (subpath "/tmp/a/b/key"))"#,
+            r#"(deny process-exec* (subpath "/tmp/a/b/key"))"#,
             r#"(deny network-outbound (remote unix-socket (subpath "/tmp/a/b/key")))"#,
             SERVICES[0],
             SERVICES[1],

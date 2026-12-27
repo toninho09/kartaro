@@ -220,6 +220,8 @@ pub struct SandboxSettings {
     pub hidden: Vec<String>,
     /// The default secrets that the agents can read, as `~/` and an entry of `sandbox::SECRETS`.
     pub allowed: Vec<String>,
+    /// The programs that the agents cannot run: a path, or a name that is searched in `PATH`.
+    pub blocked: Vec<String>,
 }
 
 impl SandboxSettings {
@@ -238,6 +240,9 @@ pub struct SandboxChange {
     /// Paths to hide, and to show. To show a default secret makes an exception for it.
     pub hide: Vec<String>,
     pub unhide: Vec<String>,
+    /// Programs to block, and to permit again.
+    pub block: Vec<String>,
+    pub unblock: Vec<String>,
 }
 
 /// The icons that a project can use (G-59). The names match the icon assets of the GUI.

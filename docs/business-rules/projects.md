@@ -129,6 +129,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - The human can add writable folders and hidden paths. A path is absolute or starts with `~`, and has no `..`.
 - A writable folder cannot be `/`, the home or a folder above the home, also through a link.
 - The default secrets are hidden (`sandbox::SECRETS`). The human can allow one, for example `~/.ssh` for a push. Kartaro keeps this exception. To hide the secret again removes it.
+- The human can block programs (A-44). An entry is a path, or one name with no spaces. Each start searches a name in all the folders of `PATH`. The agent cannot read or run the files that it finds. A program that does not exist at the start is not blocked.
 
 ## 29. External alerts
 
