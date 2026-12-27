@@ -34,6 +34,10 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 - The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
 - `is:mine` and `owner:me` work in the MCP tools only (`replace_mine` in `crates/mcp/src/lib.rs`). The GUI and the CLI do not replace them. This needs a rule: the GUI is the human, and the CLI has no agent name.
 
+## Dependencies
+
+- `zbus` 5 (T-27): `deny.toml` ignores `RUSTSEC-2026-0724`, because GPUI 0.3.0 and `ksni` need `zbus` 5 and only 6.9.0 has the fix. At each update of GPUI, run `cargo tree -i zbus@5 --target all`. When no crate uses `zbus` 5, remove the exception. **missing**.
+
 ## Sandbox
 
 Open points of the first sandbox (A-35, A-37, A-39).
