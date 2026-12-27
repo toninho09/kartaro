@@ -15,7 +15,7 @@ use super::super::{KartaroApp, avatar, count_pill, section_label};
 use super::list::{plan_number, progress_bar};
 use super::page::badge;
 use super::stages::STAGE_W;
-use super::timeline::{ChartRow, Click, chart, period};
+use super::timeline::{ChartRow, Click, Place, chart, period};
 use crate::app::detail::segment;
 use crate::theme;
 use crate::theme::px;
@@ -281,7 +281,7 @@ impl KartaroApp {
         }
         let now = now();
         let period = period(&rows, now);
-        chart(rows, period, now, &self.plan_zoom, |app| &mut app.plan_zoom, cx)
+        chart(Place::Page, rows, period, now, &self.plan_zoom, |app| &mut app.plan_zoom, cx)
     }
 
     /// The row of a card on a chart.

@@ -657,6 +657,35 @@ fn the_timelines_come_from_the_history_of_the_cards() {
 }
 
 #[test]
+fn one_card_has_the_timeline_of_its_history() {
+    let mut s = setup();
+    let new = NewTask { title: "by hand".into(), ..Default::default() };
+    let card = s.create_task(&Actor::Human, "api", new).unwrap();
+    // A card that did not start has no phases.
+    assert!(s.card_timeline(card.id).unwrap().spans.is_empty());
+
+    // It comes back from the review one time.
+    for status in [Status::Doing, Status::Review, Status::Doing, Status::Review, Status::Done] {
+        set_status(&mut s, &card.reference, status);
+    }
+    let line = s.card_timeline(card.id).unwrap();
+    let phases: Vec<_> = line.spans.iter().map(|s| s.status).collect();
+    assert_eq!(phases, [Status::Doing, Status::Review, Status::Doing, Status::Review]);
+    assert!(line.delivered && line.task_id == card.id && line.end.is_some());
+    assert!(s.plan_timelines(card.project_id).unwrap().is_empty());
+
+    // A card of a plan has the same timeline as on the chart of its plan.
+    let (_, cards) = approved(&mut s, &["a", "b"]);
+    set_status(&mut s, &cards[0].reference, Status::Doing);
+    let lines = s.plan_timelines(cards[0].project_id).unwrap();
+    for planned in &cards {
+        assert_eq!(s.card_timeline(planned.id).unwrap(), lines[&planned.id]);
+    }
+
+    assert!(matches!(s.card_timeline(9999), Err(Error::NotFound(_))));
+}
+
+#[test]
 fn the_roadmap_has_the_approved_plans_that_started_with_the_latest_start_first() {
     let mut s = setup();
     let approve = |s: &mut Service, goal: &str| {

@@ -364,6 +364,9 @@ pub struct KartaroApp {
     plans_roadmap: bool,
     /// The scales of the charts of one plan and of all the plans.
     plan_zoom: plan::Zoom,
+    /// The timeline of the card of the task dialog, and the scale of its chart (G-190).
+    card_line: Option<kartaro_core::timeline::CardTimeline>,
+    card_zoom: plan::Zoom,
     roadmap_zoom: plan::Zoom,
     /// The plans that show their cards on that chart.
     expanded_plans: std::collections::HashSet<i64>,

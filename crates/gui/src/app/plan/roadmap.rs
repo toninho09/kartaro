@@ -9,7 +9,7 @@ use kartaro_core::timeline::{Span, newest_first, roadmap};
 use kartaro_core::{PlanProgress, Status, now};
 
 use super::super::KartaroApp;
-use super::timeline::{ChartRow, Click, chart, period};
+use super::timeline::{ChartRow, Click, Place, chart, period};
 use crate::theme;
 
 impl KartaroApp {
@@ -54,7 +54,7 @@ impl KartaroApp {
         }
         let now = now();
         let period = period(&rows, now);
-        chart(rows, period, now, &self.roadmap_zoom, |app| &mut app.roadmap_zoom, cx)
+        chart(Place::Page, rows, period, now, &self.roadmap_zoom, |app| &mut app.roadmap_zoom, cx)
     }
 
     fn plan_row(

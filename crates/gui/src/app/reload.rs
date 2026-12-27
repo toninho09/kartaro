@@ -468,6 +468,7 @@ impl KartaroApp {
                 Err(e) => self.error(e.to_string(), cx),
             }
             self.read_revertable();
+            self.read_card_line();
             self.sync_code(cx);
         }
         if let Some((_, view)) = &self.floating {
@@ -536,6 +537,9 @@ impl KartaroApp {
         self.detail = Some(Rc::new(d));
         self.detail_baseline = Some(baseline);
         self.read_revertable();
+        self.read_card_line();
+        self.card_zoom.go_to_end();
+        self.card_zoom.unhover();
         self.sync_code(cx);
         if let Err(e) = self.svc.mark_seen(&reference) {
             self.error(e.to_string(), cx);

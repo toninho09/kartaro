@@ -929,3 +929,8 @@
 - **Decision** (2026-12-26): `member:<name>` matches a card that the member is assigned to, or that has a run of the member (each state, also as the reviewer) or a "Run agent" conversation of the member. The rules of the workflow do not count while they make no run on the card.
 - **Reason**: Decision of the human (plan of kartaro#112): see all that a member did or will do. The rules of the workflow apply to many cards, so with them the filter would not separate the cards.
 - **Consequence**: A card in the result can show the label of another member. No `has:member` and no `no:member`. See [search.md](../search.md).
+
+## P-141 — Each card has a timeline
+- **Decision** (2026-12-27): The rules of the phases of P-129 also apply to one card with no plan. `Service::card_timeline` reads it.
+- **Reason**: Decision of the human (plan of kartaro#114): see on the card a timeline as on the plan.
+- **Consequence**: No new events and no new phases. See [business-rules/workflow.md](../business-rules/workflow.md).

@@ -32,6 +32,7 @@ mod fields;
 mod menus;
 mod new_card;
 mod text;
+mod timeline;
 
 pub(super) use agent::{RunTarget, can_run, mode_label, run_label, run_modes};
 pub(super) use attachments::PasteTarget;
@@ -395,6 +396,7 @@ impl KartaroApp {
             .children(self.request_section(d.task.id, d.plan.as_ref().map(|p| p.id), cx))
             .children(self.runs_section(&d, cx))
             .children(self.conversation_section(&d, cx))
+            .children(self.timeline_section(&d.task, cx))
             .child(
                 v_flex()
                     .gap_3()

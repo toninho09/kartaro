@@ -413,6 +413,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-187 | 2026-12-26 | Accepted | The charts "Timeline" have the scales "Fit \| Hour \| Day \| Week" with a horizontal scroll. |
 | G-188 | 2026-12-26 | Accepted | The charts "Timeline" show the newest first: the last stage and the latest start. |
 | G-189 | 2026-12-27 | Accepted | The header of the board has a "Member" menu that writes the `member:` terms. |
+| G-190 | 2026-12-27 | Accepted | The task dialog has a section "Timeline" with the phases of its card. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -451,3 +452,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-138 | 2026-12-26 | Accepted | The agent fields offer the members before the CLIs; a warning shows when a member can review their own work. |
 | P-139 | 2026-12-26 | Accepted | The plan dialog offers the members; a draft card shows its member and the human changes it. |
 | P-140 | 2026-12-26 | Accepted | The filter `member:<name>` finds the cards that a member is assigned to or worked on. |
+| P-141 | 2026-12-27 | Accepted | The timeline of P-129 also applies to one card with no plan. |

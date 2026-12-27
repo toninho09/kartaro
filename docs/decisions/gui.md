@@ -1257,3 +1257,10 @@
 - **Decision**: The menu writes the filter text: one group of `member:` terms with `OR`. It has no state of its own and does not save the selection in `config.toml`. Only the board of a project with active members shows it.
 - **Reason**: Decision of the human (plan of kartaro#113): select the members with the mouse. With the text as the only state, the menu, the chips and the typed terms always agree.
 - **Consequence**: See [gui/layout.md](../gui/layout.md). A click on the label of a card does not filter, and the board does not group by member.
+
+## G-190 — The task dialog has the timeline of its card
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: The section "Timeline" is before "Activity" and uses the chart component of G-185 as a section: the height of its rows, no vertical scroll, and a column of labels of 140 px. The first row is the card and the other rows are its phases. A card that did not start has no section.
+- **Reason**: Decision of the human (plan of kartaro#114). One row for each phase makes the rounds of review visible. The task side of the split dialog can be 360 px wide.
+- **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md). The small card, MCP and the CLI have no timeline.

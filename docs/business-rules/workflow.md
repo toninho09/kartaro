@@ -321,7 +321,7 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 - The use of a card is its runs and "Run agent". The use of a plan is its planner and the use of its cards.
 - A conversation counts on the day of its start, also when it continues later. `+` after a number: some conversations do not have it.
 
-**Timeline of the plans** (P-129, `crates/core/src/timeline.rs`, `Service::plan_timelines`). It uses only real times, from the status changes in `task_changes`.
+**Timeline of the plans** (P-129, `crates/core/src/timeline.rs`, `Service::plan_timelines`; for one card, also with no plan, `Service::card_timeline`, P-141). It uses only real times, from the status changes in `task_changes`.
 
 - The phases of a card are `doing`, `awaiting_human` and `review`. The first one starts at the first `doing`. A card that was created in `doing` starts at its creation. An open phase has no end.
 - The time in `backlog`, `todo` or `done` is a gap.
