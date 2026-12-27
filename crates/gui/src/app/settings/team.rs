@@ -111,7 +111,13 @@ fn uses_text(uses: &MemberUses, routes: &[String]) -> String {
     if lines.is_empty() {
         format!("Nothing uses this member. {notes}")
     } else {
-        format!("These uses go back to the default agent:\n{}\n{notes}", lines.join("\n"))
+        // The list of the cards also has the cards where the member is only a reviewer.
+        let reviews = if uses.cards.is_empty() {
+            ""
+        } else {
+            "A card that has the member as reviewer ignores the member until you restore it.\n"
+        };
+        format!("These uses go back to the default agent:\n{}\n{reviews}{notes}", lines.join("\n"))
     }
 }
 
