@@ -64,6 +64,23 @@ pub(super) struct Round {
     pub own: bool,
     /// A review can start.
     pub on: bool,
+    wf: Workflow,
+    choice: Option<CardReviewers>,
+    team: Vec<Member>,
+}
+
+impl Round {
+    /// The reviewers of the card when the project has only the reviewers that `in_round` accepts. A later
+    /// reviewer must not take the place of a member: not as the same member, and not at the limit.
+    pub fn reviewers_in(&self, in_round: impl Fn(&Reviewer) -> bool) -> Vec<Reviewer> {
+        let mut wf = self.wf.clone();
+        wf.extra_reviewers.retain(&in_round);
+        let list = match &self.choice {
+            Some(choice) => wf.card_reviewers(Some(choice), &self.team),
+            None => wf.reviewers(),
+        };
+        list.into_iter().filter(in_round).collect()
+    }
 }
 
 /// The round of a card with the choice `choice`.
@@ -74,12 +91,13 @@ pub(super) fn round_of(
     choice: Option<&CardReviewers>,
 ) -> Result<Round, Error> {
     let Some(choice) = choice else {
-        return Ok(Round { reviewers: wf.reviewers(), own: false, on: wf.review.enabled });
+        let (reviewers, on) = (wf.reviewers(), wf.review.enabled);
+        return Ok(Round { reviewers, own: false, on, wf: wf.clone(), choice: None, team: Vec::new() });
     };
     let team = active_team(conn, project)?;
     let reviewers = wf.card_reviewers(Some(choice), &team);
     let own = !wf.chosen_reviewers(choice, &team).is_empty();
-    Ok(Round { own, on: !reviewers.is_empty(), reviewers })
+    Ok(Round { own, on: !reviewers.is_empty(), reviewers, wf: wf.clone(), choice: Some(choice.clone()), team })
 }
 
 /// The saved choice of the column `reviewers` or `round_reviewers`.

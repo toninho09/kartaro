@@ -1,6 +1,6 @@
 //! The business rules of the workflow (P-32): which cards start an agent, and when a run ends.
 
-use super::service_reviewers::{parse_choice, present_reviewers, round_choice, round_of};
+use super::service_reviewers::{Round, parse_choice, present_reviewers, round_choice, round_of};
 use super::*;
 use crate::TaskDetail;
 use std::collections::HashSet;
@@ -217,13 +217,13 @@ fn present_round(runs: &[Run], entry: i64) -> (i64, Vec<&Run>) {
 /// The reviewers that must approve a round with the runs `runs`. A reviewer that was added after the start
 /// of the round is not one of them. A round that the human sent (`round` > 0) starts at its first run, and
 /// it always has the first reviewer. The other rounds start when the card goes to `review`.
-fn required_reviewers(reviewers: Vec<Reviewer>, runs: &[&Run], status_at: i64) -> Vec<Reviewer> {
+fn required_reviewers(round: &Round, runs: &[&Run], status_at: i64) -> Vec<Reviewer> {
     let sent = runs.iter().filter(|r| r.round > 0).map(|r| r.created_at).min();
     let in_round = |r: &Reviewer| match sent {
         Some(at) => r.id == 0 || r.since <= at,
         None => r.since <= status_at,
     };
-    reviewers.into_iter().filter(in_round).collect()
+    round.reviewers_in(in_round)
 }
 
 fn approved(runs: &[&Run], reviewer: i64) -> bool {
@@ -233,7 +233,7 @@ fn approved(runs: &[&Run], reviewer: i64) -> bool {
 /// `runs` has the runs of one card. A reviewer without a name is the first one.
 fn reviewer_progress(
     conn: &Connection,
-    reviewers: Vec<Reviewer>,
+    round: &Round,
     runs: &[Run],
     entry: i64,
     status_at: i64,
@@ -261,7 +261,7 @@ fn reviewer_progress(
         };
         Ok(ReviewerProgress { name, agent: choice.agent, member: choice.member, state })
     };
-    required_reviewers(reviewers, &done, status_at).into_iter().map(progress).collect()
+    required_reviewers(round, &done, status_at).into_iter().map(progress).collect()
 }
 
 /// `true` when the run `id` is the last one of its step, so it can start again. Each reviewer of the
@@ -279,19 +279,13 @@ fn is_latest(runs: &[Run], id: i64) -> bool {
 /// The reviewers that can get a new run now (P-123). No reviewer starts after a `changes` in the round. In
 /// sequence, only the first one without an approval starts, and only when it has no run. In parallel, all the
 /// reviewers without a run start.
-fn open_reviewers(
-    order: ReviewOrder,
-    reviewers: Vec<Reviewer>,
-    runs: &[Run],
-    entry: i64,
-    status_at: i64,
-) -> Vec<Reviewer> {
+fn open_reviewers(order: ReviewOrder, round: &Round, runs: &[Run], entry: i64, status_at: i64) -> Vec<Reviewer> {
     let done = present_round(runs, entry).1;
     if done.iter().any(|r| r.verdict == Some(Verdict::Changes)) {
         return Vec::new();
     }
     let new = |r: &Reviewer| done.iter().all(|run| run.reviewer != r.id);
-    let mut list = required_reviewers(reviewers, &done, status_at).into_iter();
+    let mut list = required_reviewers(round, &done, status_at).into_iter();
     match order {
         ReviewOrder::Parallel => list.filter(new).collect(),
         ReviewOrder::Sequence => list.find(|r| !approved(&done, r.id)).filter(new).into_iter().collect(),
@@ -417,7 +411,7 @@ fn candidates(
             // A card with its own reviewers does not depend on the time when the step was turned on.
             let old = !round.own && present_round(&runs, entry).0 == 0 && task.status_at < wf.review_since;
             if round.on && free && !old {
-                let open = open_reviewers(wf.review_order, round.reviewers, &runs, entry, task.status_at);
+                let open = open_reviewers(wf.review_order, &round, &runs, entry, task.status_at);
                 starts.extend(open.into_iter().map(|r| (None, Some(r))));
             }
         } else if wf.rule(kind).enabled
@@ -1079,7 +1073,7 @@ impl Service {
                 Entry::Vacant(slot) => slot.insert(load_workflow(&self.conn, project_id)?),
             };
             let round = round_of(&self.conn, wf, project_id, parse_choice(choice)?.as_ref())?;
-            let reviewers = reviewer_progress(&self.conn, round.reviewers, runs, entry, status_at)?;
+            let reviewers = reviewer_progress(&self.conn, &round, runs, entry, status_at)?;
             if reviewers.len() > 1 {
                 found.insert(task_id, reviewers);
             }
@@ -1111,7 +1105,7 @@ impl Service {
             let done = present_round(&runs, last_entry(&self.conn, task_id)?.0).1;
             let changes = done.iter().any(|r| r.verdict == Some(Verdict::Changes));
             let round = round_of(&self.conn, &wf, project_id, round_choice(&self.conn, task_id)?.as_ref())?;
-            let required = required_reviewers(round.reviewers, &done, status_at);
+            let required = required_reviewers(&round, &done, status_at);
             // With no required reviewer, nobody approved the card: `all` of an empty list is `true`.
             let all = !required.is_empty() && required.iter().all(|r| approved(&done, r.id));
             if done.is_empty() || changes || !all {
@@ -1564,7 +1558,7 @@ impl Service {
                 .filter(|r| r.rule == RuleKind::Review && (r.entry, r.round) == (run.entry, run.round))
                 .collect();
             let round = present_reviewers(&self.conn, &wf, &task)?;
-            let required = required_reviewers(round.reviewers, &done, task.status_at);
+            let required = required_reviewers(&round, &done, task.status_at);
             let next = required.iter().any(|r| r.id != run.reviewer && !approved(&done, r.id));
             let parallel = wf.review_order == ReviewOrder::Parallel;
             let count = required.len();
@@ -1652,7 +1646,7 @@ impl Service {
             updated = moved;
         }
         let done = present_round(&runs, run.entry).1;
-        let required = required_reviewers(present_reviewers(&tx, &wf, &task)?.reviewers, &done, task.status_at);
+        let required = required_reviewers(&present_reviewers(&tx, &wf, &task)?, &done, task.status_at);
         let completes = !required.is_empty() && required.iter().all(|r| r.id == run.reviewer || approved(&done, r.id));
         if verdict == Verdict::Approve && wf.auto_approve && completes {
             // The dispatcher merges the card (P-84).

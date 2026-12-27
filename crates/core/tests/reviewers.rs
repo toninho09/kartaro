@@ -308,3 +308,23 @@ fn an_archived_member_in_a_round_is_not_necessary_anymore() {
     assert!(!approved(&s, &other) && idle(&s));
     assert!(s.stalled_cards().unwrap().contains_key(&other.id));
 }
+
+#[test]
+fn a_new_reviewer_of_the_project_does_not_take_the_place_of_a_member() {
+    let mut s = project(|wf| wf.auto_approve = true);
+    let ana = member(&mut s, "Ana");
+    let all = Some(CardReviewers { project: None, members: vec![ana] });
+    let task = in_review(&mut s, all);
+    let r = &task.reference;
+    assert_eq!(review(&mut s, r, Verdict::Approve), 0);
+    // `since` has the precision of one second.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    change(&mut s, |wf| {
+        let choice = AgentChoice { member: Some(ana), ..Default::default() };
+        wf.extra_reviewers.push(Reviewer { choice, ..named("Late") });
+    });
+    assert_eq!(review(&mut s, r, Verdict::Approve), 1);
+    assert!(!approved(&s, &task));
+    assert_eq!(review(&mut s, r, Verdict::Approve), -ana);
+    assert!(approved(&s, &task));
+}
