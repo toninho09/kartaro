@@ -233,3 +233,35 @@ fn a_plan_refuses_more_than_8_reviewers_on_a_card() {
     s.save_draft(&Actor::Human, plan.id, Some(&draft)).unwrap();
     assert_eq!(approve(&mut s).unwrap().len(), 1);
 }
+
+#[test]
+fn a_draft_card_matches_a_route_with_clean_tags() {
+    let mut s = setup();
+    let ana = member(&mut s, "api", "Ana");
+    let team = s.team("api").unwrap();
+    let mut wf = s.workflow("api").unwrap();
+    wf.max_runs = 30;
+    wf.changes.enabled = true;
+    wf.review_rounds = 1;
+    let author = AgentChoice { member: Some(ana), ..Default::default() };
+    wf.routes = vec![Route { tag: "ui".into(), choice: author, ..Default::default() }];
+    for tag in ["#UI", "UI", "web ui"] {
+        let item = PlanItem { tags: vec![tag.into()], reviewers: Some(choice(None, &[ana])), ..Default::default() };
+        let warnings = wf.draft_reviewers(&item, &team).warnings;
+        assert_eq!(warnings, [ReviewerWarning::AuthorReviews("Ana".into())], "{tag}");
+    }
+}
+
+#[test]
+fn a_new_card_drops_the_reviewers_that_do_not_exist() {
+    let mut s = setup();
+    let ana = member(&mut s, "api", "Ana");
+    let team = s.team("api").unwrap();
+    let wf = s.workflow("api").unwrap();
+    let same = choice(Some(&[]), &[]);
+    assert_eq!(wf.existing_reviewers(&same, &team), Some(same));
+    let old = choice(Some(&[0, 99]), &[ana, 99]);
+    assert_eq!(wf.existing_reviewers(&old, &team), Some(choice(Some(&[0]), &[ana])));
+    // Nothing is left, so the card follows the project.
+    assert_eq!(wf.existing_reviewers(&choice(Some(&[99]), &[99]), &team), None);
+}

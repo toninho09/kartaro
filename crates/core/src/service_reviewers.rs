@@ -174,12 +174,26 @@ impl Workflow {
         let own = item.member.filter(|id| team.iter().any(|m| m.id == *id));
         let by_workflow = || {
             let priority = item.priority.unwrap_or(crate::model::DEFAULT_PRIORITY);
-            let route = self.routes.iter().find(|r| r.matches_card(&item.tags, priority));
+            // The card that the approval or the dialog creates has clean tags.
+            let tags = clean_tags(&item.tags);
+            let route = self.routes.iter().find(|r| r.matches_card(&tags, priority));
             route.map_or(&self.rule(self.agent_rule(RuleKind::Work)).choice, |r| &r.choice).member
         };
         let reviewers = self.card_reviewers(item.reviewers.as_ref(), team);
         let warnings = warnings(self, own.or_else(by_workflow), &reviewers, team);
         EffectiveReviewers { reviewers, warnings }
+    }
+
+    /// The choice for a new card, without the reviewers that do not exist anymore. `team` has the active
+    /// members. `None`: none of them is left, so the card follows the project.
+    pub fn existing_reviewers(&self, choice: &CardReviewers, team: &[Member]) -> Option<CardReviewers> {
+        let known = self.reviewers();
+        let mut kept = choice.clone();
+        if let Some(ids) = &mut kept.project {
+            ids.retain(|id| known.iter().any(|r| r.id == *id));
+        }
+        kept.members.retain(|id| team.iter().any(|m| m.id == *id));
+        (kept == *choice || !self.chosen_reviewers(&kept, team).is_empty()).then_some(kept)
     }
 }
 

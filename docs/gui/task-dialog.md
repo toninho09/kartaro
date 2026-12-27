@@ -59,7 +59,7 @@ The right panel has tabs (G-90): `Code` (when the task has a code round), then o
 Open it with "+" on a column (that status), "New card" in the menu of the arrow beside "Plan with agent" in the header (G-157), `n`, or the palette (status `todo`). It needs a project board.
 
 - The same fields as the task dialog: title, description, Status, Priority, Human only, Tags, Waits on.
-- **Reviewers** (P-142, G-193): the picker of the task dialog, with "Project default" at the start. The same warnings show. The author is the member that the workflow gives to a card with these tags and this priority. The card gets the choice in the transaction that creates it, so no agent starts with other reviewers. When the project of the dialog changes, the choice goes back to "Project default". The quick create in a column does not have the field.
+- **Reviewers** (P-142, G-193): the picker of the task dialog, with "Project default" at the start. The same warnings show. The author is the member that the workflow gives to a card with these tags and this priority. The card gets the choice in the transaction that creates it, so no agent starts with other reviewers. A reviewer that goes away while the dialog is open does not go to the card. If none is left, the card follows the project. When the project of the dialog changes, the choice goes back to "Project default". The quick create in a column does not have the field.
 - The title is required. An error shows in the dialog.
 - "Add subtask" in the task dialog opens it with the title "New subtask of `<id>`". The card goes to the project of the parent.
 - "Create card" or `Enter` in a one-line field creates the card. The dialog closes and the board selects the new card.

@@ -77,6 +77,13 @@ impl KartaroApp {
         };
         let Some(n) = &mut self.new_card else { return };
         n.set_project(&key);
+        // A reviewer can go away while the dialog is open. The warning of the field says it.
+        let team: Vec<_> =
+            self.members.iter().filter(|m| m.project == key && m.archived_at.is_none()).cloned().collect();
+        let reviewers = match (&n.workflow, &n.reviewers) {
+            (Some(wf), Some(choice)) => wf.existing_reviewers(choice, &team),
+            _ => n.reviewers.clone(),
+        };
         let title = one_line(&self.title_input.read(cx).value());
         let new = NewTask {
             title,
@@ -88,7 +95,7 @@ impl KartaroApp {
             human: n.human,
             steps: Vec::new(),
             parent: n.parent.clone(),
-            reviewers: n.reviewers.clone(),
+            reviewers,
         };
         let error = if new.title.is_empty() {
             Some("Enter a title.".to_string())
