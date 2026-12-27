@@ -328,10 +328,13 @@ impl KartaroApp {
         if others.is_empty() {
             return;
         }
-        let config = self.config.clone();
+        let (config, saved) = (self.config.clone(), self.saved_config.clone());
         cx.defer(move |cx| {
             for app in others {
-                app.update(cx, |app, cx| app.take_config(config.clone(), cx));
+                app.update(cx, |app, cx| {
+                    app.saved_config = saved.clone();
+                    app.take_config(config.clone(), cx);
+                });
             }
             cx.refresh_windows();
         });

@@ -509,6 +509,8 @@ pub struct KartaroApp {
     /// The start of the confetti after a move that empties the review column (G-42).
     celebration_start: Option<Instant>,
     config: Config,
+    /// The config at the last read or write of `config.toml`. A save writes the difference (A-46).
+    saved_config: Config,
     theme: ThemeChoice,
     started: Option<Instant>,
     bench_scroll: bool,

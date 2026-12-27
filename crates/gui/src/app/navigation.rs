@@ -220,21 +220,7 @@ impl KartaroApp {
         if let Some(p) = self.projects.iter().find(|p| Some(p.id) == self.last_project) {
             self.config.gui.last_view = Some(format!("project:{}", p.key));
         }
-        // Read the file again: a change of the user in the file while the board was open stays.
-        let dir = db::home_dir();
-        let mut config = match config::read(&dir) {
-            Ok(config) => config,
-            Err(e) => return journal::warn("window.save", "", e),
-        };
-        let gui = &self.config.gui;
-        config.gui.window_x = gui.window_x;
-        config.gui.window_y = gui.window_y;
-        config.gui.window_width = gui.window_width;
-        config.gui.window_height = gui.window_height;
-        config.gui.floating_x = gui.floating_x;
-        config.gui.floating_y = gui.floating_y;
-        config.gui.last_view = gui.last_view.clone();
-        if let Err(e) = config::save(&dir, &config) {
+        if let Err(e) = config::save_changes(&db::home_dir(), &self.saved_config, &self.config) {
             journal::warn("window.save", "", e);
         }
     }

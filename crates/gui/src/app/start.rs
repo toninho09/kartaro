@@ -470,6 +470,7 @@ impl KartaroApp {
             agents: Vec::new(),
             menu_cards: Vec::new(),
             celebration_start: None,
+            saved_config: config.clone(),
             config,
             theme,
             started,

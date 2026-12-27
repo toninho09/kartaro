@@ -314,3 +314,10 @@
   - The interface keeps the drawing, the text fields, the focus, the cursor, the scroll, the dialogs and the windows.
 - **Reason**: Request of the human: a web interface comes next to the GUI. The code was in `crates/gui`, which needs GPUI, so a web interface had to copy it. The compiler now shows an error when the shared code uses GPUI.
 - **Consequence**: The shared code has tests without GPUI (`make test-app`) and is in the 90% of `make coverage`.
+
+## A-46: A save of `config.toml` writes only the changed values
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: `config::save_changes(dir, base, mine)` takes a lock (`config.lock`), reads the file again, puts in it the values that differ between `base` and `mine`, and writes it. `base` is the config at the last read or write of the caller. A table changes key by key. A list is one value. The GUI uses this function for each save.
+- **Reason**: The GUI wrote all the file from its memory. With a web interface next to it, or an editor, the last write removed the changes of the other one.
+- **Consequence**: Two interfaces can change different values at the same time. For the same value, the last write wins. The GUI does not apply a change of another process before its next start. A file with an error stops the save: before, the GUI replaced the file.

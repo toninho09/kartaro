@@ -258,7 +258,55 @@ fn rename_closed(query: &str) -> String {
         .join(" ")
 }
 
-/// Writes `config.toml` to `dir`. Creates `dir` if it does not exist.
+/// Writes in `config.toml` only the values that differ between `base` and `mine`. `base` is what the
+/// caller read or wrote before. Thus the changes of another process or of the user stay (A-46).
+/// A file with an error stays as it is, and the function returns the error.
+pub fn save_changes(dir: &Path, base: &Config, mine: &Config) -> Result<(), Error> {
+    let io = |e: std::io::Error| Error::Invalid(format!("cannot lock {FILE}: {e}"));
+    std::fs::create_dir_all(dir).map_err(io)?;
+    let lock = dir.join("config.lock");
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(lock).map_err(io)?;
+    // The end of the function closes the file, and that releases the lock.
+    lock.lock().map_err(io)?;
+    let disk =
+        read(dir).map_err(|e| Error::Invalid(format!("{}: {e}; the change is not saved", path(dir).display())))?;
+    let table = |c: &Config| toml::Table::try_from(c).map_err(|e| Error::Invalid(e.to_string()));
+    let mut merged = table(&disk)?;
+    apply_changes(&table(base)?, &table(mine)?, &mut merged);
+    save(dir, &merged.try_into().map_err(|e: toml::de::Error| Error::Invalid(e.to_string()))?)
+}
+
+/// Puts the difference between `base` and `mine` in `disk`. A list is one value.
+fn apply_changes(base: &toml::Table, mine: &toml::Table, disk: &mut toml::Table) {
+    use toml::{Table, Value};
+    let none = Table::new();
+    let table = |t: &Table, key: &str| t.get(key).and_then(Value::as_table).cloned();
+    for key in base.keys().chain(mine.keys().filter(|key| !base.contains_key(*key))) {
+        let (old, new) = (base.get(key), mine.get(key));
+        if old == new {
+            continue;
+        }
+        let tables = [old, new].into_iter().flatten().all(Value::is_table);
+        if tables && disk.get(key).is_none_or(Value::is_table) {
+            // Kartaro does not write an empty table, so a table can be absent on one side.
+            let mut part = table(disk, key).unwrap_or_default();
+            let (old, new) = (table(base, key), table(mine, key));
+            apply_changes(old.as_ref().unwrap_or(&none), new.as_ref().unwrap_or(&none), &mut part);
+            if part.is_empty() && new.is_none() {
+                disk.remove(key);
+            } else {
+                disk.insert(key.clone(), Value::Table(part));
+            }
+        } else if let Some(new) = new {
+            disk.insert(key.clone(), new.clone());
+        } else {
+            disk.remove(key);
+        }
+    }
+}
+
+/// Writes all of `config.toml` to `dir`. Creates `dir` if it does not exist. A process that keeps the
+/// config in memory uses `save_changes`.
 /// The text goes to a temporary file first. A stop during the write does not leave a partial file.
 pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
     let file = path(dir);

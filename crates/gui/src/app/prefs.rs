@@ -10,10 +10,11 @@ use crate::theme;
 use super::{KartaroApp, set_terminal_prefs};
 
 impl KartaroApp {
-    /// Saves `config.toml`. An error goes to the toast.
+    /// Saves the changes of the config in `config.toml` (A-46). An error goes to the toast.
     pub(super) fn save_config(&mut self, cx: &mut Context<Self>) {
-        if let Err(e) = config::save(&db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
+        match config::save_changes(&db::home_dir(), &self.saved_config, &self.config) {
+            Ok(()) => self.saved_config = self.config.clone(),
+            Err(e) => self.error(e.to_string(), cx),
         }
         self.share_config(cx);
     }
