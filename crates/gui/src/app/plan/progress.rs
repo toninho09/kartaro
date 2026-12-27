@@ -8,7 +8,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
-use kartaro_core::timeline::milestone;
+use kartaro_core::timeline::{milestone, newest_first};
 use kartaro_core::{PlanProgress, PlanState, Status, Task, age, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
@@ -255,9 +255,9 @@ impl KartaroApp {
     fn render_plan_timeline(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
         let numbers = stages(&p.plan.agent_draft().items);
         let mut rows = Vec::new();
-        for stage in 1..=numbers.iter().copied().max().unwrap_or(0) {
+        for stage in (1..=numbers.iter().copied().max().unwrap_or(0)).rev() {
             // A deleted card has no row.
-            let cards: Vec<&Task> =
+            let mut cards: Vec<&Task> =
                 (0..numbers.len()).filter(|i| numbers[*i] == stage).filter_map(|i| p.cards[i].as_ref()).collect();
             if cards.is_empty() {
                 continue;
@@ -276,6 +276,7 @@ impl KartaroApp {
                 color: None,
                 toggle: None,
             });
+            newest_first(&mut cards, &self.plan_timelines, |t| t.id);
             rows.extend(cards.into_iter().map(|t| self.card_row(t, cx)));
         }
         let now = now();

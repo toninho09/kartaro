@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, div};
 use gpui_component::ActiveTheme;
-use kartaro_core::timeline::{Span, roadmap};
+use kartaro_core::timeline::{Span, newest_first, roadmap};
 use kartaro_core::{PlanProgress, Status, now};
 
 use super::super::KartaroApp;
@@ -42,8 +42,10 @@ impl KartaroApp {
             let open = self.expanded_plans.contains(&p.plan.id);
             rows.push(self.plan_row(p, bar, open, cx));
             if open {
-                // The order of the plan. A deleted card has no row.
-                for t in p.cards.iter().flatten() {
+                // A deleted card has no row.
+                let mut cards: Vec<_> = p.cards.iter().flatten().collect();
+                newest_first(&mut cards, &self.plan_timelines, |t| t.id);
+                for t in cards {
                     let mut row = self.card_row(t, cx);
                     row.faint |= p.plan.archived;
                     rows.push(row);

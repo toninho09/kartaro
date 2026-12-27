@@ -123,6 +123,15 @@ pub fn roadmap<'a>(plans: &'a [PlanProgress], lines: &HashMap<i64, CardTimeline>
     rows
 }
 
+/// The order of the card rows of a chart (G-188): the latest first start is first. `cards` come in the
+/// order of the draft. The cards with no start are before the other cards. Cards with no start, and cards
+/// with the same start, have the reverse order of the draft. `id` gives the card ID in `lines`.
+pub fn newest_first<T>(cards: &mut [T], lines: &HashMap<i64, CardTimeline>, id: impl Fn(&T) -> i64) {
+    cards.reverse();
+    // The sort is stable and `None` is before each `Some`.
+    cards.sort_by_key(|card| lines.get(&id(card)).and_then(|line| line.spans.first()).map(|s| Reverse(s.from)));
+}
+
 /// One mark of a time axis.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tick {
@@ -307,6 +316,54 @@ mod tests {
         assert_eq!(plan_bar(&[&done, &waits]), bar(3, Some(8), None));
         assert_eq!(plan_bar(&[&waits]), None);
         assert_eq!(plan_bar(&[]), None);
+    }
+
+    /// The IDs after the sort of the cards 1, 2, 3, ... that have these first starts.
+    fn sorted(starts: &[Option<i64>]) -> Vec<i64> {
+        let mut ids: Vec<i64> = (1..=starts.len() as i64).collect();
+        let lines = ids
+            .iter()
+            .zip(starts)
+            .map(|(&id, start)| {
+                let changes = start.map(|at| StatusChange { from: Some(Todo), to: Some(Doing), at });
+                (id, card_timeline(id, 0, Some(Todo), changes.as_slice()))
+            })
+            .collect();
+        newest_first(&mut ids, &lines, |id| *id);
+        ids
+    }
+
+    #[test]
+    fn the_latest_start_is_first() {
+        assert_eq!(sorted(&[Some(3), Some(9), Some(5)]), [2, 3, 1]);
+    }
+
+    #[test]
+    fn a_tie_has_the_reverse_order_of_the_draft() {
+        assert_eq!(sorted(&[Some(4), Some(7), Some(4)]), [2, 3, 1]);
+    }
+
+    #[test]
+    fn a_card_with_no_start_is_before_the_started_cards() {
+        assert_eq!(sorted(&[Some(3), None, Some(9), None]), [4, 2, 3, 1]);
+        // A card with no timeline has no start.
+        let mut ids = [1, 2];
+        newest_first(&mut ids, &HashMap::new(), |id| *id);
+        assert_eq!(ids, [2, 1]);
+    }
+
+    #[test]
+    fn only_the_first_start_counts() {
+        let lines =
+            HashMap::from([(1, card(Todo, &[(Doing, 2), (Todo, 3), (Doing, 20)])), (2, card(Todo, &[(Doing, 5)]))]);
+        let mut ids = [1, 2];
+        newest_first(&mut ids, &lines, |id| *id);
+        assert_eq!(ids, [2, 1]);
+    }
+
+    #[test]
+    fn no_cards_stay_no_cards() {
+        assert!(sorted(&[]).is_empty());
     }
 
     /// 2026-12-21 00:00 UTC, a Monday.

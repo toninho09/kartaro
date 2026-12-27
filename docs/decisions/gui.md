@@ -1243,3 +1243,10 @@
 - **Decision**: Both charts have "Fit | Hour | Day | Week" (60, 120 and 140 px for one unit). The labels are in a column that does not scroll horizontally. The scale stays only in memory, one for each chart, and not in `config.toml`.
 - **Reason**: Decision of the human (plan of kartaro#99). The plans take from some minutes to many days, and with "Fit" a short plan is only a line on the chart of all the plans.
 - **Consequence**: No zoom with the wheel or with gestures, no keys and no selection of a period. See [gui/agents.md](../gui/agents.md).
+
+## G-188 — The charts "Timeline" show the newest first
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The chart of one plan shows the stages from the last to the first. In each stage, and in an open plan on the chart of all the plans, the card with the latest first start is first. Cards with no start are before the cards that started. Ties and cards with no start have the reverse order of the draft. This changes the order of the cards of G-186.
+- **Reason**: Decision of the human (plan of kartaro#111). The chart of all the plans already had the newest plan at the top, and the chart of one plan did the contrary.
+- **Consequence**: The order of the plans, the view "Stages", the list of plans and the direction of the time axis do not change. See [gui/agents.md](../gui/agents.md).
