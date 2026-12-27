@@ -71,6 +71,8 @@ mod service_queue;
 mod service_request;
 #[path = "service_revert.rs"]
 mod service_revert;
+#[path = "service_reviewers.rs"]
+mod service_reviewers;
 #[path = "service_schedule.rs"]
 mod service_schedule;
 #[path = "service_session.rs"]
@@ -107,6 +109,8 @@ use service_project::*;
 pub use service_queue::{MergeOrder, QueuedMerge};
 pub use service_request::{CardRequest, RequestOf, RequestStart};
 pub use service_revert::{CardRevert, PlanRevert};
+pub use service_reviewers::{EffectiveReviewers, ReviewerWarning};
+use service_reviewers::{check_card_reviewers, reviewers_text, set_task_reviewers};
 use service_scope::*;
 pub use service_storage::{Cleanup, StorageUse};
 pub(crate) use service_team::expand;
@@ -195,6 +199,15 @@ fn set_task_agent(tx: &Transaction, id: i64, choice: Option<&AgentChoice>) -> Re
     Ok(())
 }
 
+/// Refuses a choice of reviewers by an agent: it selects the commands that run on the computer of the
+/// human.
+fn check_reviewers_actor(actor: &Actor) -> Result<(), Error> {
+    match actor {
+        Actor::Human => Ok(()),
+        Actor::Agent(_) => Err(Error::Forbidden("agents cannot change the reviewers of a card".into())),
+    }
+}
+
 /// Creates a task in the transaction of the caller. Call `check_new_task` first.
 fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {
     let title = new.title.trim();
@@ -215,6 +228,10 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
     };
     if let Some(id) = parent_id {
         check_subtask_actor(tx, actor, id)?;
+    }
+    if let Some(choice) = &new.reviewers {
+        check_reviewers_actor(actor)?;
+        check_card_reviewers(tx, project.id, choice)?;
     }
     let number: i64 = tx.query_row(
         "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
@@ -245,6 +262,9 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
     let id = tx.last_insert_rowid();
     for tag in &tags {
         tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![id, tag])?;
+    }
+    if new.reviewers.is_some() {
+        set_task_reviewers(tx, id, new.reviewers.as_ref())?;
     }
     // Only a new subtask can close a cycle: its parent waits on it. The error drops the transaction.
     if parent_id.is_some()

@@ -40,7 +40,7 @@ All the text that you read stays in your context. Find the place first, then rea
 
 | Path | Content |
 |---|---|
-| `crates/core/src/service.rs` | All reads, writes and business rules. Start here: it has the create, the claim and the delete of the tasks. `service_query.rs` has the reads, `service_update.rs` the changes, `service_rows.rs` the SQL rows. `service_{project,question,attachment,code,comment,event,team,team_memory}.rs` have the other parts of the board. |
+| `crates/core/src/service.rs` | All reads, writes and business rules. Start here: it has the create, the claim and the delete of the tasks. `service_query.rs` has the reads, `service_update.rs` the changes, `service_rows.rs` the SQL rows. `service_{project,reviewers,question,attachment,code,comment,event,team,team_memory}.rs` have the other parts of the board. |
 | `crates/core/src/journal.rs` | The service log: errors, warnings and operations. |
 | `crates/core/src/model.rs` | Types: `Status`, `Task`, `TaskUpdate`, `Actor`. `model/`: questions, code rounds, activity, dates. |
 | `crates/core/src/db.rs` | Schema and migrations. |

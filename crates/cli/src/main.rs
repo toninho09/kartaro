@@ -324,6 +324,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 human,
                 steps: Vec::new(),
                 parent,
+                reviewers: None,
             };
             let t = svc.create_task(&Actor::Human, &p.key, new)?;
             out!("{}", kartaro_mcp::task_line(&t));

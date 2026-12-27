@@ -232,6 +232,12 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     if let Some(Some(choice)) = &agent {
         check_member(tx, task.project_id, choice)?;
     }
+    if let Some(choice) = &up.reviewers {
+        check_reviewers_actor(actor)?;
+        if let Some(choice) = choice {
+            check_card_reviewers(tx, task.project_id, choice)?;
+        }
+    }
     let dep_ids = match &up.waits_on {
         Some(refs) => {
             let ids = refs.iter().map(|r| find_task_id(tx, r)).collect::<Result<Vec<_>, _>>()?;
@@ -362,6 +368,9 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     if let Some(choice) = &agent {
         set_task_agent(tx, task.id, choice.as_ref())?;
     }
+    if let Some(choice) = &up.reviewers {
+        set_task_reviewers(tx, task.id, choice.as_ref())?;
+    }
     if let Some(tags) = &new_tags {
         tx.execute("DELETE FROM task_tags WHERE task_id = ?1", [task.id])?;
         for tag in tags {
@@ -437,6 +446,12 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         && choice != task.agent
     {
         changes.push(("agent", choice_text(tx, task.agent.as_ref())?, choice_text(tx, choice.as_ref())?));
+    }
+    if let Some(choice) = &up.reviewers
+        && *choice != task.reviewers
+    {
+        let text = |c: Option<&crate::CardReviewers>| reviewers_text(tx, task.project_id, c);
+        changes.push(("reviewers", text(task.reviewers.as_ref())?, text(choice.as_ref())?));
     }
     if new_title != task.title {
         changes.push(("title", task.title.clone(), new_title));

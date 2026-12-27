@@ -212,6 +212,7 @@ pub(super) mod tests {
             code_stat: None,
             checked: false,
             agent: None,
+            reviewers: None,
         }
     }
 

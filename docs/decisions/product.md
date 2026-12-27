@@ -934,3 +934,8 @@
 - **Decision** (2026-12-27): The rules of the phases of P-129 also apply to one card with no plan. `Service::card_timeline` reads it.
 - **Reason**: Decision of the human (plan of kartaro#114): see on the card a timeline as on the plan.
 - **Consequence**: No new events and no new phases. See [business-rules/workflow.md](../business-rules/workflow.md).
+
+## P-142 — A card can have its own reviewers
+- **Decision** (2026-12-27): `tasks.reviewers` has the choice of the human: reviewers of the project and members. NULL = the card follows the project. Two empty lists = no reviewer. A choice with reviewers also applies when the step "Reviewer" is off.
+- **Reason**: Decision of the human (plan of kartaro#115): choose the reviewers of each card.
+- **Consequence**: An archived member and a removed reviewer stay in the saved choice and are ignored, so a restored member comes back. At the limit of 8, the reviewers of the project stay and the last members stay out. See [business-rules/workflow.md](../business-rules/workflow.md).

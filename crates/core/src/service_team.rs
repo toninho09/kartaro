@@ -66,6 +66,11 @@ fn load_members(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Member>, E
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// The active members of the project `project`, oldest first.
+pub(super) fn active_team(conn: &Connection, project: i64) -> Result<Vec<Member>, Error> {
+    load_members(conn, "m.project_id = ?1 AND m.archived_at IS NULL", project)
+}
+
 /// The member `id` and the ID of its project.
 pub(super) fn find_member(conn: &Connection, id: i64) -> Result<(Member, i64), Error> {
     let member = load_members(conn, "m.id = ?1", id)?
@@ -158,7 +163,8 @@ pub(super) fn choice_text(conn: &Connection, choice: Option<&AgentChoice>) -> Re
 /// Where the project uses a member.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MemberUses {
-    /// The cards that are not `done` or `archived`, for example `api#3`.
+    /// The cards that are not `done` or `archived` and have the member as agent or reviewer, for example
+    /// `api#3`.
     pub cards: Vec<String>,
     /// The rules of the workflow. The rule `review` is the first reviewer.
     pub rules: Vec<RuleKind>,
@@ -192,7 +198,8 @@ fn member_schedules(conn: &Connection, project: i64, id: i64) -> Result<Vec<(i64
     Ok(found)
 }
 
-/// Removes all the uses of a member: each one goes back to the default choice. Also the finished cards lose
+/// Removes all the uses of a member: each one goes back to the default choice. The reviewers of a card keep
+/// the ID, and `Workflow::card_reviewers` ignores it (P-142). Also the finished cards lose
 /// it, so a card that opens again never has an archived member.
 fn clear_uses(tx: &Transaction, actor: &Actor, project: i64, member: &Member) -> Result<(), Error> {
     let id = member.id;
@@ -237,7 +244,7 @@ impl Service {
     /// The active members of a project, oldest first.
     pub fn team(&self, key: &str) -> Result<Vec<Member>, Error> {
         let project = find_project(&self.conn, key)?;
-        load_members(&self.conn, "m.project_id = ?1 AND m.archived_at IS NULL", project.id)
+        active_team(&self.conn, project.id)
     }
 
     /// The archived members of a project, oldest first.
@@ -313,7 +320,9 @@ impl Service {
     pub fn member_uses(&self, id: i64) -> Result<MemberUses, Error> {
         let (_, project) = find_member(&self.conn, id)?;
         let sql = "SELECT p.key || '#' || t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
-                   WHERE t.member_id = ?1 AND t.status NOT IN ('done', 'archived') ORDER BY t.number";
+                   WHERE (t.member_id = ?1 \
+                   OR EXISTS (SELECT 1 FROM json_each(t.reviewers, '$.members') WHERE value = ?1)) \
+                   AND t.status NOT IN ('done', 'archived') ORDER BY t.number";
         let mut uses = MemberUses { cards: column(&self.conn, sql, id)?, ..Default::default() };
         workflow_uses(&load_workflow(&self.conn, project)?, id, &mut uses);
         uses.schedules = member_schedules(&self.conn, project, id)?.into_iter().map(|(i, name, _)| (i, name)).collect();

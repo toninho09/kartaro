@@ -33,6 +33,7 @@ fn task() -> Task {
         code_stat: None,
         checked: false,
         agent: None,
+        reviewers: None,
     }
 }
 

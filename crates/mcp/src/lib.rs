@@ -525,6 +525,7 @@ impl KartaroMcp {
                 human: false,
                 steps: args.steps.unwrap_or_default().into_iter().map(Step::from).collect(),
                 parent: args.parent.filter(|p| !p.trim().is_empty()),
+                reviewers: None,
             };
             let task = svc.create_task(&actor, &p.key, new)?;
             Ok(TaskReply::reply(format!("created {}", format::task_line(&task)), &task))
@@ -549,6 +550,7 @@ impl KartaroMcp {
         let up = TaskUpdate {
             // Only a human selects the agent of a card (P-41).
             agent: None,
+            reviewers: None,
             status: args.status.map(Status::from),
             comment: args.comment,
             title: args.title,

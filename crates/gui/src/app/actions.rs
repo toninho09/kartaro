@@ -89,6 +89,7 @@ impl KartaroApp {
             human: n.human,
             steps: Vec::new(),
             parent: n.parent.clone(),
+            reviewers: None,
         };
         let error = if new.title.is_empty() {
             Some("Enter a title.".to_string())

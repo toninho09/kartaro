@@ -791,6 +791,8 @@ ALTER TABLE agent_sessions ADD COLUMN member_id INTEGER REFERENCES team_members(
     r#"
 ALTER TABLE plans ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
 "#,
+    // The reviewers that the human chose for a card, as JSON. NULL: the card follows the project (P-142).
+    "ALTER TABLE tasks ADD COLUMN reviewers TEXT;",
 ];
 
 /// The version of the schema that this program writes.

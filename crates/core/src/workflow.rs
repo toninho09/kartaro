@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
+use crate::Member;
 use crate::Task;
 use crate::config::RunMode;
 use crate::prompts::PromptKind;
@@ -244,6 +245,24 @@ pub enum ReviewOrder {
 /// The limit of the reviewers of a project, with the first one.
 pub const MAX_REVIEWERS: usize = 8;
 
+/// The reviewers that the human chose for one card (P-142). A card with no choice follows the project. A
+/// choice with two empty lists has no reviewer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CardReviewers {
+    /// The `Reviewer::id` of the reviewers of the project. `None`: all of them, also the new ones.
+    pub project: Option<Vec<i64>>,
+    /// The IDs of the members of the team, in the order of the selection.
+    pub members: Vec<i64>,
+}
+
+impl CardReviewers {
+    /// `true` when the human chose that the card has no reviewer.
+    pub fn is_nobody(&self) -> bool {
+        self.members.is_empty() && self.project.as_ref().is_some_and(Vec::is_empty)
+    }
+}
+
 /// How many runs a project has at the same time, and in which folder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -434,6 +453,39 @@ impl Workflow {
             since: self.review_since,
         };
         std::iter::once(first).chain(self.extra_reviewers.iter().cloned()).collect()
+    }
+
+    /// The reviewers of a card with the choice `choice`, in order: the reviewers of the project, then the
+    /// members (P-142). `team` has the active members of the project. A member of the card has the negative
+    /// ID of the member, so it is not equal to the ID of a reviewer of the project.
+    pub fn card_reviewers(&self, choice: Option<&CardReviewers>, team: &[Member]) -> Vec<Reviewer> {
+        if let Some(choice) = choice {
+            let mut list = self.chosen_reviewers(choice, team);
+            if !list.is_empty() || choice.is_nobody() {
+                list.truncate(MAX_REVIEWERS);
+                return list;
+            }
+        }
+        if self.review.enabled { self.reviewers() } else { Vec::new() }
+    }
+
+    /// The reviewers of `choice` that exist. A member does not review two times.
+    pub(crate) fn chosen_reviewers(&self, choice: &CardReviewers, team: &[Member]) -> Vec<Reviewer> {
+        let mut list = self.reviewers();
+        if let Some(ids) = &choice.project {
+            list.retain(|r| ids.contains(&r.id));
+        }
+        for member in choice.members.iter().filter_map(|id| team.iter().find(|m| m.id == *id)) {
+            if list.iter().all(|r| r.choice.member != Some(member.id)) {
+                list.push(Reviewer {
+                    id: -member.id,
+                    name: member.name.clone(),
+                    choice: AgentChoice { member: Some(member.id), ..Default::default() },
+                    ..Default::default()
+                });
+            }
+        }
+        list
     }
 
     /// `true` when the member is a reviewer of a review that is on.

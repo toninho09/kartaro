@@ -10,6 +10,18 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Reviewers** (P-122, `Workflow::reviewers`). A project can have 8 reviewers at most. The rule `review` is the first one, with the ID 0 and the name `review_name`, which can be empty. Its `enabled` turns the full step on or off. The others are in `extra_reviewers`. Each one has a name, an agent, a model, an effort, a profile, a mode, a prompt and `since`. `review_order` is `sequence` (default) or `parallel`. The section "Review" says how they work.
 
+**Reviewers of a card** (P-142, `Workflow::card_reviewers`, `service_reviewers.rs`). The human can choose the reviewers of one card. This choice is saved and read (`Service::card_reviewers`), but the runs do not use it yet: see [pending.md](../pending.md).
+
+- A card with no choice follows the project: all its reviewers, or none when the step "Reviewer" is off.
+- A choice has reviewers of the project (all of them, also the ones that the project gets later, or a fixed list) and members of the team, in the order of the selection. The reviewers of the project are first.
+- Two empty lists mean that the card has no reviewer. It waits for the human, also in an automatic project.
+- A choice with reviewers gives reviewers also when the step "Reviewer" is off. It does not turn on the step "Changes".
+- A member of the card has the negative ID of the member, the default prompt and the preset of the member. A member does not review two times.
+- An archived member and a removed reviewer are ignored. When a choice with reviewers has none that exists, the card follows the project.
+- A card has 8 reviewers at most. A write with more is an error. When the project gets a reviewer later, the last members stay out.
+- Only the human sets the choice, on a new card or on a change. The history of the card has the names (`reviewers`). A subtask, a card of a schedule and a new card of a plan have no choice.
+- The warnings (they stop nothing): the author also reviews; `max_runs` is less than 1 + the number of reviewers; a `changes` does not go to an agent, because the step "Changes" is off or there is no review round.
+
 `Service::set_workflow` checks the reviewers:
 
 - Each reviewer after the first one needs a name. No two reviewers have the same name; uppercase and lowercase are equal.

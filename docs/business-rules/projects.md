@@ -209,7 +209,7 @@ The team is a list of members. A member is a preset of an agent of one project (
 - The name of an archived member is free: an active member can use it. Then the restore fails.
 - Each write records the event `project.team`.
 - A saved choice refuses a member of another project and an archived member.
-- `member_uses(id)` gives the open cards, the rules, the rows of "Agents by card", the reviewers and the schedules that use a member.
+- `member_uses(id)` gives the open cards (with the member as agent or as reviewer of the card), the rules, the rows of "Agents by card", the reviewers and the schedules that use a member.
 - The archive of a member removes all its uses in the same transaction. A card goes back to the choice of the workflow, also a `done` or `archived` card, so a card that opens again never has an archived member. A rule, a reviewer and a schedule get the default agent. A row of "Agents by card" goes away. The runs keep the member. A restore does not bring the uses back.
 - A connection with a limit of one project (M-42) reads only the team of its project.
 

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::Error;
-use crate::workflow::AgentChoice;
+use crate::workflow::{AgentChoice, CardReviewers};
 
 mod activity;
 mod code;
@@ -323,6 +323,9 @@ pub struct Task {
     /// The agent that the human selected for the card (P-41). `None`: the workflow decides.
     #[serde(skip)]
     pub agent: Option<AgentChoice>,
+    /// The reviewers that the human chose for the card (P-142). `None`: the card follows the project.
+    #[serde(skip)]
+    pub reviewers: Option<CardReviewers>,
 }
 
 /// `true` when the lease that started at `lease_at` is expired at `now` (rule 12).
@@ -533,6 +536,8 @@ pub struct NewTask {
     pub steps: Vec<Step>,
     /// The parent task, for example `api#3` (P-30).
     pub parent: Option<String>,
+    /// The reviewers of the card (P-142). Only a human can set it.
+    pub reviewers: Option<CardReviewers>,
 }
 
 /// Changes for one task. `None` means "do not change".
@@ -561,6 +566,9 @@ pub struct TaskUpdate {
     pub parent: Option<Option<String>>,
     /// The agent of the card (P-41). Only a human can set it. `Some(None)`: the workflow decides.
     pub agent: Option<Option<AgentChoice>>,
+    /// The reviewers of the card (P-142). Only a human can set it. `Some(None)`: the card follows the
+    /// project.
+    pub reviewers: Option<Option<CardReviewers>>,
     /// The seconds of a passed check (P-29). Only the MCP server sets this, after it runs the check.
     pub check: Option<u32>,
 }
@@ -582,6 +590,7 @@ impl TaskUpdate {
             && self.resolve_notes.is_empty()
             && self.parent.is_none()
             && self.agent.is_none()
+            && self.reviewers.is_none()
     }
 
     /// `true` when the update has a comment and no other change.

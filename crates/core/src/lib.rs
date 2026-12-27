@@ -51,18 +51,18 @@ pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, Schedu
 pub use service::ProjectSandbox;
 pub use service::{
     AcpRequest, AcpRequestKind, AlertSettings, CardBranch, CardMerge, CardRequest, CardRevert, CheckCommand, Cleanup,
-    DestinationState, Digest, DigestItem, ImportedIssue, IssueLink, LEASE_SECS, LastDelivery, MAX_GUIDELINE_BYTES,
-    MAX_MEMBER_NAME_CHARS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MAX_USE_FOR_CHARS, MEMORY_RULE, Member,
-    MemberDraft, MemberNote, MemberUses, MergeOrder, Note, NoteAction, NoteChange, OldBranch, PlanRevert, QueuedAlert,
-    QueuedMerge, RequestOf, RequestStart, ReviewHistory, ReviewNote, SendResult, Service, StorageUse, TalkAnswer,
-    TalkQuestion, answer_note, memory_text, review_note,
+    DestinationState, Digest, DigestItem, EffectiveReviewers, ImportedIssue, IssueLink, LEASE_SECS, LastDelivery,
+    MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MAX_USE_FOR_CHARS,
+    MEMORY_RULE, Member, MemberDraft, MemberNote, MemberUses, MergeOrder, Note, NoteAction, NoteChange, OldBranch,
+    PlanRevert, QueuedAlert, QueuedMerge, RequestOf, RequestStart, ReviewHistory, ReviewNote, ReviewerWarning,
+    SendResult, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note, memory_text, review_note,
 };
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};
 pub use workflow::{
-    AgentChoice, Autonomy, AutonomySetup, COST_RANGE, Candidate, Concurrency, MAX_REVIEWERS, MINUTES_RANGE,
-    PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, ReviewOrder, Reviewer, ReviewerProgress, ReviewerState, Route, Rule,
-    RuleKind, Run, RunState, TOKENS_RANGE, Verdict, Workflow,
+    AgentChoice, Autonomy, AutonomySetup, COST_RANGE, Candidate, CardReviewers, Concurrency, MAX_REVIEWERS,
+    MINUTES_RANGE, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, ReviewOrder, Reviewer, ReviewerProgress, ReviewerState,
+    Route, Rule, RuleKind, Run, RunState, TOKENS_RANGE, Verdict, Workflow,
 };
 
 #[derive(Debug, thiserror::Error)]

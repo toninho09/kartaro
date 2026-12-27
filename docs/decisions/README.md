@@ -453,3 +453,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-139 | 2026-12-26 | Accepted | The plan dialog offers the members; a draft card shows its member and the human changes it. |
 | P-140 | 2026-12-26 | Accepted | The filter `member:<name>` finds the cards that a member is assigned to or worked on. |
 | P-141 | 2026-12-27 | Accepted | The timeline of P-129 also applies to one card with no plan. |
+| P-142 | 2026-12-27 | Accepted | A card can have its own reviewers; with no choice it follows the project. |

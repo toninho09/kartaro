@@ -51,7 +51,7 @@ Open points of the first sandbox (A-35, A-37, A-39).
 
 ## Missing
 
-No missing items.
+- Reviewers of a card (P-142): the core saves and reads the choice, but the runs, the plan, MCP and the GUI do not use it yet (the next cards of the plan of kartaro#115). **missing**.
 
 ## Partial
 
