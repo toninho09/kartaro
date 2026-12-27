@@ -187,3 +187,27 @@ fn the_warnings_of_the_reviewers() {
     change(&mut s, &Actor::Human, &task, Some(choice(Some(&[]), &[]))).unwrap();
     assert_eq!(warnings(&s), []);
 }
+
+#[test]
+fn a_draft_card_warns_with_its_author() {
+    let mut s = setup();
+    let ana = member(&mut s, "api", "Ana");
+    let bia = member(&mut s, "api", "Bia");
+    let team = s.team("api").unwrap();
+    let mut wf = s.workflow("api").unwrap();
+    wf.max_runs = 30;
+    wf.changes.enabled = true;
+    wf.review_rounds = 1;
+    let mut item = PlanItem { reviewers: Some(choice(None, &[ana])), ..Default::default() };
+    assert_eq!(wf.draft_reviewers(&item, &team).warnings, []);
+    item.member = Some(ana);
+    assert_eq!(wf.draft_reviewers(&item, &team).warnings, [ReviewerWarning::AuthorReviews("Ana".into())]);
+    // Without a member on the draft, a route gives the author.
+    item.member = None;
+    item.tags = vec!["ui".into()];
+    let choice = AgentChoice { member: Some(ana), ..Default::default() };
+    wf.routes = vec![Route { tag: "ui".into(), choice, ..Default::default() }];
+    assert_eq!(wf.draft_reviewers(&item, &team).warnings, [ReviewerWarning::AuthorReviews("Ana".into())]);
+    item.member = Some(bia);
+    assert_eq!(wf.draft_reviewers(&item, &team).warnings, []);
+}

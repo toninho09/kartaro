@@ -402,6 +402,8 @@ pub struct KartaroApp {
     card_picker: Entity<AgentPicker>,
     /// The "Reviewers" field of the task dialog (P-142).
     reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
+    /// The "Reviewers" field of the draft card of a plan.
+    plan_reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
     /// The workflow of the open card and its reviewers.
     detail_reviewers: Option<(kartaro_core::Workflow, kartaro_core::EffectiveReviewers)>,
     /// The models and the profiles that the agent CLIs gave (P-44).

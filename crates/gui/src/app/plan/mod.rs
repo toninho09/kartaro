@@ -255,6 +255,12 @@ impl KartaroApp {
             self.notify_if(NotificationKind::PlanFailed, title, p.reason.clone());
         }
         self.plans = plans;
+        if let Some(page) = &mut self.plan_page
+            && let Some(plan) = self.plans.iter().find(|p| p.id == page.id)
+            && let Some(wf) = self.svc.workflow(&plan.project).or_log("read.workflow")
+        {
+            page.workflow = wf;
+        }
         self.project_plans = match self.current {
             Some(id) => self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default(),
             None => Vec::new(),

@@ -3,6 +3,7 @@
 use super::service_team::{Member, active_team};
 use super::service_workflow::load_workflow;
 use super::*;
+use crate::plan::PlanItem;
 use crate::workflow::{CardReviewers, MAX_REVIEWERS, ReviewOrder, Reviewer, RuleKind, Workflow};
 
 /// Something that the human must know about the reviewers of a card. It does not stop a write.
@@ -138,12 +139,11 @@ pub(super) fn reviewers_text(conn: &Connection, project: i64, choice: Option<&Ca
     Ok(if parts.is_empty() { by_project() } else { parts.join(", ") })
 }
 
-fn warnings(wf: &Workflow, task: &Task, reviewers: &[Reviewer], team: &[Member]) -> Vec<ReviewerWarning> {
+fn warnings(wf: &Workflow, author: Option<i64>, reviewers: &[Reviewer], team: &[Member]) -> Vec<ReviewerWarning> {
     let mut found = Vec::new();
     if reviewers.is_empty() {
         return found;
     }
-    let author = wf.agent_for(task, RuleKind::Work).member;
     if let Some(own) = reviewers.iter().find(|r| author.is_some() && r.choice.member == author) {
         // The human knows the member by its name, not by the name of the reviewer of the project.
         let name = team.iter().find(|m| Some(m.id) == author).map_or(own.label(), |m| m.name.as_str());
@@ -157,6 +157,23 @@ fn warnings(wf: &Workflow, task: &Task, reviewers: &[Reviewer], team: &[Member])
         found.push(ReviewerWarning::NoReturn);
     }
     found
+}
+
+impl Workflow {
+    /// The reviewers and the warnings of a draft card of a plan. `team` has the active members. The author
+    /// is the member of the draft; without one, the workflow gives it, as for the card that the approval
+    /// creates.
+    pub fn draft_reviewers(&self, item: &PlanItem, team: &[Member]) -> EffectiveReviewers {
+        let own = item.member.filter(|id| team.iter().any(|m| m.id == *id));
+        let by_workflow = || {
+            let priority = item.priority.unwrap_or(crate::model::DEFAULT_PRIORITY);
+            let route = self.routes.iter().find(|r| r.matches_card(&item.tags, priority));
+            route.map_or(&self.rule(self.agent_rule(RuleKind::Work)).choice, |r| &r.choice).member
+        };
+        let reviewers = self.card_reviewers(item.reviewers.as_ref(), team);
+        let warnings = warnings(self, own.or_else(by_workflow), &reviewers, team);
+        EffectiveReviewers { reviewers, warnings }
+    }
 }
 
 impl Service {
@@ -208,7 +225,7 @@ impl Service {
         let wf = load_workflow(&self.conn, task.project_id)?;
         let team = active_team(&self.conn, task.project_id)?;
         let reviewers = wf.card_reviewers(task.reviewers.as_ref(), &team);
-        let warnings = warnings(&wf, &task, &reviewers, &team);
+        let warnings = warnings(&wf, wf.agent_for(&task, RuleKind::Work).member, &reviewers, &team);
         Ok(EffectiveReviewers { reviewers, warnings })
     }
 }

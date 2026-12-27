@@ -1272,3 +1272,11 @@
 - **Decision**: "Reviewers" is below "Agent". It is a popover with check boxes that stays open, not a menu that closes after each selection. The picker is one component (`app/reviewer_picker.rs`), so that the plan and the dialog "New card" can use it. A change saves at once, as the field "Agent". The warnings of the core are under the field and replace the warning of P-138 under "Agent".
 - **Reason**: The human marks more than one reviewer, and one click for each opening is slow. The warning of the core uses the reviewers of the card and its route, so it is correct for a card with its own reviewers.
 - **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md).
+
+## G-192 — The draft of a plan chooses the reviewers of each card
+
+- **Date**: 2026-12-27
+- **Status**: Accepted
+- **Decision**: The section "Reviewers" is below "Member" and uses the picker of G-191. The reading view shows the value as text, as "Member". "Apply to all cards" copies only the reviewers, to the cards that are not left out, with no question before it. The warnings come from the core (`Workflow::draft_reviewers`).
+- **Reason**: The plan is the place where the human chooses who does each card, so the choice of who reviews is there too. A card that is left out is not created, thus it keeps its choice.
+- **Consequence**: See [gui/agents.md](../gui/agents.md). The dialog "New card" has no selector yet.

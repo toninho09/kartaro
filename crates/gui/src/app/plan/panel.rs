@@ -9,10 +9,12 @@ use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::plan::{Change, can_wait, remove_item, swap_items};
-use kartaro_core::{Plan, PlanItem};
+use kartaro_core::plan::{Change, DraftItem, can_wait, remove_item, swap_items};
+use kartaro_core::{CardReviewers, Plan, PlanItem};
 
 use super::super::board::pill;
+use super::super::members::warning_line;
+use super::super::reviewer_picker::{choice_line, missing_reviewers, summary, warning_text};
 use super::super::{KartaroApp, priority_bars, section_label};
 use super::page::{ItemInputs, PlanTab};
 use crate::theme;
@@ -152,6 +154,8 @@ impl KartaroApp {
                 let mut text = lines(item, all);
                 let member = item.member.and_then(|id| self.member_of(id));
                 text.extend(member.map(|m| format!("Member {}", m.name)));
+                let team: Vec<_> = self.team_of(&plan.project).into_iter().cloned().collect();
+                text.extend(choice_line(&page.workflow, &team, item.reviewers.as_ref()));
                 text
             };
             section(
@@ -220,6 +224,7 @@ impl KartaroApp {
                 let content = v_flex().gap_1().child(name).children(self.archived_member_note(item, cx));
                 section("Member", content.into_any_element(), cx)
             }))
+            .child(section("Reviewers", self.render_plan_reviewers(plan, item, false, cx), cx))
             .child(description)
             .when(!item.steps.is_empty(), |d| d.child(section("Steps", steps.into_any_element(), cx)))
             .when(!item.waits_on.is_empty(), |d| {
@@ -306,6 +311,52 @@ impl KartaroApp {
         v_flex().items_start().gap_1().child(button).children(self.archived_member_note(item, cx)).into_any_element()
     }
 
+    /// The reviewers of the draft card: the picker or, in the reading view, the value. Then the warnings.
+    fn render_plan_reviewers(&self, plan: &Plan, item: &PlanItem, edit: bool, cx: &mut Context<Self>) -> AnyElement {
+        let Some(page) = &self.plan_page else { return div().into_any_element() };
+        let (wf, choice) = (&page.workflow, item.reviewers.as_ref());
+        let team: Vec<_> = self.team_of(&plan.project).into_iter().cloned().collect();
+        let many = page.draft.items.len() > 1;
+        let muted = cx.theme().muted_foreground;
+        let value = if edit {
+            self.plan_reviewer_picker.update(cx, |p, _| p.sync(&plan.project, wf, choice));
+            let apply = many.then(|| {
+                Button::new("plan-reviewers-all")
+                    .label("Apply to all cards")
+                    .outline()
+                    .small()
+                    .tooltip("Give these reviewers to all the cards that are not left out")
+                    .on_click(cx.listener(|this, _, _, cx| this.apply_plan_reviewers(cx)))
+            });
+            v_flex().items_start().gap_1().child(self.plan_reviewer_picker.clone()).children(apply).into_any_element()
+        } else {
+            let (label, note) = summary(wf, &team, choice);
+            v_flex()
+                .gap_1()
+                .child(div().text_sm().child(label))
+                .children(note.map(|text| div().text_xs().text_color(muted).child(text)))
+                .into_any_element()
+        };
+        let name_of = |id| self.member_of(id).map(|m| m.name.clone());
+        let missing = missing_reviewers(wf, &team, choice, name_of);
+        let warnings = wf.draft_reviewers(item, &team).warnings;
+        let warnings = missing.into_iter().chain(warnings.iter().map(warning_text)).map(warning_line);
+        v_flex().gap_1().child(value).children(warnings).into_any_element()
+    }
+
+    /// Takes the choice of the picker for the selected card.
+    pub(in crate::app) fn set_plan_reviewers(&mut self, choice: Option<CardReviewers>, cx: &mut Context<Self>) {
+        let Some(i) = self.plan_page.as_ref().map(|p| p.selected) else { return };
+        self.change_plan_item(cx, i, |d| d.item.reviewers = choice);
+    }
+
+    /// Copies the reviewers of the selected card to all the cards that are not left out.
+    fn apply_plan_reviewers(&mut self, cx: &mut Context<Self>) {
+        let Some(from) = self.plan_page.as_ref().map(|p| p.selected) else { return };
+        self.change_plan(cx, |page| apply_reviewers(&mut page.draft.items, from));
+        self.notice("Reviewers applied to all the cards", cx);
+    }
+
     /// The fields of the card.
     fn render_plan_fields(&self, plan: &Plan, inputs: &ItemInputs, i: usize, cx: &mut Context<Self>) -> AnyElement {
         let items = self.plan_page.as_ref().map(|p| p.draft.items.as_slice()).unwrap_or_default();
@@ -344,6 +395,7 @@ impl KartaroApp {
             .when(self.shows_member(plan, item), |d| {
                 d.child(section("Member", self.render_plan_member(plan, i, item, cx), cx))
             })
+            .child(section("Reviewers", self.render_plan_reviewers(plan, item, true, cx), cx))
             .child(section("Description", Textarea::new(&inputs.description).into_any_element(), cx))
             .child(section("Steps", Textarea::new(&inputs.steps).into_any_element(), cx))
             .child(section("Tags", Input::new(&inputs.tags).into_any_element(), cx))
@@ -374,6 +426,14 @@ impl KartaroApp {
             .child(section("Comment on the whole plan", Textarea::new(&page.notes).into_any_element(), cx))
             .when(!removed.is_empty(), |d| d.child(section("Removed in the last draft", gone.into_any_element(), cx)))
             .into_any_element()
+    }
+}
+
+/// Gives the reviewers of the card `from` to the cards that are not left out. No other field changes.
+fn apply_reviewers(items: &mut [DraftItem], from: usize) {
+    let Some(choice) = items.get(from).map(|d| d.item.reviewers.clone()) else { return };
+    for d in items.iter_mut().filter(|d| !d.skip) {
+        d.item.reviewers = choice.clone();
     }
 }
 
@@ -428,4 +488,29 @@ fn diff_lines(before: &[String], after: &[String], cx: &gpui::App) -> AnyElement
         .children(before.iter().filter(|l| !after.contains(l)).map(|l| row("−", l, red)))
         .children(after.iter().filter(|l| !before.contains(l)).map(|l| row("+", l, green)))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(title: &str, skip: bool, members: Option<&[i64]>) -> DraftItem {
+        let reviewers = members.map(|m| CardReviewers { project: None, members: m.to_vec() });
+        DraftItem {
+            item: PlanItem { title: title.into(), reviewers, ..Default::default() },
+            skip,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn all_the_cards_get_only_the_reviewers() {
+        let mut items = vec![card("a", false, None), card("b", false, Some(&[1])), card("c", true, Some(&[2]))];
+        apply_reviewers(&mut items, 1);
+        assert_eq!(items, [card("a", false, Some(&[1])), card("b", false, Some(&[1])), card("c", true, Some(&[2]))]);
+        // A card with no choice makes all of them follow the project.
+        items[0].item.reviewers = None;
+        apply_reviewers(&mut items, 0);
+        assert_eq!(items[1], card("b", false, None));
+    }
 }

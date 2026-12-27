@@ -67,7 +67,7 @@ fn toggle(wf: &Workflow, team: &[Member], choice: Option<&CardReviewers>, id: i6
 }
 
 /// The text of the button, and the text next to it.
-fn summary(wf: &Workflow, team: &[Member], choice: Option<&CardReviewers>) -> (String, Option<String>) {
+pub(super) fn summary(wf: &Workflow, team: &[Member], choice: Option<&CardReviewers>) -> (String, Option<String>) {
     match wf.choice_names(choice, team) {
         Some(names) if names.is_empty() => {
             ("No reviewer".into(), Some("No agent reviews this card. It waits for you in Review.".into()))
@@ -91,6 +91,32 @@ pub(super) fn warning_text(warning: &ReviewerWarning) -> String {
         }
         ReviewerWarning::NoReturn => "If a reviewer asks for changes, the card waits for you in Review.".into(),
     }
+}
+
+/// The line of a draft of a plan for its reviewers. `None`: the card follows the project.
+pub(super) fn choice_line(wf: &Workflow, team: &[Member], choice: Option<&CardReviewers>) -> Option<String> {
+    let names = wf.choice_names(choice, team)?;
+    Some(format!("Reviewers {}", if names.is_empty() { "none".into() } else { names.join(", ") }))
+}
+
+/// The reviewers of a choice that do not exist anymore. `name_of` gives the name of an archived member.
+pub(super) fn missing_reviewers(
+    wf: &Workflow,
+    team: &[Member],
+    choice: Option<&CardReviewers>,
+    name_of: impl Fn(i64) -> Option<String>,
+) -> Vec<String> {
+    let Some(choice) = choice else { return Vec::new() };
+    let project = wf.reviewers();
+    let ids = choice.project.iter().flatten();
+    let removed = ids.filter(|id| project.iter().all(|r| r.id != **id));
+    let mut found: Vec<String> = removed.map(|_| "A reviewer of the project does not exist anymore.".into()).collect();
+    found.dedup();
+    for id in choice.members.iter().filter(|id| team.iter().all(|m| m.id != **id)) {
+        let name = name_of(*id).unwrap_or_else(|| "A member".into());
+        found.push(format!("{name} is archived and does not review this card."));
+    }
+    found
 }
 
 impl ReviewerPicker {
@@ -245,6 +271,19 @@ mod tests {
 
     fn checked(rows: &[Row]) -> Vec<i64> {
         rows.iter().filter(|r| r.checked).map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn a_draft_tells_which_reviewers_do_not_exist_anymore() {
+        let (wf, team) = (workflow(true), [member(3, "Ana")]);
+        let old = choice(Some(&[5, 6]), &[3, 4]);
+        let found = missing_reviewers(&wf, &team, Some(&old), |_| Some("Bia".into()));
+        let gone = "A reviewer of the project does not exist anymore.";
+        assert_eq!(found, [gone, "Bia is archived and does not review this card."]);
+        assert_eq!(missing_reviewers(&wf, &team, None, |_| None), Vec::<String>::new());
+        assert_eq!(choice_line(&wf, &team, Some(&choice(None, &[3]))).unwrap(), "Reviewers Reviewer, Security, Ana");
+        assert_eq!(choice_line(&wf, &team, Some(&choice(Some(&[]), &[]))).unwrap(), "Reviewers none");
+        assert_eq!(choice_line(&wf, &team, None), None);
     }
 
     #[test]

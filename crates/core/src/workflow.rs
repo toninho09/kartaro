@@ -141,8 +141,12 @@ pub struct Route {
 
 impl Route {
     pub fn matches(&self, task: &Task) -> bool {
-        (self.tag.is_empty() || task.tags.contains(&self.tag))
-            && self.priority.is_none_or(|p| p == task.effective_priority())
+        self.matches_card(&task.tags, task.effective_priority())
+    }
+
+    /// The same for a card that does not exist yet.
+    pub(crate) fn matches_card(&self, tags: &[String], priority: u8) -> bool {
+        (self.tag.is_empty() || tags.contains(&self.tag)) && self.priority.is_none_or(|p| p == priority)
     }
 }
 

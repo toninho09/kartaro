@@ -72,6 +72,11 @@ impl KartaroApp {
             this.update_selected(TaskUpdate { reviewers: Some(choice.clone()), ..Default::default() }, cx);
         })
         .detach();
+        let plan_reviewer_picker = ReviewerPicker::new(cx);
+        cx.subscribe_in(&plan_reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
+            this.set_plan_reviewers(choice.clone(), cx);
+        })
+        .detach();
         let custom_models_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example gpt-6, opus"));
         let waits_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3, api#7"));
         let parent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example api#3"));
@@ -379,6 +384,7 @@ impl KartaroApp {
             reviewing: HashSet::new(),
             card_picker,
             reviewer_picker,
+            plan_reviewer_picker,
             detail_reviewers: None,
             agent_lists: HashMap::new(),
             default_pickers: Vec::new(),

@@ -15,6 +15,7 @@ use kartaro_core::plan::{Change, stages};
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::{
     AcpRequestKind, Actor, Concurrency, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status,
+    Workflow,
 };
 
 use super::super::{Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, section_label, split_list};
@@ -67,6 +68,8 @@ pub(in crate::app) struct PlanPage {
     card_subs: Vec<Subscription>,
     _plan_subs: [Subscription; 2],
     status: Status,
+    /// The workflow of the project, for the reviewers of the cards. The renders run no SQL (G-67).
+    pub(super) workflow: Workflow,
     /// `true` when the workflow starts an agent for a card in Todo.
     starts_agents: bool,
     /// One agent does all the cards (P-72).
@@ -154,6 +157,7 @@ impl KartaroApp {
             starts_agents: wf.rule(RuleKind::Work).enabled,
             same_agent: wf.plan_same_agent,
             worktrees: wf.concurrency == Concurrency::Worktree,
+            workflow: wf,
             seen: 0,
             focus: cx.focus_handle(),
             columns_scroll: ScrollHandle::new(),

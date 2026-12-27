@@ -51,7 +51,7 @@ Open points of the first sandbox (A-35, A-37, A-39).
 
 ## Missing
 
-- Reviewers of a card (P-142): the draft of a plan and the dialog "New card" do not use the choice yet (the next cards of the plan of kartaro#115). **missing**.
+- Reviewers of a card (P-142): the dialog "New card" does not use the choice yet (the next cards of the plan of kartaro#115). **missing**.
 - Reviewers of a card (P-142): a saved choice keeps an archived member and a removed reviewer, but a write with one of them fails. A client that reads the choice, changes it and writes it must remove these IDs first, or `Service` must accept the IDs that the saved choice has. **missing**.
 
 ## Partial
