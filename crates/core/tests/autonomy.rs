@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use kartaro_core::config::{Config, RunMode};
+use kartaro_core::config::{AgentCommands, Config, RunMode};
 use kartaro_core::*;
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -24,6 +24,15 @@ fn commit(dir: &Path, file: &str, text: &str) -> String {
 
 fn setup(mode: Autonomy) -> AutonomySetup {
     AutonomySetup { mode, author: "claude".into(), installed: vec!["claude".into(), "codex".into()] }
+}
+
+/// A member talks through ACP, and the dispatcher looks for the ACP program first. The path of `true`
+/// lets the tests pass on a computer with no agent CLI.
+fn config() -> Config {
+    let acp = platform::posix_program("true").display().to_string();
+    let command = AgentCommands { acp, ..Default::default() };
+    let agent_commands = ["claude", "codex"].map(|bin| (bin.to_string(), command.clone())).into();
+    Config { agent_commands, ..Default::default() }
 }
 
 /// The dispatcher starts `true` in place of an agent. The test does the work of the agents.
@@ -70,7 +79,7 @@ impl Bench {
     }
 
     fn tick(&mut self) {
-        let errors = self.d.tick(&mut self.s, &Config::default()).errors;
+        let errors = self.d.tick(&mut self.s, &config()).errors;
         assert!(errors.is_empty(), "{errors:?}");
     }
 
