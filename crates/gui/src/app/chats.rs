@@ -25,7 +25,7 @@ pub(super) struct ChatsView {
     /// The project whose page is open.
     open: Option<i64>,
     /// The conversation on the right (`AgentSession::id`). `None`: the fields of a new one.
-    shown: Option<i64>,
+    pub(super) shown: Option<i64>,
     /// The conversations of the current project, also when the page is not open.
     list: Vec<AgentSession>,
     form: Option<ChatForm>,

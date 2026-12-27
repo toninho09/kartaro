@@ -77,6 +77,9 @@ impl KartaroApp {
             window.close_dialog(cx);
         }
         self.clear_dialog_state();
+        if self.current != Some(project_id) {
+            self.remember_page(cx);
+        }
         self.terminal_open = None;
         // A draft that the database refuses keeps its page open.
         if self.close_plan_page(cx) {

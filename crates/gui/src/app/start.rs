@@ -370,6 +370,7 @@ impl KartaroApp {
             project_plans: Vec::new(),
             plan_timelines: Default::default(),
             plans_view: None,
+            last_pages: HashMap::new(),
             plans_roadmap: false,
             plan_zoom: Default::default(),
             card_line: None,

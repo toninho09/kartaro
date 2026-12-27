@@ -1045,6 +1045,7 @@
 - **Decision**: The top of the sidebar is a project switcher, and the rest of the sidebar is of that project: Board, Plans, Schedules, Costs, "Waiting for me", "To review", "My tasks", "Agents", the saved filters and the terminals. "All projects" is an item of the switcher and shows the same views for all the projects. The app opens the board of the last project. A change of project always opens the board. The count of the switcher has only what stops an agent in the other projects. The cards in Review show only in the rows of the switcher. `p` opens the switcher and `ctrl-1` to `ctrl-9` (`cmd` on macOS) open a project. "Project settings" is separate from Settings.
 - **Reason**: Request of the human (2026-12-24). The old sidebar had the views of all projects, the projects and the terminals at the same level, so all the projects looked open at the same time.
 - **Consequence**: The tray icon, the menu bar, the Dock badge and the notifications continue to show all the projects. A card of another project opens in its dialog, and the project does not change. A terminal of another project changes the project. `[gui] last_view` has only `project:<key>`, and `[gui.activity_seen]` has the read time of each project. The digest "While you were away" is in "Waiting for me" of "All projects". On Linux and Windows, `ctrl-1` to `ctrl-9` go to the shell in a terminal. The switcher is a panel, not a `Popover`, because it must stay open with a menu or a drag.
+- **Changed by**: G-195 (a project opens with its last page).
 
 ## G-160 — The page "Conversations"
 
@@ -1296,3 +1297,11 @@
 - **Decision**: On the Workflow page, a prompt field has the effective text. A default text saves as empty. "Restore default" asks only when the project has a saved text.
 - **Reason**: The human can read, copy and edit the default. A placeholder does not permit that.
 - **Consequence**: See [gui/agents.md](../gui/agents.md).
+
+## G-195 — A project opens with its last page
+
+- **Date**: 2026-12-27
+- **Status**: Accepted (changes G-159)
+- **Decision**: A change of project with a number key, the switcher or the palette shows the page that the project had when the human left it. The number of the open project shows its board. "All projects" always opens "Waiting for me". The memory is for each window and is not in `config.toml`.
+- **Reason**: Request of the human (2026-12-27). The human changes between projects during a conversation and had to open the conversation again each time.
+- **Consequence**: See [gui/layout.md](../gui/layout.md). Code: `open_project` and `remember_page` in `crates/gui/src/app/navigation.rs`.

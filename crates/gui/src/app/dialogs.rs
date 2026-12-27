@@ -991,6 +991,7 @@ impl KartaroApp {
                     let (can, _) = self.asking_agents(&Workflow::default().with_autonomy(&setup, true));
                     self.skip_permissions_of(&can, cx);
                 }
+                self.remember_page(cx);
                 self.hide_terminal(cx);
                 // The guide continues with the new project (G-155).
                 if self.scope == Some(Scope::Guide) {

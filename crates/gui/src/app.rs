@@ -377,6 +377,8 @@ pub struct KartaroApp {
     plan_timelines: std::collections::HashMap<i64, kartaro_core::timeline::CardTimeline>,
     /// The tab "Plans", when it is open.
     plans_view: Option<plan::PlansView>,
+    /// The page of each project when the human left it (G-195). A project on its board has no entry.
+    last_pages: HashMap<i64, navigation::ProjectPage>,
     /// The list of the plans shows the chart "Timeline".
     plans_roadmap: bool,
     /// The scales of the charts of one plan and of all the plans.

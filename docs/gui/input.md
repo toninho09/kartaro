@@ -64,7 +64,7 @@ A selected card has a blue border and a check mark. While there is a selection, 
 | `u` | Show "My tasks". |
 | `a` | Show "Agents". |
 | `p` | Open the project switcher. `Enter` opens the first match (G-159). |
-| `cmd-1` … `cmd-9` | Open the board of a project, in the order of the switcher. They do nothing when a dialog is open (G-159). |
+| `cmd-1` … `cmd-9` | Open a project with its last page, in the order of the switcher (G-195). The number of the open project shows its board. They do nothing when a dialog is open (G-159). |
 | `Shift+A` | Approve the selected card in Review (G-135). |
 | `Shift+R` | Request changes for the selected card in Review: it opens the dialog with the focus in the comment box. |
 | `cmd-z` | Undo the last human change of a card (move or field edit). |

@@ -58,7 +58,7 @@ pub(in crate::app) struct PlanPage {
     /// Grows with each change, so that only the last timer saves.
     change: u64,
     pub(super) selected: usize,
-    pub(super) tab: PlanTab,
+    pub(in crate::app) tab: PlanTab,
     /// The fields, while the user edits the selected card.
     pub(super) edit: Option<ItemInputs>,
     pub(super) comment: Entity<TextareaState>,

@@ -418,6 +418,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-192 | 2026-12-27 | Accepted | The draft of a plan chooses the reviewers of each card. |
 | G-193 | 2026-12-27 | Accepted | "New card" chooses the reviewers. |
 | G-194 | 2026-12-27 | Accepted | The prompt fields of a project show the default. |
+| G-195 | 2026-12-27 | Accepted | A project opens with its last page. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
