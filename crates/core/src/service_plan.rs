@@ -1,5 +1,6 @@
 //! The business rules of the plans (P-35).
 
+use super::service_reviewers::{check_card_reviewers, set_task_reviewers};
 use super::*;
 use crate::SessionOwner;
 use crate::config::{Config, RunMode};
@@ -327,6 +328,24 @@ impl Service {
         let project = self.project(&plan.project)?;
         let mut text = crate::plan::prompt(config.prompt(kind), plan, &project.instructions);
         let team = if kind == PromptKind::Plan { self.team(&plan.project)? } else { Vec::new() };
+        if kind == PromptKind::Plan {
+            let wf = self.workflow(&plan.project)?;
+            // With the step off, one reviewer and no team, there is nothing to choose.
+            if wf.review.enabled || !wf.extra_reviewers.is_empty() || !team.is_empty() {
+                let names = wf.reviewers().iter().map(|r| r.label().to_string()).collect::<Vec<_>>().join(", ");
+                let (step, default) = if wf.review.enabled {
+                    ("on", "they review each task")
+                } else {
+                    ("off", "no agent reviews a task")
+                };
+                text += &format!(
+                    "\n\nThe reviewers of this project (the step \"Reviewer\" is {step}): {names}. With no \
+                     `reviewers` on a task, {default}. In propose_plan, set `reviewers` on a task only when the task \
+                     needs something else. It is the exact list of names, of these reviewers and of members of the \
+                     team. An empty list means that no agent reviews the task."
+                );
+            }
+        }
         if !team.is_empty() {
             text += "\n\nThe team of this project. In propose_plan, set `member` to the name of a member on a task \
                      only when the member fits the task. Else do not set it.";
@@ -384,6 +403,10 @@ impl Service {
         let project = find_project(&tx, &plan.project)?.id;
         for (i, item) in items.iter().enumerate() {
             check_member(&tx, project, &AgentChoice { member: item.member, ..Default::default() })?;
+            if let Some(choice) = &item.reviewers {
+                check_card_reviewers(&tx, project, choice)
+                    .map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
+            }
             if let Some(n) = item.was.filter(|n| *n == 0 || *n > base.len()) {
                 return Err(Error::Invalid(format!("task {}: was {n} is not a position in the last draft", i + 1)));
             }
@@ -554,6 +577,17 @@ impl Service {
             if choice.member.is_some() {
                 check_member(&tx, project, &choice)?;
                 set_task_agent(&tx, task.id, Some(&choice))?;
+            }
+            // An archived member and a removed reviewer stay in the choice and are ignored, as on a card.
+            if let Some(reviewers) = &item.reviewers {
+                for member in &reviewers.members {
+                    let choice = AgentChoice { member: Some(*member), ..Default::default() };
+                    let choice = without_archived(&tx, choice)?;
+                    if choice.member.is_some() {
+                        check_member(&tx, project, &choice)?;
+                    }
+                }
+                set_task_reviewers(&tx, task.id, Some(reviewers))?;
             }
         }
         // A card can wait for a later card, so the dependencies come after all the cards.

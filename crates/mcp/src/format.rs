@@ -2,7 +2,7 @@
 
 use kartaro_core::{
     Answer, CodeRound, Comment, CommentKind, Draft, Member, MemberNote, Note, Plan, ReviewHistory, Status, TalkAnswer,
-    Task, TaskDetail, age, lease_expired, memory_text, now, size_text,
+    Task, TaskDetail, Workflow, age, lease_expired, memory_text, now, size_text,
 };
 use std::fmt::Write;
 
@@ -384,7 +384,7 @@ pub fn plan_started(id: i64, instructions: &str) -> String {
 }
 
 /// The draft of a plan for its agent. The numbers are the positions for `was`.
-pub fn plan(p: &Plan, team: &[Member]) -> String {
+pub fn plan(p: &Plan, team: &[Member], wf: &Workflow) -> String {
     let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
     if let Some(plans) = p.held_by() {
         let _ = write!(s, "\nwaits for plans: {plans}");
@@ -414,6 +414,10 @@ pub fn plan(p: &Plan, team: &[Member]) -> String {
         }
         if let Some(member) = member_name(team, item.member) {
             let _ = write!(s, " member:{member}");
+        }
+        if let Some(names) = wf.choice_names(item.reviewers.as_ref(), team) {
+            let list = if names.is_empty() { "none".into() } else { names.join(",") };
+            let _ = write!(s, " reviewers:{list}");
         }
         if d.skip {
             s.push_str(" (the human left this task out: it will not be created)");

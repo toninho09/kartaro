@@ -795,3 +795,48 @@ fn a_member_makes_a_plan_with_its_preset() {
     s.archive_member(&Actor::Human, ana).unwrap();
     assert!(s.start_plan(&Actor::Human, "api", "goal", choice).is_err());
 }
+
+fn named(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+#[test]
+fn a_plan_suggests_reviewers_and_the_approval_keeps_them() {
+    let mut s = setup();
+    let mut wf = s.workflow("api").unwrap();
+    wf.extra_reviewers = vec![Reviewer { name: "Security".into(), ..Default::default() }];
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let ana = member(&mut s, "Ana", "");
+    let twin = member(&mut s, "security", "");
+    let plan = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap();
+    let prompt = s.plan_instructions(&plan).unwrap();
+    assert!(prompt.contains("is off): Reviewer, Security."), "{prompt}");
+
+    let choose = |names: &[&str]| s.plan_reviewers(plan.id, &named(names)).unwrap();
+    let all = choose(&["security", "REVIEWER", " ana "]);
+    assert_eq!(all, CardReviewers { project: None, members: vec![ana] });
+    // The reviewer of the project wins over the member with the same name.
+    assert_eq!(choose(&["Security"]), CardReviewers { project: Some(vec![1]), members: Vec::new() });
+    let nobody = choose(&[]);
+    assert!(nobody.is_nobody());
+    let error = s.plan_reviewers(plan.id, &named(&["Zed"])).unwrap_err().to_string();
+    assert!(error.contains("The reviewers are: Reviewer, Security, Ana, security"), "{error}");
+
+    let with = |title: &str, reviewers| PlanItem { reviewers, ..item(title, &[]) };
+    let foreign = Some(CardReviewers { project: Some(vec![9]), members: Vec::new() });
+    assert!(s.propose_plan(&agent(), plan.id, None, &[with("a", foreign)]).is_err());
+    let items = [with("a", Some(all)), with("b", Some(nobody.clone())), with("c", None)];
+    let ready = s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+
+    // The choice of the human is a change of the draft.
+    let mut draft = ready.draft();
+    let chosen = Some(CardReviewers { project: Some(Vec::new()), members: vec![ana, twin] });
+    draft.items[2].item.reviewers = chosen.clone();
+    let saved = s.save_draft(&Actor::Human, plan.id, Some(&draft)).unwrap();
+    assert!(saved.draft().edited(&saved, 2) && !saved.draft().edited(&saved, 0));
+
+    s.archive_member(&Actor::Human, ana).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &saved.draft().selected(), Status::Todo, false).unwrap();
+    let choices: Vec<_> = tasks.into_iter().map(|t| t.reviewers).collect();
+    assert_eq!(choices, [items[0].reviewers.clone(), Some(nobody), chosen]);
+}

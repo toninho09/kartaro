@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, AgentChoice, Answer, LineNote, LineRef, MemberDraft, NewTask, Rule, Service, Side, Status, Step, TaskUpdate,
-    Workflow,
+    Actor, AgentChoice, Answer, CardReviewers, LineNote, LineRef, MemberDraft, NewTask, Rule, Service, Side, Status,
+    Step, TaskUpdate, Workflow,
 };
 use kartaro_mcp::{Chat, KartaroMcp};
 use rmcp::ServiceExt;
@@ -1700,4 +1700,33 @@ async fn a_plan_draft_names_the_suggested_members() {
     assert_eq!(out.matches("member:Ana").count(), 1, "{out}");
     assert_eq!(data["tasks"][0]["member"], "Ana");
     assert!(data["tasks"][1].get("member").is_none(), "{data}");
+}
+
+#[tokio::test]
+async fn a_plan_draft_names_the_reviewers_of_each_task() {
+    let db = temp_db("plan-reviewers");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let draft = MemberDraft { name: "Ana".into(), choice: AgentChoice::of("claude"), ..Default::default() };
+    let ana = svc.create_member(&Actor::Human, "api", draft).unwrap();
+    let plan = svc.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let client = member_client(&db, None).await;
+
+    let bad = json!({"plan": plan, "tasks": [{"title": "A", "reviewers": ["Zed"]}]});
+    let (e, out) = call(&client, "propose_plan", bad).await;
+    assert!(e && out.contains("The reviewers are: Reviewer, Ana"), "{out}");
+    let tasks =
+        json!([{"title": "A", "reviewers": ["ana", "reviewer"]}, {"title": "B", "reviewers": []}, {"title": "C"}]);
+    assert!(!call(&client, "propose_plan", json!({"plan": plan, "tasks": tasks})).await.0);
+    let all = CardReviewers { project: None, members: vec![ana] };
+    assert_eq!(svc.plan(plan).unwrap().items[0].reviewers, Some(all));
+    let (_, out, data) = call_full(&client, "get_plan", json!({"plan": plan})).await;
+    assert!(out.contains("reviewers:Reviewer,Ana") && out.contains("reviewers:none"), "{out}");
+    assert_eq!(data["tasks"][0]["reviewers"], json!(["Reviewer", "Ana"]));
+    assert_eq!(data["tasks"][1]["reviewers"], json!([]));
+    assert!(data["tasks"][2].get("reviewers").is_none(), "{data}");
+
+    svc.archive_member(&Actor::Human, ana).unwrap();
+    let (_, _, data) = call_full(&client, "get_plan", json!({"plan": plan})).await;
+    assert_eq!(data["tasks"][0]["reviewers"], json!(["Reviewer"]));
 }

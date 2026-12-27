@@ -945,3 +945,9 @@
 - **Decision** (2026-12-27): The runs use the reviewers of the card (P-142). A round keeps the choice of its start, so a change counts in the next round. With no required reviewer, a card has no approval and no automatic merge. A choice with reviewers does not turn on the step "Changes".
 - **Reason**: Decision of the human (plan of kartaro#115). A change during a round must not change who must approve it, and an empty list is not an approval.
 - **Consequence**: `tasks.round_reviewers` has the choice of the present round. A card that follows the project keeps the behavior of P-123. See [business-rules/workflow.md](../business-rules/workflow.md).
+
+## P-144 — A plan can choose the reviewers of each card
+
+- **Decision** (2026-12-27): A draft card can have a choice of reviewers (P-142). The agent sends an exact list of names, and the human can change the choice. The approval saves it on the card.
+- **Reason**: Decision of the human (plan of kartaro#115): choose the reviewers already in the plan.
+- **Consequence**: A list with all the reviewers of the project becomes "all of the project". The prompt "Plan" says nothing about reviewers when there is nothing to choose. See [business-rules/code.md](../business-rules/code.md).

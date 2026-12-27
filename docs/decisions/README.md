@@ -455,3 +455,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-141 | 2026-12-27 | Accepted | The timeline of P-129 also applies to one card with no plan. |
 | P-142 | 2026-12-27 | Accepted | A card can have its own reviewers; with no choice it follows the project. |
 | P-143 | 2026-12-27 | Accepted | A review round keeps the reviewers that the card had at its start. |
+| P-144 | 2026-12-27 | Accepted | A plan can choose the reviewers of each card. |

@@ -194,6 +194,9 @@ pub struct PlanTaskArg {
     pub was: Option<usize>,
     /// The name of a member of the team that fits this task. Only with a team.
     pub member: Option<String>,
+    /// The exact reviewers of this task: names of reviewers of the project and of members. Absent: the task
+    /// follows the project. Empty: no agent reviews it.
+    pub reviewers: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -234,6 +237,7 @@ pub(super) fn plan_item(arg: PlanTaskArg) -> Result<PlanItem, String> {
         waits_on: arg.waits_on.unwrap_or_default(),
         was: arg.was,
         member: None,
+        reviewers: None,
     })
 }
 

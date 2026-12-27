@@ -123,10 +123,6 @@ pub(super) fn pin_reviewers(tx: &Transaction, task_id: i64) -> Result<(), Error>
     Ok(())
 }
 
-fn reviewer_name(reviewer: &Reviewer) -> &str {
-    if reviewer.name.is_empty() { "Reviewer" } else { &reviewer.name }
-}
-
 /// The text of the reviewers of a card for its history.
 pub(super) fn reviewers_text(conn: &Connection, project: i64, choice: Option<&CardReviewers>) -> Result<String, Error> {
     let by_project = || "by the project".to_string();
@@ -137,7 +133,7 @@ pub(super) fn reviewers_text(conn: &Connection, project: i64, choice: Option<&Ca
     let list = load_workflow(conn, project)?.chosen_reviewers(choice, &active_team(conn, project)?);
     // "All" also has the reviewers that the project gets later, so the text does not list them.
     let all = choice.project.is_none();
-    let names = list.iter().filter(|r| !all || r.id < 0).map(reviewer_name);
+    let names = list.iter().filter(|r| !all || r.id < 0).map(Reviewer::label);
     let parts: Vec<&str> = all.then_some("all of the project").into_iter().chain(names).collect();
     Ok(if parts.is_empty() { by_project() } else { parts.join(", ") })
 }
@@ -149,7 +145,7 @@ fn warnings(wf: &Workflow, task: &Task, reviewers: &[Reviewer]) -> Vec<ReviewerW
     }
     let author = wf.agent_for(task, RuleKind::Work).member;
     if let Some(own) = reviewers.iter().find(|r| author.is_some() && r.choice.member == author) {
-        found.push(ReviewerWarning::AuthorReviews(reviewer_name(own).into()));
+        found.push(ReviewerWarning::AuthorReviews(own.label().into()));
     }
     let needed = 1 + reviewers.len() as i64;
     if wf.max_runs < needed {
@@ -162,6 +158,30 @@ fn warnings(wf: &Workflow, task: &Task, reviewers: &[Reviewer]) -> Vec<ReviewerW
 }
 
 impl Service {
+    /// The choice of a card of the plan `plan` from a list of names: reviewers of the project and members.
+    /// The case does not count, and a reviewer of the project wins over a member. The list is exact: with
+    /// all the reviewers of the project, it is "all of the project" and the members (P-144).
+    pub fn plan_reviewers(&self, plan: i64, names: &[String]) -> Result<CardReviewers, Error> {
+        let project = find_project(&self.conn, &self.plan(plan)?.project)?.id;
+        let reviewers = load_workflow(&self.conn, project)?.reviewers();
+        let team = active_team(&self.conn, project)?;
+        let (mut ids, mut members) = (Vec::new(), Vec::new());
+        for name in names {
+            let wanted = name.trim().to_lowercase();
+            if let Some(found) = reviewers.iter().find(|r| r.label().to_lowercase() == wanted) {
+                ids.push(found.id);
+            } else if let Some(found) = team.iter().find(|m| m.name.to_lowercase() == wanted) {
+                members.push(found.id);
+            } else {
+                let valid = reviewers.iter().map(Reviewer::label).chain(team.iter().map(|m| m.name.as_str()));
+                let valid = valid.collect::<Vec<_>>().join(", ");
+                return Err(Error::Invalid(format!("no reviewer '{name}'. The reviewers are: {valid}")));
+            }
+        }
+        let all = reviewers.iter().all(|r| ids.contains(&r.id)) && !has_repeat(&ids);
+        Ok(CardReviewers { project: (!all).then_some(ids), members })
+    }
+
     /// `true` when an agent can review the card in its present round, or a run of it is active.
     pub(crate) fn card_reviews(&self, task: &Task) -> Result<bool, Error> {
         let wf = load_workflow(&self.conn, task.project_id)?;

@@ -200,6 +200,13 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 - The planner can be a member. The plan saves the member and its preset at the start. A new conversation of the planner gets the context of the member, and a continued conversation does not get it again.
 - A plan of a conversation of the project has the member of the conversation.
 
+**Reviewers of the cards of a plan** (P-144)
+- A draft card can have a choice of reviewers (`PlanItem.reviewers`, the choice of P-142). No choice: the card follows the project. The agent suggests it with `propose_plan`, and the human can change it. A change of the choice is a change of the card.
+- The agent sends a list of names: reviewers of the project and active members, with no difference of case. A reviewer of the project wins over a member with the same name. The first reviewer with no name is `Reviewer`. An empty list is "no reviewer". The list is exact: with all the reviewers of the project, the choice is "all of the project" and the members.
+- `propose_plan` checks the choice as a card does. An unknown name is an error: `no reviewer '<name>'. The reviewers are: <names>`.
+- The approval saves the choice on each card. An archived member and a removed reviewer do not stop it: the card ignores them, as in P-142.
+- The prompt "Plan" lists the reviewers of the project before the team, says if the step "Reviewer" is on, and asks for `reviewers` only when the card needs something else. It has no such text when the step is off, the project has one reviewer and it has no team.
+
 | Cause | Error text |
 |---|---|
 | The conversation has a plan with a draft | `plan <n> of this conversation has a draft: call propose_plan with plan <n> to change it` |

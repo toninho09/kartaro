@@ -658,12 +658,16 @@ impl KartaroMcp {
     ) -> ToolResult<PlanSent> {
         let actor = Actor::Agent(agent_name(&peer)?);
         let names: Vec<Option<String>> = args.tasks.iter().map(|t| t.member.clone()).collect();
+        let reviewers: Vec<Option<Vec<String>>> = args.tasks.iter().map(|t| t.reviewers.clone()).collect();
         let mut items = args.tasks.into_iter().map(plan_item).collect::<Result<Vec<_>, _>>()?;
         self.with(|svc| {
             for (item, name) in items.iter_mut().zip(&names) {
                 if let Some(name) = name.as_deref().filter(|n| !n.trim().is_empty()) {
                     item.member = Some(svc.plan_member(args.plan, name)?);
                 }
+            }
+            for (item, names) in items.iter_mut().zip(&reviewers) {
+                item.reviewers = names.as_deref().map(|names| svc.plan_reviewers(args.plan, names)).transpose()?;
             }
             let plan = svc.propose_plan(&actor, args.plan, args.summary.as_deref(), &items)?;
             let task_count = plan.items.len();
@@ -680,7 +684,8 @@ impl KartaroMcp {
         self.with(|svc| {
             let plan = svc.plan(args.plan)?;
             let team = svc.team(&plan.project)?;
-            Ok(Reply::new(format::plan(&plan, &team), PlanOut::new(&plan, &team)))
+            let wf = svc.workflow(&plan.project)?;
+            Ok(Reply::new(format::plan(&plan, &team, &wf), PlanOut::new(&plan, &team, &wf)))
         })
     }
 

@@ -6,7 +6,7 @@
 
 use kartaro_core::{
     Answer, Comment, CommentKind, Member, MemberNote, Note, Plan, Project, Question, ReviewHistory, Status, Step,
-    TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry, now,
+    TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry, Workflow, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -682,6 +682,10 @@ pub struct PlanTaskOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub member: Option<String>,
+    /// The exact reviewers of the task. Absent: the task follows the project. Empty: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub reviewers: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub priority: Option<String>,
@@ -732,7 +736,7 @@ pub struct PlanOut {
 }
 
 impl PlanOut {
-    pub fn new(p: &Plan, team: &[Member]) -> Self {
+    pub fn new(p: &Plan, team: &[Member], wf: &Workflow) -> Self {
         let draft = format::sent_draft(p);
         let decisions = filled(&draft.summary);
         let tasks = draft.items.iter().enumerate();
@@ -750,6 +754,7 @@ impl PlanOut {
                     position: i + 1,
                     title: d.item.title.clone(),
                     member: format::member_name(team, d.item.member).map(str::to_string),
+                    reviewers: wf.choice_names(d.item.reviewers.as_ref(), team),
                     priority: priority(d.item.priority),
                     tags: d.item.tags.clone(),
                     waits_on: d.item.waits_on.clone(),

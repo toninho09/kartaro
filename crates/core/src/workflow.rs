@@ -231,6 +231,13 @@ pub struct Reviewer {
     pub since: i64,
 }
 
+impl Reviewer {
+    /// The name that the human and the agents see. The first reviewer can have no name.
+    pub fn label(&self) -> &str {
+        if self.name.is_empty() { "Reviewer" } else { &self.name }
+    }
+}
+
 /// The order of the reviewers (P-122).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -485,6 +492,14 @@ impl Workflow {
             }
         }
         list
+    }
+
+    /// The names of the reviewers of `choice` that exist, in order. `None`: the card follows the project,
+    /// also when no reviewer of the choice exists.
+    pub fn choice_names(&self, choice: Option<&CardReviewers>, team: &[Member]) -> Option<Vec<String>> {
+        let choice = choice?;
+        let list = self.chosen_reviewers(choice, team);
+        (!list.is_empty() || choice.is_nobody()).then(|| list.iter().map(|r| r.label().to_string()).collect())
     }
 
     /// `true` when the member is a reviewer of a review that is on.

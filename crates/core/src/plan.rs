@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
-use crate::workflow::AgentChoice;
+use crate::workflow::{AgentChoice, CardReviewers};
 
 /// The maximum number of cards in a plan.
 pub const MAX_PLAN_ITEMS: usize = 50;
@@ -63,6 +63,10 @@ pub struct PlanItem {
     /// The member of the team that does the card: a suggestion of the agent, or the choice of the human (P-135).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member: Option<i64>,
+    /// The reviewers of the card: a suggestion of the agent, or the choice of the human (P-144). `None`:
+    /// the card follows the project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewers: Option<CardReviewers>,
 }
 
 /// A card of the draft that the human changes.
@@ -351,6 +355,7 @@ fn same_card(before: &PlanItem, after: &PlanItem, old: &[Option<usize>]) -> bool
         && before.priority == after.priority
         && before.steps == after.steps
         && before.member == after.member
+        && before.reviewers == after.reviewers
 }
 
 /// The stage of each card, from 1. A card of stage 1 waits for no card. Another card is one stage
