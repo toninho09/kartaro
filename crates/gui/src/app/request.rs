@@ -1,7 +1,6 @@
 //! The pull request or the merge request of a card or a plan (P-92, G-164): the dialog that opens it, its
 //! mark on the card and its section in the task dialog.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -13,17 +12,17 @@ use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::check::CheckOutcome;
-use kartaro_core::forge::{CiState, Client, ForgeKind, ForgeSettings, NewRequest, RequestState, ReviewState};
+use kartaro_core::forge::{CiState, Client, ForgeKind, ForgeSettings, RequestState, ReviewState};
 use kartaro_core::journal::OrLog;
-use kartaro_core::merge::{self, MergeKind, Preview};
-use kartaro_core::request::{self, OpenRequest, Opened};
-use kartaro_core::{Actor, CardRequest, RequestOf, RequestStart, db, dispatch, merge_check};
+use kartaro_core::merge::Preview;
+use kartaro_core::{Actor, CardRequest, RequestOf, db, dispatch, request};
 
 use super::dialogs::DialogSpec;
 use super::merge::option_menu;
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::request::{RequestChoice, RequestDraft, Sent};
 use kartaro_app::text::count;
 
 const REQUEST_W: f32 = 600.;
@@ -34,11 +33,7 @@ pub(super) struct RequestForm {
     mark: Arc<()>,
     /// Stops the check. Each send has its own flag.
     stop: Arc<AtomicBool>,
-    of: RequestOf,
-    project: String,
-    reference: String,
-    start: RequestStart,
-    repo: PathBuf,
+    request: RequestDraft,
     pub(super) title: Entity<InputState>,
     body: Entity<TextareaState>,
     /// The title and the text that Kartaro put in the fields.
@@ -58,22 +53,13 @@ pub(super) struct RequestForm {
 impl RequestForm {
     /// The server already has the last commit.
     fn pushed(&self) -> bool {
-        match (&self.start.open, &self.preview) {
-            (Some(q), Some(Ok(p))) => q.pushed == p.branch_commit,
-            _ => false,
-        }
+        matches!(&self.preview, Some(Ok(p)) if self.request.pushed(p))
     }
 }
 
 /// `!12` on GitLab, `#12` on GitHub.
 fn number(q: &CardRequest, short: &str) -> String {
     format!("{short} {}{}", if short == "MR" { "!" } else { "#" }, q.number)
-}
-
-enum Sent {
-    Opened(Opened),
-    Failed(CheckOutcome),
-    Stopped,
 }
 
 impl KartaroApp {
@@ -103,36 +89,20 @@ impl KartaroApp {
     }
 
     pub(super) fn open_request(&mut self, of: RequestOf, window: &mut Window, cx: &mut Context<Self>) {
-        let start = match self.svc.can_request(of) {
-            Ok(start) => start,
+        let request = match RequestDraft::new(&self.svc, of) {
+            Ok(request) => request,
             Err(e) => return self.error(e.to_string(), cx),
         };
-        let found = match of {
-            RequestOf::Card(id) => self.svc.task_by_id(id).map(|t| t.map(|t| (t.project, t.reference))),
-            RequestOf::Plan(id) => self.svc.plan(id).map(|p| {
-                // The name of the worktree of the plan: the lock of the check uses it.
-                let name = format!("{}-plan{id}", p.project);
-                Some((p.project, name))
-            }),
-        };
-        let (project, reference) = match found {
-            Ok(Some(found)) => found,
-            Ok(None) => return self.error("The card does not exist anymore.", cx),
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let Some(Some(repo)) = self.svc.repo_path(&project).or_log("read.repo_path") else {
-            return self.error("The repository folder does not exist.", cx);
-        };
-        let base = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default().base_branch;
+        let start = &request.start;
         let title = cx.new(|cx| InputState::new(window, cx).default_value(start.title.clone()));
         let body = cx.new(|cx| TextareaState::new(window, cx).auto_grow(5, 12));
         let spec = DialogSpec {
             width: REQUEST_W,
             title: |app, _, _| {
                 let form = app.request_form.as_ref();
-                let name = form.map_or("PR", |f| f.start.settings.short_name());
+                let name = form.map_or("PR", |f| f.request.start.settings.short_name());
                 let text = match form {
-                    Some(f) if f.start.open.is_some() => format!("Push changes to the {name}"),
+                    Some(f) if f.request.start.open.is_some() => format!("Push changes to the {name}"),
                     _ => format!("Approve and open {name}"),
                 };
                 div().child(SharedString::from(text)).into_any_element()
@@ -142,19 +112,12 @@ impl KartaroApp {
         };
         self.open_dialog(spec, window, cx);
         let mark = Arc::new(());
-        let settings = start.settings.clone();
-        let opened = start.open.as_ref().map(|q| q.target.clone());
-        let (description, closes) = (start.description.clone(), start.closes.clone());
         self.request_form = Some(RequestForm {
             mark: mark.clone(),
             stop: Arc::default(),
-            of,
-            project,
-            reference,
-            draft: settings.draft,
-            squash: settings.squash,
-            start,
-            repo: repo.clone(),
+            draft: start.settings.draft,
+            squash: start.settings.squash,
+            request: request.clone(),
             first: [title.read(cx).value(), SharedString::default()],
             title,
             body,
@@ -165,24 +128,15 @@ impl KartaroApp {
             failed: None,
             busy: false,
         });
-        let work = cx.background_executor().spawn(async move {
-            let targets = merge::targets(&repo);
-            let default = request::default_branch(&repo, &settings.remote);
-            let base = if base.is_empty() { default.clone().unwrap_or_default() } else { base };
-            let target = opened.unwrap_or_else(|| merge::default_target(&targets, &base, merge::current_branch(&repo)));
-            let template = request::template(&repo, settings.kind.unwrap_or(ForgeKind::GitHub), &target);
-            let parts = [description.trim().to_string(), template, closes];
-            let body = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n");
-            (targets, default, target, body)
-        });
+        let work = cx.background_executor().spawn(async move { request.details() });
         cx.spawn_in(window, async move |this, cx| {
-            let (targets, default, target, text) = work.await;
+            let details = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(form) = this.request_form.as_mut().filter(|f| Arc::ptr_eq(&f.mark, &mark)) else { return };
-                form.targets = targets;
-                form.default_branch = default;
-                form.target = target;
-                form.body.update(cx, |s, cx| s.set_value(text, window, cx));
+                form.targets = details.targets;
+                form.default_branch = details.default_branch;
+                form.target = details.target;
+                form.body.update(cx, |s, cx| s.set_value(details.body, window, cx));
                 form.first[1] = form.body.read(cx).value();
                 this.preview_request(cx);
             });
@@ -196,11 +150,9 @@ impl KartaroApp {
         form.preview = None;
         form.failed = None;
         cx.notify();
-        let (repo, card, target) = (form.repo.clone(), form.start.card.clone(), form.target.clone());
+        let (request, target) = (form.request.clone(), form.target.clone());
         let (mark, wanted) = (form.mark.clone(), target.clone());
-        let work = cx
-            .background_executor()
-            .spawn(async move { merge::preview_card(&repo, &card, &target).map_err(|e| e.to_string()) });
+        let work = cx.background_executor().spawn(async move { request.preview(&target).map_err(|e| e.to_string()) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -218,59 +170,29 @@ impl KartaroApp {
     /// close of the dialog does not stop it.
     fn send_request(&mut self, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.request_form.as_mut().filter(|f| !f.busy) else { return };
-        let (of, reference) = (form.of, form.reference.clone());
-        let found = self.svc.can_request(of).and_then(|start| {
-            let setup = (self.svc.setup_for(&form.project)?, self.svc.project_sandbox(&form.project)?);
-            Ok((start, self.svc.check_for_request(of)?, setup))
-        });
-        let (start, (check, passed), (setup, sandbox)) = match found {
-            Ok(found) => found,
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let new = NewRequest {
-            branch: start.branch.clone(),
+        let (of, reference) = (form.request.of, form.request.reference.clone());
+        let choice = RequestChoice {
             target: form.target.clone(),
-            title: form.title.read(cx).value().trim().to_string(),
+            title: form.title.read(cx).value().to_string(),
             body: form.body.read(cx).value().to_string(),
             draft: form.draft,
             squash: form.squash,
-            delete_branch: start.settings.delete_branch,
-        };
-        if new.title.is_empty() {
-            return self.error("Write a title.", cx);
-        }
-        let check = merge_check::Request {
-            home: db::home_dir(),
-            repo: form.repo.clone(),
-            reference: reference.clone(),
-            card: start.card.clone(),
-            target: form.target.clone(),
-            kind: if form.squash { MergeKind::Squash } else { MergeKind::Merge },
-            message: new.title.clone(),
-            check,
-            setup,
-            sandbox,
-            passed,
             force,
+        };
+        let order = match form.request.order(&self.svc, &db::home_dir(), choice) {
+            Ok(order) => order,
+            Err(e) => return self.error(e.to_string(), cx),
         };
         form.busy = true;
         form.failed = None;
         self.git_work += 1;
         cx.notify();
         form.stop = Arc::default();
-        let (mark, flag) = (form.mark.clone(), form.stop.clone());
+        let (mark, stop) = (form.mark.clone(), form.stop.clone());
         let (target, squash) = (form.target.clone(), form.squash);
-        let order = OpenRequest { repo: form.repo.clone(), branch: start.card.branch, settings: start.settings, new };
-        let work = cx.background_executor().spawn(async move {
-            match merge_check::only_check(&check, &|| flag.load(Ordering::Relaxed))? {
-                None => return Ok(Sent::Stopped),
-                Some(outcome) if !outcome.passed => return Ok(Sent::Failed(outcome)),
-                Some(_) => {}
-            }
-            request::open(&Client::new(&order.settings)?, &order).map(Sent::Opened)
-        });
+        let work = cx.background_executor().spawn(async move { order.run(Client::new, &stop) });
         cx.spawn_in(window, async move |this, cx| {
-            let result: Result<Sent, kartaro_core::Error> = work.await;
+            let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.git_work -= 1;
                 let own = this.request_form.as_mut().filter(|f| Arc::ptr_eq(&f.mark, &mark));
@@ -317,7 +239,7 @@ impl KartaroApp {
         let muted = cx.theme().muted_foreground;
         let danger = cx.theme().danger;
         let mono = cx.theme().mono_font_family.clone();
-        let name = form.start.settings.short_name();
+        let name = form.request.start.settings.short_name();
         let line = |icon: Icon, color: gpui::Hsla, text: String| {
             h_flex()
                 .gap_2()
@@ -325,7 +247,7 @@ impl KartaroApp {
                 .child(icon.small().flex_none().text_color(color))
                 .child(div().flex_1().min_w_0().text_sm().child(text))
         };
-        let target = if form.start.open.is_some() {
+        let target = if form.request.start.open.is_some() {
             div().text_sm().font_family(mono.clone()).child(form.target.clone()).into_any_element()
         } else {
             let options = form.targets.iter().map(|b| (b.clone(), b.clone())).collect();
@@ -347,7 +269,7 @@ impl KartaroApp {
         let branches = h_flex()
             .gap_2()
             .flex_wrap()
-            .child(div().text_sm().font_family(mono.clone()).child(form.start.branch.clone()))
+            .child(div().text_sm().font_family(mono.clone()).child(form.request.start.branch.clone()))
             .child(Icon::new(IconName::ArrowRight).xsmall().text_color(muted))
             .child(target);
 
@@ -396,7 +318,7 @@ impl KartaroApp {
             );
         }
         let other_target = form.default_branch.as_ref().is_some_and(|b| *b != form.target);
-        if !form.start.closes.is_empty() && other_target {
+        if !form.request.start.closes.is_empty() && other_target {
             let text = format!("{} is not the default branch, so the merge can leave the issue open.", form.target);
             summary = summary.child(line(IconName::TriangleAlert.into(), theme::question_color(), text));
         }
@@ -423,7 +345,7 @@ impl KartaroApp {
                 .small()
                 .on_click(cx.listener(|this, _, window, cx| this.send_request(true, window, cx)))
         });
-        let label = match (busy, form.start.open.is_some()) {
+        let label = match (busy, form.request.start.open.is_some()) {
             (true, _) => "Working…".to_string(),
             (_, true) => "Push changes".into(),
             _ => format!("Approve and open {name}"),
@@ -436,7 +358,7 @@ impl KartaroApp {
             .disabled(!ready || busy)
             .on_click(cx.listener(|this, _, window, cx| this.send_request(false, window, cx)));
 
-        let fields = form.start.open.is_none().then(|| {
+        let fields = form.request.start.open.is_none().then(|| {
             let toggle = |id: &'static str, label: &'static str, on: bool, set: fn(&mut RequestForm, bool)| {
                 Checkbox::new(id).label(label).checked(on).on_click(cx.listener(move |this, on: &bool, _, cx| {
                     if let Some(form) = &mut this.request_form {
@@ -445,7 +367,7 @@ impl KartaroApp {
                     }
                 }))
             };
-            let gitlab = form.start.settings.kind == Some(ForgeKind::GitLab);
+            let gitlab = form.request.start.settings.kind == Some(ForgeKind::GitLab);
             v_flex()
                 .gap_4()
                 .child(v_flex().gap_1p5().child(section_label("Title", cx)).child(Input::new(&form.title).small()))
@@ -468,7 +390,7 @@ impl KartaroApp {
             .children(fields)
             .child(div().text_xs().text_color(muted).child(format!(
                 "Kartaro pushes to {} on {}. People see the title, the text and the commits there.",
-                form.start.settings.path, form.start.settings.host
+                form.request.start.settings.path, form.request.start.settings.host
             )))
             .child(h_flex().gap_2().child(div().flex_1()).child(cancel).children(stop).children(anyway).child(run))
             .into_any_element()

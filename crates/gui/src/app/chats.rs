@@ -9,9 +9,10 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::agents::Launcher;
 use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
-use kartaro_core::{Actor, AgentChoice, AgentSession, age, connect, db, dispatch, now};
+use kartaro_core::{Actor, AgentChoice, AgentSession, age, now};
 
 use super::terminals::{TerminalState, state_icon};
 use super::{AgentMenu, AgentPicker, KartaroApp, Scope, section_label, tooltip_text};
@@ -170,17 +171,8 @@ impl KartaroApp {
         // The preset of a member, before the defaults of its CLI (P-132).
         let choice = self.member_preset(&form.picker.read(cx).choice);
         let choice = self.config.resolve(choice, RunMode::Acp);
-        let folder = match self.svc.repo_path(&project) {
-            Ok(Some(folder)) => folder,
-            Ok(None) => return self.error("Link the repository folder first", cx),
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let (home, exe) = match connect::kartaro_exe() {
-            Ok(exe) => (db::home_dir(), exe),
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let svc = &mut self.svc;
-        let started = dispatch::start_chat(svc, &home, &exe, &self.config, &project, &choice, &folder, context, &text);
+        let started = Launcher::new(&self.config)
+            .and_then(|launcher| launcher.chat(&mut self.svc, &project, &choice, context, &text));
         match started {
             Ok(id) => {
                 input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -200,8 +192,7 @@ impl KartaroApp {
 
     /// Starts the agent of an ended conversation again. `false`: the text must stay in the field.
     pub(super) fn continue_chat(&mut self, id: i64, text: &str, cx: &mut Context<Self>) -> bool {
-        let started = connect::kartaro_exe()
-            .and_then(|exe| dispatch::continue_chat(&mut self.svc, &db::home_dir(), &exe, &self.config, id, text));
+        let started = Launcher::new(&self.config).and_then(|launcher| launcher.continue_chat(&mut self.svc, id, text));
         self.reload_chats();
         self.reload_talks(cx);
         cx.notify();

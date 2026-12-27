@@ -1,18 +1,23 @@
 //! What each interface for a human needs: the content of the views, the flows and the notices (A-45).
 //! It has no user interface. The business rules stay in `kartaro_core::Service`.
 
+pub mod agents;
 pub mod board;
 pub mod conversation;
 pub mod copy;
 pub mod costs;
 pub mod filter;
 pub mod guide;
+pub mod merge;
 pub mod notices;
 pub mod overview;
 pub mod projects;
+pub mod request;
+pub mod revert;
 pub mod reviewers;
 pub mod runs;
 pub mod text;
+pub mod undo;
 pub mod worker;
 
 #[cfg(test)]

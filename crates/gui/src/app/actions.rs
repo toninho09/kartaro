@@ -8,7 +8,6 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::now;
 use kartaro_core::{Actor, HUMAN, NewTask, Service, Status, Task, TaskUpdate, repo};
 
-use super::undo::UndoEntry;
 use super::{KartaroApp, Scope, list_value, split_list};
 use kartaro_app::board::{SameCard, anchor_before};
 use kartaro_app::text::one_line;
@@ -398,26 +397,11 @@ impl KartaroApp {
         cx: &mut Context<Self>,
         write: impl FnOnce(&mut Service) -> Result<Task, kartaro_core::Error>,
     ) -> bool {
-        let r = reference.to_string();
         let previous = journal::found("read.task", self.svc.task(reference));
         let from_review = previous.as_ref().is_some_and(|b| b.status == Status::Review);
         let ok = self.write(cx, write);
-        if ok
-            && let (Some(before), Ok(after)) = (previous, self.svc.task(reference))
-            && (before.status != after.status || before.position != after.position)
-        {
-            self.undo_stack.push_back(UndoEntry {
-                reference: r,
-                revert: TaskUpdate {
-                    status: Some(before.status),
-                    position: Some(before.position),
-                    ..Default::default()
-                },
-                after: TaskUpdate { status: Some(after.status), position: Some(after.position), ..Default::default() },
-                verb: "moved",
-                status: Some(before.status.label()),
-                batch: self.batch,
-            });
+        if ok && let (Some(before), Ok(after)) = (previous, self.svc.task(reference)) {
+            self.undo_stack.moved(&before, &after, self.batch);
         }
         if ok && from_review && status != Status::Review && self.review_count() == Some(0) {
             self.celebrate(cx);

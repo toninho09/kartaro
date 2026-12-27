@@ -1,6 +1,7 @@
 //! The menus of a card: status, priority and the context menu.
 
 use super::*;
+use kartaro_app::agents::RunTarget;
 use kartaro_core::RuleKind;
 
 /// A menu button for the status. `on_pick` runs with the selected status.

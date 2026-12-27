@@ -407,7 +407,7 @@ impl KartaroApp {
             project_subs: Vec::new(),
             editing_comment: None,
             desc_preview: false,
-            undo_stack: VecDeque::new(),
+            undo_stack: Default::default(),
             batch: None,
             next_batch: 1,
             selection: Vec::new(),

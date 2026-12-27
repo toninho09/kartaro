@@ -1,6 +1,7 @@
 //! The agents of a card: start, continue, and the conversation of the last run.
 
 use super::*;
+use kartaro_app::agents::{Launcher, RunTarget, Started, TerminalJob};
 
 impl KartaroApp {
     /// The instructions of the project `key` from the projects in memory (G-67).
@@ -52,150 +53,46 @@ impl KartaroApp {
             });
             return;
         }
-        let (project, reference, task) = match target {
-            RunTarget::Task(reference) => match self.svc.task(reference) {
-                Ok(t) => (t.project, Some(reference), Some(t.id)),
-                Err(e) => return self.error(e.to_string(), cx),
-            },
-            RunTarget::Project(key) => (key.to_string(), None, None),
-        };
-        let repo = match self.svc.repo_path(&project) {
-            Ok(Some(repo)) => repo,
-            Ok(None) => return self.error("Link the repository folder first", cx),
+        let config = self.config.clone();
+        let started = self.try_write(cx, |svc| Launcher::new(&config)?.run(svc, target, bin, mode));
+        let started = match started {
+            Ok(started) => started,
             Err(e) => return self.error(e.to_string(), cx),
         };
-        if mode == config::RunMode::Acp {
-            let (Some(reference), Some(task)) = (reference, task) else {
-                return self.error("A conversation needs a card", cx);
-            };
-            let prompt = self.config.prompt_for(bin);
-            let prompt = config::fill_prompt(&prompt, reference, self.project_instructions(&project));
-            return match self.start_task_talk(task, bin, &repo, &prompt, false, cx) {
-                Ok(Some(id)) => self.show_task_terminal(reference, id, window, cx),
-                Ok(None) => {}
-                Err(e) => self.error(e.to_string(), cx),
-            };
-        }
-        // The name of the run: the task reference, else the project key.
-        let name = reference.unwrap_or(&project);
-        let exe = match connect::kartaro_exe() {
-            Ok(exe) => exe,
-            Err(e) => return self.error(e.to_string(), cx),
+        let (reference, name) = match target {
+            RunTarget::Task(reference) => (Some(reference), reference),
+            RunTarget::Project(key) => (None, key),
         };
-        // A card with a member can run as the member (P-133). Else the defaults of the CLI (P-44).
-        let choice = match task.map(|task| self.svc.run_agent_choice(task, bin)).transpose() {
-            Ok(choice) => choice.unwrap_or_else(|| AgentChoice::of(bin)),
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let choice = self.config.resolve(choice, mode);
-        let template = self.config.command_for(bin, mode);
-        let template = match session::with_choice(&template, &choice) {
-            Ok(template) => template,
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let prompt = reference
-            .map(|r| {
-                let instructions = self.project_instructions(&project);
-                config::fill_prompt(&self.config.prompt_for(bin), r, instructions)
-            })
-            .unwrap_or_default();
-        let prompt = match self.svc.member_prompt(choice.member, &prompt) {
-            Ok(prompt) => prompt,
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let runs = kartaro_core::db::home_dir().join("runs");
-        let data = kartaro_core::db::home_dir();
-        let sandbox = match self.svc.sandbox_policy(&project, &repo, bin, &data) {
-            Ok(sandbox) => sandbox,
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        // The task can continue this conversation later (P-45).
-        let (template, saved) = match task.map(SessionOwner::Task) {
-            None => (template, None),
-            Some(owner) => {
-                let command = session::prepare(&mut self.svc, owner, bin, &template, mode, &repo, false, choice.member);
-                match command.and_then(|c| Ok((c, self.svc.last_session(owner)?.map(|s| s.id)))) {
-                    Ok(prepared) => prepared,
-                    Err(e) => return self.error(e.to_string(), cx),
-                }
+        let id = match started {
+            Started::Background => return self.notice(format!("Started {bin} for {name}"), cx),
+            Started::External => {
+                let app = self.config.gui.terminal_app.label();
+                return self.notice(format!("Started {bin} for {name} in {app}"), cx);
             }
+            Started::Talk(session) => self.talk_of_session(session, cx),
+            Started::Terminal(job) => self.start_job(job, cx),
         };
-        let request = run::RunRequest {
-            reference: name,
-            bin,
-            mode,
-            template: &template,
-            prompt: &prompt,
-            repo: &repo,
-            runs: &runs,
-            exe: &exe,
-            terminal: self.config.gui.terminal_app,
-            session: saved,
-            sandbox: sandbox.as_ref(),
-            member: choice.member,
-        };
-        match run::start(&request) {
-            Ok(started) if mode == config::RunMode::Kartaro => {
-                let program = kartaro_core::platform::script_program(&started.script);
-                let title = format!("{bin} {name}");
-                let agent = (project.clone(), reference.map(str::to_string));
-                let Some(id) = self.start_terminal(title, &repo, Some(program), Some(agent), cx) else {
-                    if let Some(Err(e)) = saved.map(|id| session::end(&mut self.svc, id)) {
-                        eprintln!("kartaro: cannot save the end of the conversation: {e}");
-                    }
-                    return;
-                };
-                self.set_terminal_conversation(id, saved, choice.member, cx);
-                match reference {
-                    Some(reference) => self.show_task_terminal(reference, id, window, cx),
-                    None => self.show_terminal(id, window, cx),
-                }
-            }
-            Ok(started) => match (started.log, reference) {
-                (Some(log), Some(reference)) => {
-                    let line = format!("run of {bin} started (headless), log: {}", log.display());
-                    if self.write(cx, |svc| svc.add_log(&Actor::Human, reference, &line)) {
-                        self.notice(format!("Started {bin} for {reference}"), cx);
-                    }
-                }
-                _ => self.notice(format!("Started {bin} for {name} in {}", self.config.gui.terminal_app.label()), cx),
-            },
-            Err(e) => {
-                if let Some(Err(e)) = saved.map(|id| session::end(&mut self.svc, id)) {
-                    eprintln!("kartaro: cannot save the end of the conversation: {e}");
-                }
-                self.error(e.to_string(), cx)
-            }
+        // `start_job` shows its error.
+        let Some(id) = id else { return };
+        match reference {
+            Some(reference) => self.show_task_terminal(reference, id, window, cx),
+            None => self.show_terminal(id, window, cx),
         }
     }
 
-    /// Starts or continues an ACP conversation of a task (P-80). Returns the ID of its view.
-    fn start_task_talk(
-        &mut self,
-        task: i64,
-        bin: &str,
-        folder: &std::path::Path,
-        prompt: &str,
-        resume: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<Option<u64>, Error> {
-        // A conversation that continues keeps its member, so it needs no choice of a member.
-        let choice = if resume { AgentChoice::of(bin) } else { self.svc.run_agent_choice(task, bin)? };
-        let choice = self.config.resolve(choice, config::RunMode::Acp);
-        let exe = connect::kartaro_exe()?;
-        let (home, owner) = (kartaro_core::db::home_dir(), SessionOwner::Task(task));
-        let id = kartaro_core::dispatch::start_talk(
-            &mut self.svc,
-            &home,
-            &exe,
-            &self.config,
-            owner,
-            &choice,
-            folder,
-            prompt,
-            resume,
-        )?;
-        Ok(self.talk_of_session(id, cx))
+    /// Runs the program of an agent in a new terminal. Returns its ID.
+    pub(in crate::app) fn start_job(&mut self, job: TerminalJob, cx: &mut Context<Self>) -> Option<u64> {
+        let agent = (job.project.clone(), job.reference.clone());
+        let id = self.start_terminal(job.title.clone(), &job.folder, Some(job.program.clone()), Some(agent), cx);
+        match id.and_then(|id| self.terminal(id, cx)) {
+            // Only a terminal of "Run agent" has a saved conversation.
+            Some(t) if job.reference.is_some() => {
+                t.update(cx, |t, _| (t.conversation, t.member) = (job.conversation, job.member));
+            }
+            Some(_) => {}
+            None => job.failed(&mut self.svc),
+        }
+        id
     }
 
     /// Shows the terminal `id` in a tab of the task dialog (G-90). Opens the dialog first when it
@@ -222,64 +119,15 @@ impl KartaroApp {
         if !acp && self.in_main(cx, move |app, window, cx| app.continue_agent(&task, window, cx)) {
             return;
         }
-        match self.start_conversation(reference, cx) {
-            Ok(Some(id)) => self.show_task_terminal(reference, id, window, cx),
-            // `start_terminal` shows its error.
-            Ok(None) => {}
-            Err(e) => self.error(e.to_string(), cx),
-        }
-    }
-
-    fn start_conversation(&mut self, reference: &str, cx: &mut Context<Self>) -> Result<Option<u64>, Error> {
-        let mode = config::RunMode::Kartaro;
-        let task = self.svc.task(reference)?;
-        // Read it again: a second click must not open the same conversation two times.
-        let Some(s) = self.svc.task_conversation(task.id)? else { return Ok(None) };
-        if s.acp {
-            return self.start_task_talk(task.id, &s.agent, &s.folder, "", true, cx);
-        }
-        let choice = self.config.resolve(AgentChoice::of(&s.agent), mode);
-        let data = kartaro_core::db::home_dir();
-        let sandbox = self.svc.sandbox_policy(&task.project, &s.folder, &s.agent, &data)?;
-        let exe = connect::kartaro_exe()?;
-        let template = session::with_choice(&self.config.command_for(&s.agent, mode), &choice)?;
-        let template = session::continue_task(&mut self.svc, &s, &template)?;
-        let request = run::RunRequest {
-            reference,
-            bin: &s.agent,
-            mode,
-            template: &template,
-            prompt: "",
-            repo: &s.folder,
-            runs: &kartaro_core::db::home_dir().join("runs"),
-            exe: &exe,
-            terminal: self.config.gui.terminal_app,
-            session: Some(s.id),
-            sandbox: sandbox.as_ref(),
-            member: s.member,
+        let config = self.config.clone();
+        let id = match self.try_write(cx, |svc| Launcher::new(&config)?.resume(svc, reference)) {
+            Ok(Some(Started::Talk(session))) => self.talk_of_session(session, cx),
+            Ok(Some(Started::Terminal(job))) => self.start_job(job, cx),
+            Ok(_) => None,
+            Err(e) => return self.error(e.to_string(), cx),
         };
-        let started = run::start(&request).inspect_err(|_| {
-            session::end(&mut self.svc, s.id).or_log("conversation.end");
-        })?;
-        let program = kartaro_core::platform::script_program(&started.script);
-        let agent = (task.project, Some(reference.to_string()));
-        let id = self.start_terminal(format!("{} {reference}", s.agent), &s.folder, Some(program), Some(agent), cx);
-        match id {
-            Some(id) => self.set_terminal_conversation(id, Some(s.id), s.member, cx),
-            None => session::end(&mut self.svc, s.id)?,
-        }
-        Ok(id)
-    }
-
-    fn set_terminal_conversation(
-        &self,
-        id: u64,
-        conversation: Option<i64>,
-        member: Option<i64>,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(t) = self.terminal(id, cx) {
-            t.update(cx, |t, _| (t.conversation, t.member) = (conversation, member));
+        if let Some(id) = id {
+            self.show_task_terminal(reference, id, window, cx);
         }
     }
 
@@ -352,15 +200,6 @@ impl KartaroApp {
 /// `true` when "Run agent" can start an agent for the task: not human-only and not finished (G-86).
 pub(in crate::app) fn can_run(t: &Task) -> bool {
     !t.human && !matches!(t.status, Status::Done | Status::Archived)
-}
-
-/// What a "Run agent" works on (G-91).
-#[derive(Clone, Copy)]
-pub(in crate::app) enum RunTarget<'a> {
-    /// A task: the agent gets the prompt of the task.
-    Task(&'a str),
-    /// A project: the agent starts with no prompt.
-    Project(&'a str),
 }
 
 /// The modes of "Run agent" for the CLI `bin`, in menu order (G-86, G-87, P-80).

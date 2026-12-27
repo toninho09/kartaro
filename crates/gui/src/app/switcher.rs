@@ -13,13 +13,14 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::Status;
 use kartaro_core::config::RunMode;
 
-use super::detail::{RunTarget, mode_label};
+use super::detail::mode_label;
 use super::navigation::Place;
 use super::palette::Cmd;
 use super::sidebar::{nav_item, plain_item, project_mark};
 use super::{KartaroApp, Scope, count_pill, tooltip_text};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::agents::RunTarget;
 use kartaro_app::projects::Section;
 
 const PANEL_W: f32 = 320.;

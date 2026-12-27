@@ -15,12 +15,11 @@ use gpui_component::resizable::{h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::config;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{
-    Actor, AgentChoice, Attachment, CommentKind, Error, HUMAN, SessionOwner, Status, Step, Task, TaskDetail,
-    TaskUpdate, age, now, size_text,
+    Actor, Attachment, CommentKind, HUMAN, Status, Step, Task, TaskDetail, TaskUpdate, age, now, size_text,
 };
-use kartaro_core::{config, connect, run, session};
 
 use super::dialogs::{PendingDiscard, TASK_W};
 use super::members::warning_line;
@@ -36,7 +35,7 @@ mod new_card;
 mod text;
 mod timeline;
 
-pub(super) use agent::{RunTarget, can_run, mode_label, run_label, run_modes};
+pub(super) use agent::{can_run, mode_label, run_label, run_modes};
 pub(super) use attachments::PasteTarget;
 use attachments::has_file_payload;
 use fields::{plan_link, property, ref_chip, ref_links, status_pill};

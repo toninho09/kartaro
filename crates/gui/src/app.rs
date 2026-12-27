@@ -50,7 +50,7 @@ mod window_buttons;
 pub(crate) mod windows;
 mod workflow;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -76,6 +76,7 @@ use kartaro_app::notices::Notices;
 use kartaro_app::overview::Overview;
 use kartaro_app::runs::Runs;
 use kartaro_app::text::split_list;
+use kartaro_app::undo::UndoStack;
 use kartaro_app::worker::{Flow, watch_database};
 
 use crate::platform::primary_key;
@@ -86,7 +87,6 @@ use bench::{Bench, ms};
 use filter_box::{Suggestions, autocomplete_key};
 use palette::PaletteState;
 use question::AnswerForm;
-use undo::UndoEntry;
 
 mod keys;
 mod navigation;
@@ -407,7 +407,7 @@ pub struct KartaroApp {
     /// The description shows rendered markdown instead of the input.
     desc_preview: bool,
     /// The human changes (moves and field edits) that Undo can revert, newest last.
-    undo_stack: VecDeque<UndoEntry>,
+    undo_stack: UndoStack,
     /// The number of the batch operation in progress, if any. `try_write` does not reload for each write.
     batch: Option<u64>,
     /// The number of the next batch operation.

@@ -372,7 +372,42 @@ impl KartaroApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::undo::tests::task;
+
+    fn task() -> Task {
+        Task {
+            id: 1,
+            reference: "api#1".into(),
+            project: "api".into(),
+            project_id: 1,
+            number: 1,
+            title: "Old".into(),
+            description: "Old description".into(),
+            status: Status::Todo,
+            position: 1.,
+            priority: Some(2),
+            human: false,
+            owner: None,
+            created_by: "human".into(),
+            tags: vec!["a".into()],
+            waits_on: Vec::new(),
+            waits_on_plans: Vec::new(),
+            plan: None,
+            parent: None,
+            children: (0, 0),
+            last_log: None,
+            waiting: false,
+            comments: 0,
+            created_at: 0,
+            updated_at: 0,
+            status_at: 0,
+            steps: Vec::new(),
+            lease_at: None,
+            code_stat: None,
+            checked: false,
+            agent: None,
+            reviewers: None,
+        }
+    }
 
     #[test]
     fn only_a_card_that_did_not_start_shows_what_it_waits_for() {

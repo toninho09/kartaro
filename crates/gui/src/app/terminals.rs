@@ -23,7 +23,6 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::platform;
 use kartaro_core::{AgentChoice, AgentSession, SessionOwner};
 
-use super::detail::RunTarget;
 use super::dialogs::DialogSpec;
 use super::palette::Cmd;
 use super::plan::PlanTab;
@@ -31,6 +30,7 @@ use super::{KartaroApp, Scope, tooltip_text};
 use crate::terminal::{self, TerminalEvent, TerminalSession};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::agents::RunTarget;
 
 /// The width of the terminal dialogs.
 const DIALOG_W: f32 = 400.;

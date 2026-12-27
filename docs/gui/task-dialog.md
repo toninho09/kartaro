@@ -66,7 +66,7 @@ Open it with "+" on a column (that status), "New card" in the menu of the arrow 
 
 ## Merge dialog (P-34, G-108)
 
-`crates/gui/src/app/merge.rs`. "Approve" of a card with a branch is "Approve and merge…", in the task dialog and on the card. It opens a dialog:
+`crates/gui/src/app/merge.rs`; the steps are in `crates/app/src/merge.rs`. "Approve" of a card with a branch is "Approve and merge…", in the task dialog and on the card. It opens a dialog:
 
 - The branch, the target (a menu of the local branches), and a summary: commits, files and lines, or the files with a conflict.
 - The type ("Merge commit" or "Squash"), the commit message, and "Delete the branch" (on).
@@ -90,7 +90,7 @@ Git runs on a background thread. The base branch is in Settings of the project �
 
 ## Pull request dialog (P-92, G-164)
 
-`crates/gui/src/app/request.rs`. In a project that merges on its git server, "Approve" of a card with a branch is "Approve and open PR…" (GitHub) or "Approve and open MR…" (GitLab). After the request opens, it is "Push changes…".
+`crates/gui/src/app/request.rs`; the steps are in `crates/app/src/request.rs`. In a project that merges on its git server, "Approve" of a card with a branch is "Approve and open PR…" (GitHub) or "Approve and open MR…" (GitLab). After the request opens, it is "Push changes…".
 
 - The branch on the server, the target, and the summary of the changes or the conflict.
 - "Title", "Text", "Draft" and, on GitLab, "Squash the commits". The text starts with the template of the repository, the description of the card and `Closes #<n>`.
@@ -102,7 +102,7 @@ Git runs on a background thread. The base branch is in Settings of the project �
 
 ## Revert dialog (P-77)
 
-`crates/gui/src/app/revert.rs`. "Revert…" of a card in `done` opens a dialog. Edited fields of the task dialog ask "Discard changes?" first. The dialogs of the merge, the pull request and the revert ask the same before they close with a text that you changed (G-170).
+`crates/gui/src/app/revert.rs`; the steps are in `crates/app/src/revert.rs`. "Revert…" of a card in `done` opens a dialog. Edited fields of the task dialog ask "Discard changes?" first. The dialogs of the merge, the pull request and the revert ask the same before they close with a text that you changed (G-170).
 
 - The title "Revert api#12", the short merge commit, the target, and the counts of files and lines.
 - The commit message, with the suggested text of `revert::message`, and an optional "Reason", which becomes a comment on the card.
