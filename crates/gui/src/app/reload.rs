@@ -6,112 +6,61 @@ use std::time::Instant;
 
 use gpui::{Context, Window};
 use kartaro_core::config::NotificationKind;
-use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{Status, TaskDetail, TaskState, now};
+use kartaro_core::journal::OrLog;
+use kartaro_core::{Status, TaskDetail, now};
 
 use crate::{notify, sound};
 
 use super::bench::{lap, ms, unix_us};
 use super::{KartaroApp, Scope};
 use kartaro_app::board::{Synced, View, review_count, valid_view};
+use kartaro_app::notices::{Notice, Notices};
 
 impl KartaroApp {
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
         let Some(dv) = self.svc.data_version().or_log("read.data_version") else { return };
         if dv == self.data_version {
-            self.poll_lease_sound();
-            self.poll_idle();
+            let events = self.notices.lease_sounds(now());
+            self.play_sounds(events);
+            self.notify_new(|n, app| n.idle(&app.svc, &app.config.gui, &app.projects, now()));
             return;
         }
         self.data_version = dv;
         if self.bench_poll {
             eprintln!("kartaro: change seen at {} us", unix_us());
         }
-        // The tasks that a human moved in another process (the CLI), and the ones that need no human. Their
-        // moves do not sound.
-        let mut human_moved = Vec::new();
-        match self.svc.events_since(self.cursor_seq) {
-            Ok(Some(events)) => {
-                for ev in &events {
-                    self.cursor_seq = self.cursor_seq.max(ev.seq);
-                    if ev.kind == "merge.failed" {
-                        if let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) {
-                            let title = notice::not_merged_title(&t.reference);
-                            self.notify_if(NotificationKind::MergeFailed, title, t.title);
-                        }
-                        continue;
-                    }
-                    if ev.kind == "plan.merge_failed" {
-                        let (title, body) = notice::PLAN_NOT_MERGED;
-                        self.notify_if(NotificationKind::MergeFailed, title.into(), body.into());
-                        continue;
-                    }
-                    if ev.kind != "task.moved" {
-                        continue;
-                    }
-                    let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) else { continue };
-                    if ev.human_move {
-                        human_moved.push(t.reference);
-                        continue;
-                    }
-                    // The reviewer approves this card. `notify_stalled` tells when it needs the human (P-84).
-                    let automatic = self.svc.reviews_itself(&t).or_log("read.workflow").unwrap_or_default();
-                    if automatic {
-                        human_moved.push(t.reference);
-                        continue;
-                    }
-                    if self.is_extra() || !self.config.gui.notifies_status(t.status) {
-                        continue;
-                    }
-                    let body = if t.status == Status::AwaitingHuman {
-                        self.first_question(&t.reference, t.title.clone())
-                    } else {
-                        t.title.clone()
-                    };
-                    notify::send(notice::waiting_title(&t), body);
-                }
+        if !self.is_extra() {
+            let found = self.notices.events(&self.svc, &self.config.gui);
+            match found {
+                Ok(list) => notify::send_all(list),
+                Err(e) => self.error(e.to_string(), cx),
             }
-            Ok(None) => self.cursor_seq = self.svc.last_seq().or_log("read.last_seq").unwrap_or(self.cursor_seq),
-            Err(e) => self.error(e.to_string(), cx),
         }
-        self.notify_stalled();
+        self.notify_new(|n, app| n.stalled(&app.svc, &app.config.gui));
         let reload = Instant::now();
         self.reload_changed(cx);
-        self.check_sounds(&human_moved);
+        let events = self.notices.sounds(&self.svc, now());
+        self.play_sounds(events);
         if self.bench_poll {
             eprintln!("kartaro: reload {:.2} ms", ms(reload.elapsed()));
         }
     }
 
-    /// Tells the human about the cards of the automatic projects that stopped (P-84).
-    fn notify_stalled(&mut self) {
+    /// Sends one notification about the state of this window.
+    pub(super) fn notify_if(&self, kind: NotificationKind, title: String, body: String) {
+        if !self.is_extra() && self.config.gui.notifies(kind) {
+            notify::send(title, body);
+        }
+    }
+
+    /// Sends the notifications that `look` finds. The main window sends the ones of the process (G-158).
+    pub(super) fn notify_new(&mut self, look: impl FnOnce(&mut Notices, &Self) -> Vec<Notice>) {
         if self.is_extra() {
             return;
         }
-        let Some(cards) = self.svc.stalled_cards().or_log("read.stalled_cards") else { return };
-        if let Some(old) = &self.stalled {
-            for (id, reason) in cards.iter().filter(|(id, _)| !old.contains(*id)) {
-                if let Some(Some(t)) = self.svc.task_by_id(*id).or_log("read.task") {
-                    let title = notice::stopped_title(&t.reference);
-                    self.notify_if(NotificationKind::CardStopped, title, notice::stopped_body(&t.title, reason));
-                }
-            }
-        }
-        self.stalled = Some(cards.into_keys().collect());
-    }
-
-    /// The open tasks as the sound comparison sees them (G-42).
-    /// `None` on a read error: the callers then keep the old snapshot. An empty snapshot
-    /// makes every expired lease sound again.
-    pub(super) fn sound_snapshot(&self) -> Option<Vec<TaskState>> {
-        self.svc.open_task_states().or_log("read.open_task_states")
-    }
-
-    /// Sets the sound snapshot without a sound. Human writes call this, so they never sound.
-    pub(super) fn reset_sound_state(&mut self) {
-        if let Some(snapshot) = self.sound_snapshot() {
-            self.sound_state = Some((snapshot, now()));
-        }
+        let mut notices = std::mem::take(&mut self.notices);
+        notify::send_all(look(&mut notices, self));
+        self.notices = notices;
     }
 
     /// Plays the system sounds of the events of the last sound check (G-42).
@@ -124,41 +73,9 @@ impl KartaroApp {
         }
     }
 
-    /// Compares the sound snapshot with the open tasks after a change of the database.
-    /// The moves of the tasks in `human_moved` do not sound.
-    pub(super) fn check_sounds(&mut self, human_moved: &[String]) {
-        let at = now();
-        let Some(new) = self.sound_snapshot() else { return };
-        let events = match &self.sound_state {
-            Some((old, old_at)) => sound::sound_events(old, &new, *old_at, at, human_moved),
-            None => Vec::new(),
-        };
-        self.sound_state = Some((new, at));
-        self.play_sounds(events);
-    }
-
-    /// Checks lease expiry between changes of the database (G-42).
-    pub(super) fn poll_lease_sound(&mut self) {
-        let at = now();
-        let Some((snapshot, old_at)) = &self.sound_state else { return };
-        if *old_at == at {
-            return;
-        }
-        let events = sound::sound_events(snapshot, snapshot, *old_at, at, &[]);
-        let snapshot = snapshot.clone();
-        self.sound_state = Some((snapshot, at));
-        self.play_sounds(events);
-    }
-
     /// The number of cards in Review in the view (G-69).
     pub(super) fn review_count(&self) -> Option<usize> {
         review_count(&self.svc, self.scope, self.current, &self.config.gui)
-    }
-
-    /// The header and text of the first open question of a task, or `fallback`.
-    pub(super) fn first_question(&mut self, reference: &str, fallback: String) -> String {
-        let Some(d) = journal::found("read.task_detail", self.svc.task_detail(reference)) else { return fallback };
-        notice::question_text(&d.comment_list, &fallback)
     }
 
     /// Puts the database in the GUI: the counts, then the full board.
@@ -201,7 +118,7 @@ impl KartaroApp {
         self.reload_chats();
         self.reload_talks(cx);
         self.reload_schedules();
-        self.check_alerts();
+        self.notify_new(|n, app| n.progress(&app.svc, &app.config.gui, &app.projects, now()));
         self.reload_costs();
         self.reload_away();
         self.reload_pending_notes();

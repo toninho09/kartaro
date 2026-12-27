@@ -1,22 +1,19 @@
 //! The workflow in the board (P-32, G-103): the dispatcher, the mark of a card and the runs in
 //! the task dialog.
 
-use kartaro_core::alert::notice;
-use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use kartaro_app::worker::{StepResult, Worker};
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString, div, px};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::{Config, NotificationKind, RunMode};
-use kartaro_core::conflicts::{Conflicts, Detector};
-use kartaro_core::dispatch::{self, Dispatcher, TerminalStart, Tick};
-use kartaro_core::journal;
+use kartaro_core::config::RunMode;
+use kartaro_core::dispatch::{self, TerminalStart};
 use kartaro_core::{
-    Actor, AgentSession, Error, ReviewerProgress, ReviewerState, RuleKind, Run, RunState, Service, SessionOwner, Spent,
-    TaskDetail, age, connect, db, now, platform,
+    Actor, Error, ReviewerProgress, ReviewerState, RuleKind, Run, RunState, SessionOwner, Spent, TaskDetail, age,
+    connect, db, now, platform,
 };
 
 use super::windows::update_main;
@@ -25,103 +22,6 @@ use crate::theme;
 
 /// The shortest time between two steps. It collects the writes that come together.
 const LOOK: Duration = Duration::from_secs(1);
-
-/// The dispatcher and its own database connection. It works on a background thread, because it
-/// runs git and waits for the write lock.
-struct Worker {
-    svc: Service,
-    dispatcher: Dispatcher,
-    version: i64,
-    /// The time of the next step when the database does not change (`Dispatcher::pause`).
-    next: Option<Instant>,
-    detector: Detector,
-}
-
-/// The result of a step.
-struct StepResult {
-    /// The runs that need a terminal.
-    started: Vec<TerminalStart>,
-    /// Why the other cards wait.
-    waiting: HashMap<i64, String>,
-    /// The IDs of these cards, in the start order, project after project.
-    queue_order: Vec<i64>,
-    /// The cards that the workflow starts next, by task ID.
-    next_cards: HashSet<i64>,
-    /// The open conversations that a new run continues (P-61).
-    close: Vec<AgentSession>,
-    /// The runs with no sign of work, and the time of the last sign (P-57).
-    /// `None` when the look failed.
-    quiet: Option<HashMap<i64, i64>>,
-    /// `None` when the look failed.
-    conflicts: Option<Conflicts>,
-    /// What failed. The other parts of the result are correct.
-    errors: Vec<String>,
-}
-
-impl Worker {
-    fn new() -> Result<Self, Error> {
-        let exe = connect::kartaro_exe()?;
-        let svc = Service::open(&db::default_db_path())?;
-        Ok(Self {
-            svc,
-            dispatcher: Dispatcher::new(db::home_dir(), exe, true, None),
-            version: -1,
-            next: None,
-            detector: Detector::default(),
-        })
-    }
-
-    /// `None` when there is nothing to do.
-    fn step(&mut self, config: &Config) -> Result<Option<StepResult>, Error> {
-        let version = self.svc.data_version()?;
-        if version == self.version && self.next.is_some_and(|at| Instant::now() < at) {
-            return Ok(None);
-        }
-        // After an error, the next call tries again.
-        (self.version, self.next) = (version, None);
-        // The default agent must be an installed one (P-74). The first read of the PATH can take some seconds.
-        let mut config = config.clone();
-        config.find_agents(platform::login_shell_path());
-        let config = &config;
-        let Tick { started, mut errors } = self.dispatcher.tick(&mut self.svc, config);
-        let mut check = |op: &str, e: Error| {
-            journal::error("dispatcher", op, &e);
-            errors.push(format!("{op}: {e}"));
-        };
-        let (mut waiting, mut next_cards, mut close) = (HashMap::new(), HashSet::new(), Vec::new());
-        let mut queue_order = Vec::new();
-        // An error here must not drop `started`: these runs wait for their terminals.
-        for p in self.svc.list_projects().map_err(|e| check("projects", e)).unwrap_or_default() {
-            match dispatch::queue(&self.svc, &p.key, config) {
-                Ok(queue) => {
-                    match dispatch::next_card(&self.svc, &p.key, &queue) {
-                        Ok(Some(id)) => {
-                            next_cards.insert(id);
-                        }
-                        Ok(None) => {}
-                        Err(e) => check(&p.key, e),
-                    }
-                    for c in queue {
-                        close.extend(c.open_conversation().cloned());
-                        if let Some(reason) = c.blocked {
-                            queue_order.push(c.task_id);
-                            waiting.insert(c.task_id, reason);
-                        }
-                    }
-                }
-                Err(e) => check(&p.key, e),
-            }
-        }
-        let quiet = dispatch::quiet_runs(&self.svc, &db::home_dir(), config.quiet_minutes);
-        let quiet = quiet.map_err(|e| check("quiet runs", e)).ok();
-        let conflicts = self.detector.look(&self.svc).cloned().map_err(|e| check("conflicts", e)).ok();
-        let pause = self.dispatcher.pause(&self.svc).map_err(|e| check("pause", e)).ok();
-        if errors.is_empty() {
-            self.next = pause.map(|pause| Instant::now() + pause);
-        }
-        Ok(Some(StepResult { started, waiting, queue_order, next_cards, close, quiet, conflicts, errors }))
-    }
-}
 
 /// The reviewers that approved the present round.
 pub(super) fn approved_count(reviewers: &[ReviewerProgress]) -> usize {
@@ -153,6 +53,10 @@ pub(super) fn run_icon(state: RunState, cx: &gpui::App) -> Icon {
         RunState::Cancelled => (Lucide::CircleX, cx.theme().muted_foreground),
     };
     Icon::new(icon).xsmall().text_color(color)
+}
+
+fn new_worker() -> Result<Worker, Error> {
+    Worker::new(&db::default_db_path(), db::home_dir(), connect::kartaro_exe()?)
 }
 
 impl KartaroApp {
@@ -196,7 +100,7 @@ impl KartaroApp {
                     .background_executor()
                     .spawn(async move {
                         if current.is_none() {
-                            match Worker::new() {
+                            match new_worker() {
                                 Ok(new) => current = Some(new),
                                 Err(e) => return (None, Err(e)),
                             }
@@ -208,47 +112,19 @@ impl KartaroApp {
                 worker = back;
                 let updated = update_main(cx, |this, cx| {
                     match result {
-                        Ok(Some(StepResult {
-                            started,
-                            waiting,
-                            queue_order,
-                            next_cards,
-                            close,
-                            quiet,
-                            conflicts,
-                            errors,
-                        })) => {
-                            let quiet = quiet.unwrap_or_else(|| this.quiet_runs.clone());
-                            if let Some(conflicts) = &conflicts {
-                                this.warn_conflicts(conflicts);
-                            }
-                            let conflicts = conflicts.unwrap_or_else(|| this.conflicts.clone());
+                        Ok(Some(StepResult { started, close, flow, errors })) => {
+                            this.notify_new(|n, app| n.conflicts(&app.svc, &app.config.gui, &flow.conflicts));
                             for conversation in &close {
                                 this.close_conversation(conversation, cx);
                             }
                             for start in started.into_iter().filter(|(run, _)| !run.in_background()) {
                                 this.open_run_terminal(start, cx);
                             }
-                            this.warn_quiet(&quiet);
-                            let mut changed = false;
-                            if this.quiet_runs != quiet || this.conflicts != conflicts {
-                                this.quiet_runs = quiet;
-                                this.conflicts = conflicts;
-                                changed = true;
-                                cx.notify();
-                            }
-                            if this.run_waiting != waiting
-                                || this.queue_order != queue_order
-                                || this.next_cards != next_cards
-                            {
-                                this.run_waiting = waiting;
-                                this.queue_order = queue_order;
-                                this.next_cards = next_cards;
-                                changed = true;
+                            this.notify_new(|n, app| n.quiet(&app.config.gui, &app.runs, &flow.quiet, now()));
+                            if this.flow != flow {
+                                this.flow = flow;
                                 this.reload_agents();
                                 cx.notify();
-                            }
-                            if changed {
                                 this.share_flow(cx);
                             }
                             // The same errors show one time.
@@ -305,36 +181,17 @@ impl KartaroApp {
         if !self.runs.read(&self.svc) {
             return;
         }
-        let runs = &self.runs.cards;
-        let failed: HashSet<i64> = runs.values().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
-        if let Some(old) = self.failed_runs.replace(failed) {
-            for run in runs.values().filter(|r| r.state == RunState::Failed && !old.contains(&r.id)) {
-                let title = notice::failed_title(&run.choice.agent, &run.reference);
-                self.notify_if(NotificationKind::AgentFailed, title, run.reason.clone());
-            }
-        }
-        self.warn_limits();
-    }
-
-    /// Sends a notification for each run that is quiet now and was not at the last step (P-57).
-    fn warn_quiet(&self, quiet: &HashMap<i64, i64>) {
-        for run in self.runs.all().filter(|r| !self.quiet_runs.contains_key(&r.id)) {
-            if let Some(since) = quiet.get(&run.id) {
-                let title = format!("{} is quiet on {}", run.choice.agent, run.reference);
-                let body = format!("No activity for {}", age(*since, now()));
-                self.notify_if(NotificationKind::AgentQuiet, title, body);
-            }
-        }
+        self.notify_new(|n, app| n.runs(&app.config.gui, &app.runs, now()));
     }
 
     /// For example `no activity for 20m`, for a run with no sign of work.
     pub(super) fn quiet_text(&self, run: &Run) -> Option<String> {
-        self.quiet_runs.get(&run.id).map(|since| format!("no activity for {}", age(*since, now())))
+        self.flow.quiet.get(&run.id).map(|since| format!("no activity for {}", age(*since, now())))
     }
 
     /// The mark of a card whose branch changes the same files as another card (P-59).
     pub(super) fn conflict_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
-        let list = self.conflicts.get(&task_id)?;
+        let list = self.flow.conflicts.get(&task_id)?;
         let color = if list.iter().any(|c| c.real) { cx.theme().danger } else { cx.theme().muted_foreground };
         let text = list.iter().map(|c| c.text()).collect::<Vec<_>>().join("\n");
         let icon = Icon::new(Lucide::GitCompare).xsmall().text_color(color);
@@ -376,7 +233,7 @@ impl KartaroApp {
 
     /// The mark of a card: the run, or why the workflow does not start it yet.
     pub(super) fn run_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
-        let waiting = self.run_waiting.get(&task_id);
+        let waiting = self.flow.waiting.get(&task_id);
         let (icon, text) = match (self.runs.cards.get(&task_id), waiting) {
             (Some(run), _) => match self.quiet_text(run) {
                 Some(quiet) => {
@@ -457,7 +314,7 @@ impl KartaroApp {
 
     /// The runs of the open task, newest first, with their buttons.
     pub(super) fn runs_section(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let waiting = self.run_waiting.get(&d.task.id);
+        let waiting = self.flow.waiting.get(&d.task.id);
         if d.runs.is_empty() && waiting.is_none() {
             return None;
         }

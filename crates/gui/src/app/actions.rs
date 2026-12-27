@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, PathPromptOptions, Window};
 use gpui_component::WindowExt;
 use kartaro_core::journal::{self, OrLog};
+use kartaro_core::now;
 use kartaro_core::{Actor, HUMAN, NewTask, Service, Status, Task, TaskUpdate, repo};
 
 use super::undo::UndoEntry;
@@ -28,7 +29,7 @@ impl KartaroApp {
         // A batch operation reloads one time at its end.
         if self.batch.is_none() {
             self.reload_changed(cx);
-            self.reset_sound_state();
+            self.notices.reset_sounds(&self.svc, now());
         }
         res
     }
@@ -44,7 +45,7 @@ impl KartaroApp {
         f(self, cx);
         self.batch = None;
         self.reload_changed(cx);
-        self.reset_sound_state();
+        self.notices.reset_sounds(&self.svc, now());
     }
 
     /// Like `try_write`, but shows an error toast. Returns `true` when the write succeeds.

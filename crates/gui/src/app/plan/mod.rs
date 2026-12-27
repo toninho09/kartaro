@@ -16,15 +16,12 @@ mod waits;
 
 pub(in crate::app) use timeline::{ChartRow, Place, chart, period};
 
-use kartaro_core::alert::notice;
-use std::collections::HashMap;
-
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::{NotificationKind, RunMode};
+use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
@@ -241,20 +238,8 @@ impl KartaroApp {
     /// Reads the open plans. A new draft sends a notification.
     pub(in crate::app) fn reload_plans(&mut self) {
         let Some(plans) = self.svc.open_plans().or_log("read.open_plans") else { return };
-        let revisions: HashMap<i64, i64> = plans.iter().map(|p| (p.id, p.revision)).collect();
-        if let Some(old) = self.plan_revisions.replace(revisions) {
-            for p in plans.iter().filter(|p| p.revision > old.get(&p.id).copied().unwrap_or(0)) {
-                let (title, body) = notice::plan_ready(&p.project, p.items.len());
-                self.notify_if(NotificationKind::PlanReady, title, body);
-            }
-        }
-        let failed = || plans.iter().filter(|p| p.state == PlanState::Failed);
-        let new = self.alerts.failed_plans.update(failed().map(|p| p.id));
-        for p in failed().filter(|p| new.contains(&p.id)) {
-            let title = notice::plan_failed_title(&p.project);
-            self.notify_if(NotificationKind::PlanFailed, title, p.reason.clone());
-        }
         self.plans = plans;
+        self.notify_new(|n, app| n.plans(&app.config.gui, &app.plans));
         if let Some(page) = &mut self.plan_page
             && let Some(plan) = self.plans.iter().find(|p| p.id == page.id)
             && let Some(wf) = self.svc.workflow(&plan.project).or_log("read.workflow")

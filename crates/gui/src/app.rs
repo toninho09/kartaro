@@ -4,7 +4,6 @@ mod actions;
 mod activity;
 mod agent_picker;
 mod agents;
-mod alerts;
 // platform-check: allow. Only the menu of the macOS item opens this window.
 #[cfg(target_os = "macos")]
 pub(crate) mod answer_window;
@@ -69,13 +68,15 @@ use gpui_component::{ActiveTheme, Icon, IconName, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
-    CardReviewers, HUMAN, Project, Service, Status, Step, Task, TaskDetail, TaskState, TaskUpdate, Workflow, db, now,
+    CardReviewers, HUMAN, Project, Service, Status, Step, Task, TaskDetail, TaskUpdate, Workflow, db, now,
 };
 
 use kartaro_app::board::{ARCHIVED_SHOWN, Board, GroupBy, Scope};
+use kartaro_app::notices::Notices;
 use kartaro_app::overview::Overview;
 use kartaro_app::runs::Runs;
 use kartaro_app::text::split_list;
+use kartaro_app::worker::{Flow, watch_database};
 
 use crate::platform::primary_key;
 use crate::theme::px;
@@ -136,8 +137,6 @@ struct OpenProject(usize);
 
 /// The shortest time between two reads of the changes of other processes.
 const POLL: Duration = Duration::from_millis(50);
-/// The longest time between two reads: a lease that expires does not change the database.
-const HEARTBEAT: Duration = Duration::from_secs(5);
 const SIDEBAR_W: f32 = 220.;
 /// Sets the terminal settings of `config.toml` for all terminals (G-94).
 pub fn set_terminal_prefs(gui: &config::GuiConfig, cx: &mut gpui::App) {
@@ -235,7 +234,6 @@ pub struct KartaroApp {
     /// Counts the toasts, so an old timer does not close a new toast.
     message_id: u64,
     data_version: i64,
-    cursor_seq: i64,
     board_focus: FocusHandle,
     scrolls: Vec<UniformListScrollHandle>,
     /// The scroll of the board to the side.
@@ -280,16 +278,8 @@ pub struct KartaroApp {
     workflow_form: settings::WorkflowForm,
     /// The "Agents" view (G-110).
     agents_view: agents::AgentsView,
-    /// Why the workflow does not start a card yet, by task ID.
-    run_waiting: HashMap<i64, String>,
-    /// The IDs of the cards in `run_waiting`, in the start order, project after project.
-    queue_order: Vec<i64>,
-    /// The cards that the workflow starts next.
-    next_cards: HashSet<i64>,
-    /// The runs with no sign of work, with the time of the last sign (P-57).
-    quiet_runs: HashMap<i64, i64>,
-    /// The cards that change the same files (P-59).
-    conflicts: kartaro_core::conflicts::Conflicts,
+    /// What the dispatcher knows about the cards. The main window calculates it (G-158).
+    flow: Flow,
     merge_form: Option<merge::MergeForm>,
     revert_form: Option<revert::RevertForm>,
     request_form: Option<request::RequestForm>,
@@ -314,8 +304,6 @@ pub struct KartaroApp {
     sandbox_form: settings::SandboxForm,
     /// The open plans (P-35), the goal dialog and the page of a plan.
     plans: Vec<kartaro_core::Plan>,
-    /// The revision of each open plan at the last read. A higher revision sends a notification.
-    plan_revisions: Option<HashMap<i64, i64>>,
     goal_form: Option<plan::GoalForm>,
     /// The plan that the main area shows in place of the board (G-113).
     plan_page: Option<plan::PlanPage>,
@@ -355,10 +343,8 @@ pub struct KartaroApp {
     window_active: bool,
     /// The use of the agents of each card, by task ID.
     card_costs: HashMap<i64, kartaro_core::Spent>,
-    /// What the notifications know from the last reads (G-154).
-    alerts: alerts::Alerts,
-    /// The failed runs of the last reload. `None` before the first reload.
-    failed_runs: Option<HashSet<i64>>,
+    /// What the notifications and the sounds know from the last reads (G-154). The main window uses it.
+    notices: Notices,
     /// The title wraps, so a long title shows in full.
     title_input: Entity<TextareaState>,
     tags_input: Entity<InputState>,
@@ -410,8 +396,6 @@ pub struct KartaroApp {
     project_mode: Option<kartaro_core::Autonomy>,
     /// The user permits all the commands of the agents of the new project.
     project_skip: bool,
-    /// The cards that wait for the human in the automatic projects. `None` before the first read.
-    stalled: Option<HashSet<i64>>,
     /// The last error of the "New project" dialog.
     project_error: Option<SharedString>,
     /// The key made from the name. The key input follows the name while it shows this value.
@@ -522,8 +506,6 @@ pub struct KartaroApp {
     agents: Vec<settings::AgentRow>,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.
     menu_cards: Vec<crate::menubar::WaitingCard>,
-    /// The open tasks at the last sound check and the time of the check (G-42).
-    sound_state: Option<(Vec<TaskState>, i64)>,
     /// The start of the confetti after a move that empties the review column (G-42).
     celebration_start: Option<Instant>,
     config: Config,

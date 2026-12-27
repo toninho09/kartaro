@@ -48,11 +48,10 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/service_workflow.rs` | Rules of the workflow. `dispatch.rs` starts the agents (`dispatch/exec.rs` is the process of one run), `worktree.rs` makes the worktrees. |
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
 | `crates/mcp/src/lib.rs` | MCP tools. `args.rs` has their arguments, `format.rs` makes the text replies, `output.rs` the structured content, `schema.rs` the small tool schemas. |
-| `crates/app/src/` | What each interface for a human needs, with no user interface (A-45): `board.rs` (the views and the read of the cards), `overview.rs` (the counts), `runs.rs`, `conversation.rs`, `notices.rs`, `filter.rs`, `reviewers.rs`, `projects.rs`, `costs.rs`, `guide.rs`, `copy.rs`, `text.rs`. |
+| `crates/app/src/` | What each interface for a human needs, with no user interface (A-45): `board.rs` (the views and the read of the cards), `overview.rs` (the counts), `runs.rs`, `worker.rs` (the steps of the dispatcher and the wait for a change), `notices.rs` (the notifications and the sounds), `conversation.rs`, `filter.rs`, `reviewers.rs`, `projects.rs`, `costs.rs`, `guide.rs`, `copy.rs`, `text.rs`. |
 | `crates/gui/src/app.rs` | GUI state and the main render. `app/start.rs` makes the state, `navigation.rs` moves between the views, `keys.rs` has the shortcuts, `widgets.rs` the small shared elements. |
 | `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
 | `crates/gui/src/app/windows.rs` | The extra board windows, and what they share with the main window. |
-| `crates/gui/src/app/alerts.rs` | The notifications that compare the board with the last read. |
 | `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `switcher` (the project switcher), `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `review` (list "To review"), `revert` (revert dialog), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `chats` (conversations of a project), `guide` ("Getting started"), `answer_window` (small window of the menu bar item). |
 | `crates/gui/src/app/{detail,board}/` | Parts of the task dialog (`agent`, `attachments`, `new_card`, `fields`, `menus`, `text`) and of the board (`card`, `column`, `lanes`). |
 | `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |

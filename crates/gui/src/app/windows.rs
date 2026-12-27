@@ -2,22 +2,19 @@
 //! the dispatcher, the terminals, the pages of the plans, the socket, the tray icon and the notifications.
 //! An extra window is a board with its own view, dialogs and Undo.
 
-use std::collections::{HashMap, HashSet};
-
 use gpui::prelude::*;
 use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, Context, Entity, Global, Pixels, WeakEntity, Window, point};
 use gpui_component::Root;
 use kartaro_core::config::Config;
-use kartaro_core::conflicts::Conflicts;
 use kartaro_core::{Service, db, journal};
 
 use super::KartaroApp;
-use super::alerts::Alerts;
 use super::away::Away;
 use super::floating::FloatingWindow;
 use super::navigation::Place;
 use crate::RunOptions;
 use crate::terminal::TerminalSession;
+use kartaro_app::notices::Notices;
 
 /// The distance between a new window and the window that opens it.
 const CASCADE: f32 = 40.;
@@ -43,15 +40,6 @@ struct Boards {
 }
 
 impl Global for Boards {}
-
-/// The state that only the dispatcher of the main window calculates.
-pub(super) struct Flow {
-    run_waiting: HashMap<i64, String>,
-    queue_order: Vec<i64>,
-    next_cards: HashSet<i64>,
-    quiet_runs: HashMap<i64, i64>,
-    conflicts: Conflicts,
-}
 
 /// Registers the main window. The process has one.
 pub(crate) fn register_main(app: &Entity<KartaroApp>, window: AnyWindowHandle, cx: &mut App) {
@@ -160,8 +148,7 @@ pub(crate) fn hand_over(cx: &mut App) -> HandOver {
 struct Work {
     terminals: Vec<Entity<TerminalSession>>,
     plan_finishing: Vec<i64>,
-    alerts: Alerts,
-    stalled: Option<HashSet<i64>>,
+    notices: Notices,
     away: Away,
     floating: Option<(AnyWindowHandle, Entity<FloatingWindow>)>,
     floating_at: (Option<f32>, Option<f32>),
@@ -293,8 +280,7 @@ impl KartaroApp {
         Work {
             terminals: std::mem::take(&mut self.terminals),
             plan_finishing: std::mem::take(&mut self.plan_finishing),
-            alerts: std::mem::take(&mut self.alerts),
-            stalled: self.stalled.take(),
+            notices: std::mem::take(&mut self.notices),
             away: std::mem::take(&mut self.away),
             floating: self.floating.take(),
             floating_at: (self.config.gui.floating_x, self.config.gui.floating_y),
@@ -309,8 +295,7 @@ impl KartaroApp {
         }
         self.terminals = work.terminals;
         self.plan_finishing = work.plan_finishing;
-        self.alerts = work.alerts;
-        self.stalled = work.stalled;
+        self.notices = work.notices;
         self.away = work.away;
         (self.config.gui.floating_x, self.config.gui.floating_y) = work.floating_at;
         if let Some((_, view)) = &work.floating {
@@ -366,31 +351,13 @@ impl KartaroApp {
         self.restore_place(&place, cx);
     }
 
-    pub(super) fn flow(&self) -> Flow {
-        Flow {
-            run_waiting: self.run_waiting.clone(),
-            queue_order: self.queue_order.clone(),
-            next_cards: self.next_cards.clone(),
-            quiet_runs: self.quiet_runs.clone(),
-            conflicts: self.conflicts.clone(),
-        }
-    }
-
-    pub(super) fn take_flow(&mut self, flow: Flow) {
-        self.run_waiting = flow.run_waiting;
-        self.queue_order = flow.queue_order;
-        self.next_cards = flow.next_cards;
-        self.quiet_runs = flow.quiet_runs;
-        self.conflicts = flow.conflicts;
-    }
-
     /// Gives the result of the dispatcher to the extra windows.
     pub(super) fn share_flow(&self, cx: &mut Context<Self>) {
         for app in extras(cx) {
-            let flow = self.flow();
+            let flow = self.flow.clone();
             cx.defer(move |cx| {
                 app.update(cx, |app, cx| {
-                    app.take_flow(flow);
+                    app.flow = flow;
                     app.reload_agents();
                     cx.notify();
                 });

@@ -261,7 +261,7 @@ impl KartaroApp {
         let marks = CardMarks {
             unread: self.overview.unread.contains(&t.id),
             run: self.run_mark(t.id, cx),
-            next: self.next_cards.contains(&t.id).then(|| match self.run_waiting.get(&t.id) {
+            next: self.flow.next.contains(&t.id).then(|| match self.flow.waiting.get(&t.id) {
                 Some(reason) => format!("Next card for the agents: {reason}"),
                 None => "Next card for the agents".to_string(),
             }),

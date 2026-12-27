@@ -319,7 +319,6 @@ impl KartaroApp {
             message: None,
             message_id: 0,
             data_version: 0,
-            cursor_seq: 0,
             board_focus: cx.focus_handle(),
             board_scroll: ScrollHandle::new(),
             scrolls: (0..Status::ALL.len()).map(|_| UniformListScrollHandle::new()).collect(),
@@ -336,11 +335,7 @@ impl KartaroApp {
             instructions_input,
             workflow_form,
             agents_view: Default::default(),
-            run_waiting: HashMap::new(),
-            queue_order: Vec::new(),
-            next_cards: HashSet::new(),
-            quiet_runs: HashMap::new(),
-            conflicts: HashMap::new(),
+            flow: Flow::default(),
             merge_form: None,
             revert_form: None,
             request_form: None,
@@ -357,7 +352,6 @@ impl KartaroApp {
             team_form: settings::TeamForm::new(window, cx),
             sandbox_form: settings::SandboxForm::new(window, cx),
             plans: Vec::new(),
-            plan_revisions: None,
             goal_form: None,
             plan_page: None,
             guide: Default::default(),
@@ -380,8 +374,7 @@ impl KartaroApp {
             chats: Default::default(),
             window_active: window.is_window_active(),
             card_costs: HashMap::new(),
-            alerts: Default::default(),
-            failed_runs: None,
+            notices: Notices::default(),
             title_input,
             tags_input,
             members: Vec::new(),
@@ -410,7 +403,6 @@ impl KartaroApp {
             project_error: None,
             project_mode: None,
             project_skip: false,
-            stalled: None,
             key_suggestion: String::new(),
             project_subs: Vec::new(),
             editing_comment: None,
@@ -477,7 +469,6 @@ impl KartaroApp {
             plan_search_project: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),
-            sound_state: None,
             celebration_start: None,
             config,
             theme,
@@ -499,12 +490,12 @@ impl KartaroApp {
         if let Some(e) = config_error {
             app.error(e, cx);
         }
-        if let Some(flow) = app.main_app().map(|main| main.read(cx).flow()) {
-            app.take_flow(flow);
+        if let Some(flow) = app.main_app().map(|main| main.read(cx).flow.clone()) {
+            app.flow = flow;
         }
         app.svc.prune_events().or_log("events.prune");
         app.data_version = app.svc.data_version().or_log("read.data_version").unwrap_or(0);
-        app.cursor_seq = app.svc.last_seq().or_log("read.last_seq").unwrap_or(0);
+        app.notices = Notices::new(&app.svc);
         if let Some(key) = &opts.project {
             app.scope = app.projects_by_key(key, cx);
         }
@@ -562,7 +553,7 @@ impl KartaroApp {
             app.set_group_by(value, cx);
         }
         crate::mark("reload");
-        app.reset_sound_state();
+        app.notices.reset_sounds(&app.svc, now());
         // The main window has the time of the last use and the digest.
         if !app.is_extra() {
             app.start_away(opts.screenshot.is_none() && !bench_scroll && !bench_poll, cx);
@@ -755,7 +746,14 @@ impl KartaroApp {
                 }
             });
         }
-        let (changes, run_changes) = watch_database();
+        let ((board, changes), (runs, run_changes)) = (async_channel::bounded(1), async_channel::bounded(1));
+        watch_database(db::default_db_path(), move || {
+            // A full channel has a message that the receiver did not read yet.
+            let _ = board.try_send(());
+            let _ = runs.try_send(());
+            // The dispatcher lives longer than the window that started it (G-158).
+            !(board.is_closed() && runs.is_closed())
+        });
         // The Agents view reads the output of the agents from files. This starts no agent.
         app.start_agent_output(cx);
         // The menus and the empty state show the installed CLIs (P-74).
@@ -891,40 +889,6 @@ impl KartaroApp {
         .detach();
         app
     }
-}
-
-/// Waits for the changes of the database on its own thread (A-24), so an idle board does not wake the
-/// main thread. Each receiver gets one message for a change and for each `HEARTBEAT`.
-pub(super) fn watch_database() -> (async_channel::Receiver<()>, async_channel::Receiver<()>) {
-    let ((board, board_rx), (runs, runs_rx)) = (async_channel::bounded(1), async_channel::bounded(1));
-    std::thread::spawn(move || {
-        let mut open: Option<(Service, kartaro_core::watch::Watch)> = None;
-        let mut version = -1;
-        // The dispatcher lives longer than the window that started it (G-158).
-        while !(board.is_closed() && runs.is_closed()) {
-            if open.is_none() {
-                open = Service::open(&db::default_db_path()).or_log("watch.open").map(|svc| {
-                    let watch = svc.watch();
-                    (svc, watch)
-                });
-            }
-            let seen = open
-                .as_mut()
-                .and_then(|(svc, watch)| svc.wait_change(watch, version, Some(HEARTBEAT)).or_log("watch.wait"));
-            match seen {
-                Some(seen) => version = seen,
-                // The next turn opens the database again.
-                None => {
-                    open = None;
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-            }
-            // A full channel has a message that the receiver did not read yet.
-            let _ = board.try_send(());
-            let _ = runs.try_send(());
-        }
-    });
-    (board_rx, runs_rx)
 }
 
 /// Saves a PNG of the window. Builds without the `screenshot` feature return an error.

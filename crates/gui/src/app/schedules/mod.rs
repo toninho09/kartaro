@@ -5,17 +5,14 @@ mod calendar;
 mod date_field;
 mod form;
 
-use kartaro_core::alert::notice;
-use std::collections::HashSet;
-
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::{NotificationKind, RunMode};
-use kartaro_core::journal::{self, OrLog};
+use kartaro_core::config::RunMode;
+use kartaro_core::journal::OrLog;
 use kartaro_core::schedule::{local_text, local_zone};
 use kartaro_core::{
     Actor, RunState, Schedule, ScheduleAction, ScheduleRun, ScheduleState, SessionOwner, Timing, age, db, dispatch, now,
@@ -45,8 +42,6 @@ pub(super) struct SchedulesView {
     pub(in crate::app) runs: Vec<ScheduleRun>,
     /// Why the queue of each run waits, by project.
     blocked: Vec<(String, String)>,
-    /// The failed runs of the last reload. `None` before the first reload.
-    failed: Option<HashSet<i64>>,
     calendar: calendar::Calendar,
 }
 
@@ -114,26 +109,10 @@ impl KartaroApp {
             .collect();
         self.fill_calendar();
         let Some(runs) = self.svc.open_schedule_runs().or_log("read.open_schedule_runs") else { return };
-        let failed = |r: &&ScheduleRun| r.state == ScheduleState::Failed;
-        let ids = runs.iter().filter(failed).map(|r| r.id).collect();
-        if let Some(old) = self.schedules.failed.replace(ids) {
-            for run in runs.iter().filter(failed).filter(|r| !old.contains(&r.id)) {
-                let title = notice::schedule_failed_title(&run.name);
-                self.notify_if(NotificationKind::ScheduleFailed, title, run.reason.clone());
-            }
-        }
-        // An agent that ended with no error is not in the list anymore.
-        for old in self.schedules.runs.iter().filter(|r| r.state.active() && !runs.iter().any(|n| n.id == r.id)) {
-            let run = journal::found("read.schedule_run", self.svc.schedule_run(old.id));
-            if let Some(run) = run.filter(|r| r.state == ScheduleState::Done) {
-                let title = format!("The schedule {} finished", run.name);
-                self.notify_if(
-                    NotificationKind::ScheduleDone,
-                    title,
-                    format!("{} in {}", self.agent_name(&run.choice.agent, run.choice.member), run.project),
-                );
-            }
-        }
+        self.notify_new(|n, app| {
+            let agent = |r: &ScheduleRun| app.agent_name(&r.choice.agent, r.choice.member);
+            n.schedules(&app.svc, &app.config.gui, &runs, agent)
+        });
         let mut waiting: Vec<String> =
             runs.iter().filter(|r| r.state == ScheduleState::Queued).map(|r| r.project.clone()).collect();
         waiting.dedup();

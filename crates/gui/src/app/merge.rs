@@ -615,7 +615,7 @@ impl KartaroApp {
         }
         // The other card gets the conflict after this merge (P-59).
         let conflicts = match form.target_of {
-            MergeOf::Card(id) => self.conflicts.get(&id),
+            MergeOf::Card(id) => self.flow.conflicts.get(&id),
             MergeOf::Plan(_) => None,
         };
         for c in conflicts.into_iter().flatten() {

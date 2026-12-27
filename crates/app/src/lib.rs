@@ -13,6 +13,7 @@ pub mod projects;
 pub mod reviewers;
 pub mod runs;
 pub mod text;
+pub mod worker;
 
 #[cfg(test)]
 mod tests {

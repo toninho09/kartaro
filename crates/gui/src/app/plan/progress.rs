@@ -315,7 +315,7 @@ impl KartaroApp {
         let finished = t.status.finished();
         let need = self.needs_user(t);
         // Why the card does not move: the workflow says it, else the cards and plans that it waits for.
-        let blocked = self.run_waiting.get(&t.id).cloned().or_else(|| waits_text(t));
+        let blocked = self.flow.waiting.get(&t.id).cloned().or_else(|| waits_text(t));
         let agent = self.runs.cards.get(&t.id).map(|r| r.choice.agent.clone()).or_else(|| t.owner.clone());
         let reference = t.reference.clone();
         v_flex()

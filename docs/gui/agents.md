@@ -15,7 +15,7 @@ The page Workflow of the settings has these parts (G-105, `settings/workflow.rs`
 - **Limits**: the concurrency as three cards, the numbers with "−" and "+", and the agent fields "Reserve agent" (P-95, G-167, "None: wait for the reset" by default). Each click saves.
 - A project with no linked folder shows "Link repository folder…" at the top.
 
-The board starts the agents of the workflow while it is open (`crates/gui/src/app/workflow.rs`). The work is in a background thread with its own database connection. It looks for changes each second, and does a full step at least each 5 seconds. A terminal rule opens a terminal under TERMINALS. It does not open a dialog and does not take the focus.
+The board starts the agents of the workflow while it is open (`Worker` in `crates/app/src/worker.rs`; `crates/gui/src/app/workflow.rs` opens the terminals). The work is in a background thread with its own database connection. It looks for changes each second, and does a full step at least each 5 seconds. A terminal rule opens a terminal under TERMINALS. It does not open a dialog and does not take the focus.
 
 A card shows a mark next to its age: an agent runs, the card waits in the queue, or the run failed. The tooltip gives the reason.
 

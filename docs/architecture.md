@@ -212,8 +212,8 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 
 `Service::wait_change` sleeps until `data_version` changes (`crates/core/src/watch.rs` and `platform::ChangeSignal`, A-24). On Linux, inotify on the data folder wakes the process at a write; a check each 5 s finds a lost signal. SQLite writes the file a moment before the other connections see the commit, so the checks after a signal are 10 ms apart for 50 ms. On macOS, and without inotify, the check is every 100 ms. The GUI, `kartaro mcp`, `kartaro watch` and `kartaro work` use it.
 
-- **GUI**: a thread of its own waits for the change and sends a message to the main thread. Two reads are 50 ms apart or more. Without a change, a message comes each 5 s for the sound of an expired lease (G-42).
-  When it changes, the GUI reads `events_since(cursor)`, sends notifications, and reloads the visible data.
+- **GUI**: a thread of its own (`watch_database` in `crates/app/src/worker.rs`) waits for the change and sends a message to the main thread. Two reads are 50 ms apart or more. Without a change, a message comes each 5 s for the sound of an expired lease (G-42).
+  When it changes, the GUI reads `events_since(cursor)`, sends notifications (`Notices` in `crates/app/src/notices.rs`), and reloads the visible data.
   After a write (its own, or of another process), the GUI reads the new events again for the board (G-66): `Board::sync` in `crates/app/src/board.rs`.
   When the view is one project with no filter and each event is of one task, the GUI loads only the tasks of
   the events (`task_by_id`) and puts their cards in the columns. Each other change reads the full board.

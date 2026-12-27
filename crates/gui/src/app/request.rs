@@ -13,7 +13,6 @@ use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::check::CheckOutcome;
-use kartaro_core::config::NotificationKind;
 use kartaro_core::forge::{CiState, Client, ForgeKind, ForgeSettings, NewRequest, RequestState, ReviewState};
 use kartaro_core::journal::OrLog;
 use kartaro_core::merge::{self, MergeKind, Preview};
@@ -100,18 +99,7 @@ impl KartaroApp {
     pub(super) fn reload_requests(&mut self) {
         self.request_projects = self.svc.request_projects().or_log("read.request_projects").unwrap_or_default();
         self.requests = self.svc.requests().or_log("read.requests").unwrap_or_default();
-        let bad = |q: &&CardRequest| q.new_problem() || q.state == RequestState::Closed;
-        let keys = self.requests.values().filter(bad).map(|q| (q.id, format!("{}{}", q.state.as_str(), q.problems)));
-        let new = self.alerts.requests.update(keys);
-        for (id, _) in new {
-            if let Some(q) = self.requests.values().find(|q| q.id == id) {
-                self.notify_if(
-                    NotificationKind::RequestProblem,
-                    q.reference.clone(),
-                    format!("{}: {}", q.url, q.text()),
-                );
-            }
-        }
+        self.notify_new(|n, app| n.requests(&app.config.gui, app.requests.values()));
     }
 
     pub(super) fn open_request(&mut self, of: RequestOf, window: &mut Window, cx: &mut Context<Self>) {

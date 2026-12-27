@@ -1,0 +1,83 @@
+//! The dispatcher and the wait for the changes, as an interface uses them.
+
+// Clippy allows `unwrap` in a test, but not in the helper functions of this file.
+#![allow(clippy::unwrap_used)]
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use kartaro_app::worker::{Worker, watch_database};
+use kartaro_core::config::{Config, RunMode};
+use kartaro_core::*;
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kartaro-worker-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn add(s: &mut Service, title: &str) -> Task {
+    s.create_task(&Actor::Human, "api", NewTask { title: title.into(), ..Default::default() }).unwrap()
+}
+
+#[test]
+fn a_step_tells_why_the_cards_wait() {
+    let dir = temp("step");
+    let db = dir.join("kartaro.db");
+    let mut s = Service::open(&db).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    // The WIP limit holds the queue, so the test starts no agent.
+    s.set_wip_limit(&Actor::Human, "api", 1).unwrap();
+    let busy = add(&mut s, "Login");
+    let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+    s.update_task(&Actor::Human, &busy.reference, up).unwrap();
+    let (one, two) = (add(&mut s, "Tokens").id, add(&mut s, "Page").id);
+
+    let mut worker = Worker::new(&db, dir.clone(), "/nowhere/kartaro".into()).unwrap();
+    let config = Config::default();
+    let step = worker.step(&config).unwrap().unwrap();
+    assert!(step.errors.is_empty() && step.started.is_empty() && step.close.is_empty(), "{:?}", step.errors);
+    assert_eq!(step.flow.queue, [one, two]);
+    assert_eq!(step.flow.waiting[&one], "WIP limit (1/1)");
+    assert!(step.flow.quiet.is_empty() && step.flow.conflicts.is_empty());
+
+    // The same database: nothing to do. A write makes a new step.
+    while worker.step(&config).unwrap().is_some() {}
+    s.update_task(&Actor::Human, "api#3", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
+    assert_eq!(worker.step(&config).unwrap().unwrap().flow.queue, [one]);
+    drop(worker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_watch_tells_about_a_write_until_the_interface_stops() {
+    let dir = temp("watch");
+    let db = dir.join("kartaro.db");
+    let mut s = Service::open(&db).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let mut calls = 0;
+    watch_database(db, move || {
+        calls += 1;
+        let _ = tx.send(());
+        calls < 2
+    });
+    let soon = Duration::from_secs(4);
+    rx.recv_timeout(soon).expect("the first call comes at the start");
+    s.create_project("api", "API").unwrap();
+    rx.recv_timeout(soon).expect("a write");
+    assert!(rx.recv_timeout(soon).is_err_and(|e| e == mpsc::RecvTimeoutError::Disconnected), "the thread ended");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_bad_database_is_an_error() {
+    let dir = temp("bad");
+    std::fs::write(dir.join("kartaro.db"), "not a database, but some text that is long enough").unwrap();
+    assert!(Worker::new(&dir.join("kartaro.db"), dir.clone(), "kartaro".into()).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
