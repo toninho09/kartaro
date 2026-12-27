@@ -803,7 +803,8 @@ impl KartaroApp {
             .child(
                 div()
                     // A `Textarea` keeps its inner padding. This margin aligns the title with the other rows.
-                    .mx(px(-12.))
+                    // The padding does not change with the zoom, thus the margin uses `gpui::px`.
+                    .mx(gpui::px(-12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     // The default line has the height of the text, so the font of Windows loses the end of a "g".
                     .child(
