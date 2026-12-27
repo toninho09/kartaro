@@ -211,3 +211,25 @@ fn a_draft_card_warns_with_its_author() {
     item.member = Some(bia);
     assert_eq!(wf.draft_reviewers(&item, &team).warnings, []);
 }
+
+#[test]
+fn a_plan_refuses_more_than_8_reviewers_on_a_card() {
+    let mut s = setup();
+    let ids: Vec<i64> = (0..7).map(|n| member(&mut s, "api", &format!("M{n}"))).collect();
+    let plan = s.start_plan(&Actor::Human, "api", "Login", AgentChoice::of("claude")).unwrap();
+    let items = [PlanItem { title: "a".into(), ..Default::default() }];
+    let plan = s.propose_plan(&Actor::agent("claude").unwrap(), plan.id, None, &items).unwrap();
+    // The 2 reviewers of the project and 7 members.
+    let mut draft = plan.draft();
+    draft.items[0].item.reviewers = Some(choice(None, &ids));
+    let refused = "task 1: a card has at most 8 reviewers";
+    assert_eq!(s.save_draft(&Actor::Human, plan.id, Some(&draft)).unwrap_err().to_string(), refused);
+    assert_eq!(s.ask_plan_changes(&Actor::Human, plan.id, &draft).unwrap_err().to_string(), refused);
+    let chosen = [draft.items[0].item.clone()];
+    let approve = |s: &mut Service| s.approve_plan(&Actor::Human, plan.id, "", &chosen, Status::Todo, false);
+    assert_eq!(approve(&mut s).unwrap_err().to_string(), refused);
+    // An archived member does not count.
+    s.archive_member(&Actor::Human, ids[0]).unwrap();
+    s.save_draft(&Actor::Human, plan.id, Some(&draft)).unwrap();
+    assert_eq!(approve(&mut s).unwrap().len(), 1);
+}

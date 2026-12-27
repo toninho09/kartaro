@@ -39,6 +39,13 @@ pub(super) fn check_card_reviewers(conn: &Connection, project: i64, choice: &Car
     for member in &choice.members {
         check_member(conn, project, &AgentChoice { member: Some(*member), ..Default::default() })?;
     }
+    check_reviewer_count(conn, project, choice)
+}
+
+/// Refuses a choice with too many reviewers. An archived member and a removed reviewer do not count, so
+/// they never stop a write.
+pub(super) fn check_reviewer_count(conn: &Connection, project: i64, choice: &CardReviewers) -> Result<(), Error> {
+    let wf = load_workflow(conn, project)?;
     if wf.chosen_reviewers(choice, &active_team(conn, project)?).len() > MAX_REVIEWERS {
         return Err(Error::Invalid(format!("a card has at most {MAX_REVIEWERS} reviewers")));
     }

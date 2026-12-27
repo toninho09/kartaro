@@ -1,6 +1,6 @@
 //! The business rules of the plans (P-35).
 
-use super::service_reviewers::{check_card_reviewers, set_task_reviewers};
+use super::service_reviewers::{check_card_reviewers, check_reviewer_count, set_task_reviewers};
 use super::*;
 use crate::SessionOwner;
 use crate::config::{Config, RunMode};
@@ -465,6 +465,15 @@ impl Service {
         if plan.state != PlanState::Ready {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
         }
+        if let Some(draft) = draft {
+            let project = find_project(&tx, &plan.project)?.id;
+            for (i, d) in draft.items.iter().enumerate() {
+                if let Some(reviewers) = &d.item.reviewers {
+                    check_reviewer_count(&tx, project, reviewers)
+                        .map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
+                }
+            }
+        }
         let edits = draft.map(|d| if ask { json(&d.without_comments()) } else { json(d) }).transpose()?;
         tx.execute("UPDATE plans SET edits = ?1 WHERE id = ?2", params![edits.unwrap_or_default(), id])?;
         if let Some(mut request) = draft.filter(|_| ask).cloned() {
@@ -570,7 +579,7 @@ impl Service {
         let tasks =
             new.into_iter().map(|new| create_task_tx(&tx, actor, &plan.project, new)).collect::<Result<Vec<_>, _>>()?;
         let project = find_project(&tx, &plan.project)?.id;
-        for (task, item) in tasks.iter().zip(items) {
+        for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
             // A member that the human archived after the draft does not stop the approval.
             let choice = AgentChoice { member: item.member, ..Default::default() };
             let choice = without_archived(&tx, choice)?;
@@ -587,6 +596,8 @@ impl Service {
                         check_member(&tx, project, &choice)?;
                     }
                 }
+                check_reviewer_count(&tx, project, reviewers)
+                    .map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
                 set_task_reviewers(&tx, task.id, Some(reviewers))?;
             }
         }
