@@ -1305,3 +1305,11 @@
 - **Decision**: A change of project with a number key, the switcher or the palette shows the page that the project had when the human left it. The number of the open project shows its board. "All projects" always opens "Waiting for me". The memory is for each window and is not in `config.toml`.
 - **Reason**: Request of the human (2026-12-27). The human changes between projects during a conversation and had to open the conversation again each time.
 - **Consequence**: See [gui/layout.md](../gui/layout.md). Code: `open_project` and `remember_page` in `crates/gui/src/app/navigation.rs`.
+
+## G-196 — Open an attachment from the task dialog
+
+- **Date**: 2026-12-27
+- **Status**: Accepted
+- **Decision**: Each attachment has "Open" and "Show in folder". A click on its thumbnail also opens it. "Open" gives the file to the app of the system, and is only on the file types in `OPEN_TYPES`: images, PDF, text, documents, sound and video.
+- **Reason**: Request of the human (2026-12-27): the dialog showed the attachments, but the human could not open them. An agent can attach a file of any type, so a type that can start a program (for example `.desktop`, `.command`, `.exe`) does not open with one click.
+- **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md). There is no "Download": "Show in folder" gives the file, with its name in `files/`. Code: `crates/gui/src/app/detail/attachments.rs`.
