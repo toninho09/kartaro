@@ -22,7 +22,7 @@
 <link rel="icon" href="assets/img/icon.png">
 <link rel="preload" href="assets/fonts/sofia-sans-extra-condensed.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
-<noscript><style>.bars, .find, .lang, .modes, .desk, .tabs, #copy { display: none; }</style></noscript>
+<noscript><style>.bars, .find, .lang, .modes:not(.no-script), .limit, .desk, .tabs, #copy { display: none; }</style></noscript>
 </head>
 <body>
 
@@ -191,6 +191,8 @@
           <li data-i18n="plan.f2"><b>Decide once.</b> Each agent reads the decisions of the plan with its card.</li>
           <li data-i18n="plan.f3"><b>Send it back.</b> Comment on a card and ask for another draft.</li>
         </ul>
+        <img style="--focus:100%" src="assets/img/plan-timeline-dark.webp" width="1400" height="860" loading="lazy" alt="The timeline of a plan: one bar for each card, with the time in Doing, Awaiting human and Review" data-i18n-alt="plan.alt2">
+        <p class="caption" data-i18n="plan.cap"><b>Then watch it happen.</b> The timeline shows when each card was at work, in review or waiting for you. One plan, or all of them.</p>
       </div></div>
     </section>
 
@@ -224,6 +226,17 @@
             <li class="is-new" data-i18n="mem.new">When two tabs add the same item, add the quantities.</li>
           </ul>
         </div>
+        <div class="away">
+          <div>
+            <h3 class="mid" data-i18n="away.h3">Away from the desk? It writes to you.</h3>
+            <p data-i18n="away.p">Connect Telegram, Slack, ntfy or a command of yours. Select the events that matter, and get them always or only when nobody acts. The alerts are off until you connect one, and the board or <code>kartaro work</code> must run.</p>
+          </div>
+          <div class="message">
+            <p class="message-head"><b>Kartaro</b><span data-i18n="away.now">now</span></p>
+            <p><b data-i18n="away.title">checkout#13 asks you</b></p>
+            <p data-i18n="lane.humanmeta">If both tabs add the same item, add the quantities or keep one?</p>
+          </div>
+        </div>
       </div></div>
     </section>
 
@@ -237,6 +250,25 @@
           <li data-i18n="review.f2"><b>Merge from the card.</b> A merge commit or a squash, to the branch that you select.</li>
           <li data-i18n="review.f3"><b>A conflict?</b> One click sends it to the agent to fix.</li>
         </ul>
+        <div class="round">
+          <div class="round-head">
+            <div>
+              <h3 class="mid" data-i18n="round.h3">One opinion is not enough? Add reviewers.</h3>
+              <p data-i18n="round.p">Up to 8 for a project, and all of them must approve. A card can have its own list.</p>
+            </div>
+            <div class="modes no-script" role="radiogroup" aria-label="Order of the reviewers" data-i18n-aria="round.aria">
+              <label><input type="radio" name="round" value="sequence" checked><span data-i18n="round.seq">In sequence</span></label>
+              <label><input type="radio" name="round" value="parallel"><span data-i18n="round.par">In parallel</span></label>
+            </div>
+          </div>
+          <ol>
+            <li><b class="who who-cx">CX</b><b data-i18n="round.r1">Tests</b><span class="add" data-i18n="round.ok">Approves</span></li>
+            <li><b class="who who-ge">GE</b><b data-i18n="round.r2">Security</b><span class="del" data-i18n="round.no">Asks for changes</span></li>
+            <li><b class="who who-cc">CC</b><b data-i18n="round.r3">Performance</b><span class="when-sequence" data-i18n="round.skip">Does not start</span><span class="when-parallel add" data-i18n="round.ok2">Approves, with 1 comment</span></li>
+          </ol>
+          <p class="when-sequence" data-i18n="round.end1">The first request for changes stops the round. The card goes back to its author, and no run is wasted.</p>
+          <p class="when-parallel" data-i18n="round.end2">They all read at the same time. The card goes back to its author with all the comments.</p>
+        </div>
       </div></div>
     </section>
 
@@ -319,6 +351,27 @@
         <div class="fader" data-step="review"><div class="track"><i class="puck"><svg class="p-bot"><use href="#i-bot"/></svg><svg class="p-user"><use href="#i-user"/></svg></i></div><b data-i18n="ctl.s3">Review</b><span class="sr"></span></div>
         <div class="fader" data-step="merge"><div class="track"><i class="puck"><svg class="p-bot"><use href="#i-bot"/></svg><svg class="p-user"><use href="#i-user"/></svg></i></div><b data-i18n="ctl.s4">Approve</b><span class="sr"></span></div>
       </div>
+    </div>
+
+    <div class="wrap waits box" id="sandbox">
+      <div class="control-grid">
+        <div>
+          <h3 class="mid" data-i18n="box.h3">Put them in a sandbox.</h3>
+          <p class="lead" data-i18n="box.p">A project can run its agents with less access to your computer. Turn it on and see what changes.</p>
+        </div>
+        <div class="modes no-script" role="radiogroup" aria-label="Sandbox">
+          <label><input type="radio" name="box" value="off" checked><span data-i18n="box.off">Sandbox off</span></label>
+          <label><input type="radio" name="box" value="on"><span data-i18n="box.on">Sandbox on</span></label>
+        </div>
+      </div>
+      <dl>
+        <div><dt data-i18n="box.folder">The folder of the card</dt><dd><span class="when-off" data-i18n="box.folder.off">Reads and writes</span><span class="when-on" data-i18n="box.folder.on">Reads and writes</span></dd></div>
+        <div><dt>~/.ssh, ~/.aws, ~/.gnupg</dt><dd><span class="when-off" data-i18n="box.secret.off">Your user can read them, so the agent can too</span><span class="when-on shut" data-i18n="box.secret.on">Hidden</span></dd></div>
+        <div><dt data-i18n="box.data">The data of Kartaro</dt><dd><span class="when-off" data-i18n="box.data.off">Reads and writes</span><span class="when-on shut" data-i18n="box.data.on">Hidden. The agent uses the board only through MCP, in its project</span></dd></div>
+        <div><dt data-i18n="box.home">The rest of your home</dt><dd><span class="when-off" data-i18n="box.home.off">Reads and writes</span><span class="when-on shut" data-i18n="box.home.on">Reads. Writes only in caches, the folders of its CLI and the ones that you add</span></dd></div>
+        <div><dt data-i18n="box.net">The network</dt><dd><span class="when-off" data-i18n="box.net.off">Open</span><span class="when-on" data-i18n="box.net.on">Open</span></dd></div>
+      </dl>
+      <p class="box-note" data-i18n="box.note">For Linux and macOS, off by default. It is a barrier with limits, not a guarantee: <a href="https://github.com/toninho09/kartaro/blob/main/docs/guide.md#sandbox">read what it does not protect</a>.</p>
     </div>
 
     <div class="wrap waits">
@@ -416,6 +469,41 @@
     </div>
   </section>
 
+  <section class="team" id="team">
+    <div class="wrap">
+      <div class="agents-head">
+        <h2 class="big" data-i18n="team.h2">Build a team that remembers.</h2>
+        <p class="lead" data-i18n="team.p">Give an agent a name, a guideline and its own memory. It learns your project one card at a time, and starts the next one with its notes.</p>
+      </div>
+      <div class="modes" role="radiogroup" aria-label="Member of the team" data-i18n-aria="team.aria">
+        <label><input type="radio" name="member" value="0" checked><span>Backend</span></label>
+        <label><input type="radio" name="member" value="1"><span>Frontend</span></label>
+        <label><input type="radio" name="member" value="2"><span data-i18n="round.r2">Security</span></label>
+      </div>
+      <div class="team-grid" aria-live="polite">
+        <div class="badge">
+          <p class="badge-name" id="member-name">Backend</p>
+          <p class="badge-agent"><b class="who who-cc" id="member-who">CC</b> <span id="member-agent">Claude Code</span></p>
+          <p class="badge-note" id="member-note"></p>
+          <button type="button" class="limit" id="member-limit" aria-pressed="false">Claude Code hits its limit</button>
+        </div>
+        <div class="memory">
+          <h3 data-i18n="team.when">When to use</h3>
+          <p id="member-when">API, database and payments.</p>
+          <h3 data-i18n="team.guide">Guideline</h3>
+          <p id="member-guide">Write the test first. Ask before you add a dependency.</p>
+          <h3 data-i18n="team.memory">Its own notes</h3>
+          <ul id="member-notes"><li>The idempotency key is the order ID.</li><li>The webhook tests need the Stripe CLI.</li></ul>
+        </div>
+      </div>
+      <ul class="facts">
+        <li data-i18n="team.f1"><b>It writes the notes.</b> You can read, change or delete each one, and see its history.</li>
+        <li data-i18n="team.f2"><b>The plan picks from the team.</b> The planner suggests a member for a card. You change it or approve it.</li>
+        <li data-i18n="team.f3"><b>One member, many jobs.</b> It can write, review, plan, talk to you or start on a schedule.</li>
+      </ul>
+    </div>
+  </section>
+
   <section class="agents" id="agents">
     <div class="wrap">
       <div class="agents-head">
@@ -441,7 +529,7 @@
           <h3 data-i18n="rest.a">While you sleep</h3>
           <p data-i18n="rest.a1"><b>Schedules</b> Create a card or start an agent at 02:30, each Monday, or with a cron expression.</p>
           <p data-i18n="rest.a2"><b>Merge queue</b> Approve many cards. They merge one after the other.</p>
-          <p data-i18n="rest.a3"><b>Reserve agent</b> Claude is at its usage limit? Codex continues in the same branch. With no reserve, the run waits for the reset.</p>
+          <p data-i18n="rest.a3"><b>Reserve agent</b> Claude is at its usage limit? Codex continues in the same branch. A member of the team can have its own. With no reserve, the run waits for the reset.</p>
         </div>
         <div class="rest-bar">
           <h3 data-i18n="rest.b">Always yours</h3>
@@ -453,7 +541,7 @@
           <p data-i18n="rest.c1"><b>Command palette</b> <kbd>Ctrl K</kbd> for each action. It works on this page too.</p>
           <p data-i18n="rest.c2"><b>Search syntax</b> <code>tag:ux priority:&lt;=P1</code> in the board, the CLI and MCP.</p>
           <p data-i18n="rest.c3"><b>Terminals</b> Open a shell or an agent in the window, next to the board.</p>
-          <p data-i18n="rest.c4"><b>Conversations</b> Ask an agent about the code, with no card. Tell it to make a plan, and the talk becomes a draft of cards.</p>
+          <p data-i18n="rest.c4"><b>Conversations</b> Ask an agent about the code, with no card. Tell it to make a plan, and the talk becomes a draft of cards. Type <code>/</code> for the commands of the agent and <code>@</code> for a file, and pin the talks that you keep.</p>
           <p data-i18n="rest.c5"><b>Swimlanes</b> Group by priority, owner or tag.</p>
         </div>
       </div>
@@ -469,7 +557,7 @@
       <h2 class="big" data-i18n="own.h2">One binary. One file. Your machine.</h2>
       <div>
         <p class="path">~/.kartaro/kartaro.db</p>
-        <p class="lead" data-i18n="own.p">That is all the data. There is no account, no server and no cloud. A copy is made each day, and <code>kartaro restore</code> brings one back.</p>
+        <p class="lead" data-i18n="own.p">That is your whole board. There is no account, no server and no cloud. A copy is made each day, and <code>kartaro restore</code> brings one back.</p>
         <p class="lead" data-i18n="own.p2">The app is native, written in Rust and drawn on the GPU. With 5,000 cards, the first frame shows in about 0.2 seconds.</p>
       </div>
     </div>
@@ -495,8 +583,9 @@
     <div class="wrap faq-grid">
       <h2 class="big" data-i18n="faq.h2">Before you hire</h2>
       <div>
-        <details><summary data-i18n="faq.q1">Does my code leave my machine?</summary><p data-i18n="faq.a1">Kartaro pushes a branch only when you open or update a pull request. It sends your code nowhere else. The agent CLIs talk to their own providers, as they do today.</p></details>
+        <details><summary data-i18n="faq.q1">Does my code leave my machine?</summary><p data-i18n="faq.a1">Kartaro pushes a branch only when you open or update a pull request. It sends your code nowhere else. If you connect Telegram, Slack or another alert, the title and the text of each alert go through that service. The agent CLIs talk to their own providers, as they do today.</p></details>
         <details><summary data-i18n="faq.q2">Can an agent merge without me?</summary><p data-i18n="faq.a2">Only when you select Automatic for that project. With Off and Assisted, the card stays in Review until you approve it. In a project with pull requests, each card waits for you.</p></details>
+        <details><summary data-i18n="faq.q7">What can an agent touch on my computer?</summary><p data-i18n="faq.a7">Without the sandbox, all that your user can. With it, an agent writes only in its folders and does not see your keys or the data of Kartaro. It still reads the rest of your home, and the network stays open. The sandbox needs Linux or macOS.</p></details>
         <details><summary data-i18n="faq.q3">Do I need more than one agent CLI?</summary><p data-i18n="faq.a3">No. One CLI can write and review. A different reviewer gives you a second opinion, so add one when you can.</p></details>
         <details><summary data-i18n="faq.q4">What if an agent stops halfway?</summary><p data-i18n="faq.a4">The card shows a warning and the reason. Click Continue to go on in the same conversation, or Start over for a new one.</p></details>
         <details><summary data-i18n="faq.q5">My agent is not on the list. Can I use it?</summary><p data-i18n="faq.a5">Yes. Give Kartaro a command with <code>{agent}</code>, <code>{model}</code> and <code>{effort}</code>. An agent that speaks MCP can use the whole board.</p></details>

@@ -167,3 +167,10 @@
 - **Decision**: `rust-toolchain.toml`, `check.yml` and `release.yml` use `stable`. This replaces T-02 and the `beta` parts of T-09 and T-13.
 - **Reason**: Rust 1.101 is stable from 2026-12-24. On that day `beta` became 1.102, and a Clippy lint of 1.102 stopped the CI (`crates/cli/src/args.rs`, stack space of code that a `clap` macro makes).
 - **Consequence**: The build needs Rust 1.101 or later. An older `stable` needs `rustup update stable`.
+
+## T-26 — The landing page opens in English and shows the features of 0.7.0
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: The landing page opens in English. It does not read the language of the browser. `?lang=pt` and the saved choice of the visitor still select Portuguese. The page has new parts: a team with a reserve agent, the order of the reviewers, the sandbox on and off, an example alert and the timeline of a plan. The palette has a command for the team and one for the sandbox.
+- **Reason**: The human asked for the two changes (2026-12-27). The page did not show the features of 0.7.0.
+- **Consequence**: The text about the sandbox gives its limits and links to `docs/guide.md#sandbox`: when the sandbox changes, change the page too. The order of the reviewers follows P-122 and P-124.

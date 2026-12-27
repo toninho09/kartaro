@@ -226,6 +226,23 @@ h1 { font: 800 clamp(4rem, 9vw, 8.4rem)/.84 var(--display); letter-spacing: -.01
 .relay-text b { display: block; font-weight: 800; }
 
 /* Control. */
+/* The alert, the reviewers and the sandbox. The radio buttons select the state, with no script. */
+.caption { margin-top: 1.6rem; max-width: 62ch; line-height: 1.4; }
+.away { display: grid; grid-template-columns: 1.2fr 1fr; gap: 2rem 3rem; align-items: center; margin-top: 3.4rem; }
+.away h3 + p { margin-top: .9rem; }
+.message { padding: 1.1rem 1.3rem 1.3rem; border-radius: 26px 26px 26px 6px; background: var(--ink); color: #fff; line-height: 1.35; }
+.message-head { display: flex; justify-content: space-between; margin-bottom: .5rem; font-size: .95rem; color: var(--mute-dark); }
+.message p + p + p { margin-top: .3rem; }
+.round { margin-top: 3.4rem; }
+.round-head { display: grid; gap: 1.4rem; }
+.round-head p { margin-top: .7rem; }
+.round .modes { margin-top: 0; justify-self: start; color: #fff; }
+.round ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; margin: 1.2rem 0 1rem; padding: 0; list-style: none; }
+.round li { display: grid; justify-items: start; align-content: start; gap: .35rem; padding: 1.1rem 1.2rem 1.2rem; border-radius: 14px; background: #fff; line-height: 1.3; transition: opacity .3s; }
+.round:has([value=sequence]:checked) li:last-child { opacity: .75; }
+.round:has([value=sequence]:checked) .when-parallel, .round:has([value=parallel]:checked) .when-sequence,
+.box:has([value=off]:checked) .when-on, .box:has([value=on]:checked) .when-off { display: none; }
+
 .control { padding-block: clamp(5rem, 10vw, 9rem); color: #fff; }
 .control-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3rem 5rem; align-items: center; }
 .control .lead { margin-top: 1.5rem; color: var(--mute-dark); max-width: 44ch; }
@@ -256,6 +273,11 @@ h1 { font: 800 clamp(4rem, 9vw, 8.4rem)/.84 var(--display); letter-spacing: -.01
 .waits dt { font: 500 clamp(1rem, 1.7vw, 1.35rem)/1.4 var(--mono); color: var(--amber); }
 .waits dd { color: #d0d3d8; }
 
+.box { scroll-margin-top: 4rem; }
+.box .modes { margin-top: 0; justify-self: start; }
+.box .when-on.shut { color: #7fd6aa; font-weight: 700; }
+.box-note { margin-top: 1.5rem; max-width: 62ch; color: var(--mute-dark); }
+
 /* The two sides of one card. The radio buttons select the step, with no script. */
 .mcp { padding-block: clamp(5rem, 10vw, 9rem); background: var(--lilac); }
 .mcp-steps { margin-top: 2.6rem; color: #fff; }
@@ -280,6 +302,21 @@ h1 { font: 800 clamp(4rem, 9vw, 8.4rem)/.84 var(--display); letter-spacing: -.01
 .picks { display: grid; gap: 6px; margin-top: 10px; }
 .picks span { padding: .4rem .6rem; border: 2px solid var(--ink); border-radius: 99px; font-weight: 700; font-size: .95rem; line-height: 1.2; text-align: center; }
 .picks .picked { background: var(--ink); color: #fff; }
+
+/* The team. */
+.team { padding-block: clamp(5rem, 10vw, 9rem); color: #fff; }
+.team .lead { color: var(--mute-dark); }
+.team-grid { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: clamp(1rem, 2.5vw, 2.2rem); margin-top: 1.4rem; color: var(--ink); }
+.badge { display: flex; flex-direction: column; align-items: center; gap: .9rem; min-height: 400px; padding: 4rem 1.5rem 3.4rem; border-radius: 110px; background: var(--amber); text-align: center; }
+.badge-name { font: 800 3.4rem/1 var(--display); }
+.badge-agent { font-weight: 700; }
+.badge-note { font-size: 1rem; line-height: 1.35; }
+.limit { margin-top: auto; padding: .6rem 1.1rem; border: 2px solid var(--ink); border-radius: 99px; background: none; color: var(--ink); font-weight: 700; font-size: 1rem; line-height: 1.2; cursor: pointer; }
+.limit[aria-pressed=true] { background: var(--ink); color: #fff; }
+.team .memory { margin-top: 0; padding: 2rem 2.2rem; border-radius: 28px; }
+.team .memory h3 { font: 700 1rem/1.4 var(--body); color: var(--mute); }
+.team .memory p { margin-bottom: 1.3rem; font-size: 1.25rem; font-weight: 600; line-height: 1.35; }
+.team .memory ul { margin-top: .6rem; }
 
 /* Agents. */
 .agents { padding-block: clamp(5rem, 10vw, 9rem); background: #fff; }
@@ -421,8 +458,8 @@ footer { padding-block: 2.4rem; color: #fff; }
 
 @media (max-width: 860px) {
   .relay { grid-template-columns: minmax(0, 1fr); gap: 2.4rem; max-width: 420px; margin-inline: auto; padding: 3rem 1.6rem 4rem; border-radius: 90px; }
-  .rest-bars, .mcp-grid, .done-head { grid-template-columns: minmax(0, 1fr); }
-  .mcp-you { width: 100%; max-width: 340px; margin-inline: auto; }
+  .rest-bars, .mcp-grid, .team-grid, .away, .done-head { grid-template-columns: minmax(0, 1fr); }
+  .mcp-you, .badge { width: 100%; max-width: 340px; margin-inline: auto; }
   .receipt { width: 280px; margin: 1rem auto -5rem; }
 }
 
@@ -437,7 +474,7 @@ footer { padding-block: 2.4rem; color: #fff; }
   .bar-doing { height: 480px; }
   .bar-done { height: 560px; }
   .hero-grid { padding-bottom: 2.5rem; }
-  .doubts, .facts { grid-template-columns: minmax(0, 1fr); }
+  .doubts, .facts, .round ol { grid-template-columns: minmax(0, 1fr); }
   .facts { gap: 1.1rem; }
   /* A screenshot at this width is too small to read: show its best part (`--focus`) larger. */
   .leg img, .calendar img { height: 340px; object-fit: cover; object-position: var(--focus, 50%) 0; }
