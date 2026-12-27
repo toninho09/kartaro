@@ -186,9 +186,7 @@ impl KartaroApp {
             .child(property(Lucide::CircleUser, "Owner", owner, cx))
             .child(property(Lucide::User, "Human only", human.into_any_element(), cx))
             .when(self.detail_agent, |d| d.child(property(Lucide::Bot, "Agent", self.agent_field(t, cx), cx)))
-            .when(self.detail_agent || t.reviewers.is_some(), |d| {
-                d.child(property(Lucide::Users, "Reviewers", self.reviewers_field(t, cx), cx))
-            })
+            .child(property(Lucide::Users, "Reviewers", self.reviewers_field(t, cx), cx))
             .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
             .child(property(Lucide::Link, "Waits on", self.waits_field(Some(t), cx), cx))
             .child(property(Lucide::ListChecks, "Steps", self.steps_field(cx), cx));
