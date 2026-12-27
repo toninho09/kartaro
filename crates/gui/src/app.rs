@@ -69,11 +69,12 @@ use gpui_component::{ActiveTheme, Icon, IconName, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
-    ActivityItem, Attention, CardBranch, CardReviewers, HUMAN, InboxItem, Project, Service, Status, Step, Task,
-    TaskDetail, TaskState, TaskUpdate, Workflow, db, now,
+    CardReviewers, HUMAN, Project, Service, Status, Step, Task, TaskDetail, TaskState, TaskUpdate, Workflow, db, now,
 };
 
-use kartaro_app::board::{GroupBy, Scope};
+use kartaro_app::board::{ARCHIVED_SHOWN, Board, GroupBy, Scope};
+use kartaro_app::overview::Overview;
+use kartaro_app::runs::Runs;
 use kartaro_app::text::split_list;
 
 use crate::platform::primary_key;
@@ -138,9 +139,6 @@ const POLL: Duration = Duration::from_millis(50);
 /// The longest time between two reads: a lease that expires does not change the database.
 const HEARTBEAT: Duration = Duration::from_secs(5);
 const SIDEBAR_W: f32 = 220.;
-/// The Archived column shows this many cards when its search is empty (G-92).
-pub(super) const ARCHIVED_SHOWN: usize = 10;
-
 /// Sets the terminal settings of `config.toml` for all terminals (G-94).
 pub fn set_terminal_prefs(gui: &config::GuiConfig, cx: &mut gpui::App) {
     cx.set_global(crate::terminal::TerminalPrefs {
@@ -216,7 +214,12 @@ pub struct KartaroApp {
     settings_open: bool,
     scope: Option<Scope>,
     group_by: GroupBy,
-    columns: Vec<Vec<Task>>,
+    /// The cards of the view.
+    board: Board,
+    /// The numbers and the lists next to the board.
+    overview: Overview,
+    /// The work of the agents on the cards.
+    runs: Runs,
     cursor: (usize, usize),
     /// The task of the task dialog.
     /// The task of the open dialog. `Rc` stops a copy of the task at each render.
@@ -233,9 +236,6 @@ pub struct KartaroApp {
     message_id: u64,
     data_version: i64,
     cursor_seq: i64,
-    /// The sequence of the last sync of the board. `None` forces a full read.
-    board_seq: Option<i64>,
-    activity_seq: Option<(Option<i64>, i64)>,
     board_focus: FocusHandle,
     scrolls: Vec<UniformListScrollHandle>,
     /// The scroll of the board to the side.
@@ -278,8 +278,6 @@ pub struct KartaroApp {
     instructions_input: Entity<TextareaState>,
     /// The page Workflow of the project settings (G-103).
     workflow_form: settings::WorkflowForm,
-    /// The run that each card shows, by task ID (P-32).
-    board_runs: HashMap<i64, kartaro_core::Run>,
     /// The "Agents" view (G-110).
     agents_view: agents::AgentsView,
     /// Why the workflow does not start a card yet, by task ID.
@@ -292,14 +290,6 @@ pub struct KartaroApp {
     quiet_runs: HashMap<i64, i64>,
     /// The cards that change the same files (P-59).
     conflicts: kartaro_core::conflicts::Conflicts,
-    /// The cards in review that have a branch to merge (P-34).
-    review_branches: HashMap<i64, CardBranch>,
-    /// The cards in review that the reviewer agent approved, with the agent name (G-138).
-    agent_approvals: HashMap<i64, Vec<String>>,
-    /// The reviewers of the cards in `review` with 2 or more of them (P-124).
-    review_progress: HashMap<i64, Vec<kartaro_core::ReviewerProgress>>,
-    /// The active runs that `board_runs` does not have: the other reviewers that work on a card.
-    other_runs: Vec<kartaro_core::Run>,
     merge_form: Option<merge::MergeForm>,
     revert_form: Option<revert::RevertForm>,
     request_form: Option<request::RequestForm>,
@@ -317,8 +307,6 @@ pub struct KartaroApp {
     revertable: bool,
     queue_form: Option<merge_queue::QueueForm>,
     away: away::Away,
-    /// The cards in the merge queues (P-67).
-    merge_queue: Vec<kartaro_core::QueuedMerge>,
     /// The memory of the projects (P-43).
     memory_form: memory::MemoryForm,
     team_form: settings::TeamForm,
@@ -406,8 +394,6 @@ pub struct KartaroApp {
     /// The text of a new line of the work log.
     /// The answer form for the open question of the task dialog.
     answer_form: Option<Entity<AnswerForm>>,
-    /// The items of the "Waiting for me" feed, newest first (G-64).
-    inbox: Vec<InboxItem>,
     /// One answer form for each item of the feed.
     inbox_forms: Vec<Entity<AnswerForm>>,
     /// One counter for each status of `[gui] waiting_statuses`, in board order. The menu bar
@@ -480,12 +466,6 @@ pub struct KartaroApp {
     last_project: Option<i64>,
     /// The project switcher is open (G-159).
     switcher_open: bool,
-    /// What waits for the human in each project (G-159).
-    attention: HashMap<i64, Attention>,
-    inbox_count: usize,
-    my_tasks_count: usize,
-    /// The task count of each saved filter, in the order of `[[gui.views]]` (G-85).
-    view_counts: Vec<usize>,
     /// The saved filter that the dialog changes: `Some(None)` saves a new filter (G-85).
     view_edit: Option<Option<String>>,
     /// The search of the project switcher (G-93).
@@ -498,12 +478,6 @@ pub struct KartaroApp {
     delete_key_input: Entity<InputState>,
     view_name_input: Entity<InputState>,
     view_query_input: Entity<InputState>,
-    /// The number of cards in `doing` of the current project, without the filter (P-17).
-    doing_count: usize,
-    /// The tasks with unseen agent changes or comments (G-43).
-    unread: HashSet<i64>,
-    /// The recent activity of the agents, newest first (G-44).
-    activity: Vec<ActivityItem>,
     activity_open: bool,
     activity_filter: activity::ActivityFilter,
     /// `true` while the Quick add shortcut field waits for the keys (G-57).
@@ -534,8 +508,6 @@ pub struct KartaroApp {
     floating: Option<(gpui::AnyWindowHandle, Entity<floating::FloatingWindow>)>,
     /// Done and Archived columns opened in this session (G-50).
     open_collapsed: HashSet<Status>,
-    /// The number of cards in Review of the project or of all projects, and the scroll of "To review" (G-135).
-    review_total: usize,
     review_scroll: gpui::ScrollHandle,
     /// A narrow task dialog shows the code, not the task (G-136).
     detail_code_tab: bool,
@@ -546,10 +518,6 @@ pub struct KartaroApp {
     /// The search of the tab "Plans", and the project of its text.
     plan_search: Entity<InputState>,
     plan_search_project: i64,
-    /// The number of archived cards of the view before the limit of 10 and the column search (G-92).
-    pub(super) archived_total: usize,
-    /// The number of cards of the current view without the search filter (G-36).
-    filter_total: usize,
     /// The agent CLI rows of Settings → Agents (G-40).
     agents: Vec<settings::AgentRow>,
     /// The cards of the menu bar. The menu shows the first `MAX_CARDS` cards that wait.

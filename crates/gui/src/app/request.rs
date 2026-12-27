@@ -85,7 +85,7 @@ impl KartaroApp {
 
     /// The label of "Approve" for a card.
     pub(super) fn approve_label(&self, project: &str, task_id: i64) -> SharedString {
-        if !self.review_branches.contains_key(&task_id) {
+        if !self.runs.branches.contains_key(&task_id) {
             return "Approve".into();
         }
         let open = self.requests.get(&RequestOf::Card(task_id)).is_some_and(|q| q.state == RequestState::Open);

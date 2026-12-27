@@ -14,15 +14,6 @@ use super::{KartaroApp, Scope};
 const VIEW_W: f32 = 440.;
 
 impl KartaroApp {
-    /// The query of a view with a filter: My tasks or a saved filter. `None` for the other views.
-    pub(super) fn cross_query(&self) -> Option<String> {
-        match self.scope {
-            Some(Scope::MyTasks) => self.config.gui.my_tasks_query(),
-            Some(Scope::View(i)) => self.config.gui.views.get(i).map(|v| v.query.clone()),
-            _ => None,
-        }
-    }
-
     /// Opens the dialog of a saved filter. `old` is the name of the filter to change; `None` saves a new one.
     pub(super) fn open_view_dialog(
         &mut self,

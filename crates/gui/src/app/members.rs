@@ -117,7 +117,7 @@ impl KartaroApp {
     /// The mark of the member of a card: the member of its run, else the member of the card. The tooltip has
     /// the CLI that works.
     pub(super) fn member_mark(&self, t: &Task, base: &str, cx: &gpui::App) -> Option<AnyElement> {
-        let run = self.board_runs.get(&t.id).filter(|r| r.choice.member.is_some());
+        let run = self.runs.cards.get(&t.id).filter(|r| r.choice.member.is_some());
         let (bin, member) = match run {
             Some(run) => (run.choice.agent.as_str(), run.choice.member),
             None => ("", t.agent.as_ref().and_then(|choice| choice.member)),

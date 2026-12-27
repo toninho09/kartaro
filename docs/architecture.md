@@ -214,7 +214,7 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 
 - **GUI**: a thread of its own waits for the change and sends a message to the main thread. Two reads are 50 ms apart or more. Without a change, a message comes each 5 s for the sound of an expired lease (G-42).
   When it changes, the GUI reads `events_since(cursor)`, sends notifications, and reloads the visible data.
-  After a write (its own, or of another process), the GUI reads the new events again for the board (G-66).
+  After a write (its own, or of another process), the GUI reads the new events again for the board (G-66): `Board::sync` in `crates/app/src/board.rs`.
   When the view is one project with no filter and each event is of one task, the GUI loads only the tasks of
   the events (`task_by_id`) and puts their cards in the columns. Each other change reads the full board.
   After its own writes, the GUI moves its cursor to `last_seq()`. So it does not notify the user about the user's own actions.

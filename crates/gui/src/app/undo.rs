@@ -51,7 +51,8 @@ impl KartaroApp {
 
     /// The column and row of the task `reference` on the board, when it is visible.
     pub(super) fn find_card(&self, reference: &str) -> Option<(usize, usize)> {
-        self.columns
+        self.board
+            .columns
             .iter()
             .enumerate()
             .find_map(|(c, col)| col.iter().position(|t| t.reference == reference).map(|r| (c, r)))

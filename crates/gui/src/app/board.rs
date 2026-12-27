@@ -82,8 +82,9 @@ impl KartaroApp {
         let review = self.scope == Some(Scope::Review);
         let filtering = !agents && !guide && !self.search.read(cx).value().trim().is_empty();
         // The feed replaces the columns, so it is the only source of cards.
-        let no_matches =
-            !empty && filtering && if inbox { self.inbox.is_empty() } else { self.columns.iter().all(Vec::is_empty) };
+        let no_matches = !empty
+            && filtering
+            && if inbox { self.overview.inbox.is_empty() } else { self.board.columns.iter().all(Vec::is_empty) };
         if inbox {
             self.sync_inbox_forms(window, cx);
         }
@@ -223,7 +224,7 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) -> Vec<impl IntoElement + use<>> {
         range
-            .filter_map(|row| self.columns[col].get(row).map(|_| row))
+            .filter_map(|row| self.board.columns[col].get(row).map(|_| row))
             .map(|row| self.render_card_row(col, row, None, cx))
             .collect()
     }
@@ -236,7 +237,7 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let (sel_col, sel_row) = self.cursor;
-        let Some(t) = self.columns[col].get(row) else {
+        let Some(t) = self.board.columns[col].get(row) else {
             return div().into_any_element();
         };
         let selected = col == sel_col && row == sel_row;
@@ -258,7 +259,7 @@ impl KartaroApp {
         let menu_reference = t.reference.clone();
         let runnable = can_run(t);
         let marks = CardMarks {
-            unread: self.unread.contains(&t.id),
+            unread: self.overview.unread.contains(&t.id),
             run: self.run_mark(t.id, cx),
             next: self.next_cards.contains(&t.id).then(|| match self.run_waiting.get(&t.id) {
                 Some(reason) => format!("Next card for the agents: {reason}"),
@@ -266,7 +267,7 @@ impl KartaroApp {
             }),
             conflict: self.conflict_mark(t.id, cx),
             queue: self.queue_mark(t.id, cx),
-            since: self.board_runs.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
+            since: self.runs.cards.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
             approve_label: self.approve_label(&t.project, t.id),
             request: self.request_mark(t.id, cx),
             approval: self.approval_mark(t.id, cx),

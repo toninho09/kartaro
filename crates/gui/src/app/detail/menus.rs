@@ -105,7 +105,7 @@ pub(in crate::app) fn fill_task_menu(
     let send = app.upgrade().and_then(|a| {
         let a = a.read(cx);
         let rule = a.svc.send_rule(&reference).or_log("read.send_rule").flatten()?;
-        let active = a.board_runs.values().any(|r| r.reference == reference && r.state.active());
+        let active = a.runs.cards.values().any(|r| r.reference == reference && r.state.active());
         Some((rule, active))
     });
     if let Some((rule, active)) = send {

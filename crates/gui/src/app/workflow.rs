@@ -13,7 +13,7 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::{Config, NotificationKind, RunMode};
 use kartaro_core::conflicts::{Conflicts, Detector};
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart, Tick};
-use kartaro_core::journal::{self, OrLog};
+use kartaro_core::journal;
 use kartaro_core::{
     Actor, AgentSession, Error, ReviewerProgress, ReviewerState, RuleKind, Run, RunState, Service, SessionOwner, Spent,
     TaskDetail, age, connect, db, now, platform,
@@ -301,34 +301,24 @@ impl KartaroApp {
 
     /// Reads the runs that the board shows. A new failure sends a notification.
     pub(super) fn reload_runs(&mut self) {
-        self.review_branches = self.svc.review_branches().or_log("read.review_branches").unwrap_or_default();
-        self.agent_approvals = self.svc.agent_approvals().or_log("read.agent_approvals").unwrap_or_default();
-        self.review_progress = self.svc.review_progress().or_log("read.review_progress").unwrap_or_default();
-        self.merge_queue = self.svc.merge_queue().or_log("read.merge_queue").unwrap_or_default();
         self.reload_requests();
-        let Some(runs) = self.svc.board_runs().or_log("read.board_runs") else { return };
-        let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
+        if !self.runs.read(&self.svc) {
+            return;
+        }
+        let runs = &self.runs.cards;
+        let failed: HashSet<i64> = runs.values().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
         if let Some(old) = self.failed_runs.replace(failed) {
-            for run in runs.iter().filter(|r| r.state == RunState::Failed && !old.contains(&r.id)) {
+            for run in runs.values().filter(|r| r.state == RunState::Failed && !old.contains(&r.id)) {
                 let title = notice::failed_title(&run.choice.agent, &run.reference);
                 self.notify_if(NotificationKind::AgentFailed, title, run.reason.clone());
             }
         }
-        self.warn_limits(&runs);
-        self.board_runs = runs.into_iter().map(|r| (r.task_id, r)).collect();
-        let mut others = self.svc.active_runs().or_log("read.active_runs").unwrap_or_default();
-        others.retain(|r| self.board_runs.get(&r.task_id).is_some_and(|shown| shown.id != r.id));
-        self.other_runs = others;
-    }
-
-    /// The run that each card shows, and the other active runs.
-    pub(super) fn all_runs(&self) -> impl Iterator<Item = &Run> {
-        self.board_runs.values().chain(&self.other_runs)
+        self.warn_limits();
     }
 
     /// Sends a notification for each run that is quiet now and was not at the last step (P-57).
     fn warn_quiet(&self, quiet: &HashMap<i64, i64>) {
-        for run in self.all_runs().filter(|r| !self.quiet_runs.contains_key(&r.id)) {
+        for run in self.runs.all().filter(|r| !self.quiet_runs.contains_key(&r.id)) {
             if let Some(since) = quiet.get(&run.id) {
                 let title = format!("{} is quiet on {}", run.choice.agent, run.reference);
                 let body = format!("No activity for {}", age(*since, now()));
@@ -356,7 +346,7 @@ impl KartaroApp {
     /// `1/3`. The green `BadgeCheck` shows only when all of them approved (G-138). It sits on a tint of
     /// green, so it is not the check of the code next to it.
     pub(super) fn approval_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
-        let progress = self.review_progress.get(&task_id);
+        let progress = self.runs.progress.get(&task_id);
         let count = progress.map(|list| {
             let lines = list.iter().map(|r| self.reviewer_text(r));
             let tip = lines.collect::<Vec<_>>().join("\n");
@@ -365,7 +355,7 @@ impl KartaroApp {
             let mark = div().id(("card-reviewers", task_id as u64)).flex_none().text_xs().text_color(color);
             mark.tooltip(tooltip_text(tip)).child(text)
         });
-        let seal = self.agent_approvals.get(&task_id).map(|agents| {
+        let seal = self.runs.approvals.get(&task_id).map(|agents| {
             let tip = match progress {
                 Some(list) => {
                     let names = list.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
@@ -387,7 +377,7 @@ impl KartaroApp {
     /// The mark of a card: the run, or why the workflow does not start it yet.
     pub(super) fn run_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
         let waiting = self.run_waiting.get(&task_id);
-        let (icon, text) = match (self.board_runs.get(&task_id), waiting) {
+        let (icon, text) = match (self.runs.cards.get(&task_id), waiting) {
             (Some(run), _) => match self.quiet_text(run) {
                 Some(quiet) => {
                     let icon = Icon::new(Lucide::TriangleAlert).xsmall().text_color(theme::question_color());
@@ -477,7 +467,7 @@ impl KartaroApp {
             let icon = run_icon(RunState::Queued, cx);
             list = list.child(h_flex().gap_2().text_sm().child(icon).child(format!("Not started: {reason}")));
         }
-        for r in self.review_progress.get(&d.task.id).into_iter().flatten() {
+        for r in self.runs.progress.get(&d.task.id).into_iter().flatten() {
             let text = self.reviewer_text(r);
             let row = h_flex().gap_2().text_sm().child(reviewer_icon(r.state, cx));
             list = list.child(row.child(div().min_w_0().child(text)));

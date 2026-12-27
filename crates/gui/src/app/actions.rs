@@ -104,7 +104,7 @@ impl KartaroApp {
             match self.try_write(cx, |svc| svc.create_task(&Actor::Human, &key, new)) {
                 Ok(t) => {
                     let col = t.status.index();
-                    if let Some(row) = self.columns[col].iter().position(|c| c.id == t.id) {
+                    if let Some(row) = self.board.columns[col].iter().position(|c| c.id == t.id) {
                         self.select(col, row, window, cx);
                     }
                     window.close_dialog(cx);
@@ -202,7 +202,7 @@ impl KartaroApp {
             Some(Scope::Project(id)) => {
                 self.svc.list_tasks(Some(id), "status:done", None).or_log("read.list_tasks").unwrap_or_default()
             }
-            _ => self.columns[Status::Done.index()].clone(),
+            _ => self.board.columns[Status::Done.index()].clone(),
         }
         .into_iter()
         .map(|t| t.reference)
@@ -312,7 +312,7 @@ impl KartaroApp {
     pub(super) fn move_task(&mut self, reference: &str, status: Status, before: Option<usize>, cx: &mut Context<Self>) {
         let anchor = match before {
             Some(row) => match journal::found("read.task", self.svc.task(reference)).map(|t| t.project_id) {
-                Some(project) => match anchor_before(&self.columns[status.index()], reference, project, row) {
+                Some(project) => match anchor_before(&self.board.columns[status.index()], reference, project, row) {
                     Ok(anchor) => anchor,
                     Err(SameCard) => return,
                 },
@@ -325,7 +325,7 @@ impl KartaroApp {
         } else {
             self.move_task_to(reference, status, None, cx)
         };
-        if moved && let Some(row) = self.columns[status.index()].iter().position(|t| t.reference == reference) {
+        if moved && let Some(row) = self.board.columns[status.index()].iter().position(|t| t.reference == reference) {
             self.cursor = (status.index(), row);
             self.show_cursor();
         }

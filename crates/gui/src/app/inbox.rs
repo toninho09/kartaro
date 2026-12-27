@@ -20,10 +20,10 @@ impl KartaroApp {
     /// and a selected project only hide items: their forms stay, so the text that the user typed stays too.
     pub(super) fn sync_inbox_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.project().is_none() && self.search.read(cx).value().trim().is_empty() {
-            self.inbox_forms.retain(|f| self.inbox.iter().any(|i| i.question.id == f.read(cx).id));
+            self.inbox_forms.retain(|f| self.overview.inbox.iter().any(|i| i.question.id == f.read(cx).id));
         }
         let app = cx.weak_entity();
-        for item in &self.inbox {
+        for item in &self.overview.inbox {
             let known = self.inbox_forms.iter().any(|f| f.read(cx).id == item.question.id);
             if known {
                 continue;
@@ -41,7 +41,8 @@ impl KartaroApp {
         let notes = self.render_note_items(cx);
         let away = self.render_away(cx);
         let theme = cx.theme();
-        if away.is_none() && self.inbox.is_empty() && bells.is_empty() && plans.is_empty() && notes.is_empty() {
+        if away.is_none() && self.overview.inbox.is_empty() && bells.is_empty() && plans.is_empty() && notes.is_empty()
+        {
             let green = theme::hex(theme::GREEN);
             return v_flex()
                 .flex_1()
@@ -87,7 +88,7 @@ impl KartaroApp {
                     .children(away)
                     .children(bells)
                     .children(plans)
-                    .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx)))
+                    .children(self.overview.inbox.iter().map(|item| self.render_inbox_item(item, cx)))
                     .children(notes),
             )
             .into_any_element()

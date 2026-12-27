@@ -298,7 +298,9 @@ impl KartaroApp {
             scope: None,
             narrow: false,
             group_by: GroupBy::None,
-            columns: vec![Vec::new(); Status::ALL.len()],
+            board: Board::default(),
+            overview: Overview::default(),
+            runs: Runs::default(),
             cursor: (1, 0),
             detail: None,
             new_card: None,
@@ -318,8 +320,6 @@ impl KartaroApp {
             message_id: 0,
             data_version: 0,
             cursor_seq: 0,
-            board_seq: None,
-            activity_seq: None,
             board_focus: cx.focus_handle(),
             board_scroll: ScrollHandle::new(),
             scrolls: (0..Status::ALL.len()).map(|_| UniformListScrollHandle::new()).collect(),
@@ -335,17 +335,12 @@ impl KartaroApp {
             check_timeout_input,
             instructions_input,
             workflow_form,
-            board_runs: HashMap::new(),
             agents_view: Default::default(),
             run_waiting: HashMap::new(),
             queue_order: Vec::new(),
             next_cards: HashSet::new(),
             quiet_runs: HashMap::new(),
             conflicts: HashMap::new(),
-            review_branches: HashMap::new(),
-            agent_approvals: HashMap::new(),
-            review_progress: HashMap::new(),
-            other_runs: Vec::new(),
             merge_form: None,
             revert_form: None,
             request_form: None,
@@ -358,7 +353,6 @@ impl KartaroApp {
             revertable: false,
             queue_form: None,
             away: Default::default(),
-            merge_queue: Vec::new(),
             memory_form: memory::MemoryForm::new(window, cx),
             team_form: settings::TeamForm::new(window, cx),
             sandbox_form: settings::SandboxForm::new(window, cx),
@@ -407,7 +401,6 @@ impl KartaroApp {
             reply,
             comment_edit,
             answer_form: None,
-            inbox: Vec::new(),
             inbox_forms: Vec::new(),
             waiting_counts: Vec::new(),
             palette: None,
@@ -433,10 +426,6 @@ impl KartaroApp {
             current: None,
             last_project: None,
             switcher_open: false,
-            attention: HashMap::new(),
-            inbox_count: 0,
-            my_tasks_count: 0,
-            view_counts: Vec::new(),
             view_edit: None,
             project_search,
             group_edit: None,
@@ -445,9 +434,6 @@ impl KartaroApp {
             delete_key_input,
             view_name_input,
             view_query_input,
-            doing_count: 0,
-            unread: HashSet::new(),
-            activity: Vec::new(),
             activity_open: false,
             activity_filter: activity::ActivityFilter::All,
             shortcut_recording: false,
@@ -483,15 +469,12 @@ impl KartaroApp {
             custom_agent_input,
             floating: None,
             open_collapsed: HashSet::new(),
-            review_total: 0,
             review_scroll: gpui::ScrollHandle::new(),
             detail_code_tab: false,
             show_properties: false,
             archive_search,
             plan_search,
             plan_search_project: 0,
-            archived_total: 0,
-            filter_total: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),
             sound_state: None,
@@ -565,7 +548,7 @@ impl KartaroApp {
             app.reload(cx);
         }
         for reference in &opts.select {
-            if let Some(t) = app.columns.iter().flatten().find(|t| t.reference == *reference) {
+            if let Some(t) = app.board.columns.iter().flatten().find(|t| t.reference == *reference) {
                 app.selection.push(t.id);
             }
         }
@@ -655,7 +638,7 @@ impl KartaroApp {
                 }
                 // The pull request of the first card in review that has a branch.
                 "request" => {
-                    if let Some(id) = this.review_branches.keys().min().copied() {
+                    if let Some(id) = this.runs.branches.keys().min().copied() {
                         this.open_request(kartaro_core::RequestOf::Card(id), window, cx);
                     }
                 }
@@ -824,7 +807,7 @@ impl KartaroApp {
                 cx.background_executor().timer(Duration::from_secs(60)).await;
                 let tick = this.update(cx, |this, cx| {
                     let calendar = this.tick_calendar();
-                    if calendar || this.columns.iter().flatten().any(|t| t.status == Status::Doing) {
+                    if calendar || this.board.columns.iter().flatten().any(|t| t.status == Status::Doing) {
                         cx.notify();
                     }
                 });

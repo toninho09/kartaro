@@ -55,9 +55,9 @@ fn queue_text(queue: &[QueuedMerge], q: &QueuedMerge) -> String {
 
 impl KartaroApp {
     fn queue_state(&self, task_id: i64, cx: &gpui::App) -> Option<(Icon, String)> {
-        let q = self.merge_queue.iter().find(|q| q.task_id == task_id)?;
+        let q = self.runs.merge_queue.iter().find(|q| q.task_id == task_id)?;
         let color = if q.reason.is_empty() { theme::hex(theme::ACCENT) } else { cx.theme().danger };
-        Some((Icon::new(Lucide::GitMerge).xsmall().text_color(color), queue_text(&self.merge_queue, q)))
+        Some((Icon::new(Lucide::GitMerge).xsmall().text_color(color), queue_text(&self.runs.merge_queue, q)))
     }
 
     /// The mark of a card in the merge queue.
@@ -70,7 +70,7 @@ impl KartaroApp {
     /// The place in the merge queue, with "Remove from queue", for the task dialog.
     pub(super) fn queue_section(&self, task_id: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (icon, text) = self.queue_state(task_id, cx)?;
-        let reference = self.merge_queue.iter().find(|q| q.task_id == task_id)?.reference.clone();
+        let reference = self.runs.merge_queue.iter().find(|q| q.task_id == task_id)?.reference.clone();
         let remove = Button::new("queue-remove").label("Remove from queue").outline().xsmall().on_click(cx.listener(
             move |this, _, _, cx| {
                 this.write(cx, |svc| svc.unqueue_merge(&Actor::Human, &reference));
@@ -82,17 +82,17 @@ impl KartaroApp {
 
     /// `true` when a selected card has a branch to merge.
     pub(super) fn can_queue_selection(&self) -> bool {
-        self.columns[Status::Review.index()]
+        self.board.columns[Status::Review.index()]
             .iter()
             .filter(|t| self.request_name(&t.project).is_none())
-            .any(|t| self.selection.contains(&t.id) && self.review_branches.contains_key(&t.id))
+            .any(|t| self.selection.contains(&t.id) && self.runs.branches.contains_key(&t.id))
     }
 
     /// Opens the dialog that adds the selected cards to the merge queue.
     pub(super) fn open_queue_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (mut cards, mut project) = (Vec::new(), None);
-        for t in self.columns[Status::Review.index()].iter().filter(|t| self.selection.contains(&t.id)) {
-            let Some(card) = self.review_branches.get(&t.id) else { continue };
+        for t in self.board.columns[Status::Review.index()].iter().filter(|t| self.selection.contains(&t.id)) {
+            let Some(card) = self.runs.branches.get(&t.id) else { continue };
             if project.get_or_insert_with(|| t.project.clone()) != &t.project {
                 return self.error("Select the cards of one project to merge them", cx);
             }

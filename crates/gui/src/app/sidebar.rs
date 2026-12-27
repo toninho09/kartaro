@@ -169,8 +169,8 @@ impl KartaroApp {
         let doing = theme::status_color(Status::Doing, cx);
         let rows: [(&'static str, &'static str, IconName, usize, Hsla, Scope, Cmd); 4] = [
             ("inbox", "Waiting for me", IconName::Inbox, waiting, theme::question_color(), Scope::Inbox, Cmd::Inbox),
-            ("review", "To review", IconName::Eye, self.review_total, review, Scope::Review, Cmd::Review),
-            ("my-tasks", "My tasks", IconName::User, self.my_tasks_count, muted, Scope::MyTasks, Cmd::MyTasks),
+            ("review", "To review", IconName::Eye, self.overview.review_total, review, Scope::Review, Cmd::Review),
+            ("my-tasks", "My tasks", IconName::User, self.overview.my_tasks_count, muted, Scope::MyTasks, Cmd::MyTasks),
             ("agents", "Agents", IconName::Bot, agents, doing, Scope::Agents, Cmd::Agents),
         ];
         rows.into_iter()
@@ -200,7 +200,7 @@ impl KartaroApp {
         let weak = cx.entity().downgrade();
         let mut items = Vec::new();
         for (i, view) in self.config.gui.views.iter().enumerate() {
-            let count = self.view_counts.get(i).copied().filter(|n| *n > 0).map(|n| (n, muted));
+            let count = self.overview.view_counts.get(i).copied().filter(|n| *n > 0).map(|n| (n, muted));
             let icon = Icon::new(gpui_kit_assets::IconName::Bookmark).small().text_color(muted).into_any_element();
             let (weak, name, query) = (weak.clone(), view.name.clone(), view.query.clone());
             items.push(

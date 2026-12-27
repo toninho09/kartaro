@@ -27,7 +27,7 @@ impl KartaroApp {
         if self.activity_open {
             return 0;
         }
-        self.activity.iter().filter(|a| self.is_new_activity(a)).count()
+        self.overview.activity.iter().filter(|a| self.is_new_activity(a)).count()
     }
 
     /// `true` when the user did not open the bell of the project after this item (G-159).
@@ -69,6 +69,7 @@ impl KartaroApp {
         let now_ts = now();
         let filter = self.activity_filter;
         let items: Vec<_> = self
+            .overview
             .activity
             .iter()
             .filter(|a| match filter {

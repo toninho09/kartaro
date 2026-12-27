@@ -7,7 +7,7 @@ impl KartaroApp {
     /// A click shows the column again and saves `config.toml`.
     pub(super) fn render_hidden_column(&self, status: Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
-        let count = self.columns[status.index()].len();
+        let count = self.board.columns[status.index()].len();
         let letters: Vec<String> = status.label().chars().filter(|c| *c != ' ').map(|c| c.to_string()).collect();
         v_flex()
             .id(("hidden-column", status.index()))
@@ -113,15 +113,15 @@ impl KartaroApp {
     /// The count of the column header. Archived counts also the cards that it does not show (G-92).
     fn column_count(&self, status: Status) -> usize {
         match status {
-            Status::Archived => self.archived_total,
-            _ => self.columns[status.index()].len(),
+            Status::Archived => self.board.archived_total,
+            _ => self.board.columns[status.index()].len(),
         }
     }
 
     /// The search field and the hint of the Archived column (G-92).
     fn render_archive_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let shown = self.columns[Status::Archived.index()].len();
-        let total = self.archived_total;
+        let shown = self.board.columns[Status::Archived.index()].len();
+        let total = self.board.archived_total;
         let searching = !self.archive_search.read(cx).value().trim().is_empty();
         let hint = if searching {
             format!("{shown} of {total} archived cards match.")
@@ -150,14 +150,14 @@ impl KartaroApp {
         if self.is_collapsed(status) {
             return self.render_collapsed_column(status, cx);
         }
-        let count = self.columns[col].len();
+        let count = self.board.columns[col].len();
         let archive_search = (status == Status::Archived).then(|| self.render_archive_search(cx));
         let empty = count == 0;
         let can_add = self.board_project().is_some();
         let theme = cx.theme();
         let wip_limit = self.board_project().map(|p| p.wip_limit).unwrap_or(0);
         let has_wip = status == Status::Doing && wip_limit > 0;
-        let wip_full = has_wip && self.doing_count as i64 >= wip_limit;
+        let wip_full = has_wip && self.overview.doing_count as i64 >= wip_limit;
         let warning = cx.theme().warning;
         let status_color = theme::status_color(status, cx);
         let count_color = if wip_full { warning } else { theme.muted_foreground };
@@ -207,7 +207,7 @@ impl KartaroApp {
                 });
         // The WIP bar of Doing: the share of the limit that the cards in doing use (G-78).
         let wip_bar = has_wip.then(|| {
-            let share = (self.doing_count as f32 / wip_limit as f32).min(1.);
+            let share = (self.overview.doing_count as f32 / wip_limit as f32).min(1.);
             let fill = if wip_full { warning } else { status_color };
             div()
                 .mx_2()
@@ -254,7 +254,7 @@ impl KartaroApp {
             .children(wip_bar)
             .children(archive_search)
             // A project with no card: an agent can make the first cards (G-111).
-            .when(status == Status::Todo && can_add && self.filter_total == 0, |d| {
+            .when(status == Status::Todo && can_add && self.overview.filter_total == 0, |d| {
                 d.child(
                     Button::new("plan-first")
                         .label("Plan with agent…")
@@ -303,7 +303,7 @@ fn column_menu(menu: PopupMenu, status: Status, weak: gpui::WeakEntity<KartaroAp
     let items = match status {
         Status::Done => vec![(ColumnAction::Archive, app.done_references().len())],
         Status::Archived => {
-            let mut items = vec![(ColumnAction::Delete, app.columns[status.index()].len())];
+            let mut items = vec![(ColumnAction::Delete, app.board.columns[status.index()].len())];
             // The action ignores the search box, so the count ignores it too.
             if let Some(Scope::Project(id)) = app.scope {
                 let count = app.svc.count_tasks(Some(id), "status:archived").or_log("read.count_tasks").unwrap_or(0);

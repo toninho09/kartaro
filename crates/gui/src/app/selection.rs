@@ -50,9 +50,9 @@ impl KartaroApp {
 
     /// Selects the cards of column `col` from row `anchor` to row `row`, inclusive.
     pub(super) fn select_range(&mut self, col: usize, anchor: usize, row: usize, cx: &mut Context<Self>) {
-        let Some(last) = self.columns[col].len().checked_sub(1) else { return };
+        let Some(last) = self.board.columns[col].len().checked_sub(1) else { return };
         let (lo, hi) = (anchor.min(row).min(last), anchor.max(row).min(last));
-        self.selection = self.columns[col][lo..=hi].iter().map(|t| t.id).collect();
+        self.selection = self.board.columns[col][lo..=hi].iter().map(|t| t.id).collect();
         cx.notify();
     }
 
@@ -60,7 +60,7 @@ impl KartaroApp {
     fn selected_references(&self) -> Vec<String> {
         Status::ALL
             .iter()
-            .flat_map(|s| self.columns[s.index()].iter())
+            .flat_map(|s| self.board.columns[s.index()].iter())
             .filter(|t| self.selection.contains(&t.id))
             .map(|t| t.reference.clone())
             .collect()
@@ -96,11 +96,11 @@ impl KartaroApp {
         let col = status.index();
         let mut anchors = std::collections::HashMap::new();
         if let Some(row) = before {
-            for task in self.columns[col].iter().skip(row).filter(|t| !ids.contains(&t.id)) {
+            for task in self.board.columns[col].iter().skip(row).filter(|t| !ids.contains(&t.id)) {
                 anchors.entry(task.project_id).or_insert_with(|| task.reference.clone());
             }
         }
-        let from_review = self.columns[Status::Review.index()].iter().any(|t| ids.contains(&t.id));
+        let from_review = self.board.columns[Status::Review.index()].iter().any(|t| ids.contains(&t.id));
         let first = moving[0].clone();
         self.batch(cx, |this, cx| {
             for reference in &moving {
@@ -115,7 +115,7 @@ impl KartaroApp {
         if from_review && status != Status::Review && self.review_count() == Some(0) {
             self.celebrate(cx);
         }
-        if let Some(row) = self.columns[col].iter().position(|t| t.reference == first) {
+        if let Some(row) = self.board.columns[col].iter().position(|t| t.reference == first) {
             self.cursor = (col, row);
             self.show_cursor();
         }

@@ -7,12 +7,13 @@ use std::time::Instant;
 use gpui::{Context, Window};
 use kartaro_core::config::NotificationKind;
 use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{Status, Task, TaskDetail, TaskState, now};
+use kartaro_core::{Status, TaskDetail, TaskState, now};
 
 use crate::{notify, sound};
 
 use super::bench::{lap, ms, unix_us};
-use super::{ARCHIVED_SHOWN, KartaroApp, Scope};
+use super::{KartaroApp, Scope};
+use kartaro_app::board::{Synced, View, review_count, valid_view};
 
 impl KartaroApp {
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
@@ -149,19 +150,9 @@ impl KartaroApp {
         self.play_sounds(events);
     }
 
-    /// The number of cards in Review in the view. The search box does not filter the count (G-69):
-    /// a card that the search box hides is still in Review.
+    /// The number of cards in Review in the view (G-69).
     pub(super) fn review_count(&self) -> Option<usize> {
-        match self.scope {
-            Some(Scope::MyTasks | Scope::View(_)) => {
-                let query = self.cross_query().map(|q| format!("{q} status:review"))?;
-                self.svc.count_tasks(self.current, &query).or_log("read.count_tasks")
-            }
-            Some(Scope::Project(_) | Scope::Review) => {
-                self.svc.count_tasks(self.current, "status:review").or_log("read.count_tasks")
-            }
-            None | Some(Scope::Inbox | Scope::Agents | Scope::Guide) => None,
-        }
+        review_count(&self.svc, self.scope, self.current, &self.config.gui)
     }
 
     /// The header and text of the first open question of a task, or `fallback`.
@@ -179,34 +170,8 @@ impl KartaroApp {
     /// Puts the database in the GUI after a write. Only the cards of the new events change
     /// when the events permit it (G-66). The other reloads read the full board.
     pub(super) fn reload_changed(&mut self, cx: &mut Context<Self>) {
-        let changed = self.changed_cards(cx);
         self.reload_counts(cx);
-        match changed {
-            Some(ids) => self.reload_cards(&ids, cx),
-            None => self.reload_board(cx),
-        }
-    }
-
-    /// The IDs of the tasks of the events after the last sync of the board. `None` means that
-    /// the board needs a full read: the cursor is unknown or too old, the view is not one project
-    /// with no filter, or an event is not of one task. The cursor goes to the last event.
-    pub(super) fn changed_cards(&mut self, cx: &mut Context<Self>) -> Option<Vec<i64>> {
-        let seq = self.board_seq?;
-        if !matches!(self.scope, Some(Scope::Project(_))) || !self.search.read(cx).value().is_empty() {
-            return None;
-        }
-        let events = self.svc.events_since(seq).or_log("read.events_since")??;
-        let mut ids = Vec::with_capacity(events.len());
-        for ev in &events {
-            ids.push(ev.task_id?);
-        }
-        // The cursor moves to the last event. A full read sets it again.
-        if let Some(last) = events.last() {
-            self.board_seq = Some(last.seq);
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        Some(ids)
+        self.read_board(true, cx);
     }
 
     /// The sidebar, the counts, the menu bar and the activity. A reload always runs it.
@@ -227,8 +192,7 @@ impl KartaroApp {
         }
         lap("projects", &mut t, on);
         let ids: Vec<i64> = self.projects.iter().map(|p| p.id).collect();
-        let (scope, current) =
-            kartaro_app::board::valid_view(self.scope, self.current, &ids, self.config.gui.views.len());
+        let (scope, current) = valid_view(self.scope, self.current, &ids, self.config.gui.views.len());
         (self.scope, self.current) = (scope, current);
         self.last_project = current.or(self.last_project);
         self.reload_agents();
@@ -260,57 +224,10 @@ impl KartaroApp {
                 )
             })
             .collect();
-        let my_query = self.config.gui.my_tasks_query();
-        self.my_tasks_count = my_query
-            .as_deref()
-            .and_then(|q| self.svc.count_tasks(current, q).or_log("read.count_tasks"))
-            .unwrap_or_default();
-        self.view_counts = self
-            .config
-            .gui
-            .views
-            .iter()
-            .map(|v| self.svc.count_tasks(current, &v.query).or_log("read.count_tasks").unwrap_or_default())
-            .collect();
-        self.inbox = Vec::new();
-        // The search box filters the feed too.
-        let query = self.search.read(cx).value().to_string();
-        if matches!(scope, Some(Scope::Inbox)) {
-            match self.svc.inbox(current, &query) {
-                Ok(items) => self.inbox = items,
-                Err(e) => self.error(e.to_string(), cx),
-            }
-        }
-        // The sidebar counts are the numbers with no filter.
-        self.attention = self.svc.attention().or_log("read.attention").unwrap_or_default();
-        let shown = self.attention.iter().filter(|(id, _)| current.is_none_or(|c| c == **id));
-        (self.inbox_count, self.review_total) = shown.fold((0, 0), |(q, r), (_, a)| (q + a.questions, r + a.reviews));
-        self.filter_total = match scope {
-            None | Some(Scope::Agents | Scope::Guide) => 0,
-            Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").or_log("read.count_tasks").unwrap_or(0),
-            Some(Scope::Inbox) => self.inbox_count,
-            Some(Scope::Review) => self.review_total,
-            Some(Scope::MyTasks) => self.my_tasks_count,
-            Some(Scope::View(i)) => self.view_counts.get(i).copied().unwrap_or(0),
-        };
-        self.doing_count = match current {
-            Some(id) => self.svc.count_tasks(Some(id), "status:doing").or_log("read.count_tasks").unwrap_or(0),
-            None => 0,
-        };
-        self.unread = match current {
-            Some(id) => self.svc.unread(id).or_log("read.unread").unwrap_or_default(),
-            None => self
-                .projects
-                .iter()
-                .flat_map(|p| self.svc.unread(p.id).or_log("read.unread").unwrap_or_default())
-                .collect(),
-        };
-        if let Some(seq) = self.svc.last_seq().or_log("read.last_seq")
-            && self.activity_seq != Some((current, seq))
-            && let Some(activity) = self.svc.activity(current, 100).or_log("read.activity")
-        {
-            self.activity = activity;
-            self.activity_seq = Some((current, seq));
+        let search = self.search.read(cx).value();
+        let view = View { scope, project: current, search: &search, archive_search: "", gui: &self.config.gui };
+        if let Err(e) = self.overview.read(&self.svc, &view, &self.projects) {
+            self.error(e.to_string(), cx);
         }
         lap("waiting", &mut t, on);
         self.menu_cards = waiting
@@ -327,126 +244,37 @@ impl KartaroApp {
 
     /// Reads the full board.
     pub(super) fn reload_board(&mut self, cx: &mut Context<Self>) {
-        let on = self.bench_poll;
-        let mut t = Instant::now();
-        // Read the sequence before the tasks. The events after it come in the next sync.
-        self.board_seq = self.svc.last_seq().or_log("read.last_seq");
-        // The search box filters the board.
-        let query = self.search.read(cx).value().to_string();
-        let tasks = match self.scope {
-            // The feed is not a board. It has no columns.
-            None | Some(Scope::Inbox | Scope::Agents | Scope::Guide) => Ok(Vec::new()),
-            Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
-            Some(Scope::Review) => self.svc.list_tasks(self.current, &format!("status:review {query}"), None),
-            Some(Scope::MyTasks | Scope::View(_)) => match self.cross_query() {
-                Some(q) => self.svc.list_tasks(self.current, &format!("{q} {query}"), None),
-                None => Ok(Vec::new()),
-            },
-        };
-        lap("tasks", &mut t, on);
-        let selected = self.selected().map(|t| t.id);
-        for col in &mut self.columns {
-            col.clear();
-        }
-        match tasks {
-            Ok(tasks) => {
-                for t in tasks {
-                    self.columns[t.status.index()].push(t);
-                }
-                // The board uses the position order. sort: applies to the My tasks view.
-                if matches!(self.scope, Some(Scope::Project(_))) {
-                    for col in &mut self.columns {
-                        col.sort_by(|a, b| a.position.total_cmp(&b.position));
-                    }
-                }
-            }
-            Err(e) => self.error(e.to_string(), cx),
-        }
-        // "To review" has one list: the card that waits for the longest time is the first (G-135).
-        if self.scope == Some(Scope::Review) {
-            let review = Status::Review.index();
-            self.columns[review].sort_by_key(|t| (t.status_at, t.id));
-            self.cursor.0 = review;
-        }
-        self.trim_archived(cx);
-        let present: Vec<i64> = self.columns.iter().flatten().map(|t| t.id).collect();
-        self.selection.retain(|id| present.contains(id));
-        self.finish_board(selected, cx);
-        lap("rest", &mut t, on);
+        self.read_board(false, cx);
     }
 
-    /// Keeps the last 10 archived cards, or all the cards that match the column search (G-92).
-    pub(super) fn trim_archived(&mut self, cx: &mut Context<Self>) {
-        let text = self.archive_search.read(cx).value().trim().to_lowercase();
-        let col = &mut self.columns[Status::Archived.index()];
-        col.sort_by_key(|t| std::cmp::Reverse((t.status_at, t.id)));
-        self.archived_total = col.len();
-        if text.is_empty() {
-            col.truncate(ARCHIVED_SHOWN);
+    /// Reads the board. `changes`: only the cards of the new events, when that is possible.
+    fn read_board(&mut self, changes: bool, cx: &mut Context<Self>) {
+        let on = self.bench_poll;
+        let mut t = Instant::now();
+        let selected = self.selected().map(|t| t.id);
+        let (search, archive_search) = (self.search.read(cx).value(), self.archive_search.read(cx).value());
+        let view = View {
+            scope: self.scope,
+            project: self.current,
+            search: &search,
+            archive_search: &archive_search,
+            gui: &self.config.gui,
+        };
+        let read = if changes {
+            self.board.sync(&self.svc, &view)
         } else {
-            col.retain(|t| {
-                t.title.to_lowercase().contains(&text)
-                    || t.reference.to_lowercase().contains(&text)
-                    || t.tags.iter().any(|tag| tag.to_lowercase().contains(&text))
-            });
-        }
-    }
-
-    /// Puts the cards of the tasks `ids`, and of the tasks linked to them, in the columns. A card
-    /// that is not in the project of the scope leaves the board.
-    pub(super) fn reload_cards(&mut self, ids: &[i64], cx: &mut Context<Self>) {
-        let on = self.bench_poll;
-        let mut t = Instant::now();
-        let Some(Scope::Project(project_id)) = self.scope else { return };
-        // A linked card has no event, but its `waiting` and its count of subtasks can change (G-142).
-        let mut ids = ids.to_vec();
-        for i in 0..ids.len() {
-            ids.extend(self.svc.linked_tasks(ids[i]).or_log("read.linked_tasks").unwrap_or_default());
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        // A change in Archived can change the last 10. Read the full board then (G-92).
-        let archived = Status::Archived.index();
-        let tasks: Vec<Option<Task>> =
-            ids.iter().map(|id| self.svc.task_by_id(*id).or_log("read.task_by_id").flatten()).collect();
-        let in_archive = |id: &i64| self.columns[archived].iter().any(|t| t.id == *id);
-        if ids.iter().any(in_archive) || tasks.iter().flatten().any(|t| t.status == Status::Archived) {
-            return self.reload_board(cx);
-        }
-        // The database does not have the old links of a deleted task or of a task with a new parent.
-        let old_link = |(id, task): (&i64, &Option<Task>)| match task {
-            None => true,
-            Some(new) => self.columns.iter().flatten().any(|old| old.id == *id && old.parent != new.parent),
+            self.board.read(&self.svc, &view).map(|()| Synced::Full)
         };
-        if ids.iter().zip(&tasks).any(old_link) {
-            return self.reload_board(cx);
+        let how = read.unwrap_or_else(|e| {
+            self.error(e.to_string(), cx);
+            Synced::Full
+        });
+        lap(if how == Synced::Cards { "cards" } else { "tasks" }, &mut t, on);
+        // "To review" has one list (G-135).
+        if self.scope == Some(Scope::Review) {
+            self.cursor.0 = Status::Review.index();
         }
-        let selected = self.selected().map(|t| t.id);
-        let mut removed = Vec::new();
-        let mut dirty = vec![false; self.columns.len()];
-        for (id, task) in ids.iter().zip(tasks) {
-            for (c, col) in self.columns.iter_mut().enumerate() {
-                if let Some(i) = col.iter().position(|t| t.id == *id) {
-                    col.remove(i);
-                    dirty[c] = true;
-                }
-            }
-            match task {
-                Some(t) if t.project_id == project_id => {
-                    let c = t.status.index();
-                    self.columns[c].push(t);
-                    dirty[c] = true;
-                }
-                _ => removed.push(*id),
-            }
-        }
-        for (c, col) in self.columns.iter_mut().enumerate() {
-            if dirty[c] {
-                col.sort_by(|a, b| a.position.total_cmp(&b.position));
-            }
-        }
-        lap("cards", &mut t, on);
-        self.selection.retain(|id| !removed.contains(id));
+        self.selection.retain(|id| self.board.cards().any(|t| t.id == *id));
         self.finish_board(selected, cx);
         lap("rest", &mut t, on);
     }
@@ -458,8 +286,8 @@ impl KartaroApp {
         self.card_costs = self.svc.card_costs().or_log("read.card_costs").unwrap_or_default();
         self.rebuild_lanes();
         let (c, r) = self.cursor;
-        let row = selected.and_then(|id| self.columns[c].iter().position(|t| t.id == id));
-        self.cursor = (c, row.unwrap_or(r.min(self.columns[c].len().saturating_sub(1))));
+        let row = selected.and_then(|id| self.board.columns[c].iter().position(|t| t.id == id));
+        self.cursor = (c, row.unwrap_or(r.min(self.board.columns[c].len().saturating_sub(1))));
         self.show_cursor();
         if let Some(d) = &self.detail {
             match self.svc.task_detail(&d.task.reference) {
@@ -574,7 +402,7 @@ impl KartaroApp {
         if let Err(e) = self.svc.mark_seen(&reference) {
             self.error(e.to_string(), cx);
         }
-        self.unread.remove(&id);
+        self.overview.unread.remove(&id);
         self.discard = None;
         self.new_card = None;
         self.editing_comment = None;

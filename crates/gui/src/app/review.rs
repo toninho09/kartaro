@@ -27,7 +27,7 @@ impl KartaroApp {
     }
 
     pub(super) fn render_review(&self, cx: &mut Context<Self>) -> AnyElement {
-        let tasks = &self.columns[Status::Review.index()];
+        let tasks = &self.board.columns[Status::Review.index()];
         let muted = cx.theme().muted_foreground;
         if tasks.is_empty() {
             return v_flex()
@@ -94,8 +94,8 @@ impl KartaroApp {
     /// The seal and "Approved by <agent>" of a card that the reviewer agent approved (G-149). With 2 or
     /// more reviewers, their names; before all of them approve, the count.
     fn approval_line(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
-        let progress = self.review_progress.get(&task_id);
-        let agents = self.agent_approvals.get(&task_id);
+        let progress = self.runs.progress.get(&task_id);
+        let agents = self.runs.approvals.get(&task_id);
         let (text, color) = match (agents, progress) {
             (Some(agents), progress) => {
                 let names = progress.map(|list| list.iter().map(|r| r.name.clone()).collect::<Vec<_>>());

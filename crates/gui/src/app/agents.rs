@@ -166,7 +166,7 @@ impl KartaroApp {
         if self.scope != Some(Scope::Agents) || self.terminal_open.is_some() || self.plan_page.is_some() {
             return None;
         }
-        let runs = self.all_runs().filter(|r| r.headless()).map(|r| r.id).collect();
+        let runs = self.runs.all().filter(|r| r.headless()).map(|r| r.id).collect();
         let lines = self
             .terminals
             .iter()
@@ -186,10 +186,10 @@ impl KartaroApp {
         if let Some(wake) = &self.agents_view.wake {
             let _ = wake.try_send(());
         }
-        let own: HashSet<i64> = self.board_runs.keys().copied().collect();
+        let own: HashSet<i64> = self.runs.cards.keys().copied().collect();
         self.agents_view.recent =
             self.svc.recent_runs(self.current, RECENT + own.len()).or_log("read.recent_runs").unwrap_or_default();
-        self.agents_view.recent.retain(|r| self.board_runs.get(&r.task_id).is_none_or(|b| b.id != r.id));
+        self.agents_view.recent.retain(|r| self.runs.cards.get(&r.task_id).is_none_or(|b| b.id != r.id));
         self.agents_view.recent.truncate(RECENT);
         let task = |id: i64| self.svc.task_by_id(id).or_log("read.task_by_id").flatten();
         let external = self.agents_view.at_work.iter().filter(|(id, r)| !own.contains(id) && self.in_view(key_of(r)));
@@ -207,9 +207,9 @@ impl KartaroApp {
             let left = |t: Task| matches!(t.status, Status::Review | Status::Done | Status::Archived);
             r.verdict.is_some() || (r.rule != RuleKind::Review && task(r.task_id).is_some_and(left))
         };
-        let active = self.all_runs().filter(|r| r.in_background() && r.state == RunState::Running);
+        let active = self.runs.all().filter(|r| r.in_background() && r.state == RunState::Running);
         self.agents_view.ending = active.filter(finished).map(|r| r.id).collect();
-        let runs = self.all_runs().chain(&self.agents_view.recent);
+        let runs = self.runs.all().chain(&self.agents_view.recent);
         self.agents_view.titles =
             runs.filter_map(|r| task(r.task_id).map(|t| (r.reference.clone(), t.title))).collect();
     }
@@ -219,10 +219,10 @@ impl KartaroApp {
         let working = |r: &&Run| r.state.active() && r.state != RunState::Waiting;
         let own = |r: &&Run| self.in_view(&r.project);
         // Each reviewer of a card is one agent.
-        let runs_at_work = self.all_runs().filter(own).filter(working).count();
+        let runs_at_work = self.runs.all().filter(own).filter(working).count();
         let mut cards: HashSet<&str> = HashSet::new();
-        let has_run = |r: &str| self.board_runs.values().any(|run| run.reference == r);
-        let waits = |id: &i64| self.board_runs.contains_key(id);
+        let has_run = |r: &str| self.runs.cards.values().any(|run| run.reference == r);
+        let waits = |id: &i64| self.runs.cards.contains_key(id);
         let at_work = self.agents_view.at_work.iter().filter(|(id, r)| !waits(id) && self.in_view(key_of(r)));
         cards.extend(at_work.map(|(_, r)| r.as_str()));
         let mut projects = 0;
@@ -240,7 +240,7 @@ impl KartaroApp {
             }
         }
         let runs = || self.schedules.runs.iter().filter(|r| self.in_view(&r.project));
-        let failed = self.board_runs.values().filter(own).any(|r| r.state == RunState::Failed)
+        let failed = self.runs.cards.values().filter(own).any(|r| r.state == RunState::Failed)
             || runs().any(|r| r.state == ScheduleState::Failed);
         (runs_at_work + cards.len() + projects + runs().filter(|r| r.state.active()).count(), failed)
     }
@@ -250,7 +250,7 @@ impl KartaroApp {
         let mut attention = Vec::new();
         let mut working = Vec::new();
         let mut shown: HashSet<String> = HashSet::new();
-        let mut runs: Vec<&Run> = self.all_runs().filter(|r| self.in_view(&r.project)).collect();
+        let mut runs: Vec<&Run> = self.runs.all().filter(|r| self.in_view(&r.project)).collect();
         runs.sort_by_key(|r| std::cmp::Reverse(r.id));
         for run in runs {
             shown.insert(run.reference.clone());
@@ -511,7 +511,7 @@ impl KartaroApp {
             );
         }
         actions.extend(terminal.map(|id| self.terminal_button(id, cx)));
-        let current = self.all_runs().any(|r| r.id == run.id);
+        let current = self.runs.all().any(|r| r.id == run.id);
         actions.extend(self.run_buttons(run, current, cx));
         let time = match run.ended_at {
             Some(end) => format!("{} ago", age(end, now)),

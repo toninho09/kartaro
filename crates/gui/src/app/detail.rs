@@ -631,7 +631,7 @@ impl KartaroApp {
         }
         let (c, r) = self.cursor;
         // The columns can change after the key event, for example when a filter gives fewer columns.
-        let Some(column) = self.columns.get(c) else { return };
+        let Some(column) = self.board.columns.get(c) else { return };
         let row = match ev.keystroke.key.as_str() {
             "j" | "down" => (r + 1).min(column.len().saturating_sub(1)),
             "k" | "up" => r.saturating_sub(1),

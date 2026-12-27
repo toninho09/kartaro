@@ -622,7 +622,7 @@ impl KartaroApp {
         let references = match action {
             ColumnAction::Archive => self.done_references(),
             ColumnAction::Delete => {
-                self.columns[Status::Archived.index()].iter().map(|t| t.reference.clone()).collect()
+                self.board.columns[Status::Archived.index()].iter().map(|t| t.reference.clone()).collect()
             }
             ColumnAction::DeleteAll => Vec::new(),
         };

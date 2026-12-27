@@ -43,7 +43,7 @@ impl KartaroApp {
     fn waiting_by_project(&self, cx: &gpui::App) -> HashMap<String, usize> {
         let mut waiting: HashMap<String, usize> = HashMap::new();
         for p in &self.projects {
-            let questions = self.attention.get(&p.id).map_or(0, |a| a.questions);
+            let questions = self.overview.attention.get(&p.id).map_or(0, |a| a.questions);
             waiting.insert(p.key.clone(), questions);
         }
         let bells = self.bell_terminals(cx).into_iter().map(|b| b.home.unwrap_or_default());
@@ -291,7 +291,7 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let waiting = waiting.get(&p.key).copied().unwrap_or(0);
-        let reviews = self.attention.get(&p.id).map_or(0, |a| a.reviews);
+        let reviews = self.overview.attention.get(&p.id).map_or(0, |a| a.reviews);
         let (question, review) = (theme::question_color(), theme::status_color(Status::Review, cx));
         let pill = |id: &'static str, count: usize, color: Hsla, text: &'static str| {
             (count > 0).then(|| div().id(id).tooltip(tooltip_text(text)).child(count_pill(count, color, cx)))

@@ -162,15 +162,15 @@ impl KartaroApp {
         let count_color = cx.theme().muted_foreground;
         let filter_count: Option<AnyElement> = (!terms.is_empty()).then(|| {
             let filtered: usize = if matches!(self.scope, Some(Scope::Inbox)) {
-                self.inbox.len()
+                self.overview.inbox.len()
             } else {
                 // The Archived column shows only some of its cards.
                 let archived = Status::Archived.index();
                 let others: usize =
-                    self.columns.iter().enumerate().filter(|(i, _)| *i != archived).map(|(_, c)| c.len()).sum();
-                others + self.archived_total
+                    self.board.columns.iter().enumerate().filter(|(i, _)| *i != archived).map(|(_, c)| c.len()).sum();
+                others + self.board.archived_total
             };
-            let text = format!("{} of {} cards", format_number(filtered), format_number(self.filter_total));
+            let text = format!("{} of {} cards", format_number(filtered), format_number(self.overview.filter_total));
             div().text_xs().text_color(count_color).child(text).into_any_element()
         });
         let suggestion_top = if terms.is_empty() { 34. } else { 64. };

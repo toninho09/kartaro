@@ -7,7 +7,7 @@ use std::hash::Hash;
 use kartaro_core::config::NotificationKind;
 use kartaro_core::conflicts::Conflicts;
 use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{Run, RunState, now};
+use kartaro_core::{RunState, now};
 
 use super::KartaroApp;
 use crate::notify;
@@ -159,8 +159,12 @@ impl KartaroApp {
     }
 
     /// Tells about the usage limits of the agent CLIs (P-56). The runs with the same text are one limit.
-    pub(super) fn warn_limits(&mut self, runs: &[Run]) {
-        let limited = runs.iter().filter(|r| r.state == RunState::Queued && r.resume_at.is_some_and(|at| at > now()));
+    pub(super) fn warn_limits(&mut self) {
+        let limited = self
+            .runs
+            .cards
+            .values()
+            .filter(|r| r.state == RunState::Queued && r.resume_at.is_some_and(|at| at > now()));
         for text in self.alerts.limits.update(limited.map(|r| r.reason.clone())) {
             self.notify_if(NotificationKind::UsageLimit, notice::LIMIT_TITLE.into(), text);
         }

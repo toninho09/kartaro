@@ -18,6 +18,7 @@ impl KartaroApp {
             return Ok(());
         }
         let found = self
+            .board
             .columns
             .iter()
             .enumerate()
@@ -66,7 +67,7 @@ impl KartaroApp {
     }
 
     pub(super) fn selected(&self) -> Option<&Task> {
-        self.columns[self.cursor.0].get(self.cursor.1)
+        self.board.columns[self.cursor.0].get(self.cursor.1)
     }
 
     /// The view and its project, to show them again: in a new window, or after a change of the saved filters.
@@ -246,7 +247,7 @@ impl KartaroApp {
             return;
         }
         if let Some(col) = visible.iter().find(|s| open(s)).map(|s| s.index()) {
-            self.cursor = (col, self.cursor.1.min(self.columns[col].len().saturating_sub(1)));
+            self.cursor = (col, self.cursor.1.min(self.board.columns[col].len().saturating_sub(1)));
         }
     }
 
@@ -289,7 +290,7 @@ impl KartaroApp {
             return self.select_palette_row(p.selected + 1, cx);
         }
         let (c, r) = self.cursor;
-        let last = self.columns[c].len().saturating_sub(1);
+        let last = self.board.columns[c].len().saturating_sub(1);
         self.select(c, (r + 1).min(last), window, cx);
     }
 
@@ -305,7 +306,7 @@ impl KartaroApp {
         let current = visible.iter().position(|s| s.index() == self.cursor.0).unwrap_or(0) as isize;
         let next = (current + step).clamp(0, visible.len() as isize - 1) as usize;
         let c = visible[next].index();
-        let r = self.cursor.1.min(self.columns[c].len().saturating_sub(1));
+        let r = self.cursor.1.min(self.board.columns[c].len().saturating_sub(1));
         self.select(c, r, window, cx);
     }
 

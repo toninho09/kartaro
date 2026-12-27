@@ -108,7 +108,7 @@ impl KartaroApp {
 
     /// Why the card needs the user. A card in Review whose reviewer still works does not need the user.
     pub(super) fn needs_user(&self, t: &Task) -> Option<&'static str> {
-        let run = self.board_runs.get(&t.id);
+        let run = self.runs.cards.get(&t.id);
         match t.status {
             Status::AwaitingHuman => Some("Asks you"),
             _ if run.is_some_and(|r| r.state == RunState::Failed) => Some("The agent failed"),

@@ -21,7 +21,7 @@ impl KartaroApp {
 
     /// Builds the lanes of each column from the cards. The scroll of a column stays where it is.
     pub(in crate::app) fn rebuild_lanes(&mut self) {
-        for (col, tasks) in self.columns.iter().enumerate() {
+        for (col, tasks) in self.board.columns.iter().enumerate() {
             let lanes = if self.group_by == GroupBy::None { Vec::new() } else { lanes_for(tasks, self.group_by) };
             if self.lanes[col] == lanes {
                 continue;
