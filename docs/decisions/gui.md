@@ -120,7 +120,7 @@
 
 ## G-18 — The GUI checks every 50 ms
 
-- **Date**: 2026-12-19 · **Status**: Accepted (changes G-05)
+- **Date**: 2026-12-19 · **Status**: Changed (changes G-05; A-24 replaces the interval)
 - **Decision**: The timer of the GUI checks `data_version` every 50 ms (`POLL` in `crates/gui/src/app.rs`).
 - **Reason**: An agent change then shows in 43–51 ms on average (p95 52–66 ms), against 73–86 ms with 100 ms. The idle CPU of the GUI stays at 0.4–0.5 %.
 - **Consequence**: The target "agent change visible < 250 ms" is met (T-01). The MCP server keeps its interval of 100 ms for `wait_for_decision`.
@@ -1045,11 +1045,13 @@
 - **Decision**: The top of the sidebar is a project switcher, and the rest of the sidebar is of that project: Board, Plans, Schedules, Costs, "Waiting for me", "To review", "My tasks", "Agents", the saved filters and the terminals. "All projects" is an item of the switcher and shows the same views for all the projects. The app opens the board of the last project. A change of project always opens the board. The count of the switcher has only what stops an agent in the other projects. The cards in Review show only in the rows of the switcher. `p` opens the switcher and `ctrl-1` to `ctrl-9` (`cmd` on macOS) open a project. "Project settings" is separate from Settings.
 - **Reason**: Request of the human (2026-12-24). The old sidebar had the views of all projects, the projects and the terminals at the same level, so all the projects looked open at the same time.
 - **Consequence**: The tray icon, the menu bar, the Dock badge and the notifications continue to show all the projects. A card of another project opens in its dialog, and the project does not change. A terminal of another project changes the project. `[gui] last_view` has only `project:<key>`, and `[gui.activity_seen]` has the read time of each project. The digest "While you were away" is in "Waiting for me" of "All projects". On Linux and Windows, `ctrl-1` to `ctrl-9` go to the shell in a terminal. The switcher is a panel, not a `Popover`, because it must stay open with a menu or a drag.
+- **Changed by**: G-195 (a project opens with its last page).
 
 ## G-160 — The page "Conversations"
 
 - **Date**: 2026-12-24 · **Status**: Accepted (changes G-159)
 - **Decision**: The sidebar of a project has the page "Conversations" below "Plans" (P-89). The list is on the left, and the conversation or a new one is on the right. These conversations are not in TERMINALS. The count is the number of conversations whose agent runs.
+- **Changed by**: G-175 (a dot for unread answers replaces the count).
 - **Reason**: Decision of the human (2026-12-24). The conversations stay after their end, and TERMINALS has only what is open.
 - **Consequence**: "Open" in "Waiting for me", "Agents" and the palette goes to this page. The page uses the same view as the conversation of a card.
 
@@ -1136,3 +1138,178 @@
 - **Decision**: A conversation of a project has a line with the number and the state of its open plan, and "Open plan". The tab "Agent" of the plan shows the conversation. A failed plan of a conversation has no "Start over".
 - **Reason**: The human goes from the discussion to the draft and back. "Start over" would lose the discussion.
 - **Consequence**: The line goes away when the human approves or discards the plan.
+
+## G-173 — "New project" offers the first commit
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The dialog warns when the folder has no git or no commits, and "Initialize repository" makes the first commit (P-106). The list of files takes the place of the form, with the alerts above it. The list draws at most 200 files.
+- **Reason**: Request of the human (2026-12-25). The user saw only later that there are no worktrees, diff or merge. A list in place of the form shows the alerts with no scroll of the dialog.
+- **Consequence**: The dialog cannot create the project while the list shows. "Link repository folder…" in Settings does not change.
+
+## G-174 — The project settings have a page Sandbox
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The project settings have the page "Sandbox": the option, the path lists and the warnings. A run keeps whether its agent started in the sandbox, and the card dialog shows it. When the sandbox is not available, the switch can only go off.
+- **Reason**: The human sets the isolation and sees what it permits. With the option on and no sandbox, no agent starts.
+- **Consequence**: Migration 59 adds `runs.sandbox`. The command line can still set the option on.
+
+## G-175 — Unread answers in place of the count of conversations
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes G-160)
+- **Decision**: The item "Conversations" of the sidebar shows no count. It shows a dot when the project has an unread conversation (P-112). A row of an unread one has a semibold title and a dot. The icon of an open and idle conversation is green, and of an ended one is faint.
+- **Reason**: Request of the human (2026-12-25). The human wants to know if a message is not seen, not how many agents run. The two message icons looked almost the same.
+- **Consequence**: The sidebar does not tell how many agents run.
+
+## G-176 — A section for the pinned conversations
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes G-160)
+- **Decision**: The list of the page "Conversations" shows the section PINNED and then CONVERSATIONS. With no pin, it has no section labels. "Pin" and "Unpin" are in the right click menu of a row.
+- **Reason**: Request of the human (2026-12-25). The important conversations stay at the top, independent of their age.
+- **Consequence**: There is no manual order and no limit of pins (P-113).
+
+## G-177 — A line below the field of a conversation shows the agent, the model and the cost
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: Each ACP conversation has a line below the field: agent, model, effort, context and cost, only when known. The model that the agent says it uses has priority over the chosen one. The cost is the last total in US dollars from the agent. Kartaro does not calculate prices.
+- **Reason**: Request of the human (2026-12-26).
+- **Consequence**: The data comes from the file of events. No database change. An agent with no cost has a line with no cost. The line also ends with the use of the 5 hour and week limits of the Claude plan, from the `_meta` data of its adapter. A window whose reset time passed does not show. Other agents do not send this data to Kartaro.
+
+
+## G-178 — The task dialog shows the plan of a card and opens it
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: A card of a plan has the property "Plan": the number of the plan, the first line of its goal and the position of the card. A click opens the progress page of the plan, with one function that all the places use. A card with no plan shows nothing new.
+- **Reason**: Request of the human: see the plan of a card and go to it.
+- **Consequence**: The data is in `TaskDetail.plan`. No database change, and no change to MCP or the CLI.
+
+## G-179 — The board card shows its plan and opens it
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: A card of a plan has a mark on its last line: the plan icon and the number of the plan. The tooltip has the goal. A click opens the progress page of the plan with the function of G-178. The mark does not shrink and stays outside the part of the line that is cut.
+- **Reason**: Request of the human: see the plan of a card on the board and go to it.
+- **Consequence**: `Task.plan` has the plan. It is not in the JSON of the CLI and of MCP. A card with a plan shows at most one tag.
+
+## G-180 — The external alerts and the git servers have the page Integrations
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The general settings have the page "Integrations", after Notifications. Each destination of the alerts has one row with its state, its last send and a switch. The switch of "Custom command" writes `[alerts] command_off` and keeps the command. The page also shows the login of `gh` and `glab`.
+- **Reason**: Request of the human. The switch must not delete the command of the user.
+- **Consequence**: The page Notifications has only a line that opens Integrations. A present command stays on.
+
+## G-181 — The connection to Telegram is a guided form in Integrations
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The row "Telegram" asks only for the token of the bot. The user sends the message of a link to the bot, and Kartaro takes the chat from it. Kartaro saves nothing before the chat comes. `config.toml` also keeps the user name of the bot, to show it.
+- **Reason**: Request of the human: connect with no chat ID to find.
+- **Consequence**: The shared parts of a destination (hidden field, test button, "Disconnect", events) are for Slack and ntfy too.
+
+## G-182 — Slack connects only after a test that works
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The row "Slack" has two ways, webhook (recommended) and bot. Kartaro saves a connection only after a test message goes through it, and deletes the secret of the other way only then. `config.toml` also keeps the name of the workspace of the bot, to show it. The core has the list of the scopes of the app.
+- **Reason**: Request of the human.
+- **Consequence**: A connection that fails changes nothing.
+
+## G-183 — ntfy connects after a test, and only its topic can be copied
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The row "ntfy" saves a connection only after a test message goes through it. After the save, "Copy the topic" puts the topic in the clipboard; the page does not print it, and no other secret can be copied. A server with `http://` gets a warning and is accepted.
+- **Reason**: Request of the human (kartaro#85). The app of the phone needs the topic.
+- **Consequence**: The topic can go to the clipboard at any time while ntfy is connected.
+
+## G-184 — The first reviewer does not move on the Workflow page
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The list of the reviewers changes the order of the second reviewer and the next ones only. The first reviewer does not move and you cannot remove it.
+- **Reason**: Decision of the human (kartaro#90). The first reviewer is the rule "review" (P-122), with the switch of the stage.
+- **Consequence**: To get another first reviewer, change its fields.
+
+## G-185 — The timeline of a plan is a second view of its progress page
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The progress page has the selector "Stages | Timeline". "Stages" is the default and Kartaro does not save the selection. The chart is a component with rows, made of `div`s, that does not know the plans. The core calculates the marks of the axis in the local time, at most 7.
+- **Reason**: Decision of the human (plan of kartaro#97). The tab of all the plans uses the same component, and the GUI has no `jiff`.
+- **Consequence**: See [gui/agents.md](../gui/agents.md).
+
+## G-186 — The tab "Plans" has a chart of all the plans
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The tab has the selector "List | Timeline". The chart uses the component of G-185, with one violet bar for each plan and the card rows of the chart of one plan. The core gives the plans, their order and their bars. The selection and the open plans stay only in memory. The axis also has a step of 4 days.
+- **Reason**: Decision of the human (plan of kartaro#98). Violet is not the color of a phase, and the accent is only for the interaction (G-131). Without the step of 4 days, a period of two weeks had one mark.
+- **Consequence**: See [gui/agents.md](../gui/agents.md).
+
+## G-187 — The charts "Timeline" have fixed scales with a horizontal scroll
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: Both charts have "Fit | Hour | Day | Week" (60, 120 and 140 px for one unit). The labels are in a column that does not scroll horizontally. The scale stays only in memory, one for each chart, and not in `config.toml`.
+- **Reason**: Decision of the human (plan of kartaro#99). The plans take from some minutes to many days, and with "Fit" a short plan is only a line on the chart of all the plans.
+- **Consequence**: No zoom with the wheel or with gestures, no keys and no selection of a period. See [gui/agents.md](../gui/agents.md).
+
+## G-188 — The charts "Timeline" show the newest first
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The chart of one plan shows the stages from the last to the first. In each stage, and in an open plan on the chart of all the plans, the card with the latest first start is first. Cards with no start are before the cards that started. Ties and cards with no start have the reverse order of the draft. This changes the order of the cards of G-186.
+- **Reason**: Decision of the human (plan of kartaro#111). The chart of all the plans already had the newest plan at the top, and the chart of one plan did the contrary.
+- **Consequence**: The order of the plans, the view "Stages", the list of plans and the direction of the time axis do not change. See [gui/agents.md](../gui/agents.md).
+
+## G-189 — The header of the board has a "Member" menu
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: The menu writes the filter text: one group of `member:` terms with `OR`. It has no state of its own and does not save the selection in `config.toml`. Only the board of a project with active members shows it.
+- **Reason**: Decision of the human (plan of kartaro#113): select the members with the mouse. With the text as the only state, the menu, the chips and the typed terms always agree.
+- **Consequence**: See [gui/layout.md](../gui/layout.md). A click on the label of a card does not filter, and the board does not group by member.
+
+## G-190 — The task dialog has the timeline of its card
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: The section "Timeline" is before "Activity" and uses the chart component of G-185 as a section: the height of its rows, no vertical scroll, and a column of labels of 140 px. The first row is the card and the other rows are its phases. A card that did not start has no section.
+- **Reason**: Decision of the human (plan of kartaro#114). One row for each phase makes the rounds of review visible. The task side of the split dialog can be 360 px wide.
+- **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md). The small card, MCP and the CLI have no timeline.
+
+## G-191 — The task dialog chooses the reviewers of a card
+
+- **Date**: 2026-12-27
+- **Status**: Accepted
+- **Decision**: "Reviewers" is below "Agent". It is a popover with check boxes that stays open, not a menu that closes after each selection. The picker is one component (`app/reviewer_picker.rs`), so that the plan and the dialog "New card" can use it. A change saves at once, as the field "Agent". The warnings of the core are under the field and replace the warning of P-138 under "Agent".
+- **Reason**: The human marks more than one reviewer, and one click for each opening is slow. The warning of the core uses the reviewers of the card and its route, so it is correct for a card with its own reviewers.
+- **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md).
+
+## G-192 — The draft of a plan chooses the reviewers of each card
+
+- **Date**: 2026-12-27
+- **Status**: Accepted
+- **Decision**: The section "Reviewers" is below "Member" and uses the picker of G-191. The reading view shows the value as text, as "Member". "Apply to all cards" copies only the reviewers, to the cards that are not left out, with no question before it. The warnings come from the core (`Workflow::draft_reviewers`).
+- **Reason**: The plan is the place where the human chooses who does each card, so the choice of who reviews is there too. A card that is left out is not created, thus it keeps its choice.
+- **Consequence**: See [gui/agents.md](../gui/agents.md). The dialog "New card" has no selector yet.
+
+## G-193 — "New card" chooses the reviewers
+
+- **Date**: 2026-12-27
+- **Status**: Accepted
+- **Decision**: The dialog "New card" has the field "Reviewers" below "Priority", with the picker of G-191. As "Priority" and "Tags", a choice alone does not make the dialog ask before it closes.
+- **Reason**: A new card starts with the correct reviewers. All the properties of the dialog behave the same way.
+- **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md).
+
+## G-194 — The prompt fields of a project show the default
+
+- **Date**: 2026-12-27
+- **Status**: Accepted
+- **Decision**: On the Workflow page, a prompt field has the effective text. A default text saves as empty. "Restore default" asks only when the project has a saved text.
+- **Reason**: The human can read, copy and edit the default. A placeholder does not permit that.
+- **Consequence**: See [gui/agents.md](../gui/agents.md).
+
+## G-195 — A project opens with its last page
+
+- **Date**: 2026-12-27
+- **Status**: Accepted (changes G-159)
+- **Decision**: A change of project with a number key, the switcher or the palette shows the page that the project had when the human left it. The number of the open project shows its board. "All projects" always opens "Waiting for me". The memory is for each window and is not in `config.toml`.
+- **Reason**: Request of the human (2026-12-27). The human changes between projects during a conversation and had to open the conversation again each time.
+- **Consequence**: See [gui/layout.md](../gui/layout.md). Code: `open_project` and `remember_page` in `crates/gui/src/app/navigation.rs`.
+
+## G-196 — Open an attachment from the task dialog
+
+- **Date**: 2026-12-27
+- **Status**: Accepted
+- **Decision**: Each attachment has "Open" and "Show in folder". A click on its thumbnail also opens it. "Open" gives the file to the app of the system, and is only on the file types in `OPEN_TYPES`: images, PDF, text, documents, sound and video.
+- **Reason**: Request of the human (2026-12-27): the dialog showed the attachments, but the human could not open them. An agent can attach a file of any type, so a type that can start a program (for example `.desktop`, `.command`, `.exe`) does not open with one click.
+- **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md). There is no "Download": "Show in folder" gives the file, with its name in `files/`. Code: `crates/gui/src/app/detail/attachments.rs`.

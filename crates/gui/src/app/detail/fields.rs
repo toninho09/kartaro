@@ -1,5 +1,7 @@
 //! The fields of the task dialog: steps, parent, subtasks and dependencies.
 
+use kartaro_core::PlanContext;
+
 use super::*;
 
 impl KartaroApp {
@@ -165,6 +167,35 @@ pub(super) fn ref_chip(
             let _ = app.update(cx, |this, cx| this.open_reference(&target, window, cx));
         })
         .child(h_flex().gap_1().items_center().child(mark).child(reference))
+        .into_any_element()
+}
+
+/// The plan of the card: its number, its goal and the position of the card. A click opens the plan.
+pub(super) fn plan_link(plan: &PlanContext, project_id: i64, cx: &mut Context<KartaroApp>) -> AnyElement {
+    let id = plan.id;
+    let hover_bg = cx.theme().accent;
+    let goal = plan.goal.lines().next().unwrap_or_default().to_string();
+    h_flex()
+        .id("detail-plan")
+        .min_w_0()
+        .gap_1p5()
+        .px_1p5()
+        .py_0p5()
+        .rounded_sm()
+        .text_sm()
+        .text_color(cx.theme().primary)
+        .cursor_pointer()
+        .hover(move |s| s.bg(hover_bg))
+        .tooltip(tooltip_text(plan.goal.clone()))
+        .on_click(cx.listener(move |this, _, window, cx| this.open_plan_of_card(id, project_id, window, cx)))
+        .child(div().flex_none().child(format!("#{id}")))
+        .child(div().min_w_0().truncate().child(goal))
+        .child(
+            div()
+                .flex_none()
+                .text_color(cx.theme().muted_foreground)
+                .child(format!("card {} of {}", plan.position, plan.total)),
+        )
         .into_any_element()
 }
 

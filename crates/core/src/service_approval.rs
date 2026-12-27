@@ -1,6 +1,8 @@
 //! The automatic approval (P-84): the approval of the reviewer agent finishes a card. The merge queue does
 //! the merges. No tool of an agent merges: the dispatcher reads the verdicts.
 
+use std::collections::HashSet;
+
 use super::service_queue::{approver, insert_merge_order};
 use super::service_workflow::{move_by_workflow, same_agent_plan, worktree_name};
 use super::*;
@@ -248,13 +250,16 @@ impl Service {
                     found.insert(c.task_id, reason);
                 }
             }
-            // The last run of the card, in its present stay in the column.
+            // The last run of the card, or each run of its last review round, in the present stay in the column.
             let mut stmt = self.conn.prepare_cached(
-                "SELECT t.id, r.state, r.reason FROM tasks t JOIN runs r ON r.id = \
-                 (SELECT MAX(id) FROM runs WHERE task_id = t.id) WHERE t.project_id = ?1 AND \
-                 ((r.state = 'failed' AND t.status IN ('todo', 'doing', 'review')) OR \
+                "SELECT t.id, r.state, r.reason FROM tasks t JOIN runs m ON m.id = \
+                 (SELECT MAX(id) FROM runs WHERE task_id = t.id) JOIN runs r ON r.task_id = t.id AND \
+                 (r.id = m.id OR (m.rule = 'review' AND r.rule = 'review' AND r.entry = m.entry AND r.round = m.round)) \
+                 WHERE t.project_id = ?1 AND NOT EXISTS (SELECT 1 FROM runs x WHERE x.task_id = t.id \
+                 AND x.verdict IS NULL AND x.state IN ('queued', 'starting', 'running', 'waiting')) AND \
+                 ((r.state = 'failed' AND (t.status = 'review' OR (r.rule <> 'review' AND t.status IN ('todo', 'doing')))) OR \
                  (t.status = 'review' AND r.verdict = 'changes' AND r.entry = (SELECT MAX(id) FROM task_changes \
-                 WHERE task_id = t.id AND field = 'status')))",
+                 WHERE task_id = t.id AND field = 'status'))) ORDER BY r.id",
             )?;
             let rows = stmt.query_map([project.id], |r| {
                 let failed = r.get::<_, String>(1)? == RunState::Failed.as_str();
@@ -265,8 +270,36 @@ impl Service {
                 let (id, reason) = row?;
                 found.insert(id, reason);
             }
+            // A card with no reviewer by the choice of the human: no agent approves it (P-143).
+            let sql = "SELECT id FROM tasks WHERE project_id = ?1 AND status = 'review' AND human_only = 0 \
+                       AND round_reviewers IS NOT NULL \
+                       AND NOT EXISTS (SELECT 1 FROM merge_queue q WHERE q.task_id = tasks.id)";
+            for id in column::<i64>(&self.conn, sql, project.id)? {
+                let task = load_task(&self.conn, id)?;
+                if !self.card_reviews(&task)? {
+                    found.entry(id).or_insert_with(|| "no reviewer; the card waits for your approval".to_string());
+                }
+            }
+            // An approved card that the dispatcher does not finish (P-123).
+            let next: HashSet<String> = self.auto_approvals(&project.key)?.into_iter().map(|a| a.reference).collect();
+            let queued = service_queue::load_queue(&self.conn, "t.project_id = ?1", project.id)?;
+            let active = self.active_runs()?;
+            for id in self.agent_approvals()?.into_keys() {
+                let task = load_task(&self.conn, id)?;
+                let goes_on = next.contains(&task.reference)
+                    || queued.iter().any(|q| q.task_id == id)
+                    || active.iter().any(|r| r.task_id == id);
+                if task.project_id == project.id && !task.human && !goes_on {
+                    found.entry(id).or_insert_with(|| "approved; the card waits for your approval".to_string());
+                }
+            }
         }
         Ok(found)
+    }
+
+    /// `true` for a card in `review` that the reviewer agent approves: the human has no news of it (P-84).
+    pub fn reviews_itself(&self, task: &Task) -> Result<bool, Error> {
+        Ok(task.status == Status::Review && !task.human && self.auto_approves(&task.project)?)
     }
 
     /// `true` when Kartaro approves the cards of the project by itself (P-84).

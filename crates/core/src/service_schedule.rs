@@ -21,7 +21,7 @@ const COLUMNS: &str = "s.id, p.key, s.enabled, s.next_at, s.name, s.action, s.ti
 
 const RUN_COLUMNS: &str = "r.id, r.schedule_id, s.name, p.key, r.state, r.reason, \
      (SELECT p.key || '#' || t.number FROM tasks t WHERE t.id = r.task_id), \
-     r.agent, r.model, r.effort, r.profile, r.prompt, r.folder, r.created_at, r.started_at, r.ended_at, r.mode \
+     r.agent, r.model, r.effort, r.profile, r.prompt, r.folder, r.created_at, r.started_at, r.ended_at, r.mode, r.member_id \
      FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id JOIN projects p ON p.id = s.project_id";
 
 fn bad_value(e: impl std::error::Error + Send + Sync + 'static) -> rusqlite::Error {
@@ -53,7 +53,13 @@ fn run_row(r: &Row) -> rusqlite::Result<ScheduleRun> {
         state: ScheduleState::parse(&r.get::<_, String>(4)?).map_err(bad_value)?,
         reason: r.get(5)?,
         reference: r.get(6)?,
-        choice: AgentChoice { agent: r.get(7)?, model: r.get(8)?, effort: r.get(9)?, profile: r.get(10)? },
+        choice: AgentChoice {
+            agent: r.get(7)?,
+            model: r.get(8)?,
+            effort: r.get(9)?,
+            profile: r.get(10)?,
+            member: r.get(17)?,
+        },
         prompt: r.get(11)?,
         folder: r.get(12)?,
         created_at: r.get(13)?,
@@ -173,12 +179,17 @@ fn insert_run(
 ) -> Result<(), Error> {
     let (choice, prompt, mode) = match &s.draft.action {
         ScheduleAction::Agent { choice, prompt, mode } => (choice.clone(), prompt.as_str(), *mode),
-        ScheduleAction::Card(_) => Default::default(),
+        // The run keeps the member and the CLI of the card, so the calendar can show them later (G-119).
+        ScheduleAction::Card(card) => {
+            let AgentChoice { agent, member, .. } = expand(tx, card.choice.clone())?;
+            (AgentChoice { agent, member, ..Default::default() }, "", None)
+        }
     };
     let ts = now();
     tx.execute(
         "INSERT INTO schedule_runs (schedule_id, due_at, state, reason, task_id, agent, model, effort, profile, \
-           prompt, created_at, ended_at, mode) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+           prompt, created_at, ended_at, mode, member_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             s.id,
             due,
@@ -192,7 +203,8 @@ fn insert_run(
             prompt,
             ts,
             (!state.active()).then_some(ts),
-            mode.map_or("", RunMode::as_str)
+            mode.map_or("", RunMode::as_str),
+            choice.member
         ],
     )?;
     // A run with an open card stays: `open_work` reads it.
@@ -211,7 +223,7 @@ fn start(tx: &Transaction, s: &Schedule, due: i64) -> Result<(), Error> {
         ScheduleAction::Agent { .. } => insert_run(tx, s, due, ScheduleState::Queued, "", None),
         ScheduleAction::Card(card) => {
             let task = create_task_tx(tx, &Actor::Human, &s.project, new_task(card))?;
-            if !card.choice.agent.is_empty() {
+            if !card.choice.agent.is_empty() || card.choice.member.is_some() {
                 set_task_agent(tx, task.id, Some(&card.choice))?;
             }
             insert_run(tx, s, due, ScheduleState::Done, "", Some(task.id))
@@ -261,7 +273,7 @@ fn free_slot(tx: &Transaction, run: &ScheduleRun) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// The reserve agent of the project for a run whose agent has the usage limit `limited` (P-95). `None`:
+/// The reserve agent of the member or of the project for a run whose agent has the usage limit `limited` (P-95, P-145). `None`:
 /// it cannot start now.
 fn reserve_for(
     conn: &Connection,
@@ -271,9 +283,9 @@ fn reserve_for(
 ) -> Result<Option<(AgentChoice, RunMode)>, Error> {
     let wf = service_workflow::load_workflow(conn, find_project(conn, &run.project)?.id)?;
     // The reserve agent can have no conversation, so it uses its own default in place of `Acp`.
-    let mode = config.schedule_mode(&wf.reserve, run.mode.filter(|m| *m != RunMode::Acp));
-    let free = service_workflow::can_replace(conn, config, &wf, mode, limited)?;
-    Ok(free.then(|| (config.resolve(wf.reserve, mode), mode)))
+    let mode_of = |c: &AgentChoice| config.schedule_mode(c, run.mode.filter(|m| *m != RunMode::Acp));
+    let found = service_workflow::find_reserve(conn, config, &wf, run.choice.member, limited, mode_of)?;
+    Ok(found.map(|(reserve, mode)| (config.resolve(reserve, mode), mode)))
 }
 
 impl Service {
@@ -306,6 +318,7 @@ impl Service {
         if project.archived {
             return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
         }
+        check_member(&tx, project.id, draft.action.choice())?;
         let id = match id {
             None => {
                 let next = first_start(&draft.timing, ts, tz)?;
@@ -466,11 +479,12 @@ impl Service {
             return Ok(None);
         }
         // An agent at its usage limit waits, and another agent can start (P-56). The reserve agent of
-        // the project does the work now (P-95).
+        // the member or of the project does the work now (P-95, P-145).
         let mut next = None;
         for run in load_runs(&tx, NEXT, project.id)? {
-            let mode = config.schedule_mode(&run.choice, run.mode);
-            let choice = config.resolve(run.choice.clone(), mode);
+            let stored = expand(&tx, run.choice.clone())?;
+            let mode = config.schedule_mode(&stored, run.mode);
+            let choice = config.resolve(stored, mode);
             let key = choice.limit_key();
             let ready = match service_session::load_limit(&tx, &key)? {
                 Some(_) => reserve_for(&tx, config, &run, &key)?,
@@ -483,8 +497,18 @@ impl Service {
         }
         let Some((run, choice, mode)) = next else { return Ok(None) };
         tx.execute(
-            "UPDATE schedule_runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, started_at = ?5, mode = ?7 WHERE id = ?6",
-            params![choice.agent, choice.model, choice.effort, choice.profile, now(), run.id, mode.as_str()],
+            "UPDATE schedule_runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, started_at = ?5, mode = ?7, member_id = ?8 \
+             WHERE id = ?6",
+            params![
+                choice.agent,
+                choice.model,
+                choice.effort,
+                choice.profile,
+                now(),
+                run.id,
+                mode.as_str(),
+                choice.member
+            ],
         )?;
         set_run_state(&tx, &run, ScheduleState::Starting, "")?;
         let run = find_schedule_run(&tx, run.id)?;

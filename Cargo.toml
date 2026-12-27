@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/mcp", "crates/gui", "crates/cli"]
 
 [workspace.package]
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
@@ -18,6 +18,8 @@ thiserror = "2"
 anyhow = "1"
 toml = "1"
 jiff = "1"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls-no-provider", "socks-proxy"] }
 
 [workspace.lints.clippy]
 dbg_macro = "warn"

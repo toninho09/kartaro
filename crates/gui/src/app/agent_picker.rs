@@ -1,5 +1,6 @@
 //! The fields that select an agent CLI and its profile, model and effort (P-44). Settings, the
 //! workflow, the card and the plan use the same fields. Each change sends `AgentPicked`.
+//! A picker with a team also offers the members of the project (P-138).
 
 use std::path::PathBuf;
 
@@ -49,6 +50,8 @@ pub(super) struct AgentPicker {
     app: WeakEntity<KartaroApp>,
     menu: AgentMenu,
     pub(super) choice: AgentChoice,
+    /// The menu also shows the members of the project.
+    team: bool,
     /// The mode of the run, when it is known. Some CLIs take an effort in one mode only.
     mode: Option<RunMode>,
     /// The project of the profiles. `None` = the home folder.
@@ -99,6 +102,7 @@ impl AgentPicker {
                 app,
                 menu,
                 choice: AgentChoice::default(),
+                team: false,
                 mode: None,
                 project: None,
                 folder: PathBuf::new(),
@@ -106,6 +110,13 @@ impl AgentPicker {
                 search,
             }
         })
+    }
+
+    /// A picker that also offers the members of the project.
+    pub(super) fn with_team(menu: AgentMenu, window: &mut Window, cx: &mut Context<KartaroApp>) -> Entity<Self> {
+        let picker = Self::new(menu, window, cx);
+        picker.update(cx, |p, _| p.team = true);
+        picker
     }
 
     /// Shows the saved values. The caller can call it at each render.
@@ -127,12 +138,23 @@ impl AgentPicker {
     }
 
     fn pick_agent(&mut self, agent: String, cx: &mut Context<Self>) {
-        if self.choice.agent != agent {
+        if self.choice.agent != agent || self.choice.member.is_some() {
             // The options are for one CLI only.
-            self.choice = AgentChoice::of(agent);
-            cx.emit(AgentPicked(self.choice.clone()));
-            cx.notify();
+            self.choose(AgentChoice::of(agent), cx);
         }
+    }
+
+    /// A member brings its preset, so the choice has no other value (P-132).
+    fn pick_member(&mut self, member: i64, cx: &mut Context<Self>) {
+        if self.choice.member != Some(member) {
+            self.choose(AgentChoice { member: Some(member), ..Default::default() }, cx);
+        }
+    }
+
+    fn choose(&mut self, choice: AgentChoice, cx: &mut Context<Self>) {
+        self.choice = choice;
+        cx.emit(AgentPicked(self.choice.clone()));
+        cx.notify();
     }
 
     fn pick(&mut self, option: AgentOption, text: String, cx: &mut Context<Self>) {
@@ -318,28 +340,51 @@ impl AgentPicker {
             AgentMenu::Agents => None,
             AgentMenu::OrEmpty(name) => Some(name.to_string()),
         };
-        let label = match &empty {
-            Some(name) if current.is_empty() => name.clone(),
+        let member = self.choice.member;
+        let members: Vec<(String, i64)> = match self.project.as_deref().filter(|_| self.team) {
+            Some(project) => {
+                let team = app.team_of(project).into_iter();
+                team.map(|m| (app.agent_name("", Some(m.id)), m.id)).collect()
+            }
+            None => Vec::new(),
+        };
+        let label = match (&empty, member.and_then(|id| app.member_of(id))) {
+            (_, Some(member)) => member.name.clone(),
+            (Some(name), None) if current.is_empty() => name.clone(),
             _ => app.agent_label(&current),
         };
-        if let Some(name) = empty {
-            options.insert(0, (name, String::new()));
+        // The empty choice stays first, then the members, then the CLIs.
+        if let Some(name) = &empty {
+            options.insert(0, (name.clone(), String::new()));
         }
+        let first = usize::from(empty.is_some());
         let weak = cx.weak_entity();
         let button = Button::new("agent")
             .child(
                 h_flex()
                     .gap_1p5()
-                    .child(Icon::new(Lucide::SquareTerminal).xsmall())
+                    .child(
+                        Icon::new(if member.is_some() { Lucide::CircleUser } else { Lucide::SquareTerminal }).xsmall(),
+                    )
                     .child(label)
                     .child(Icon::new(IconName::ChevronDown).xsmall()),
             )
             .outline()
             .small()
             .dropdown_menu(move |mut menu, _, _| {
-                for (label, value) in options.clone() {
+                for (i, (label, value)) in options.clone().into_iter().enumerate() {
+                    if i == first && !members.is_empty() {
+                        for (label, id) in members.clone() {
+                            let weak = weak.clone();
+                            let item = PopupMenuItem::new(label).checked(member == Some(id));
+                            menu = menu.item(item.on_click(move |_, _, cx| {
+                                let _ = weak.update(cx, |this, cx| this.pick_member(id, cx));
+                            }));
+                        }
+                        menu = menu.separator();
+                    }
                     let weak = weak.clone();
-                    let item = PopupMenuItem::new(label).checked(value == current);
+                    let item = PopupMenuItem::new(label).checked(member.is_none() && value == current);
                     menu = menu.item(item.on_click(move |_, _, cx| {
                         let _ = weak.update(cx, |this, cx| this.pick_agent(value.clone(), cx));
                     }));
@@ -355,6 +400,17 @@ impl Render for AgentPicker {
         let row = h_flex().w_full().gap_1p5().flex_wrap();
         let Some(app) = self.app.upgrade() else { return row };
         let app = app.read(cx);
+        // A member has a closed preset: a short text shows it, with no fields (P-138).
+        if self.choice.member.is_some() {
+            let preset = app.member_preset(&self.choice);
+            let mut text = app.agent_label(&preset.agent);
+            if !preset.options().is_empty() {
+                text += &format!(" · {}", preset.options());
+            }
+            let muted = cx.theme().muted_foreground;
+            let text = div().min_w_0().truncate().text_xs().text_color(muted).child(text);
+            return row.items_center().children(self.agent_button(cx)).child(text);
+        }
         let agent = self.choice.agent.clone();
         let config = &app.config;
         let default = match self.menu {

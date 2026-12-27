@@ -235,3 +235,38 @@ fn a_minus_in_quotes_is_text() {
     assert_eq!(f.params, vec![Value::Text("%--force%".into())]);
     assert!(Filter::parse(r#"-"--force""#).unwrap().sql.contains("NOT"));
 }
+
+#[test]
+fn the_menu_adds_and_removes_a_member() {
+    let one = toggle_member("", "Ana");
+    assert_eq!(one, "member:Ana");
+    let two = toggle_member(&one, "Ana Maria");
+    assert_eq!(two, r#"member:Ana OR member:"Ana Maria""#);
+    assert_eq!(selected_members(&two), ["Ana", "Ana Maria"]);
+    assert_eq!(toggle_member(&two, "Ana"), r#"member:"Ana Maria""#);
+    assert_eq!(toggle_member(r#"member:"Ana Maria""#, "Ana Maria"), "");
+    Filter::parse(&two).unwrap();
+}
+
+#[test]
+fn the_menu_keeps_the_other_terms() {
+    let query = r#"tag:a OR tag:b member:Bo "login page" -member:Cy sort:id"#;
+    assert_eq!(selected_members(query), ["Bo"]);
+    let added = toggle_member(query, "Ana");
+    assert_eq!(added, r#"tag:a OR tag:b member:Bo OR member:Ana "login page" -member:Cy sort:id"#);
+    assert_eq!(clear_members(&added), r#"tag:a OR tag:b "login page" -member:Cy sort:id"#);
+    assert_eq!(toggle_member("is:open", "Ana"), "is:open member:Ana");
+    // A group with another term, a negated term and a quoted text are not the selection.
+    for other in ["member:Bo OR tag:a", "-member:Bo", r#""member:Bo""#, "member:Bo OR"] {
+        assert!(selected_members(other).is_empty(), "{other}");
+        assert_eq!(clear_members(other), other);
+    }
+}
+
+#[test]
+fn the_menu_makes_one_group_of_many_member_terms() {
+    let query = "member:Ana tag:x member:Bo OR member:Ana member:";
+    assert_eq!(selected_members(query), ["Ana", "Bo"]);
+    assert_eq!(toggle_member(query, "Cy"), "member:Ana OR member:Bo OR member:Cy tag:x");
+    assert_eq!(clear_members(query), "tag:x");
+}

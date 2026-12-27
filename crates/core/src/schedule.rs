@@ -2,7 +2,7 @@
 //! `service_schedule.rs` has the rules.
 
 pub use jiff::civil::{Date, DateTime, Time, Weekday};
-use jiff::tz::TimeZone;
+pub use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
 
@@ -297,6 +297,23 @@ pub enum ScheduleAction {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<RunMode>,
     },
+}
+
+impl ScheduleAction {
+    /// The choice of the agent: of the card or of the agent.
+    pub fn choice(&self) -> &AgentChoice {
+        match self {
+            Self::Card(card) => &card.choice,
+            Self::Agent { choice, .. } => choice,
+        }
+    }
+
+    pub(crate) fn choice_mut(&mut self) -> &mut AgentChoice {
+        match self {
+            Self::Card(card) => &mut card.choice,
+            Self::Agent { choice, .. } => choice,
+        }
+    }
 }
 
 /// The values of a schedule that the human writes.

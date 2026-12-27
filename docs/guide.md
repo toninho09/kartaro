@@ -82,7 +82,7 @@ Before the first run:
 
 1. Open the board: `kartaro`. With no project, the guide "Getting started" opens. It takes you through the agent, the project and the first plan. The steps below do the same by hand.
 2. Create the project: click "Open a repository…" in the guide (the folder gives the name and the link), click "New project" in the project switcher at the top of the sidebar, or run `kartaro project add <key> --name "<Name>"` in the folder of the repository. `project add` creates the project and links the repository in one transaction.
-3. Link the repository: click "Choose folder…" in the New project dialog. For a project that exists, use Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
+3. Link the repository: click "Choose folder…" in the New project dialog. When the folder has no git or no commits, "Initialize repository" makes the first commit. Without it, the agents work in the folder, one at a time, with no diff, merge or revert. For a project that exists, use Settings → Project → "Link repository folder…", or run `kartaro project link <key>` in the repository. `kartaro project link <key> <remote>` links a remote URL.
 4. Set the rules of the project in Settings → Project: "Agents can finish" (default off), "WIP limit for doing" (0 = no limit) and the visible columns.
 5. Check: `kartaro project list` shows the project with its open count and its repository.
 
@@ -159,6 +159,16 @@ The sidebar shows the state of each terminal: a green icon while it works, a mut
 5. Click "Create … cards". Until then, the board does not change.
    To do plans one after the other, select the first plan in "Waits for". No agent starts a card of the second plan before the first plan is finished. With worktrees, the code of the first plan must also be merged. You can change this later on the page of the plan.
 6. Follow the plan in the tab "Plans" of the project. "Needs you" shows the cards that wait for your answer, your review or a new start.
+
+### A team of agents (optional)
+
+A project can have a team. A member is an agent with a name, a model, a guideline and its own memory. Without a team, all works as before.
+
+1. Create a member: open "Project settings" → "Team" and click "New member". Give it a name, the text "when to use", the agent and a guideline. Click "Create".
+   With "Reserve agent", the member continues with another agent when its agent is at its usage limit.
+2. Use it in a plan: in "Plan with agent", you can select a member as the planner. The planner suggests a member for some cards of the draft. To change it, select the card, click "Edit" and select a member or "No member". With "No member", the workflow decides.
+   To choose who reviews, use "Reviewers" below "Member": the reviewers of the project and the members of the team. "Apply to all cards" copies the choice to the other cards of the draft.
+3. See the memory: on the page "Team", click "Memory" on a member. The member writes notes by itself. You can change or delete each note, and "History" shows each change.
 
 ## 5. The work loop
 
@@ -237,6 +247,8 @@ A workflow starts an agent when a card moves. You write the cards and approve th
 2. The diagram shows each agent in the column that starts it. Click "Author", select the agent and where it runs, then turn on its switch. If cards are ready, Kartaro shows how many agents start and asks you first.
 3. Turn on "Changes" to start the author again after "Request changes".
 4. Turn on "Reviewer" to start a reviewer. The reviewer writes a comment and you approve. To let it send the card back to the author, set "Review rounds" to 1 or more.
+   For more than one reviewer, click "Add reviewer". Each one has its own name, agent and prompt, and all of them must approve. They work one after the other. Select "At the same time" to start them together: each one uses a slot of "Maximum agents". Set "Runs of a card" to 1 + the number of reviewers or more.
+   To choose who reviews one card, use "Reviewers" in the card or in "New card": the reviewers of the project and the members of the team. A card with no reviewer waits for your approval.
 5. To work on many cards at the same time, select "Worktrees" in "Limits". Each card has its own folder and the branch `kartaro/<key>-<number>`. "Base branch" is where new worktrees start.
 6. To use another agent or a cheaper model for some cards, add a row in "Agents by card", for example the tag `docs`. For one card, use "Agent" in the card.
    To send the reviews to an agent that you made in the CLI, for example the agent `review` of OpenCode: click "Reviewer", select "OpenCode", then select `review` in "Profile". This agent needs permission for the tools of Kartaro. In OpenCode, give it the mode `primary` or `all`.
@@ -261,7 +273,7 @@ A headless agent cannot ask you for permissions. For Claude Code, click "Permit"
 
 After "Run agent", the task shows "Conversation". "Show terminal" goes to the agent that still runs. After its end, "Continue" opens the same conversation in a terminal in Kartaro. When an agent of the workflow stops before the end, the card shows a warning and the reason. Open the card, read the log, then click "Continue": the agent keeps its conversation. "Start over" gives it a new conversation. Some agents have only "Try again". To start an agent again for a card without a move, for example after an error or for a new review, right click the card and click "Send to author" or "Send to reviewer". This starts a new conversation. The card and the view "Agents" show the time, the tokens and the cost. The tab "Costs" of a project shows the total of all its agents, by day, agent, plan and card. Pause the project to stop new starts. To start headless agents with the board closed, use `kartaro work`.
 
-To talk with an agent with no card, open "Conversations" of a project, write a message and click "Send". The agent works in the repository folder and gets only your message. To also give it the instructions and the memory of the project, select the checkbox before you send. "End conversation" stops it. A later message continues the same conversation. "Delete…" removes the text and keeps the cost.
+To talk with an agent with no card, open "Conversations" of a project, write a message and click "Send". The agent works in the repository folder. It gets your message, and the instructions and the memory of the project. To send only your message, clear the checkbox before you send. "End conversation" stops it. Kartaro also stops the agent after 1 hour with no work, to free memory. This also stops a program that the agent left in the background. A later message continues the same conversation. To keep a conversation at the top of the list, right click it and click "Pin". "Delete…" removes the text and keeps the cost.
 
 To turn a conversation into cards, ask the agent for a plan in Kartaro, for example "Make a plan in Kartaro for this". The agent opens the plan and writes the draft. A line at the top of the conversation shows it: click "Open plan" to review it. "Ask for changes" sends your comments to the same conversation. Only you create the cards. A conversation has one open plan at a time. A conversation that was open before an update of Kartaro must end and start again to have this.
 
@@ -286,6 +298,44 @@ What an agent cannot do:
 - Create a task in another status than `Backlog` or `Todo`: `agents create tasks only in backlog or todo`.
 - Pause a project or change the WIP limit: `agents cannot pause or resume a project`, `agents cannot change the WIP limit`.
 
+### Sandbox
+
+The sandbox runs the agents of a project with less access to your computer. It is off by default. It is a barrier between the agent and your computer, with the limits below. It works on Linux (with `bwrap`, package `bubblewrap`) and macOS. Windows has no sandbox.
+
+With the sandbox on:
+
+- An agent writes only in the folder of its run, the git folder of the repository, the state folders of its CLI, the caches of the toolchains, `/tmp` and the folders that you add.
+- An agent cannot read the secrets (for example `~/.ssh`, `~/.aws`, `~/.gnupg` and the tokens of `gh`) or the data folder of Kartaro.
+- The agent works on the board only through MCP, and only in its project. The check and setup commands also run in the sandbox.
+- The network stays open. An agent can send what it reads to any server.
+- An agent reads the rest of your home folder, for example other projects and tokens that are not in the list of secrets.
+- An agent writes in the state folders of its CLI and in the caches. Some files there run later with no sandbox.
+- An agent can change or delete other local branches of the repository (see below).
+- The code of an agent that you run is not in the sandbox (see below).
+- Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture.md#ways-out-of-the-sandbox)).
+
+To turn it on, open "Project settings" → "Sandbox", or run `kartaro project sandbox <key> on`. A change applies to the next start of an agent. An agent that runs does not change. When the sandbox cannot start, the agent does not start. `kartaro doctor` shows why.
+
+To let the agents write in one more folder, add it in "Extra writable folders", or run `kartaro project sandbox <key> --write ~/folder`.
+
+To stop the agents from running a program, add it in "Blocked commands", or run `kartaro project sandbox <key> --block docker`. Give a name or a path. This prevents a mistake, not a hostile agent: a copy of the program in another folder still runs. When the name is a link, its target is blocked, so the other commands that use the same file stop too (for example `cargo` and `rustc` of `rustup`). Do not block `sh`, `env` or the CLI of the agent: the agent then does not start.
+
+| Problem | Fix |
+|---|---|
+| A build fails with "Read-only file system" in a toolchain cache | The usual caches are writable (`~/.cargo`, `~/.rustup`, `~/.npm`, `~/.cache`, `~/.bun`, `~/.gradle`, `~/.m2`, `~/go/pkg`, `~/.local/share/pnpm`). Add the other folder as an extra writable folder. Some files in them stay read only, for example `~/.cargo/bin`. |
+| `git push` over SSH fails | `~/.ssh` is hidden and the sandbox has no SSH agent. Push the branch yourself. Or let the agents read the keys: turn `~/.ssh` off in "Hidden secrets", or run `kartaro project sandbox <key> --unhide '~/.ssh'`. Then they can read your keys, and a key with a passphrase still does not work. |
+| `bwrap cannot make a sandbox` | The system blocks user namespaces, for example Ubuntu 24.04 or later with AppArmor. Add an AppArmor profile that permits `userns` for `/usr/bin/bwrap`. `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` also works, but it removes this protection for all programs. |
+
+**Local branches are not protected.** To make commits, an agent writes in the common `.git` folder of the repository. Thus it can change or delete other local branches, also `main`, and the stashes. To recover:
+
+1. Find the old commit with `git reflog show main`, or `git reflog` for the commits that you checked out.
+2. Move the branch back: `git branch -f main <commit>`. When `main` is checked out, use `git reset --keep <commit>`.
+3. Without a reflog, get the branch from the remote: `git fetch origin`, then use `origin/main` as the commit. Fetch first, because an agent can also change the local copy of the remote branches.
+
+The reflog is not sufficient when the branch was deleted (git removes its reflog) and you never checked out its commits, when the reflog expired, or when the agent deleted the reflog files or removed the old commits with `git gc --prune=now`. `git fsck --lost-found` can find commits that still exist. Commits that you did not push can be lost. Push the work that you cannot lose.
+
+**The code of an agent is not in the sandbox when you run it.** A build, a test or a program that you run from its branch or its worktree has your access, also before you approve the card. Read the diff first.
+
 ## 9. Every day
 
 | To do this | Do this |
@@ -297,6 +347,7 @@ What an agent cannot do:
 | Set the statuses that wait for you | Settings → Notifications: select the statuses and the format of the menu bar counters. The menu bar counters and the Dock badge use this list. Switches turn off the Dock badge, the sounds and the menu bar counters. |
 | Change the terminals | Settings → Terminals: the font size (10 to 20) and the idle time (2 to 60 s). The open terminals change at once. |
 | Filter the board | Type in the search box (`/`), for example `tag:auth is:open priority:<=P1` or `-is:human -has:deps`. The box suggests the values. |
+| See the cards of a member of the team | The "Member" menu of the header of the board. You can select more than one member. It shows the cards that a member worked on or is assigned to. |
 | Save a filter | The bookmark button next to the search box → "Save current filter…". The filter shows in the sidebar with the cards of the open project, and in the bookmark menu for the current board. |
 | Group the cards | The "Group" menu of the header: Priority, Owner or Tag. |
 | Organize many projects | Right-click a project → "Pin", or "Move to group" → "New group…". Drag a project onto a group header. Type in "Find a project" above the projects and press `Enter`. |
@@ -312,6 +363,51 @@ What an agent cannot do:
 | Bring back an old state of the board | Kartaro copies the database one time each day and keeps 7 copies. `kartaro restore` lists them. `kartaro restore <name>` puts one back. The attached files are not in the copies. |
 | Export | `kartaro export --md` prints all the tasks as Markdown. |
 | See the keys | Press `?`. The list is in [gui.md, Keyboard](gui/input.md#keyboard). |
+
+### Alerts away from the computer
+
+Kartaro can send an alert to your phone or to a chat: to Telegram, to Slack, to ntfy or with a command of yours. The alerts are off until you connect one of them in Settings → Integrations. Several can be on at the same time. Kartaro has no server for this: it sends from your computer.
+
+Slack and ntfy connect only after a test message arrives. Telegram connects when your bot gets your message, and then sends a test. "Save" connects the custom command with no test. The tokens, the webhook address and the topic go in `secrets.toml` of the data folder (`~/.kartaro`), which only you can read. "Disconnect" deletes them.
+
+**Telegram**
+
+1. In Telegram, talk to `@BotFather`, send `/newbot` and copy the token.
+2. Open the row "Telegram", paste the token and click "Connect".
+3. Click "Open Telegram" and press Start in the chat with your bot. For a group, add the bot to the group, then send there the message `/start <code>` that the row shows.
+
+**Slack**, one of two ways:
+
+- **Webhook** (one fixed channel): in [api.slack.com/apps](https://api.slack.com/apps), make an app, turn on "Incoming Webhooks", add a webhook for a channel, paste its address and click "Connect".
+- **Bot** (you choose the channel): make an app with the bot scopes that the row shows, install it, invite it to the channel, paste the "Bot User OAuth Token", click "Connect" and select the channel.
+
+**ntfy**
+
+1. Open the row "ntfy". Keep the server `https://ntfy.sh`, or type yours.
+2. Click "Generate" for a topic. Add an access token only when the server asks for one.
+3. Click "Connect", then click "Copy the topic" and subscribe to it in the ntfy app.
+
+**Anyone who knows the name of a public topic can read it.** With an `http://` server, nothing is encrypted.
+
+**Custom command**
+
+For another service, open the row "Custom command", type a command, click "Send a test" and click "Save". It runs in the shell of the system. It gets the alert in the variables `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD`, `_TITLE`, `_BODY`, `_TEXT` (the title and the body) and `_SLACK` (the JSON for Slack). The command is plain text in the `[alerts]` section of `config.toml`.
+
+**From a `curl` template to an integration.** A command that you made from an old template continues to work, and Kartaro does not change it. To move: connect the same service in its row, with the topic, the webhook or the token of your command. Then turn off the switch of "Custom command", so that each alert arrives one time. You can also empty the command and click "Save".
+
+"Send" selects one of three modes:
+
+| Mode | An alert goes out |
+|---|---|
+| Always | For each event. |
+| Only when the board is closed | When no board runs. On macOS, a hidden window counts as open. |
+| When nobody acts | When you do nothing for the minutes in "Wait" (1 to 1440). |
+
+Each of the 11 events has its own switch, all on by default: a question, a card in review, a conversation that waits for you (for example for a permission), a failed agent, a stopped card, a failed merge, a ready plan, a failed planning, a failed schedule, the daily budget and the usage limit. Each destination has its own switches. They do not change the local notifications.
+
+An alert always has the title and the text, for example the question of the agent. **This text goes through the service that you select.**
+
+The board or `kartaro work` must run. When both are closed, nothing goes out.
 
 ## 10. Troubleshoot
 

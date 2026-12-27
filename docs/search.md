@@ -12,6 +12,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 | `priority:P1`, `priority:<=P1`, `priority:>P2` | Priority compare. No priority counts as P2. |
 | `priority:P0..P1` | Priority range, both ends inclusive. |
 | `owner:claude` | Owner name. |
+| `member:Ana`, `member:"Ana Maria"` | The cards of a member of the team (P-140), see below. |
 | `project:api` | Project key. |
 | `created:>2026-01-01`, `updated:<2026-02-01` | Date compare (`>`, `>=`, `<`, `<=`, `=`). A date is a whole day (UTC): `=` and `<=` include the day, `>` starts at the next day. The year is 1 to 9999. |
 | `created:2026-01-01..2026-01-31`, `updated:..2026-02-01` | Date range, both ends inclusive. The end date covers the whole day. |
@@ -39,6 +40,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 - `OR` in capital letters joins the two terms next to it (P-54): `tag:a OR tag:b is:open` is (`tag:a` or `tag:b`) and `is:open`. There are no parentheses. `OR` at the start, at the end or beside `sort:` is an error. `"OR"` is text.
 - All other terms must match (AND). An empty query matches all tasks.
 - An unknown qualifier gives an error with the valid values.
+- `member:<name>` matches a card when one of these is true or more (P-140): the member is assigned to the card; the card has a run of the member, in each state, also in the queue and as the reviewer; the card has a conversation of the member from "Run agent". It applies to each column, also Done. A member that only a rule of the workflow names does not count until the rule makes a run on the card. The name is exact, as with `owner:`, and archived members match too. A name that no member has matches no card. Several members join with `OR`. A card can show the label of another member.
 - `is:mine` matches the tasks of the agent that asks. Only the MCP server gives it a value (`owner:<clientInfo.name>`); `owner:me` works the same in the MCP server. In the GUI and the CLI, `is:mine` gives the qualifier error.
 - Project keys in `project:` and `id:<key>#<number>` are case-insensitive. A date that does not exist in the calendar gives an error.
 - `sort:` orders the result of `list_tasks`. The default is descending: at most `updated_at` first for `updated` and `created_at`, and the largest `id` first for `id`. `sort:priority` puts `P0` first. Put `-` in the value (`sort:-updated`, `sort:-priority`) to reverse the order. An invalid key gives an error. `sort:` does not filter. The project board ignores `sort:` and keeps the position order. `next_task` also ignores `sort:`.
@@ -51,6 +53,7 @@ The filter box of the board suggests values for these prefixes (G-35):
 |---|---|
 | `tag:` | The tags in use in the project (or in all visible projects in the "Waiting for me" and "My tasks" views). |
 | `owner:` | The owners in use in the project (or in all visible projects in those views). |
+| `member:` | The active members of the project (or each name of the visible projects one time, in those views). A name with a space gets quotes. |
 | `project:` | The keys of the visible projects. |
 | `status:` | The 7 status names (`backlog`, `todo`, `doing`, `awaiting_human`, `review`, `done`, `archived`). |
 | `priority:` | `P0` to `P3`. |

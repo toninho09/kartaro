@@ -82,6 +82,7 @@ fn the_effort_and_the_profile_go_into_the_command() {
         model: model.into(),
         effort: effort.into(),
         profile: profile.into(),
+        member: None,
     };
     let with = |c: AgentChoice, mode| with_options(&default_command(&c.agent, mode), &c);
     for (c, mode, text) in [

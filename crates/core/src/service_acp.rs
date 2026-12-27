@@ -130,6 +130,11 @@ impl Service {
         }
         let tx = self.write()?;
         check_open(&tx, session)?;
+        // `close_idle_chat` started: the process does not read the message anymore.
+        let closing = "SELECT turn = '' FROM agent_sessions WHERE id = ?1";
+        if kind == AcpRequestKind::Message && tx.query_row(closing, [session], |r| r.get(0))? {
+            return Err(Error::Invalid("the agent closes because it was idle; send the message again".into()));
+        }
         add(&tx, session, kind, text)?;
         tx.commit()?;
         Ok(())
@@ -334,7 +339,11 @@ impl Service {
             return Ok(());
         }
         let tx = self.write()?;
-        tx.execute("UPDATE agent_sessions SET turn = ?1 WHERE id = ?2", params![turn, session])?;
+        // The end of an answer of a conversation of a project is new for the human.
+        tx.execute(
+            "UPDATE agent_sessions SET turn = ?1, unread = unread OR (?1 = 'idle' AND kind = 'chat') WHERE id = ?2",
+            params![turn, session],
+        )?;
         record_session(&tx, session)?;
         tx.commit()?;
         Ok(())
@@ -344,7 +353,11 @@ impl Service {
     pub(crate) fn end_talk(&mut self, session: i64) -> Result<(), Error> {
         let tx = self.write()?;
         tx.execute("UPDATE acp_requests SET state = 'done' WHERE session_id = ?1", [session])?;
-        tx.execute("UPDATE agent_sessions SET turn = '' WHERE id = ?1", [session])?;
+        // A process that ends during an answer also leaves something new. The right side reads the old turn.
+        tx.execute(
+            "UPDATE agent_sessions SET turn = '', unread = unread OR (turn = 'working' AND kind = 'chat') WHERE id = ?1",
+            [session],
+        )?;
         super::service_plan::fail_chat_plan(&tx, session)?;
         record_session(&tx, session)?;
         tx.commit()?;

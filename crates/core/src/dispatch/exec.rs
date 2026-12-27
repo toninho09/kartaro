@@ -2,7 +2,11 @@
 
 use super::acp::talk;
 use super::*;
+use crate::CheckCommand;
 use crate::acp::{End, Limits};
+use crate::sandbox::Policy;
+use std::fs::TryLockError;
+use std::time::SystemTime;
 
 /// The work time of an agent (P-57). The time while the card waits for the human does not count.
 pub(super) struct WorkTimer {
@@ -68,7 +72,7 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
         Ok(r) => !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at,
         Err(e) => deleted(&e),
     };
-    let setup = set_up(svc, &run, || stopped(svc));
+    let setup = set_up(svc, home, &run, || stopped(svc));
     let setup = save_setup(svc, &run.reference, setup);
     // The setup does not use the time of the agent.
     let timer = WorkTimer::new(limit);
@@ -143,7 +147,14 @@ fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -
             }
     };
     let finished = |svc: &Service| svc.run_finished(id).unwrap_or(false);
-    let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: true, grace: Limits::GRACE };
+    let limits = Limits {
+        stop: &stop,
+        finished: &finished,
+        one_turn: false,
+        fail: true,
+        grace: Limits::GRACE,
+        idle_chat: false,
+    };
     let owner = SessionOwner::Run(id);
     let (end, output) = talk(svc, home, owner, limits);
     let reason = match &end {
@@ -172,7 +183,7 @@ fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -
 
 /// Runs the setup command of the project in the worktree of the run (P-64). A run in the folder of the
 /// repository has no setup.
-fn set_up(svc: &Service, run: &Run, stop: impl Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
+fn set_up(svc: &Service, home: &Path, run: &Run, stop: impl Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
     let done = Ok(Some(CheckOutcome { passed: true, ..Default::default() }));
     let (Some(folder), Some(_)) = (&run.folder, &run.branch) else { return done };
     let Some(command) = svc.setup_for(&run.project)? else { return done };
@@ -181,7 +192,37 @@ fn set_up(svc: &Service, run: &Run, stop: impl Fn() -> bool) -> Result<Option<Ch
     if !run.in_background() {
         println!("kartaro: setup of the worktree: {}", command.0);
     }
-    worktree::set_up(&repo, Path::new(folder), &command, stop)
+    let folder = Path::new(folder);
+    let sandbox = svc.project_sandbox(&run.project)?.map(|s| s.policy(folder, "", home, Some(&repo))).transpose()?;
+    one_setup(home, &repo, folder, &command, sandbox.as_ref(), stop)
+}
+
+/// Runs `worktree::set_up` in one process at a time for each worktree: the reviewers of a card can start
+/// together (P-124). The next process then finds that the command passed. `None`: `stop` ended the wait or
+/// the command.
+pub(super) fn one_setup(
+    home: &Path,
+    repo: &Path,
+    folder: &Path,
+    command: &CheckCommand,
+    sandbox: Option<&Policy>,
+    stop: impl Fn() -> bool,
+) -> Result<Option<CheckOutcome>, Error> {
+    let failed = |e: std::io::Error| Error::Invalid(format!("cannot lock the worktree: {e}"));
+    let runs = runs_dir(home);
+    std::fs::create_dir_all(&runs).map_err(failed)?;
+    let name = folder.file_name().unwrap_or_default().to_string_lossy();
+    let lock = lock_file(&runs, &format!("setup-{name}")).map_err(failed)?;
+    // The cleanup of the old run files must not delete a lock in use.
+    lock.set_modified(SystemTime::now()).map_err(failed)?;
+    while let Err(e) = lock.try_lock() {
+        match e {
+            TryLockError::Error(e) => return Err(failed(e)),
+            TryLockError::WouldBlock if stop() => return Ok(None),
+            TryLockError::WouldBlock => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    worktree::set_up(repo, folder, command, sandbox, stop)
 }
 
 /// Saves the output of a failed setup in the work log of the card. The error is the reason of the run.
@@ -216,7 +257,7 @@ const ERROR_BYTES: u64 = 64 * 1024;
 
 /// The end of the text that a failed agent wrote after the first `before` bytes of its log. An older
 /// start of the run can have an old error. Empty when the agent ended well: its answer can also have such a text.
-fn failed_output(log: &Path, before: u64, result: &std::io::Result<ExitStatus>) -> String {
+pub(super) fn failed_output(log: &Path, before: u64, result: &std::io::Result<ExitStatus>) -> String {
     if !matches!(result, Ok(status) if !status.success()) {
         return String::new();
     }
@@ -376,7 +417,14 @@ fn exec_talk_schedule(svc: &mut Service, home: &Path, run: &ScheduleRun, timer: 
     let id = run.id;
     journal::info("agent.start", &run.project, format!("{} (schedule run {id})", run.choice.text()));
     let stop = |svc: &Service, waits: bool| timer.tick(|| waits) || schedule_stopped(svc, id);
-    let limits = Limits { stop: &stop, finished: &|_| true, one_turn: true, fail: true, grace: Duration::ZERO };
+    let limits = Limits {
+        stop: &stop,
+        finished: &|_| true,
+        one_turn: true,
+        fail: true,
+        grace: Duration::ZERO,
+        idle_chat: false,
+    };
     let owner = SessionOwner::Schedule(id);
     let (end, output) = talk(svc, home, owner, limits);
     journal::info("agent.end", &run.project, format!("schedule run {id}: {end:?}"));

@@ -6,6 +6,8 @@ use std::ops::Range;
 use std::path::Path;
 
 use kartaro_core::config::TalkDetail;
+use kartaro_core::schedule::{TimeZone, local_text};
+use kartaro_core::usage::count;
 use kartaro_core::{Answer, Question};
 use serde_json::Value;
 
@@ -51,12 +53,33 @@ pub(super) enum Part {
     Diff { path: String, lines: Vec<(char, String)> },
 }
 
+/// One command of the agent, from `available_commands_update`.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Command {
+    pub name: String,
+    pub description: String,
+    /// What the agent expects after the name. Empty = none.
+    #[allow(dead_code)] // No view shows it yet.
+    pub hint: String,
+}
+
 /// The items of a conversation, in the order of the file.
 #[derive(Default)]
 pub(super) struct Log {
     pub items: Vec<Item>,
+    /// The commands in the last list of the agent.
+    pub commands: Vec<Command>,
     /// The tokens in the context and its size.
     pub context: Option<(i64, i64)>,
+    /// The values of the options `model` and `thought_level` of the agent.
+    model: Option<String>,
+    effort: Option<String>,
+    /// The model that answers, when the agent tells it (only Claude).
+    real_model: Option<String>,
+    /// The cost of the whole conversation in US dollars, from the agent.
+    cost: Option<f64>,
+    /// The use and the reset time of each window of the limit of the plan, as in `LIMITS` (only Claude).
+    limits: [Option<(f64, i64)>; 2],
     /// The place of each tool call in `items`, by its ID.
     tools: HashMap<String, usize>,
 }
@@ -81,8 +104,48 @@ impl Log {
                 self.push(Item::Question { state, questions, answers })
             }
             "update" => self.update(&event["update"]),
+            "setup" => {
+                self.set_options(text_of(&event["model"]), text_of(&event["effort"]));
+                None
+            }
             _ => None,
         }
+    }
+
+    /// All the options of the agent. A new model makes the model that answered old.
+    fn set_options(&mut self, model: Option<String>, effort: Option<String>) {
+        if model != self.model {
+            self.real_model = None;
+        }
+        (self.model, self.effort) = (model, effort);
+    }
+
+    /// The model, the effort and the context, for the line below the field. Only what is known.
+    pub fn facts(&self) -> Vec<String> {
+        let model = self.real_model.clone().or_else(|| self.model.clone());
+        let context = self
+            .context
+            .filter(|(_, size)| *size > 0)
+            .map(|(used, size)| format!("Context: {}% ({}/{})", used * 100 / size, count(used), count(size)));
+        [model, self.effort.clone(), context].into_iter().flatten().collect()
+    }
+
+    /// The cost for the line below the field. `None`: not known, or zero.
+    pub fn cost_text(&self) -> Option<String> {
+        let cost = self.cost.filter(|c| *c > 0.)?;
+        Some(if cost < 0.01 { "<$0.01".into() } else { format!("${cost:.2}") })
+    }
+
+    /// The use of the limit of the plan and, for the tooltip, the time when each window starts again.
+    /// A window that started again after the last update has an old number, so it does not show.
+    pub fn limit_text(&self, now: i64, tz: &TimeZone) -> Option<(String, String)> {
+        let windows = LIMITS.iter().zip(self.limits).filter_map(|((_, name), window)| {
+            let (used, resets) = window.filter(|(_, resets)| *resets > now)?;
+            let text = format!("{name}: {:.0}%", used * 100.);
+            Some((text, format!("{name} limit starts again at {}", local_text(resets, tz))))
+        });
+        let (text, times): (Vec<_>, Vec<_>) = windows.unzip();
+        (!text.is_empty()).then(|| (text.join(" · "), times.join("\n")))
     }
 
     /// The items around `ix` that are tool calls or thoughts with nothing between them.
@@ -165,12 +228,53 @@ impl Log {
                 }
             }
             "usage_update" => {
-                self.context = Some((update["used"].as_i64()?, update["size"].as_i64()?));
+                if let (Some(used), Some(size)) = (update["used"].as_i64(), update["size"].as_i64()) {
+                    self.context = Some((used, size));
+                }
+                if update["cost"]["currency"] == "USD"
+                    && let Some(amount) = update["cost"]["amount"].as_f64()
+                {
+                    self.cost = Some(amount);
+                }
+                if let Some(model) = text_of(&update["_meta"]["_claude/model"]) {
+                    self.real_model = Some(model);
+                }
+                let windows = &update["_meta"]["_claude/rateLimit"]["unifiedWindows"];
+                for (last, (key, _)) in self.limits.iter_mut().zip(LIMITS) {
+                    let window = &windows[key];
+                    if let (Some(used), Some(resets)) = (window["utilization"].as_f64(), window["resetsAt"].as_i64()) {
+                        *last = Some((used, resets));
+                    }
+                }
+                None
+            }
+            "available_commands_update" => {
+                let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+                let list = update["availableCommands"].as_array()?.iter();
+                let command = |c: &Value| {
+                    let (name, description) = (text(&c["name"]), text(&c["description"]));
+                    Command { name, description, hint: text(&c["input"]["hint"]) }
+                };
+                self.commands = list.map(command).filter(|c| !c.name.is_empty()).collect();
+                None
+            }
+            "config_option_update" => {
+                let options = update["configOptions"].as_array()?;
+                let value =
+                    |category: &str| text_of(&options.iter().find(|o| o["category"] == category)?["currentValue"]);
+                self.set_options(value("model"), value("thought_level"));
                 None
             }
             _ => None,
         }
     }
+}
+
+/// The windows of the limit of the plan: the key of the Claude adapter and the name on the screen.
+const LIMITS: [(&str, &str); 2] = [("five_hour", "5h"), ("seven_day", "Week")];
+
+fn text_of(value: &Value) -> Option<String> {
+    value.as_str().filter(|t| !t.is_empty()).map(Into::into)
 }
 
 /// The words for one kind of work in the line of a group: the text before the number, one, more than one.
@@ -350,6 +454,21 @@ mod tests {
         assert_eq!(log.items, [Item::Thought("Hm".into()), Item::Agent("Hello".into())]);
     }
 
+    #[test]
+    fn each_list_of_commands_replaces_the_old_one() {
+        let list =
+            |commands: Value| json!({"sessionUpdate": "available_commands_update", "availableCommands": commands});
+        let first = json!([{"name": "old", "description": "a"}]);
+        let second = json!([{"name": "compact", "description": "b", "input": {"hint": "focus"}}, {"name": "cost"}]);
+        let log = log(&[list(first), list(second)]);
+        let command = |name: &str, description: &str, hint: &str| Command {
+            name: name.into(),
+            description: description.into(),
+            hint: hint.into(),
+        };
+        assert_eq!(log.commands, [command("compact", "b", "focus"), command("cost", "", "")]);
+    }
+
     fn call(id: &str, kind: &str, file: &str) -> Value {
         let locations = if file.is_empty() { json!([]) } else { json!([{"path": file}]) };
         json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": kind, "status": "completed", "locations": locations})
@@ -440,6 +559,79 @@ mod tests {
         assert_eq!((tool.title.as_str(), tool.status.as_str(), tool.input.as_str()), ("Run", "completed", "ls"));
         assert_eq!(tool.parts, [Part::Text("ok".into())]);
         assert_eq!(log.items.len(), 2);
+    }
+
+    fn usage(cost: Value) -> Value {
+        json!({"sessionUpdate": "usage_update", "used": 66_000, "size": 1_000_000, "cost": cost})
+    }
+
+    fn usd(amount: f64) -> Value {
+        usage(json!({"amount": amount, "currency": "USD"}))
+    }
+
+    #[test]
+    fn the_line_has_the_model_and_the_effort_of_each_source() {
+        let mut log = Log::default();
+        log.apply(&json!({"kind": "setup", "model": "opus", "effort": "high"}));
+        assert_eq!(log.facts(), ["opus", "high"]);
+
+        // The model that answers wins, also with no `used` and `size`.
+        let real = json!({"sessionUpdate": "usage_update", "_meta": {"_claude/model": "claude-opus-5-6"}});
+        log.apply(&json!({"kind": "update", "update": real}));
+        assert_eq!(log.facts(), ["claude-opus-5-6", "high"]);
+        // A new start with the same model keeps it.
+        log.apply(&json!({"kind": "setup", "model": "opus", "effort": "high"}));
+        assert_eq!(log.facts(), ["claude-opus-5-6", "high"]);
+
+        let options = |list: Value| json!({"kind": "update", "update": {"sessionUpdate": "config_option_update", "configOptions": list}});
+        log.apply(&options(json!([
+            {"id": "m", "category": "model", "currentValue": "sonnet"},
+            {"id": "e", "category": "thought_level", "currentValue": "low"},
+        ])));
+        assert_eq!(log.facts(), ["sonnet", "low"]);
+        // A model with no effort levels has no effort option.
+        log.apply(&options(json!([{"id": "m", "category": "model", "currentValue": "haiku"}])));
+        assert_eq!(log.facts(), ["haiku"]);
+    }
+
+    #[test]
+    fn the_cost_stays_and_shows_only_when_it_is_more_than_zero() {
+        let mut log = log(&[usd(0.27)]);
+        assert_eq!(log.facts(), ["Context: 6% (66k/1.0M)"]);
+        assert_eq!(log.cost_text().as_deref(), Some("$0.27"));
+        // An update with no cost, or with a different currency, keeps the last one.
+        for cost in [Value::Null, json!({"amount": 9.0, "currency": "EUR"})] {
+            log.apply(&json!({"kind": "update", "update": usage(cost)}));
+            assert_eq!(log.cost_text().as_deref(), Some("$0.27"));
+        }
+        assert_eq!(self::log(&[usd(0.)]).cost_text(), None);
+        assert_eq!(self::log(&[usd(0.004)]).cost_text().as_deref(), Some("<$0.01"));
+        assert_eq!(self::log(&[usage(json!({"amount": 1.0, "currency": "EUR"}))]).cost_text(), None);
+        // An agent with no cost, for example Codex.
+        assert_eq!(self::log(&[usage(Value::Null)]).cost_text(), None);
+    }
+
+    #[test]
+    fn the_limit_of_the_plan_shows_until_its_window_starts_again() {
+        let limit = |windows: Value| json!({"sessionUpdate": "usage_update", "_meta": {"_claude/rateLimit": {"unifiedWindows": windows}}});
+        let example = limit(json!({
+            "five_hour": {"utilization": 0.79, "resetsAt": 1_798_251_600, "status": "allowed"},
+            "seven_day": {"utilization": 0.29, "resetsAt": 1_798_466_400, "status": "allowed"},
+        }));
+        let text = |log: &Log, now| log.limit_text(now, &TimeZone::UTC).map(|(text, _)| text);
+        let mut log = log(&[example]);
+        let (line, tooltip) = log.limit_text(1_798_000_000, &TimeZone::UTC).unwrap();
+        assert_eq!(line, "5h: 79% · Week: 29%");
+        assert_eq!(tooltip, "5h limit starts again at 2026-12-26 02:20\nWeek limit starts again at 2026-12-28 14:00");
+
+        // No data, or bad data, keeps the last windows.
+        for update in [usd(0.1), limit(json!("bad")), limit(json!({"five_hour": {"utilization": "high"}}))] {
+            log.apply(&json!({"kind": "update", "update": update}));
+            assert_eq!(text(&log, 1_798_000_000).as_deref(), Some("5h: 79% · Week: 29%"));
+        }
+        assert_eq!(text(&log, 1_798_251_600).as_deref(), Some("Week: 29%"));
+        assert_eq!(text(&log, 1_798_466_400), None);
+        assert_eq!(text(&self::log(&[usd(0.1)]), 0), None);
     }
 
     #[test]

@@ -582,6 +582,7 @@
 - **Date**: 2026-12-24 · **Status**: Accepted (changes P-53 and P-80)
 - **Decision**: The human can talk with an agent in a project with no card. The agent works through ACP in the repository folder and gets only the message of the human. A checkbox for each new conversation also sends the instructions and the memory of the project, and it is off at the start. The conversation stays until the human deletes it, and its cost stays after that. The end of an answer sends a notification, but does not count in "Waiting for me". A message to an ended conversation continues it.
 - **Reason**: Request of the human (2026-12-24), who selected these rules. A question about the code does not need a card.
+- **Changed by**: P-111 (the checkbox is on at the start).
 - **Consequence**: The row in `agent_sessions` is the conversation, with the kind `chat` and a title. There is no new table. An agent with no ACP uses "Run agent" in a terminal. Without the checkbox, the agent does not know the instructions and the memory of the project. The text goes one time, before the first message, because the conversation of the agent keeps it. The cost has the source "Conversations". The budget of the day counts it and does not stop it.
 
 ## P-90 — The git server of a project
@@ -695,3 +696,264 @@
 - **Decision**: The agent of a conversation of a project can start a plan, only when the human asks. A conversation has one open plan at a time. "Ask for changes" goes to the conversation, and starts it again when it ended. Only the human approves or discards the plan. This changes P-35.
 - **Reason**: Request of the human (2026-12-25). A different agent did not know what the human and the first agent discussed.
 - **Consequence**: The agent learns the approval or the discard with the next message of the human, because a message at once costs a turn. The approval does not end the conversation, and its cost stays in "Conversations". When the conversation ends before the first draft, the plan is `failed`. After the delete of the conversation, a new planner does the changes.
+
+## P-106: First commit of a new project
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: In the dialog "New project", the user can start the repository of a folder with no git or no commits. Kartaro never runs `git init` or a commit without a click. For a folder with files, the user sees the list and confirms it. A folder with no files gets an empty commit with no confirmation. A git error shows in the dialog, and the user can make the project without git. The home, the root of a disk and a folder with another repository in it are refused. Suspect files get an alert that does not stop the commit. Kartaro makes no `.gitignore`, changes no git config, adds no remote and does not push.
+- **Reason**: Request of the human (2026-12-25). Worktrees need a repository with a commit.
+- **Consequence**: The core has the rules (business rules, 27). CLI, MCP, Settings and `kartaro doctor` do not change.
+
+## P-107 — A conversation shows why its process failed
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: Kartaro writes the last error line of a failed `acp-exec` in the events of the conversation. The board starts only its own program: the file at the path of the running program, also after a new build. When the file does not exist, the start fails with an error. Kartaro does not use the `kartaro` of the PATH in its place.
+- **Reason**: The human asked for it (2026-12-25). A new build replaced the file of the open board. The board then started an older `kartaro` from the PATH, which could not open the database, and the conversation ended with no text.
+- **Consequence**: The program at the path can be newer than the open board. It can migrate the database.
+
+## P-108 — Alerts that go out of the computer use a command of the user
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: A command of the user sends an alert, with templates for ntfy, Slack and Telegram. It is off by default. The user selects when (`always`, `board_closed`, `unanswered`) and which events. The events are independent of the local notifications. An alert always has the title and the text. The text of the card goes in environment variables. An error has no part of the command or of its output.
+- **Reason**: No new HTTP dependency (changed by P-117) and no server of Kartaro. A card text in the command can run code, and the command can have tokens.
+- **Consequence**: The text passes through the service that the user selects. The GUI and the guide must say this.
+- **Change (2026-12-26, kartaro#86)**: The templates are gone, because Telegram, Slack and ntfy have their own send (P-119, P-120, P-121). The command and its variables stay. Kartaro does not change a saved command.
+
+## P-109 — The queue of the external alerts is in SQLite and records no event
+
+- **Date**: 2026-12-25 · **Status**: Accepted (P-118 adds `alert_deliveries`)
+- **Decision**: The table `alerts`, with a unique key, holds the alerts, and `alert_cursor` holds the last event read. Writes of these tables are internal control: they record **no event**. This is an exception to rule 2 of `AGENTS.md`.
+- **Reason**: The GUI and `kartaro work` can collect at the same time, and each event must give one alert. An event for a write of the queue would wake another collect.
+- **Consequence**: A board that only watches events does not see a change of the queue.
+
+## P-110 — A process apart sends the external alerts, with a claim in the database
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The step of the dispatcher collects the alerts and starts `kartaro alert-exec`. It reads `[alerts]` from `config.toml`, not the config that the GUI has in memory. The process claims each alert for 90 s before the send.
+- **Reason**: A command can take 30 s. An old empty command in an open board would empty the queue. The claim lets another process send the alert of a dead one.
+- **Consequence**: An alert can go out two times when the process dies after the send and before it writes the result.
+
+## P-111 — The order of the conversations and the context by default
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes P-89)
+- **Decision**: The conversations of a project have the order of their creation, the newest first. A message, a new start or a different event does not change it. The checkbox that sends the instructions and the memory of the project is on for each new conversation. The human can clear it.
+- **Reason**: Request of the human (2026-12-25). A list that moves is difficult to use, and the human usually wants the agent to know the project.
+- **Consequence**: The age in a row is the time since the creation, not since the last start.
+
+## P-112 — Unread answers of the conversations of a project
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes P-89)
+- **Decision**: A conversation of a project is unread when the agent finished an answer, or its process ended during an answer, and the human did not see it after that. It is seen when it shows in an active window. This does not count in "Waiting for me" and does not change the notifications.
+- **Reason**: Request of the human (2026-12-25).
+- **Consequence**: Migration 61 adds `agent_sessions.unread`, so all windows show the same state. Old conversations stay seen. Cards, plans and schedules have no unread mark.
+
+## P-113 — The human can pin a conversation of a project
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes P-89)
+- **Decision**: The human can pin and unpin a conversation of a project. An agent cannot. Both groups have the order of creation.
+- **Reason**: Request of the human (2026-12-25).
+- **Consequence**: Migration 62 adds `agent_sessions.pinned`, so all windows show the same state. There is no MCP tool or CLI command to pin.
+
+## P-114 — An idle conversation of a project closes after 1 hour
+
+- **Date**: 2026-12-25 · **Status**: Accepted (changes P-89)
+- **Decision**: The process of the agent of a conversation of a project closes 1 hour after the end of its last answer. The time is fixed, with no setting. It stays open while the agent works, while a request or a message is open, while a plan of the conversation is open, and when the agent cannot continue a conversation.
+- **Reason**: Request of the human (2026-12-25). One idle agent uses about 350 MB of memory, and Kartaro can continue the conversation.
+- **Consequence**: The close also stops a program that the agent left in the background. The next message starts the agent again. A message at the moment of the close gets an error, and the human sends it again. Cards, plans and schedules do not change.
+
+## P-115 — The file of events has the model and the effort in use
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: At each start of an ACP conversation, Kartaro writes the event `setup` with the model and the effort in use. The value of the agent has priority over the choice of the human. A start with a chosen model or effort still fails when the agent has no option for it.
+- **Reason**: The GUI will show them. Request of the human (2026-12-26).
+- **Consequence**: No database migration. Old conversations do not have the event.
+
+## P-116 — The secrets of the integrations are in a private file
+
+- **Date**: 2026-12-26 · **Status**: Accepted (extends P-108)
+- **Decision**: The settings of Telegram, Slack and ntfy are in `[integrations]` of `config.toml`. Their tokens, webhook URL and topic are in `secrets.toml` of the data folder, which only the user can read. They are not in the keyring. Each destination has its own events; `[alerts] muted` is only for the command. The ntfy token is optional.
+- **Reason**: `kartaro work` can run with no graphical session, where no keyring is open. Request of the human (2026-12-26). A public ntfy topic has no token.
+- **Consequence**: A program of the user that runs outside the sandbox can read the file.
+
+## P-117 — The integrations send with a Rust HTTP library
+
+- **Date**: 2026-12-26 · **Status**: Accepted (changes P-108)
+- **Decision**: The core sends HTTP with `ureq` 3, `rustls` with the provider `aws-lc-rs`, and the certificates of the system. The feature `socks-proxy` of `ureq` is on, so a SOCKS proxy of the environment applies. It does not call `curl` for the integrations. On Windows, `aws-lc-rs` can use its prebuilt NASM objects. `deny.toml` does not change: no new license needs it.
+- **Reason**: Request of the human (2026-12-26). The certificates of the system let the server of a company work. `rustls` and `ureq` use `aws-lc-rs` by default, and `rustls` marks `ring` as deprecated.
+- **Consequence**: The build compiles the C code of `aws-lc-rs`, so it needs a C compiler. The release binary for Linux x86-64 is 3.7 MB larger when it uses the client (54.4 MB to 58.1 MB, `make release`, 2026-12-26).
+
+## P-118 — Each destination of an alert has its own delivery
+
+- **Date**: 2026-12-26 · **Status**: Accepted (changes P-109 and P-110)
+- **Decision**: The table `alerts` has the event, and `alert_deliveries` has the state, the attempts and the result of each destination. Migration 63 moves the pending alerts to a delivery of `command`. `alert-exec` sends to the destinations at the same time, one send for each. The wait before another attempt is at least 60 s, also when the service asks for less.
+- **Reason**: A failure of one destination must not send again to another one, and a slow one must not hold the others. Request of the human (2026-12-26).
+- **Consequence**: The writes of `alert_deliveries` record no event, as in P-109. The last result of a destination goes away with its alert.
+
+## P-119 — How Kartaro connects and sends to Telegram
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The user connects a chat with a link that has a random code, and Kartaro reads `getUpdates` in polls of 2 s for 5 minutes at most. It accepts only the message with this code. The messages use the parse mode HTML.
+- **Reason**: The user does not look for the chat ID, and another person who finds the bot cannot become the destination. HTML needs only 3 escaped characters.
+- **Consequence**: During the connection, Kartaro reads and confirms the other messages that wait for the bot. A cancel can take the time of one poll.
+
+## P-120 — How Kartaro sends to Slack
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: The webhook and the bot send the same blocks with `mrkdwn` and `verbatim`. A webhook must start with `https://hooks.slack.com/`, also at the send. A bot reads 50 pages of channels at most. Each error that Slack does not mark as temporary has no other attempt.
+- **Reason**: The request of the human asks for the two ways (2026-12-26). `verbatim` stops the automatic mentions, and the check of the address stops a send of a card to another host.
+- **Consequence**: A webhook of GovSlack (`slack-gov.com`) does not work.
+
+## P-121 — ntfy gets a JSON message, with high priority for what needs the human
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: An alert goes to ntfy as JSON to the root of the server. The priority is high for a question, a waiting agent, the failures, a stopped card, the daily budget and the usage limit. It is default for a card in review and a ready plan. A new topic is `kartaro-` and 24 random characters.
+- **Reason**: The human selected the events with high priority (2026-12-26). JSON accepts a title with any character.
+- **Consequence**: The GUI can offer a random topic. No error and no log line has the topic or the token.
+
+## P-122 — A project can have many reviewers
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: A project has 8 reviewers at most, and all of them must approve. `review` stays the first reviewer (ID 0) and its `enabled` turns the full step on or off. The reviewers run in sequence by default, and the human can select parallel. In sequence, the first `changes` stops the round. In parallel, the runs that work finish, the others do not start, and the card goes back to the author with all the comments. After the correction, all review again. Each run of a reviewer counts in `max_runs`. The card moves to `done` by itself only with `auto_approve` (P-84).
+- **Reason**: The human selected these rules (2026-12-26). The first reviewer in `review` lets an old workflow load with no migration.
+- **Consequence**: The preset needs `4 * (1 + reviewers) + 4` runs for a card. kartaro#87 only saves the configuration: the dispatcher starts the first reviewer.
+
+## P-123 — The reviewers work in sequence, and all must approve
+
+- **Date**: 2026-12-26 · **Status**: Accepted
+- **Decision**: A run has the ID of its reviewer and the number of its round. The next reviewer starts only after the approval of all before it. A round that the human starts with "Send to reviewer" has all the reviewers of that moment. No round has a reviewer that was added after its start. Only the `approve` that completes a round permits the automatic merge. When the human removes the last reviewer that did not approve, the card waits for the human (2026-12-26). `stalled_cards` lists each approved card of an automatic project that waits for the human (2026-12-26).
+- **Reason**: The request of the human (P-122). The number of the round also tells a send of the human, so no more data is necessary.
+- **Consequence**: Parallel reviewers work in sequence until a later change.
+
+## P-124 — Reviewers can work in parallel
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: With the order `parallel`, all the reviewers of a round start, each one in a slot. After a `changes`, the reviewers at work finish, the others do not start, and the card goes back with all the comments. `review_task` takes the number of the run in the optional `run`; the prompt has it. Kartaro does not use an environment variable for it, because we do not know if each CLI gives it to the MCP server.
+- **Reason**: The review ends sooner (decision of the human for P-122).
+- **Consequence**: The reviewers of a card share its folder.
+
+
+## P-125 — A `/` command in a conversation goes alone
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: A message that starts with `/` and the name of a command of the agent goes to the agent with no context, no news and no text about questions. The next normal message gets them. Kartaro does not save the first context for another process.
+- **Reason**: The agent can fail to see the command, or read the added text as an argument (decision of the human).
+- **Consequence**: When the process ends after a command and before a normal message, the first context is lost.
+
+## P-126 — The message field of a conversation has its own menu of commands
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: The menu is a Kartaro element above the field. It takes the actions of its keys before the `Textarea` (`capture_action`). A choice replaces the first word and keeps the text after it.
+- **Reason**: The `Textarea` of `gpui-component` has no completion. Only the `Editor` has it.
+- **Consequence**: `@` can use the same rows.
+
+## P-127 — A `@path` in a conversation also goes as a `resource_link`
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: `files.rs` in the core lists and searches the files of the folder of the conversation with git. At the send, each `@path` that is in this folder adds a `resource_link` block. Its name is the real path relative to the folder, so a symbolic link in the folder gives its target.
+- **Reason**: ACP has no search of files: the client does it. The link tells the agent which file the human means.
+- **Consequence**: The content of the file does not go in the message.
+
+## P-128 — The menu of `@` uses the menu of the commands
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: A word with `@` at the cursor shows the files of the core in the menu of P-126. The GUI reads the list and searches it out of the thread of the interface, and drops a late result. During a search, the rows of the text before stay, if they agree with the new text. A folder with a space in its path keeps both quotes, with the cursor before the last one. `esc` moves the cursor after the quote and a space.
+- **Reason**: The rows do not flicker, and the mention of a folder stays valid after `esc`.
+- **Consequence**: A change of the files shows at the next opening of the menu.
+
+## P-129 — The timeline of a plan comes from the history of the cards
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: The core calculates the phases of each card from `task_changes`, with no migration. A card that left `done` loses its mark until the next `done`, also when it waits in `todo` or `backlog`. When it is archived before that, its bar ends at the archive, as for a card with no `done`.
+- **Reason**: Decision of the human. The last cycle of a card tells its state. `events` cannot be the source, because Kartaro deletes its old rows.
+- **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md). The GUI only draws them.
+
+## P-130 — A project has a team of agent presets
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: A member of a team belongs to one project. It is a preset of an agent with a name, the text "when to use" and a guideline. Only the human changes the team. An archive keeps the member. The name is unique among the active members, in any case of the letters.
+- **Reason**: Decision of the human. The team is the base to give cards and plans to a member.
+- **Consequence**: The rules are in [business-rules/projects.md](../business-rules/projects.md) (rule 30). Migration 66 adds `team_members`. The core compares the names in Rust, because `NOCASE` of SQLite knows only ASCII.
+
+## P-131 — A member of a team writes its own memory
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: Each member has a list of notes. The member adds, changes and deletes them with no approval, also the notes of the human. The human can do the same in all the lists. The history is in its own table.
+- **Reason**: Decision of the human. The human must see each change, and Kartaro deletes the old rows of `events`.
+- **Consequence**: The rules are in [business-rules/projects.md](../business-rules/projects.md) (rule 30). The core takes the ID of the member that the agent speaks as, and the caller must give the correct one. Migration 67 adds `member_notes` and `member_note_changes`.
+
+## P-132 — A choice of an agent can be a member
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: `AgentChoice` has `member`. A choice is a member or a standalone agent. The core fills the preset at the start of each run. The reserve agent and a plan cannot have a member. The archive of a member removes all its uses, also from the finished cards, and removes its rows of "Agents by card".
+- **Reason**: One path for all the choices. The human decided that the finished cards also lose the member, so an archived member never works again. A row of "Agents by card" with no agent is not valid.
+- **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md) and [business-rules/projects.md](../business-rules/projects.md) (rule 30). Migration 68 adds `member_id`.
+
+## P-133 — A new conversation gets the context of its member
+
+- **Date**: 2026-12-26. **Status**: Accepted.
+- **Decision**: The core puts the guideline and the memory of the member before the first prompt of each new conversation. The script of each start sets or removes `KARTARO_MEMBER`. "Run agent" of a card with a member runs as the member when the CLI is the one of the member (decision of the human). A prompt that is a command stays first.
+- **Reason**: The script is the one path of all the run modes and of the sandbox. A command after other text does not run.
+- **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md) ("Context of a member"). Migration 69 adds `agent_sessions.member_id`.
+
+## P-134 — A member stays when a conversation continues and with the reserve agent
+- **Decision** (2026-12-26): The `changes` of a card continue a conversation only with the same member. In a plan with one agent, each member continues its own conversation. A card has a member when the card, "Agents by card" or the rule gives one (decision of the human). The reserve agent takes the CLI, the model and the effort, and the run keeps the member.
+- **Reason**: Two members with the same CLI must not share a conversation. The identity and the memory belong to the work, not to the CLI.
+- **Consequence**: The rules are in [business-rules/workflow.md](../business-rules/workflow.md).
+
+## P-135 — A plan suggests members, and a member can plan
+- **Decision** (2026-12-26): The agent of a plan can give a member to each draft card, by name. The human changes it and approves. The list of the team goes at the end of the prompt "Plan", also when the user changed the prompt. The planner can be a member, and a plan of a conversation has the member of the conversation.
+- **Reason**: The planner knows the work of each card. Only the approval of the human assigns a member.
+- **Consequence**: The rules are in [business-rules/code.md](../business-rules/code.md), rule 21. Migration 70 adds `plans.member_id`. `create_task` and `update_task` have no field for a member.
+
+## P-136 — The page Team of the project settings
+- **Decision** (2026-12-26): The human makes and changes the team on the page "Team" of the project settings. The form is on the page, not in a second dialog. The dialog "Archive" names the uses and says that they go back to the default agent. The test data (`kartaro dev seed`) has a team in the project `seed` only.
+- **Reason**: The page follows the other pages of a project.
+- **Consequence**: See [gui/settings.md](../gui/settings.md).
+
+## P-137 — The human sees and edits the memory of a member
+- **Decision** (2026-12-26): The memory of a member opens on the page "Team". It has the notes and a closed list "History". The history has no undo; the human copies the old text. The memory of an archived member is read only.
+- **Reason**: A member writes with no approval, so the human must see, correct and examine each change.
+- **Consequence**: See [gui/settings.md](../gui/settings.md).
+
+## P-138 — The human selects a member where an agent is selected
+- **Decision** (2026-12-26): The agent fields list the members of the team before the CLIs. A member has no fields for the profile, the model and the effort. The GUI shows the name of the member, with the CLI as the second text. A member "can review their own work" when the stage "Reviewer" is on, the member is a reviewer, and the member is also the author of the stage "Author" or of a row of "Agents by card". The card shows the warning when its member is a reviewer. The warning does not stop a save.
+- **Reason**: A review by the same member is weak, but the human can want it.
+- **Consequence**: `Workflow::reviews` and `Workflow::self_reviewers` have the rule. See [gui/agents.md](../gui/agents.md).
+
+## P-139 — The draft of a plan shows the members
+- **Decision** (2026-12-26): The plan dialog offers the members as the planner. A draft card shows its member, and its fields have a selector with the active members and "No member". A card with an archived member shows "No member" and the name in a note. A project with no team shows nothing new.
+- **Reason**: The human must see and change who does each card before the approval.
+- **Consequence**: See [gui/agents.md](../gui/agents.md). The draft keeps the ID of an archived member, and the approval drops it (P-135).
+
+## P-140 — The filter `member:` finds the cards of a member
+- **Decision** (2026-12-26): `member:<name>` matches a card that the member is assigned to, or that has a run of the member (each state, also as the reviewer) or a "Run agent" conversation of the member. The rules of the workflow do not count while they make no run on the card.
+- **Reason**: Decision of the human (plan of kartaro#112): see all that a member did or will do. The rules of the workflow apply to many cards, so with them the filter would not separate the cards.
+- **Consequence**: A card in the result can show the label of another member. No `has:member` and no `no:member`. See [search.md](../search.md).
+
+## P-141 — Each card has a timeline
+- **Decision** (2026-12-27): The rules of the phases of P-129 also apply to one card with no plan. `Service::card_timeline` reads it.
+- **Reason**: Decision of the human (plan of kartaro#114): see on the card a timeline as on the plan.
+- **Consequence**: No new events and no new phases. See [business-rules/workflow.md](../business-rules/workflow.md).
+
+## P-142 — A card can have its own reviewers
+- **Decision** (2026-12-27): `tasks.reviewers` has the choice of the human: reviewers of the project and members. NULL = the card follows the project. Two empty lists = no reviewer. A choice with reviewers also applies when the step "Reviewer" is off.
+- **Reason**: Decision of the human (plan of kartaro#115): choose the reviewers of each card.
+- **Consequence**: An archived member and a removed reviewer stay in the saved choice and are ignored, so a restored member comes back. At the limit of 8, the reviewers of the project stay and the last members stay out. See [business-rules/workflow.md](../business-rules/workflow.md).
+
+## P-143 — A review round keeps the reviewers of its start
+
+- **Decision** (2026-12-27): The runs use the reviewers of the card (P-142). A round keeps the choice of its start, so a change counts in the next round. With no required reviewer, a card has no approval and no automatic merge. A choice with reviewers does not turn on the step "Changes".
+- **Reason**: Decision of the human (plan of kartaro#115). A change during a round must not change who must approve it, and an empty list is not an approval.
+- **Consequence**: `tasks.round_reviewers` has the choice of the present round. A card that follows the project keeps the behavior of P-123. See [business-rules/workflow.md](../business-rules/workflow.md).
+
+## P-144 — A plan can choose the reviewers of each card
+
+- **Decision** (2026-12-27): A draft card can have a choice of reviewers (P-142). The agent sends an exact list of names, and the human can change the choice. The approval saves it on the card.
+- **Reason**: Decision of the human (plan of kartaro#115): choose the reviewers already in the plan.
+- **Consequence**: A list with all the reviewers of the project becomes "all of the project". The prompt "Plan" says nothing about reviewers when there is nothing to choose. See [business-rules/code.md](../business-rules/code.md).
+
+## P-145 — A member can have its own reserve agent
+
+- **Decision** (2026-12-27): A member has an agent and, if the human wants, a reserve agent. During a usage limit the order is: the agent of the member, its reserve agent, the reserve agent of the project (P-95). A run waits for the reset only when none of them can start. All the other rules of P-95 and P-134 apply.
+- **Reason**: Decision of the human (2026-12-27). The members have different work, so one reserve agent for the project is not correct for all of them.
+- **Consequence**: `team_members.reserve` has the choice. `find_reserve` in `crates/core/src/service_workflow.rs` selects the agent, for the cards and the schedules. See [business-rules/workflow.md](../business-rules/workflow.md).

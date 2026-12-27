@@ -17,7 +17,7 @@ use kartaro_core::{
 };
 
 use super::terminals::TerminalState;
-use super::workflow::{run_icon, run_text};
+use super::workflow::run_icon;
 use super::{KartaroApp, Scope, count_pill, owner_chip, tooltip_text};
 use crate::theme;
 use crate::theme::px;
@@ -71,6 +71,8 @@ pub(super) struct Row {
     pub(super) id: SharedString,
     pub(super) icon: AnyElement,
     pub(super) agent: String,
+    /// The member of the team and the name of its CLI. With it, the row shows them in place of `agent`.
+    pub(super) member: Option<(String, String)>,
     pub(super) reference: Option<String>,
     pub(super) title: String,
     pub(super) project: String,
@@ -164,7 +166,7 @@ impl KartaroApp {
         if self.scope != Some(Scope::Agents) || self.terminal_open.is_some() || self.plan_page.is_some() {
             return None;
         }
-        let runs = self.board_runs.values().filter(|r| r.headless()).map(|r| r.id).collect();
+        let runs = self.all_runs().filter(|r| r.headless()).map(|r| r.id).collect();
         let lines = self
             .terminals
             .iter()
@@ -205,9 +207,9 @@ impl KartaroApp {
             let left = |t: Task| matches!(t.status, Status::Review | Status::Done | Status::Archived);
             r.verdict.is_some() || (r.rule != RuleKind::Review && task(r.task_id).is_some_and(left))
         };
-        let active = self.board_runs.values().filter(|r| r.in_background() && r.state == RunState::Running);
+        let active = self.all_runs().filter(|r| r.in_background() && r.state == RunState::Running);
         self.agents_view.ending = active.filter(finished).map(|r| r.id).collect();
-        let runs = self.board_runs.values().chain(&self.agents_view.recent);
+        let runs = self.all_runs().chain(&self.agents_view.recent);
         self.agents_view.titles =
             runs.filter_map(|r| task(r.task_id).map(|t| (r.reference.clone(), t.title))).collect();
     }
@@ -216,9 +218,11 @@ impl KartaroApp {
     pub(super) fn agents_count(&self, cx: &gpui::App) -> (usize, bool) {
         let working = |r: &&Run| r.state.active() && r.state != RunState::Waiting;
         let own = |r: &&Run| self.in_view(&r.project);
-        let mut cards: HashSet<&str> =
-            self.board_runs.values().filter(own).filter(working).map(|r| r.reference.as_str()).collect();
-        let waits = |id: &i64| self.board_runs.get(id).is_some_and(|r| !working(&r));
+        // Each reviewer of a card is one agent.
+        let runs_at_work = self.all_runs().filter(own).filter(working).count();
+        let mut cards: HashSet<&str> = HashSet::new();
+        let has_run = |r: &str| self.board_runs.values().any(|run| run.reference == r);
+        let waits = |id: &i64| self.board_runs.contains_key(id);
         let at_work = self.agents_view.at_work.iter().filter(|(id, r)| !waits(id) && self.in_view(key_of(r)));
         cards.extend(at_work.map(|(_, r)| r.as_str()));
         let mut projects = 0;
@@ -228,7 +232,7 @@ impl KartaroApp {
             }
             match &t.reference {
                 Some(r) => {
-                    if !self.board_runs.values().any(|run| &run.reference == r) {
+                    if !has_run(r) {
                         cards.insert(r);
                     }
                 }
@@ -238,7 +242,7 @@ impl KartaroApp {
         let runs = || self.schedules.runs.iter().filter(|r| self.in_view(&r.project));
         let failed = self.board_runs.values().filter(own).any(|r| r.state == RunState::Failed)
             || runs().any(|r| r.state == ScheduleState::Failed);
-        (cards.len() + projects + runs().filter(|r| r.state.active()).count(), failed)
+        (runs_at_work + cards.len() + projects + runs().filter(|r| r.state.active()).count(), failed)
     }
 
     pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -246,7 +250,7 @@ impl KartaroApp {
         let mut attention = Vec::new();
         let mut working = Vec::new();
         let mut shown: HashSet<String> = HashSet::new();
-        let mut runs: Vec<&Run> = self.board_runs.values().filter(|r| self.in_view(&r.project)).collect();
+        let mut runs: Vec<&Run> = self.all_runs().filter(|r| self.in_view(&r.project)).collect();
         runs.sort_by_key(|r| std::cmp::Reverse(r.id));
         for run in runs {
             shown.insert(run.reference.clone());
@@ -285,6 +289,7 @@ impl KartaroApp {
             let row = Row {
                 id: format!("agent-terminal-{id}").into(),
                 icon: super::terminals::state_icon(state, ("agent-terminal-state", id), cx),
+                member: self.member_label(&agent, s.member),
                 agent,
                 reference,
                 title,
@@ -312,6 +317,7 @@ impl KartaroApp {
                 id: format!("agent-talk-{id}").into(),
                 icon: super::terminals::state_icon(t.state(), ("agent-talk-state", id), cx),
                 agent: t.session.agent.clone(),
+                member: self.member_label(&t.session.agent, t.session.member),
                 reference: t.reference.clone(),
                 title: if t.chat() { t.title.clone() } else { String::new() },
                 project: t.project.clone().unwrap_or_default(),
@@ -333,6 +339,7 @@ impl KartaroApp {
                 id: format!("agent-headless-{}", a.pid).into(),
                 icon: run_icon(RunState::Running, cx).into_any_element(),
                 agent: a.agent.clone(),
+                member: self.member_label(&a.agent, a.member),
                 title: card.map(|t| t.title.clone()).unwrap_or_default(),
                 reference,
                 project,
@@ -350,6 +357,7 @@ impl KartaroApp {
                 id: format!("agent-task-{}", t.id).into(),
                 icon: run_icon(RunState::Running, cx).into_any_element(),
                 agent: t.owner.clone().unwrap_or_default(),
+                member: None,
                 reference: Some(t.reference.clone()),
                 title: t.title.clone(),
                 project: t.project.clone(),
@@ -368,6 +376,7 @@ impl KartaroApp {
             id: format!("agent-queue-{}", t.id).into(),
             icon: run_icon(RunState::Queued, cx).into_any_element(),
             agent: String::new(),
+            member: None,
             reference: Some(t.reference.clone()),
             title: t.title.clone(),
             project: t.project.clone(),
@@ -502,7 +511,7 @@ impl KartaroApp {
             );
         }
         actions.extend(terminal.map(|id| self.terminal_button(id, cx)));
-        let current = self.board_runs.get(&run.task_id).is_some_and(|r| r.id == run.id);
+        let current = self.all_runs().any(|r| r.id == run.id);
         actions.extend(self.run_buttons(run, current, cx));
         let time = match run.ended_at {
             Some(end) => format!("{} ago", age(end, now)),
@@ -512,10 +521,11 @@ impl KartaroApp {
             id: format!("agent-run-{}", run.id).into(),
             icon: div()
                 .id(("agent-run-state", run.id as u64))
-                .tooltip(tooltip_text(run_text(run)))
+                .tooltip(tooltip_text(self.run_text(run)))
                 .child(run_icon(run.state, cx))
                 .into_any_element(),
             agent: run.choice.agent.clone(),
+            member: self.member_label(&run.choice.agent, run.choice.member),
             reference: Some(run.reference.clone()),
             title: self.agents_view.titles.get(&run.reference).cloned().unwrap_or_default(),
             project: run.project.clone(),
@@ -537,6 +547,7 @@ impl KartaroApp {
             id: format!("agent-schedule-{}", run.id).into(),
             icon: super::schedules::state_icon(run.state, cx).into_any_element(),
             agent: run.choice.agent.clone(),
+            member: self.member_label(&run.choice.agent, run.choice.member),
             reference: None,
             title: run.name.clone(),
             project: run.project.clone(),
@@ -639,8 +650,20 @@ pub(super) fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) ->
         )
         // Each cell has a fixed width, so the cells of all the rows are in line (G-133).
         .child(div().flex_none().w(px(96.)).truncate().text_right().text_xs().text_color(muted).child(row.label))
-        .child(h_flex().flex_none().w(px(104.)).when(!row.agent.is_empty(), |d| {
-            d.child(owner_chip(&row.agent, SharedString::from(format!("{}-agent", row.id)), cx))
+        .child(h_flex().flex_none().w(px(104.)).map(|d| {
+            let id = SharedString::from(format!("{}-agent", row.id));
+            match row.member {
+                // The name of the member first, then the CLI as a smaller text.
+                Some((name, cli)) => d.child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .child(owner_chip(&name, id, cx))
+                        .child(div().truncate().text_xs().text_color(muted).child(cli)),
+                ),
+                None if !row.agent.is_empty() => d.child(owner_chip(&row.agent, id, cx)),
+                None => d,
+            }
         }))
         .child(div().flex_none().w(px(56.)).text_right().text_xs().text_color(muted).child(row.time))
         .child(h_flex().flex_none().min_w(px(112.)).justify_end().gap_1().children(row.actions))

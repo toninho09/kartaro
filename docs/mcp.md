@@ -8,6 +8,10 @@ Agents start `kartaro mcp`. The transport is stdio. The server name is `kartaro`
 
 Register it with `kartaro connect` (see [cli.md](cli.md)), or by hand as a stdio server with the command `<path>/kartaro mcp`.
 
+In the sandbox of an agent, `kartaro mcp` does not open the database. It relays the messages to `kartaro mcp-serve`, outside the sandbox, through the socket of `KARTARO_MCP_SOCKET` (M-41). The first line on the socket is `board` or `talk` (`--talk`), a tab, and the data folder when `KARTARO_HOME` is set. When this folder is not the one of the server, the server replies `other`, and `kartaro mcp` opens its own database: a test or a manual run in a sandbox does not change the real board. When the connection closes, `kartaro mcp` ends with an error. The server takes the folder, so the project, and the conversation from the start of the agent, not from the client. It opens no path of the agent: the relay reads each attachment and sends its name and bytes in `files`, and the server refuses `attachments`. The relay reads the files before the check command runs, so a file that the check makes gives `cannot read`.
+
+The server of the socket is limited to the project of the agent (M-42). Each tool refuses another project: the `project` argument, `*`, a card reference, `waits_on`, `parent` and a plan number. The error is `this agent can only use the project api`. `list_projects` shows only this project, and `focus` gives no card of another project. A card of the project still shows the references and the status of linked cards of other projects, which a human made.
+
 ## Identity and project
 
 - **Agent name**: the `clientInfo.name` of the MCP handshake. It becomes the task owner. An empty name is `agent`.
@@ -35,11 +39,12 @@ The tools that take the `id` of a card also accept the name `task` (M-38). The s
 | `get_task` | `id` | Full task with description, attachments and comments. The first task of each project in a connection (also from `next_task`) ends with the memory of the project (P-43). During a review, it ends with the review notes of the other cards (M-32). A card with an active or failed run of the workflow has the line `workflow: <rule> by <agent> <state>`. A card from an issue has the line `issue: <url>`, and a card with a pull request has `pull request: <url> (<state>). The human pushes: do not push.` (`issue` and `pull_request` in the structured content, P-92). An answer comment shows the value of each question. |
 | `remember` | `note`, `project?` | `the note waits for the human in <key>`. Suggests a note for the memory of the project (P-43, M-27). |
 | `get_memory` | `project?` | The accepted notes of the project, or `the memory of <key> is empty`. |
+| `my_memory` | `add?`, `change?` (`id`, `note`), `delete?` (ID) | Only for a member of a team, see [The memory of a member](#the-memory-of-a-member). With no argument, it reads. With one of them, it makes one change with no approval. The reply is always the present list: `your memory:` and one line `- [<id>] <note>` for each note, or `your memory is empty`. Two changes in one call are an error. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `parent?`, `project?` | The new task line. `parent` makes the task a subtask, for example `api#3` (P-30). |
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `parent?`, `attachments?`, `code?`, `resolve_notes?` | The task line. `resolve_notes` has the comment IDs of the line notes that the owner solved (P-58). `parent` sets the parent task; an empty value removes it. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). `code` sends a code round, see [Code](#code). |
-| `review_task` | `id`, `verdict` (`approve`/`changes`), `comment` | The task line. For the reviewer agent that the workflow started (M-23). Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`. `approve` keeps the card in `review` for the human. In an automatic project, Kartaro then merges the card (P-84). `changes` moves it to `todo` while the project has review rounds left. |
-| `propose_plan` | `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50: `title`, `description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `was?`) | `plan <id> has <n> tasks and waits for the human`. For the agent that the human started with "Plan with agent…" (M-24), or that has a number from `start_plan` (M-40). Kartaro does not compare the agent name: the prompt gives the plan number. `waits_on` has positions in the list, from 1. A new call replaces the draft; `was` gives the old position of each task that stays. No card is created before the human approves. |
-| `get_plan` | `plan` | The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25). The numbers are the positions for `was`. An approved plan shows its final tasks. The line `waits for plans` gives the open plans that must finish first (P-85). |
+| `review_task` | `id`, `verdict` (`approve`/`changes`), `comment`, `run` (optional) | The task line. For the reviewer agent that the workflow started (M-23). Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`. `run` is the number of the run from the prompt; it is necessary when the card has more than one review run at work (P-124). A `run` of another card, of an author, with a verdict or not active is an error. `approve` keeps the card in `review` for the human. In an automatic project, Kartaro then merges the card (P-84). `changes` moves it to `todo` while the project has review rounds left, after the other reviewers at work end. |
+| `propose_plan` | `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50: `title`, `description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `was?`, `member?`, `reviewers?`) | `plan <id> has <n> tasks and waits for the human`. For the agent that the human started with "Plan with agent…" (M-24), or that has a number from `start_plan` (M-40). Kartaro does not compare the agent name: the prompt gives the plan number. `waits_on` has positions in the list, from 1. A new call replaces the draft; `was` gives the old position of each task that stays. `member` is the name of an active member of the team that fits the task, with no difference of case; an unknown name is an error with the valid names (P-135). `reviewers` is the exact list of names of reviewers of the project and of members; absent = the task follows the project, empty = no reviewer (P-144). No card is created before the human approves. |
+| `get_plan` | `plan` | The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25). The numbers are the positions for `was`. A task with a member of the team shows its name (`member:Ana`, structured `member`). A task with its own reviewers shows them (`reviewers:Reviewer,Ana` or `reviewers:none`, structured `reviewers`); with no such field, it follows the project (P-144). An approved plan shows its final tasks. The line `waits for plans` gives the open plans that must finish first (P-85). |
 | `log` | `id`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. A line of the owner renews the lease. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`. See [Questions](#questions). |
 | `wait_for_decision` | `id`, `timeout_s?` (default 120, range 0–300; 0 = no limit) | The answer of your last `ask_human`, at once when the human already answered. Use it also after `ask_human` ended without the answer, for example when your client ended the call. Without an answer: `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. When the human moves the task out of `awaiting_human` without an answer, the wait ends at once: `<id> left awaiting_human without an answer`. When the task has no question comment (also a task that never asked), the wait ends at once: `<id> has no question to answer`. |
@@ -154,6 +159,15 @@ Only the agent of a conversation of a project has this tool (P-105, M-40). The a
 - `kartaro mcp --talk <id>` has only the tools of the conversation. Kartaro gives this server to the agent with the name `kartaro-chat`.
 - With the variable `KARTARO_TALK=<id>`, `kartaro mcp` has the tools of the conversation and all the others. Kartaro sets it only for Pi.
 
+### The memory of a member
+
+- `kartaro mcp` and `kartaro mcp-serve` read `KARTARO_MEMBER=<id>` at their start (M-44). Kartaro sets the variable for a member of a team (P-133). In the sandbox, the server outside reads it: the agent cannot select the member.
+- The server has `my_memory` only when the member exists and is not archived. With a sandbox, the member must also be of the project of the agent. Else the tools and the replies are the same as with no variable.
+- The member comes only from the variable. No tool has an argument for it, and no tool assigns or changes a member.
+- A server with only the tools of a conversation (`--talk`) does not have `my_memory`. The agent has it on its own board server.
+- A member that the human archives during the conversation gets an error from `my_memory`.
+- `remember` is different: it suggests a note for the whole project and waits for the human.
+
 ## Structured output
 
 Each tool declares an `outputSchema`. Each reply has two forms of the same data (M-29):
@@ -169,6 +183,7 @@ Each tool declares an `outputSchema`. Each reply has two forms of the same data 
 | `get_task`, `next_task` | `task?` (full task), `memory?`, `review_history?` (`notes`, `suggested_before?`, `message`), `message?` (why there is no task) |
 | `create_task`, `update_task`, `review_task` | `task` (task line) |
 | `get_memory` | `project`, `notes`, `message?` |
+| `my_memory` | `notes`: `id`, `note` |
 | `get_plan` | `id`, `project`, `state`, `goal`, `decisions?`, `decisions_changed_by_human?`, `human_comment?`, `waits_on_plans?`, `tasks`, `unsent_changes?` |
 | `propose_plan` | `plan`, `task_count`, `message` |
 | `ask_human`, `wait_for_decision` | `id`, `outcome` (`answered`, `timeout`, `left`, `no_question`), `answered_by?`, `answers?` (`header?`, `question`, `selected`, `other?`), `message?` |
@@ -327,6 +342,18 @@ get_memory
 
 remember { note: "Stripe webhooks need the raw body for the signature check." }
 → the note waits for the human in checkout
+```
+
+### The memory of a member
+
+```
+my_memory { add: "The tests of checkout need Redis." }
+→ your memory:
+  - [4] The human wants one commit for each card.
+  - [9] The tests of checkout need Redis.
+
+my_memory { change: { id: 9, note: "The tests of checkout need Redis 7." } }
+my_memory { delete: 4 }
 ```
 
 ## Errors

@@ -128,6 +128,7 @@ fn an_empty_choice_gets_the_defaults() {
         model: model.into(),
         effort: effort.into(),
         profile: profile.into(),
+        member: None,
     };
     let mut cfg = Config::default();
     assert_eq!(cfg.resolve(AgentChoice::default(), Headless), AgentChoice::of("claude"));

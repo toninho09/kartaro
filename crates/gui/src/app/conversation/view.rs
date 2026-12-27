@@ -10,7 +10,8 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::acp;
-use kartaro_core::{AcpRequest, AcpRequestKind, TalkQuestion};
+use kartaro_core::schedule::local_zone;
+use kartaro_core::{AcpRequest, AcpRequestKind, TalkQuestion, now};
 
 use super::Conversation;
 use super::events::{Item, Part, Tool, summary};
@@ -19,6 +20,7 @@ use crate::app::chats::chat_icon;
 use crate::app::detail::markdown;
 use crate::app::question::{AnswerForm, answered_question};
 use crate::app::terminals::{TerminalState, state_icon};
+use crate::app::widgets::tooltip_text;
 use crate::theme;
 use crate::theme::px;
 
@@ -78,6 +80,11 @@ impl Conversation {
         });
         let id = self.id;
         cx.subscribe_in(&input, window, move |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.menu.text_changed();
+                this.sync_mentions(cx);
+                cx.notify();
+            }
             if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                 // The app changes this view, so it must run after this update.
                 let app = this.app.clone();
@@ -87,7 +94,16 @@ impl Conversation {
             }
         })
         .detach();
+        // A move of the cursor changes the word of `@`, with no change of the text.
+        cx.observe(&input, |this, _, cx| this.sync_mentions(cx)).detach();
+        if let Some(draft) = self.draft.take() {
+            input.update(cx, |s, cx| {
+                s.replace_all(draft, window, cx);
+                s.set_selected_range(draft.len()..draft.len(), cx);
+            });
+        }
         self.input = Some(input.clone());
+        self.sync_mentions(cx);
         input
     }
 
@@ -302,9 +318,6 @@ impl Conversation {
         if queued > 0 {
             notes.push(format!("{queued} waiting for the end of the turn"));
         }
-        if let Some((used, size)) = self.log.context.filter(|(_, size)| *size > 0) {
-            notes.push(format!("Context: {}%", used * 100 / size));
-        }
         let (id, session) = (self.id, self.session.id);
         let (send_app, stop_app) = (self.app.clone(), self.app.clone());
         let working = matches!(self.state(), TerminalState::Working | TerminalState::Asks);
@@ -314,20 +327,44 @@ impl Conversation {
         let stop = Button::new("talk-stop").label("Stop turn").outline().small().on_click(move |_, _, cx| {
             let _ = stop_app.update(cx, |app, cx| app.send_talk(session, AcpRequestKind::Cancel, cx));
         });
-        div()
-            .flex_none()
-            .px_4()
-            .py_2()
-            .child(
-                v_flex().w_full().max_w(px(TEXT_W)).mx_auto().gap_1p5().child(Textarea::new(input)).child(
-                    h_flex()
-                        .gap_2()
-                        .child(div().flex_1().text_xs().text_color(muted).child(notes.join(" · ")))
-                        .when(working, |d| d.child(stop))
-                        .child(send),
-                ),
-            )
-            .into_any_element()
+        let buttons = h_flex()
+            .gap_2()
+            .child(div().flex_1().text_xs().text_color(muted).child(notes.join(" · ")))
+            .when(working, |d| d.child(stop))
+            .child(send);
+        let column = v_flex().w_full().max_w(px(TEXT_W)).mx_auto().gap_1p5();
+        let field = self.with_menu(Textarea::new(input), cx);
+        let column = column.child(field).child(buttons).child(self.render_facts(cx));
+        div().flex_none().px_4().py_2().child(column).into_any_element()
+    }
+
+    /// The line below the field: the agent, the model, the effort, the context, the cost and the limit.
+    fn render_facts(&self, cx: &App) -> Div {
+        let agent = &self.session.agent;
+        let name = self
+            .app
+            .read_with(cx, |app, _| app.agent_name(agent, self.session.member))
+            .unwrap_or_else(|_| agent.clone());
+        // Each item starts with its separator, so a narrow window breaks the line between two items.
+        let item = |text: String| div().child(format!("· {text}"));
+        let cost = self.log.cost_text().map(|cost| {
+            item(cost).id("talk-cost").tooltip(tooltip_text(
+                "Total of this conversation, reported by the agent. With a subscription, it is not a charge.",
+            ))
+        });
+        let limits = self
+            .log
+            .limit_text(now(), &local_zone())
+            .map(|(text, times)| item(text).id("talk-limits").tooltip(tooltip_text(times)));
+        h_flex()
+            .flex_wrap()
+            .gap_x_1()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(div().child(name))
+            .children(self.log.facts().into_iter().map(item))
+            .children(cost)
+            .children(limits)
     }
 }
 
@@ -418,7 +455,7 @@ impl KartaroApp {
         let (title, text) = (t.title.clone(), t.state_text());
         let (delete, session) = (t.chat() && !running, t.session.id);
         let icon = match t.chat() {
-            true => chat_icon(t.state(), ("talk-header-state", id), cx),
+            true => chat_icon(t.state(), text, id, cx),
             false => state_icon(t.state(), ("talk-header-state", id), cx),
         };
         h_flex()

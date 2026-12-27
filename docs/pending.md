@@ -25,14 +25,37 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 - Copilot CLI: test it with an account that has access (P-86). The arguments of 1.0.129 are verified only up to its login. Test a run, "Continue", `--yolo`, the model and the effort in a conversation, and the use after "Continue": Kartaro takes the last `session.shutdown` as the total. Then find out if its conversations are the same in a terminal and through ACP.
 - Junie: test a headless run with Brave Mode off (P-86). With it on, Junie asks nothing. Find out if Junie then refuses the tools of Kartaro.
 - Copilot CLI and Junie: find how they show a usage limit (P-86). Now the run fails.
+- Members of a team (P-132): the GUI does not show a member. A card, a rule and a queued run of a schedule with a member show an empty agent. **missing**.
+- Members of a team (P-132): a run that "Send to agent" puts in the queue keeps the preset of the time of the send, not of its start. **missing**.
+- Members of a team (P-133): test with each real CLI that its MCP server gets `KARTARO_MEMBER`. Kartaro sets it for the agent. A CLI can filter the variables of its MCP servers (Codex keeps only a short list). `KARTARO_TALK` does not show this: only Pi uses it. **not verified**.
+- Members of a team (P-133): "Continue" of a conversation of "Run agent" in a terminal uses the present defaults of the CLI, not the model and the effort of the member. **Decision**.
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
 - Verify global shortcut registration and layout changes on a non-US keyboard.
 - The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
 - `is:mine` and `owner:me` work in the MCP tools only (`replace_mine` in `crates/mcp/src/lib.rs`). The GUI and the CLI do not replace them. This needs a rule: the GUI is the human, and the CLI has no agent name.
 
+## Dependencies
+
+- `zbus` 5 (T-27): `deny.toml` ignores `RUSTSEC-2026-0724`, because GPUI 0.3.0 and `ksni` need `zbus` 5 and only 6.9.0 has the fix. At each update of GPUI, run `cargo tree -i zbus@5 --target all`. When no crate uses `zbus` 5, remove the exception. **missing**.
+
+## Sandbox
+
+Open points of the first sandbox (A-35, A-37, A-39).
+
+- The rules of the data folder and the copies of the attachments (M-43) are not tested on a Mac.
+- macOS is not tested on a real Mac with the real CLIs. Test Claude Code and Codex in `sandbox-exec`: edit and commit, the login (Keychain, also the renewal of a token), an interactive terminal, and the folders that they need to write (for example in `~/Library`). The own sandbox of Codex possibly cannot start in another one.
+- The sandbox of the check and the setup (A-41) is not tested on a Mac.
+- The macOS socket rule of M-41 is not tested on a Mac. macOS has no fixed socket path: a CLI that removes `KARTARO_MCP_SOCKET` from its MCP servers makes `kartaro mcp` fail, because the sandbox hides the database (M-43).
+- `agy`, `copilot` and `junie` keep the session D-Bus, and other ways out stay open (`architecture.md`, "Ways out of the sandbox"). The rules of A-42 are not tested on a Mac.
+- The agent can write in a part of the folders of the CLI and of the caches: some of their programs run later with no sandbox.
+- A hooks folder in the work tree (`core.hooksPath`) and the `.git` file of a submodule in the work tree stay writable.
+- `~/.cargo/credentials.toml` and `~/.npmrc` can have tokens. They are not in the list of secrets.
+- A real card did not reach the review in the sandbox with Codex, Antigravity CLI, Command Code and Copilot CLI (table in `architecture.md`, "Sandbox"). Test Codex and Antigravity CLI with "Skip permissions", and the other two with an account that works. Gemini CLI and Cursor CLI are not installed.
+- The warning about the session D-Bus reads the default agent and the workflow. A card or a schedule with its own `agy`, `copilot` or `junie` gives no warning.
+
 ## Missing
 
-No missing items.
+- Reviewers of a card (P-142): a saved choice keeps an archived member and a removed reviewer, but a write with one of them fails. A client that reads the choice, changes it and writes it must remove these IDs first, or `Service` must accept the IDs that the saved choice has. **missing**.
 
 ## Partial
 
@@ -82,5 +105,6 @@ No missing items.
 | 42 | Conversations of a project (P-89) | The human talks with an agent with no card. | Core tests with an agent of the tests. The page in screenshots. Claude Code answered, ended and continued the conversation; a program sent the messages, not the board. | In the board, with a real CLI: send a message, answer a permission, close the board during a turn, end, continue and delete the conversation, and get the notification with another page open. Click the line of the work of the agent (G-161) while the agent works. |
 | 43 | Git servers (P-90 to P-93) | Issues and requests on GitHub, GitHub Enterprise Server and GitLab. | Tested with GitLab CE 19.7 in a container (port, subgroup, issue, request, failed CI, second push, merge). On github.com only the reads are tested. **Not verified**: a request opened on GitHub, GitHub Enterprise Server, the paid functions of GitLab, macOS and Windows. | Open and merge a pull request in a test repository on GitHub. Repeat on a server of a company. |
 | 44 | Plan from a conversation (P-105) | The agent of a conversation starts a plan. | Core and MCP tests with an agent of the tests. Claude Code (2026-12-25): the draft, changes in an open and in an ended conversation, the approval, and a request without the word "Kartaro". A program did the steps of the human, not the board. | In the board: "Open plan", "Ask for changes", "Continue" after a failure, and "Discard". With Codex, Pi and Command Code: ask for a plan and for changes. |
+| 45 | External alerts (P-108, P-117) | An alert reaches Telegram, Slack (webhook and bot) and ntfy, and a command of the user works on Windows. | The core tests of each service use a local server. `crates/cli/tests/alerts.rs` sends to ntfy and to a command from `kartaro work` with no board. **Not verified**: real accounts of the three services, the clicks in Settings → Integrations, and Windows. | With real accounts, connect each row of Settings → Integrations, click "Send a test", and let an agent ask a question with the board closed. Also check a public and a private Slack channel, a Telegram group and an ntfy topic with a token. On Windows, connect one service and save your own command. |
 
 The finished work is in [pending-done.md](pending-done.md).

@@ -1,6 +1,7 @@
 //! `kartaro`: the board GUI, the MCP server and a small CLI in one binary.
 
-use std::io::Read;
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -11,10 +12,11 @@ use kartaro_core::config::ThemeChoice;
 use kartaro_core::forge::{Delivery, ForgeKind, ForgeSettings, OnOpen, OnProblem};
 use kartaro_core::gui_client::{Reply, request};
 use kartaro_core::journal::{self, OrLog};
+use kartaro_core::sandbox::{Policy, SECRETS};
 use kartaro_core::{
-    Actor, AgentChoice, Autonomy, AutonomySetup, CodeChange, CodeSpec, Event, NewTask, Project, ProjectCosts, Service,
-    Spent, Status, TaskUpdate, backup, civil_time, config, connect, db, dispatch, doctor, parse_priority, repo,
-    schedule, usage,
+    Actor, AgentChoice, Autonomy, AutonomySetup, CodeChange, CodeSpec, Event, MemberDraft, NewTask, Project,
+    ProjectCosts, SandboxChange, Service, Spent, Status, TaskUpdate, backup, civil_time, config, connect, db, dispatch,
+    doctor, parse_priority, repo, schedule, usage,
 };
 
 /// Prints one line to stdout. A closed pipe (for example `kartaro watch | head -1`) ends the
@@ -42,7 +44,36 @@ fn main() -> Result<()> {
     let started = Instant::now();
     let matches = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
+    // Before the config and the log: this process only becomes the command of the agent.
+    if let Some(Cmd::SandboxExec { policy, command }) = &cli.command {
+        return sandbox_exec(policy, command);
+    }
+    // Before the log too: the server writes nothing until the agent uses it.
+    if let Some(Cmd::McpServe { sandbox, talk, project }) = cli.command {
+        let (home, db) = (db::home_dir(), db::default_db_path());
+        let first_use = move || {
+            let level = config::read(&home).unwrap_or_default().log_level;
+            journal::init(&home, "mcp", level);
+            journal::log_panics();
+        };
+        let identity = kartaro_mcp::Sandbox { pid: sandbox, talk, project };
+        return kartaro_mcp::serve_sandbox(db, identity, std::io::stdout(), first_use);
+    }
+    // In a sandbox, the database is outside: `mcp` only relays its messages.
+    if let Some(Cmd::Mcp { talk }) = &cli.command
+        && let Some(socket) = kartaro_mcp::socket_path()
+        && kartaro_mcp::relay(&socket, talk.is_some())?
+    {
+        return Ok(());
+    }
     let home = db::home_dir();
+    // No command opens the database there, and no command makes an empty one.
+    if kartaro_core::sandbox::hidden_data(&home) {
+        bail!(
+            "the sandbox hides the data folder of Kartaro ({}): use the tools of the MCP server `kartaro`",
+            home.display()
+        );
+    }
     // The board shows an error of the config.
     let config = config::read(&home).unwrap_or_default();
     kartaro_core::platform::use_shell(config.windows.shell);
@@ -58,6 +89,50 @@ fn main() -> Result<()> {
         journal::info("start", "", matches.subcommand_name().unwrap_or("board"));
     }
     start(cli, started).inspect_err(|e| journal::error("exit", "", format!("{e:#}")))
+}
+
+/// Becomes `command` in the sandbox. It returns only when the sandbox cannot start.
+fn sandbox_exec(policy: &Path, command: &[OsString]) -> Result<()> {
+    let mut policy = Policy::read(policy)?;
+    policy.socket = Some(start_mcp_server(&policy)?);
+    // The agent starts `kartaro mcp`, also when the binary is in a folder that the sandbox hides.
+    let exe = std::env::current_exe()?.canonicalize()?;
+    if exe.starts_with("/tmp") || policy.private.as_ref().is_some_and(|data| exe.starts_with(data)) {
+        policy.read_only.push(exe);
+    }
+    Err(kartaro_core::platform::sandbox_exec(&policy, command).into())
+}
+
+/// Starts `kartaro mcp-serve` for this sandbox and returns its socket. The server has its own process
+/// tree, so a stop of the agent does not end it: it ends when the sandbox ends, and removes its folder.
+fn start_mcp_server(policy: &Policy) -> Result<PathBuf> {
+    let mut server = Command::new(std::env::current_exe()?);
+    // This process becomes the sandbox, so its ID stays.
+    server.args(["mcp-serve", "--sandbox", &std::process::id().to_string()]);
+    if let Some(talk) = policy.talk {
+        server.args(["--talk", &talk.to_string()]);
+    }
+    if !policy.project.is_empty() {
+        server.args(["--project", &policy.project]);
+    }
+    // The server uses the data folder that the sandbox hides, also when the start lost the variable.
+    if let Some(data) = &policy.private {
+        server.env("KARTARO_HOME", data);
+    }
+    server.current_dir(&policy.dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = kartaro_core::platform::spawn_tree(&mut server).context("cannot start the MCP server")?;
+    let mut socket = String::new();
+    if let Some(out) = child.stdout.take() {
+        BufReader::new(out).read_line(&mut socket)?;
+    }
+    if socket.trim().is_empty() {
+        let mut why = String::new();
+        if let Some(mut errors) = child.stderr.take() {
+            errors.read_to_string(&mut why)?;
+        }
+        bail!("cannot start the MCP server of the sandbox: {}", why.trim());
+    }
+    Ok(socket.trim().into())
 }
 
 /// Runs the command. No command opens the board.
@@ -100,7 +175,8 @@ fn start(cli: Cli, started: Instant) -> Result<()> {
             start_backups(path.clone());
             // Pi gets no server from ACP. Its own server knows the conversation from the variable.
             let env = || std::env::var("KARTARO_TALK").ok()?.parse().ok().map(kartaro_mcp::Chat::Also);
-            kartaro_mcp::serve_stdio(path, talk.map(kartaro_mcp::Chat::Only).or_else(env))?
+            let chat = talk.map(kartaro_mcp::Chat::Only).or_else(env);
+            kartaro_mcp::serve_stdio(path, chat, kartaro_mcp::member_from_env())?
         }
         // The restore does not open the database first: the database can be damaged.
         Some(Cmd::Restore { name }) => restore(&path, name.as_deref())?,
@@ -233,7 +309,9 @@ fn current_identity() -> Result<String> {
 
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
-        Cmd::Mcp { .. } | Cmd::Doctor | Cmd::Restore { .. } => unreachable!(),
+        Cmd::Mcp { .. } | Cmd::McpServe { .. } | Cmd::Doctor | Cmd::Restore { .. } | Cmd::SandboxExec { .. } => {
+            unreachable!()
+        }
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {
@@ -246,12 +324,14 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 human,
                 steps: Vec::new(),
                 parent,
+                reviewers: None,
             };
             let t = svc.create_task(&Actor::Human, &p.key, new)?;
             out!("{}", kartaro_mcp::task_line(&t));
         }
         Cmd::Work { project } => work(project, svc)?,
         Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
+        Cmd::AlertExec => dispatch::exec_alerts(svc, &db::home_dir())?,
         Cmd::MergeExec { key } => dispatch::exec_merges(svc, &db::home_dir(), &key)?,
         Cmd::RequestExec { key } => dispatch::exec_requests(svc, &db::home_dir(), &key)?,
         Cmd::AcpExec { id } => dispatch::exec_talk(svc, &db::home_dir(), id)?,
@@ -390,7 +470,7 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             }
         }
         ProjectCmd::Autonomy { key, mode } => {
-            let setup = autonomy_setup(mode, &svc.workflow(&key)?.work.choice)?;
+            let setup = autonomy_setup(mode, &svc.expand_choice(svc.workflow(&key)?.work.choice)?)?;
             svc.set_autonomy(&Actor::Human, &key, &setup)?;
             out!("ok");
         }
@@ -465,6 +545,35 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
         ProjectCmd::Setup { key, command, timeout } => {
             svc.set_setup(&Actor::Human, &key, &command, timeout)?;
             out!("ok");
+        }
+        ProjectCmd::Sandbox { key, value, write, no_write, hide, unhide, block, unblock } => {
+            let on = value.map(|v| matches!(v, OnOff::On));
+            let change = SandboxChange { on, write, no_write, hide, unhide, block, unblock };
+            let changed = on.is_some()
+                || [&change.write, &change.no_write, &change.hide, &change.unhide, &change.block, &change.unblock]
+                    .iter()
+                    .any(|l| !l.is_empty());
+            let sandbox =
+                if changed { svc.set_sandbox(&Actor::Human, &key, &change)? } else { svc.project(&key)?.sandbox };
+            let list = |paths: &[String]| if paths.is_empty() { "-".into() } else { paths.join("  ") };
+            out!("sandbox: {}", if sandbox.on { "on" } else { "off" });
+            out!("write: {}", list(&sandbox.writable));
+            out!("hide: {}", list(&sandbox.hidden));
+            out!("block: {}", list(&sandbox.blocked));
+            let secrets = SECRETS.iter().map(|s| format!("~/{s}"));
+            let (allowed, hidden): (Vec<_>, Vec<_>) = secrets.partition(|s| sandbox.allowed.contains(s));
+            out!("hidden secrets: {}", list(&hidden));
+            out!("allowed secrets: {}", list(&allowed));
+            out!("A change applies to the next start of an agent. An agent that runs does not change.");
+            let default = config::load(&db::home_dir())?.default_agent();
+            let open_bus = if sandbox.on { svc.keyring_agents(&key, &default)? } else { Vec::new() };
+            if !open_bus.is_empty() {
+                out!(
+                    "Warning: this project uses {}. To log in, it gets the session D-Bus, so in the sandbox it can \
+                     still run commands outside, for example with systemd.",
+                    open_bus.join(", ")
+                );
+            }
         }
         ProjectCmd::Rename { key, name } => {
             svc.rename_project(&key, &name)?;
@@ -589,7 +698,41 @@ fn seed(svc: &mut Service, count: usize) -> Result<()> {
         };
         svc.create_task(&Actor::Human, "seed", new)?;
     }
+    seed_team(svc)?;
     out!("created {count} tasks in {:?}", started.elapsed());
+    Ok(())
+}
+
+/// The team of the test data. Only the project `seed` has one.
+fn seed_team(svc: &mut Service) -> Result<()> {
+    if !svc.team("seed")?.is_empty() {
+        return Ok(());
+    }
+    let members = [
+        ("Ana", "Changes in the database", "claude", "opus", "high"),
+        ("Bruno", "Screens and small fixes of the UI", "claude", "sonnet", ""),
+        ("Carla", "Reviews and tests", "codex", "", ""),
+    ];
+    let mut ids = Vec::new();
+    for (name, use_for, agent, model, effort) in members {
+        let choice = AgentChoice { model: model.into(), effort: effort.into(), ..AgentChoice::of(agent) };
+        let draft = MemberDraft { name: name.into(), use_for: use_for.into(), choice, ..Default::default() };
+        ids.push(svc.create_member(&Actor::Human, "seed", draft)?);
+    }
+    // Notes of the member and of the human, with a change and a deletion for the history.
+    let ana = Actor::agent("Ana")?;
+    let note = svc.add_member_note(&ana, ids[0], "Run the migration on a copy of the database first.")?;
+    svc.add_member_note(&Actor::Human, ids[0], "Ask before you delete a column.")?;
+    let old = svc.add_member_note(&ana, ids[0], "The tests of the database are slow.")?;
+    svc.update_member_note(&ana, ids[0], note, "Run each migration on a copy of the database first.")?;
+    svc.delete_member_note(&Actor::Human, ids[0], old)?;
+    // One card with the first member, so the dialog "Archive" shows a use.
+    let card = svc.list_tasks(Some(svc.project("seed")?.id), "status:todo", Some(1))?.into_iter().next();
+    if let Some(card) = card {
+        let choice = AgentChoice { member: Some(ids[0]), ..Default::default() };
+        let update = TaskUpdate { agent: Some(Some(choice)), ..Default::default() };
+        svc.update_task(&Actor::Human, &card.reference, update)?;
+    }
     Ok(())
 }
 

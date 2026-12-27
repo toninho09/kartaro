@@ -14,8 +14,15 @@ pub(crate) fn quote(word: &str) -> String {
 }
 
 /// The text of the script that runs the agent. `path` is the PATH for the agent; `None` keeps the PATH of
-/// the process. `pid` is the shell text that gives the process ID of the script.
-pub(crate) fn text(req: &RunRequest, log: Option<&Path>, path: Option<&str>, pid: &str) -> String {
+/// the process. `pid` is the shell text that gives the process ID of the script. With the file `policy`,
+/// the command of the agent, and only it, runs in the sandbox.
+pub(crate) fn text(
+    req: &RunRequest,
+    log: Option<&Path>,
+    path: Option<&str>,
+    pid: &str,
+    policy: Option<&Path>,
+) -> String {
     let mut text = String::from("#!/bin/sh\n");
     if let Some(path) = path {
         text += &format!("export PATH={}\n", quote(path));
@@ -24,13 +31,27 @@ pub(crate) fn text(req: &RunRequest, log: Option<&Path>, path: Option<&str>, pid
     if let Some(home) = std::env::var_os("KARTARO_HOME") {
         text += &format!("export KARTARO_HOME={}\n", quote(&home.to_string_lossy()));
     }
+    // An agent never gets the identity of another one.
+    text += &match req.member {
+        Some(id) => format!("export KARTARO_MEMBER={id}\n"),
+        None => "unset KARTARO_MEMBER\n".into(),
+    };
     text += &format!("cd {} || exit 1\n", quote(&req.repo.to_string_lossy()));
     // Do not trap a signal here: a closed terminal must stop the script and the agent.
     let pid_file = req.session.map(|id| quote(&pid_file(req.runs, id).to_string_lossy()));
     if let Some(file) = &pid_file {
         text += &format!("echo {pid} > {file}\n");
     }
-    let command = command_line(req.template, req.prompt);
+    let mut command = command_line(req.template, req.prompt);
+    if let Some(policy) = policy {
+        // A shell in the sandbox reads the command, so its variables, quotes and operators work as before.
+        command = format!(
+            "{} sandbox-exec {} -- /bin/sh -c {}",
+            quote(&req.exe.to_string_lossy()),
+            quote(&policy.to_string_lossy()),
+            quote(&command)
+        );
+    }
     match log {
         None => text += &format!("{command}\n"),
         Some(log) => {

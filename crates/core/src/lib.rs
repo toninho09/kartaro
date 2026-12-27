@@ -2,6 +2,7 @@
 //! The GUI, the MCP server and the CLI use only this crate to read and write.
 
 pub mod acp;
+pub mod alert;
 pub mod backup;
 pub mod check;
 pub mod config;
@@ -11,9 +12,13 @@ pub mod db;
 pub mod diff;
 pub mod dispatch;
 pub mod doctor;
+pub mod files;
 pub mod filter;
+pub mod first_commit;
 pub mod forge;
 pub mod gui_client;
+pub mod http;
+pub mod integrations;
 pub mod journal;
 pub mod merge;
 pub mod merge_check;
@@ -27,9 +32,12 @@ pub mod repo;
 pub mod request;
 pub mod revert;
 pub mod run;
+pub mod sandbox;
 pub mod schedule;
+pub mod secrets;
 mod service;
 pub mod session;
+pub mod timeline;
 pub mod usage;
 pub mod watch;
 pub mod workflow;
@@ -40,17 +48,21 @@ pub use plan::{
     Draft, DraftItem, FinishedPlan, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState, PlanWait,
 };
 pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
+pub use service::ProjectSandbox;
 pub use service::{
-    AcpRequest, AcpRequestKind, CardBranch, CardMerge, CardRequest, CardRevert, CheckCommand, Cleanup, Digest,
-    DigestItem, ImportedIssue, IssueLink, LEASE_SECS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MEMORY_RULE,
-    MergeOrder, Note, OldBranch, PlanRevert, QueuedMerge, RequestOf, RequestStart, ReviewHistory, ReviewNote, Service,
-    StorageUse, TalkAnswer, TalkQuestion, answer_note, memory_text, review_note,
+    AcpRequest, AcpRequestKind, AlertSettings, CardBranch, CardMerge, CardRequest, CardRevert, CheckCommand, Cleanup,
+    DestinationState, Digest, DigestItem, EffectiveReviewers, ImportedIssue, IssueLink, LEASE_SECS, LastDelivery,
+    MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MAX_USE_FOR_CHARS,
+    MEMORY_RULE, Member, MemberDraft, MemberNote, MemberUses, MergeOrder, Note, NoteAction, NoteChange, OldBranch,
+    PlanRevert, QueuedAlert, QueuedMerge, RequestOf, RequestStart, ReviewHistory, ReviewNote, ReviewerWarning,
+    SendResult, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note, memory_text, review_note,
 };
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};
 pub use workflow::{
-    AgentChoice, Autonomy, AutonomySetup, COST_RANGE, Candidate, Concurrency, MINUTES_RANGE, PARALLEL_RANGE,
-    ROUNDS_RANGE, RUNS_RANGE, Route, Rule, RuleKind, Run, RunState, TOKENS_RANGE, Verdict, Workflow,
+    AgentChoice, Autonomy, AutonomySetup, COST_RANGE, Candidate, CardReviewers, Concurrency, MAX_REVIEWERS,
+    MINUTES_RANGE, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, ReviewOrder, Reviewer, ReviewerProgress, ReviewerState,
+    Route, Rule, RuleKind, Run, RunState, TOKENS_RANGE, Verdict, Workflow,
 };
 
 #[derive(Debug, thiserror::Error)]

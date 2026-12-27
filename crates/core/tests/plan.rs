@@ -69,6 +69,20 @@ fn a_draft_becomes_cards_only_after_the_approval() {
 }
 
 #[test]
+fn a_listed_card_has_its_plan() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "Add login", AgentChoice::of("claude")).unwrap();
+    s.create_task(&Actor::Human, "api", NewTask { title: "by hand".into(), ..Default::default() }).unwrap();
+    let items = [item("a", &[]), item("b", &[1])];
+    s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    let cards = s.list_tasks(None, "", None).unwrap();
+    let plans: Vec<_> = cards.iter().map(|t| (t.title.as_str(), t.plan)).collect();
+    assert_eq!(plans.len(), 3);
+    assert!(plans.iter().all(|(title, p)| *p == (*title != "by hand").then_some(plan.id)), "{plans:?}");
+}
+
+#[test]
 fn a_bad_draft_changes_nothing() {
     let mut s = setup();
     let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
@@ -321,7 +335,7 @@ fn a_plan_continues_its_conversation() {
     stores.pi = dir.clone();
     let owner = SessionOwner::Plan(id);
     let prepare = |s: &mut Service, resume| {
-        session::prepare(s, owner, "pi", "pi {prompt}", RunMode::Kartaro, std::path::Path::new("/"), resume)
+        session::prepare(s, owner, "pi", "pi {prompt}", RunMode::Kartaro, std::path::Path::new("/"), resume, None)
     };
     assert!(prepare(&mut s, true).is_err());
     let command = prepare(&mut s, false).unwrap();
@@ -342,7 +356,7 @@ fn a_plan_continues_its_conversation() {
 fn spend(s: &mut Service, dir: &std::path::Path, owner: SessionOwner, cost: f64) {
     use kartaro_core::session::{self, Stores};
     let mode = kartaro_core::config::RunMode::Kartaro;
-    session::prepare(s, owner, "pi", "pi {prompt}", mode, std::path::Path::new("/"), false).unwrap();
+    session::prepare(s, owner, "pi", "pi {prompt}", mode, std::path::Path::new("/"), false, None).unwrap();
     let open = s.last_session(owner).unwrap().unwrap();
     let mut stores = Stores::from_env();
     stores.pi = dir.to_path_buf();
@@ -617,4 +631,217 @@ fn a_plan_is_finished_when_a_card_is_done_and_none_is_open() {
     s.archive_project("api", true).unwrap();
     plan.archived = true;
     assert_eq!(s.finished_plans().unwrap(), [plan]);
+}
+
+#[test]
+fn the_timelines_come_from_the_history_of_the_cards() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "Add login", AgentChoice::of("claude")).unwrap();
+    s.create_task(&Actor::Human, "api", NewTask { title: "by hand".into(), ..Default::default() }).unwrap();
+    let items = [item("a", &[]), item("b", &[])];
+    s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    let project = tasks[0].project_id;
+    for status in [Status::Doing, Status::Review, Status::Done] {
+        let update = TaskUpdate { status: Some(status), ..Default::default() };
+        s.update_task(&Actor::Human, &tasks[0].reference, update).unwrap();
+    }
+
+    let lines = s.plan_timelines(project).unwrap();
+    assert_eq!(lines.len(), 2, "a card with no plan has no timeline");
+    let first = &lines[&tasks[0].id];
+    assert_eq!(first.spans.iter().map(|s| s.status).collect::<Vec<_>>(), [Status::Doing, Status::Review]);
+    assert!(first.delivered && first.finished && first.end.is_some());
+    assert!(lines[&tasks[1].id].spans.is_empty());
+    assert_eq!(kartaro_core::timeline::milestone(lines.values()), None);
+}
+
+#[test]
+fn one_card_has_the_timeline_of_its_history() {
+    let mut s = setup();
+    let new = NewTask { title: "by hand".into(), ..Default::default() };
+    let card = s.create_task(&Actor::Human, "api", new).unwrap();
+    // A card that did not start has no phases.
+    assert!(s.card_timeline(card.id).unwrap().spans.is_empty());
+
+    // It comes back from the review one time.
+    for status in [Status::Doing, Status::Review, Status::Doing, Status::Review, Status::Done] {
+        set_status(&mut s, &card.reference, status);
+    }
+    let line = s.card_timeline(card.id).unwrap();
+    let phases: Vec<_> = line.spans.iter().map(|s| s.status).collect();
+    assert_eq!(phases, [Status::Doing, Status::Review, Status::Doing, Status::Review]);
+    assert!(line.delivered && line.task_id == card.id && line.end.is_some());
+    assert!(s.plan_timelines(card.project_id).unwrap().is_empty());
+
+    // A card of a plan has the same timeline as on the chart of its plan.
+    let (_, cards) = approved(&mut s, &["a", "b"]);
+    set_status(&mut s, &cards[0].reference, Status::Doing);
+    let lines = s.plan_timelines(cards[0].project_id).unwrap();
+    for planned in &cards {
+        assert_eq!(s.card_timeline(planned.id).unwrap(), lines[&planned.id]);
+    }
+
+    assert!(matches!(s.card_timeline(9999), Err(Error::NotFound(_))));
+}
+
+#[test]
+fn the_roadmap_has_the_approved_plans_that_started_with_the_latest_start_first() {
+    let mut s = setup();
+    let approve = |s: &mut Service, goal: &str| {
+        let plan = s.start_plan(&Actor::Human, "api", goal, AgentChoice::of("claude")).unwrap();
+        let items = [item("a", &[])];
+        s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+        (plan.id, s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap().remove(0))
+    };
+    let (old, first) = approve(&mut s, "old");
+    let (new, second) = approve(&mut s, "new");
+    approve(&mut s, "not started");
+    s.start_plan(&Actor::Human, "api", "draft", AgentChoice::of("claude")).unwrap();
+    for card in [&first, &second] {
+        let update = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+        s.update_task(&Actor::Human, &card.reference, update).unwrap();
+    }
+    s.archive_plan(&Actor::Human, old).unwrap();
+
+    let plans = s.project_plans(first.project_id).unwrap();
+    let lines = s.plan_timelines(first.project_id).unwrap();
+    let rows = kartaro_core::timeline::roadmap(&plans, &lines);
+    assert_eq!(rows.iter().map(|(p, _)| p.plan.id).collect::<Vec<_>>(), [new, old]);
+    assert!(rows[0].1.to.is_none() && rows[1].0.plan.archived);
+}
+
+fn member(s: &mut Service, name: &str, use_for: &str) -> i64 {
+    let choice = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
+    let draft = MemberDraft {
+        name: name.into(),
+        use_for: use_for.into(),
+        choice,
+        guideline: "Secret guideline.".into(),
+        ..Default::default()
+    };
+    s.create_member(&Actor::Human, "api", draft).unwrap()
+}
+
+fn suggested(title: &str, member: i64) -> PlanItem {
+    PlanItem { member: Some(member), ..item(title, &[]) }
+}
+
+#[test]
+fn the_instructions_of_a_plan_list_the_team() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap();
+    let without = prompt(PromptKind::Plan.builtin(), &plan, "");
+    assert_eq!(s.plan_instructions(&plan).unwrap(), without);
+
+    let ana = member(&mut s, "Ana", "database work");
+    s.add_member_note(&Actor::Human, ana, "Secret note.").unwrap();
+    let with = s.plan_instructions(&plan).unwrap();
+    assert!(
+        with.starts_with(&without) && with.ends_with("\n- Ana: database work (CLI: claude, model: opus)"),
+        "{with}"
+    );
+    assert!(!with.contains("Secret"), "{with}");
+    let changes = s.plan_prompt(&Default::default(), PromptKind::PlanChanges, &plan).unwrap();
+    assert!(!changes.contains("Ana"), "{changes}");
+    // A prompt that the user changed gets the list too.
+    let mut config = kartaro_core::config::Config::default();
+    config.prompts.insert(PromptKind::Plan.as_str().into(), "My plan {plan}".into());
+    let own = s.plan_prompt(&config, PromptKind::Plan, &plan).unwrap();
+    assert!(own.starts_with("My plan") && own.contains("- Ana"), "{own}");
+
+    s.archive_member(&Actor::Human, ana).unwrap();
+    assert_eq!(s.plan_instructions(&plan).unwrap(), without);
+}
+
+#[test]
+fn a_plan_suggests_members_and_the_approval_keeps_them() {
+    let mut s = setup();
+    let ana = member(&mut s, "Ana", "");
+    let bia = member(&mut s, "Bia", "");
+    let plan = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap();
+    assert_eq!(s.plan_member(plan.id, " ana ").unwrap(), ana);
+    let error = s.plan_member(plan.id, "Zed").unwrap_err().to_string();
+    assert!(error.contains("The members are: Ana, Bia"), "{error}");
+
+    s.create_project("web", "Web").unwrap();
+    let web = s.start_plan(&Actor::Human, "web", "goal", AgentChoice::of("claude")).unwrap();
+    assert!(s.propose_plan(&agent(), web.id, None, &[suggested("a", ana)]).is_err());
+    assert!(s.plan_member(web.id, "Ana").unwrap_err().to_string().contains("no team"));
+
+    let items = vec![suggested("a", ana), suggested("b", bia), item("c", &[])];
+    let ready = s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    // The change of the member by the human is a change of the card.
+    let mut draft = ready.agent_draft();
+    assert!(!draft.edited(&ready, 0));
+    draft.items[0].item.member = Some(bia);
+    assert!(draft.edited(&ready, 0) && ready.has_news(&draft));
+
+    s.archive_member(&Actor::Human, bia).unwrap();
+    let approved = [suggested("a", ana), suggested("b", bia), item("c", &[])];
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &approved, Status::Todo, false).unwrap();
+    let members: Vec<Option<i64>> = tasks.iter().map(|t| t.agent.as_ref().and_then(|a| a.member)).collect();
+    assert_eq!(members, [Some(ana), None, None]);
+    assert!(tasks[1].agent.is_none());
+}
+
+#[test]
+fn a_member_makes_a_plan_with_its_preset() {
+    let mut s = setup();
+    let ana = member(&mut s, "Ana", "");
+    let choice = AgentChoice { member: Some(ana), ..Default::default() };
+    let plan = s.start_plan(&Actor::Human, "api", "goal", choice.clone()).unwrap();
+    assert_eq!(
+        (plan.choice.agent.as_str(), plan.choice.model.as_str(), plan.choice.member),
+        ("claude", "opus", Some(ana))
+    );
+    s.create_project("web", "Web").unwrap();
+    assert!(s.start_plan(&Actor::Human, "web", "goal", choice.clone()).is_err());
+    s.archive_member(&Actor::Human, ana).unwrap();
+    assert!(s.start_plan(&Actor::Human, "api", "goal", choice).is_err());
+}
+
+fn named(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+#[test]
+fn a_plan_suggests_reviewers_and_the_approval_keeps_them() {
+    let mut s = setup();
+    let mut wf = s.workflow("api").unwrap();
+    wf.extra_reviewers = vec![Reviewer { name: "Security".into(), ..Default::default() }];
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let ana = member(&mut s, "Ana", "");
+    let twin = member(&mut s, "security", "");
+    let plan = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap();
+    let prompt = s.plan_instructions(&plan).unwrap();
+    assert!(prompt.contains("is off): Reviewer, Security."), "{prompt}");
+
+    let choose = |names: &[&str]| s.plan_reviewers(plan.id, &named(names)).unwrap();
+    let all = choose(&["security", "REVIEWER", " ana "]);
+    assert_eq!(all, CardReviewers { project: None, members: vec![ana] });
+    // The reviewer of the project wins over the member with the same name.
+    assert_eq!(choose(&["Security"]), CardReviewers { project: Some(vec![1]), members: Vec::new() });
+    let nobody = choose(&[]);
+    assert!(nobody.is_nobody());
+    let error = s.plan_reviewers(plan.id, &named(&["Zed"])).unwrap_err().to_string();
+    assert!(error.contains("The reviewers are: Reviewer, Security, Ana, security"), "{error}");
+
+    let with = |title: &str, reviewers| PlanItem { reviewers, ..item(title, &[]) };
+    let foreign = Some(CardReviewers { project: Some(vec![9]), members: Vec::new() });
+    assert!(s.propose_plan(&agent(), plan.id, None, &[with("a", foreign)]).is_err());
+    let items = [with("a", Some(all)), with("b", Some(nobody.clone())), with("c", None)];
+    let ready = s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+
+    // The choice of the human is a change of the draft.
+    let mut draft = ready.draft();
+    let chosen = Some(CardReviewers { project: Some(Vec::new()), members: vec![ana, twin] });
+    draft.items[2].item.reviewers = chosen.clone();
+    let saved = s.save_draft(&Actor::Human, plan.id, Some(&draft)).unwrap();
+    assert!(saved.draft().edited(&saved, 2) && !saved.draft().edited(&saved, 0));
+
+    s.archive_member(&Actor::Human, ana).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &saved.draft().selected(), Status::Todo, false).unwrap();
+    let choices: Vec<_> = tasks.into_iter().map(|t| t.reviewers).collect();
+    assert_eq!(choices, [items[0].reviewers.clone(), Some(nobody), chosen]);
 }

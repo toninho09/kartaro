@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
+use crate::Member;
 use crate::Task;
 use crate::config::RunMode;
 use crate::prompts::PromptKind;
@@ -60,6 +61,10 @@ pub struct AgentChoice {
     pub effort: String,
     /// An agent that the user made in the CLI, for example the agent `review` of OpenCode.
     pub profile: String,
+    /// A member of the team of the project, in place of an agent (P-132). A saved choice of a member has the
+    /// other fields empty. A run has the preset of the member and this ID.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<i64>,
 }
 
 impl AgentChoice {
@@ -70,18 +75,22 @@ impl AgentChoice {
 
     /// The choice with clean texts. The agent can be empty.
     pub(crate) fn cleaned(self) -> Result<Self, Error> {
+        if self.member.is_some() {
+            return Ok(Self { member: self.member, ..Default::default() });
+        }
         Ok(Self {
             agent: self.agent.trim().into(),
             model: check_word(&self.model, "a model name")?,
             effort: check_word(&self.effort, "an effort")?,
             profile: check_word(&self.profile, "an agent profile")?,
+            member: None,
         })
     }
 
     /// The choice with clean texts, or an error.
     pub fn checked(self) -> Result<Self, Error> {
         let choice = self.cleaned()?;
-        if choice.agent.is_empty() {
+        if choice.agent.is_empty() && choice.member.is_none() {
             return Err(Error::Invalid("select an agent".into()));
         }
         Ok(choice)
@@ -132,8 +141,12 @@ pub struct Route {
 
 impl Route {
     pub fn matches(&self, task: &Task) -> bool {
-        (self.tag.is_empty() || task.tags.contains(&self.tag))
-            && self.priority.is_none_or(|p| p == task.effective_priority())
+        self.matches_card(&task.tags, task.effective_priority())
+    }
+
+    /// The same for a card that does not exist yet.
+    pub(crate) fn matches_card(&self, tags: &[String], priority: u8) -> bool {
+        (self.tag.is_empty() || tags.contains(&self.tag)) && self.priority.is_none_or(|p| p == priority)
     }
 }
 
@@ -170,6 +183,94 @@ impl From<RuleText> for Rule {
     fn from(r: RuleText) -> Self {
         let mode = r.mode.or(r.headless.then_some(RunMode::Headless));
         Self { enabled: r.enabled, choice: r.choice, mode, prompt: r.prompt }
+    }
+}
+
+/// The state of one reviewer in the present review round.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewerState {
+    /// No work yet: no run, or a run in the queue.
+    ToDo,
+    Working,
+    Approved,
+    Changes,
+    Failed,
+}
+
+impl ReviewerState {
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::ToDo => "to do",
+            Self::Working => "working",
+            Self::Approved => "approved",
+            Self::Changes => "asked for changes",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// One required reviewer of a card in `review` (`Service::review_progress`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewerProgress {
+    pub name: String,
+    pub agent: String,
+    /// The member of the team that reviews, when the reviewer is a member.
+    pub member: Option<i64>,
+    pub state: ReviewerState,
+}
+
+/// A reviewer of the step `review` (P-122).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reviewer {
+    /// Stable. The first reviewer is 0. In `Workflow::extra_reviewers`, 0 = a new reviewer.
+    pub id: i64,
+    pub name: String,
+    pub choice: AgentChoice,
+    /// `None`: the default of the agent, as in `Rule`.
+    pub mode: Option<RunMode>,
+    /// Empty = the default prompt of `Config::prompt`.
+    pub prompt: String,
+    /// The time the reviewer was added. It does not review cards that were in review before.
+    pub since: i64,
+}
+
+impl Reviewer {
+    /// The name that the human and the agents see. The first reviewer can have no name.
+    pub fn label(&self) -> &str {
+        if self.name.is_empty() { "Reviewer" } else { &self.name }
+    }
+}
+
+/// The order of the reviewers (P-122).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewOrder {
+    /// One after the other.
+    #[default]
+    Sequence,
+    /// At the same time.
+    Parallel,
+}
+
+/// The limit of the reviewers of a project, with the first one.
+pub const MAX_REVIEWERS: usize = 8;
+
+/// The reviewers that the human chose for one card (P-142). A card with no choice follows the project. A
+/// choice with two empty lists has no reviewer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CardReviewers {
+    /// The `Reviewer::id` of the reviewers of the project. `None`: all of them, also the new ones.
+    pub project: Option<Vec<i64>>,
+    /// The IDs of the members of the team, in the order of the selection.
+    pub members: Vec<i64>,
+}
+
+impl CardReviewers {
+    /// `true` when the human chose that the card has no reviewer.
+    pub fn is_nobody(&self) -> bool {
+        self.members.is_empty() && self.project.as_ref().is_some_and(Vec::is_empty)
     }
 }
 
@@ -230,8 +331,9 @@ pub struct AutonomySetup {
 
 /// The review rounds of a preset, when the project has none.
 const PRESET_ROUNDS: i64 = 3;
-/// 3 rounds use 8 runs. The others are for the merges that come back.
-const PRESET_MIN_RUNS: i64 = 12;
+/// 3 rounds use 4 runs of the author and 4 of each reviewer. These others are for the merges that
+/// come back.
+const PRESET_SPARE_RUNS: i64 = 4;
 
 /// The values that `Workflow::max_parallel`, `max_runs` and `review_rounds` can have.
 pub const PARALLEL_RANGE: RangeInclusive<i64> = 1..=16;
@@ -247,7 +349,15 @@ pub const MINUTES_RANGE: RangeInclusive<i64> = 0..=1440;
 pub struct Workflow {
     pub work: Rule,
     pub changes: Rule,
+    /// The first reviewer. `enabled` turns the full step on or off.
     pub review: Rule,
+    /// The name of the first reviewer. It can be empty.
+    pub review_name: String,
+    /// The reviewers after the first one. Read all of them with `Workflow::reviewers`.
+    pub extra_reviewers: Vec<Reviewer>,
+    pub review_order: ReviewOrder,
+    /// The largest reviewer ID that the project used: an ID does not come back.
+    pub last_reviewer_id: i64,
     pub concurrency: Concurrency,
     pub max_parallel: i64,
     /// The maximum runs of a card after the last move by the human.
@@ -285,6 +395,10 @@ impl Default for Workflow {
             work: Rule::default(),
             changes: Rule::default(),
             review: Rule::default(),
+            review_name: String::new(),
+            extra_reviewers: Vec::new(),
+            review_order: ReviewOrder::Sequence,
+            last_reviewer_id: 0,
             concurrency: Concurrency::Sequential,
             max_parallel: 2,
             max_runs: 5,
@@ -322,14 +436,89 @@ impl Workflow {
         if self.review_rounds == 0 {
             self.review_rounds = PRESET_ROUNDS;
         }
-        self.max_runs = self.max_runs.max(PRESET_MIN_RUNS);
+        let runs_of_a_round = 1 + self.reviewers().len() as i64;
+        self.max_runs = self.max_runs.max(4 * runs_of_a_round + PRESET_SPARE_RUNS);
         // A second CLI gives a second opinion. With one CLI, the default agent does the two stages.
         if self.review.choice.agent.is_empty()
+            && self.review.choice.member.is_none()
             && let Some(other) = setup.installed.iter().find(|bin| **bin != setup.author)
         {
             self.review.choice = AgentChoice::of(other.clone());
         }
         self
+    }
+
+    /// All the reviewers in order. The first one comes from the rule `review`.
+    pub fn reviewers(&self) -> Vec<Reviewer> {
+        let first = Reviewer {
+            id: 0,
+            name: self.review_name.clone(),
+            choice: self.review.choice.clone(),
+            mode: self.review.mode,
+            prompt: self.review.prompt.clone(),
+            since: self.review_since,
+        };
+        std::iter::once(first).chain(self.extra_reviewers.iter().cloned()).collect()
+    }
+
+    /// The reviewers of a card with the choice `choice`, in order: the reviewers of the project, then the
+    /// members (P-142). `team` has the active members of the project. A member of the card has the negative
+    /// ID of the member, so it is not equal to the ID of a reviewer of the project.
+    pub fn card_reviewers(&self, choice: Option<&CardReviewers>, team: &[Member]) -> Vec<Reviewer> {
+        if let Some(choice) = choice {
+            let mut list = self.chosen_reviewers(choice, team);
+            if !list.is_empty() || choice.is_nobody() {
+                list.truncate(MAX_REVIEWERS);
+                return list;
+            }
+        }
+        if self.review.enabled { self.reviewers() } else { Vec::new() }
+    }
+
+    /// The reviewers of `choice` that exist. A member does not review two times.
+    pub(crate) fn chosen_reviewers(&self, choice: &CardReviewers, team: &[Member]) -> Vec<Reviewer> {
+        let mut list = self.reviewers();
+        if let Some(ids) = &choice.project {
+            list.retain(|r| ids.contains(&r.id));
+        }
+        // The human chose the first reviewer, so the time when the step was turned on does not count.
+        if let Some(first) = list.iter_mut().find(|r| r.id == 0) {
+            first.since = 0;
+        }
+        for member in choice.members.iter().filter_map(|id| team.iter().find(|m| m.id == *id)) {
+            if list.iter().all(|r| r.choice.member != Some(member.id)) {
+                list.push(Reviewer {
+                    id: -member.id,
+                    name: member.name.clone(),
+                    choice: AgentChoice { member: Some(member.id), ..Default::default() },
+                    ..Default::default()
+                });
+            }
+        }
+        list
+    }
+
+    /// The names of the reviewers of `choice` that exist, in order. `None`: the card follows the project,
+    /// also when no reviewer of the choice exists.
+    pub fn choice_names(&self, choice: Option<&CardReviewers>, team: &[Member]) -> Option<Vec<String>> {
+        let choice = choice?;
+        let list = self.chosen_reviewers(choice, team);
+        (!list.is_empty() || choice.is_nobody()).then(|| list.iter().map(|r| r.label().to_string()).collect())
+    }
+
+    /// `true` when the member is a reviewer of a review that is on.
+    pub fn reviews(&self, member: i64) -> bool {
+        self.review.enabled && self.reviewers().iter().any(|r| r.choice.member == Some(member))
+    }
+
+    /// The members that can review their own work: they review, and the rule `work` or a route gives them
+    /// cards. Each member shows one time.
+    pub fn self_reviewers(&self) -> Vec<i64> {
+        let authors = std::iter::once(&self.work.choice).chain(self.routes.iter().map(|r| &r.choice));
+        let mut found: Vec<i64> = authors.filter_map(|c| c.member).filter(|m| self.reviews(*m)).collect();
+        found.sort_unstable();
+        found.dedup();
+        found
     }
 
     /// The preset that the values match. `None`: the human changed them ("Custom").
@@ -475,6 +664,10 @@ pub struct Run {
     pub rule: RuleKind,
     /// The ID of the status change that started the run. 0 = the card is new.
     pub entry: i64,
+    /// The `Reviewer::id` of a review run. 0 for the other rules.
+    pub reviewer: i64,
+    /// The review round of the stay `entry` (P-123). More than 0: the human sent the card to the reviewers.
+    pub round: i64,
     /// The agent with the defaults of the start. A later change of the defaults does not change it.
     #[serde(flatten)]
     pub choice: AgentChoice,
@@ -496,6 +689,8 @@ pub struct Run {
     pub resume_at: Option<i64>,
     /// The process ended and the agent can continue its conversation (P-39).
     pub can_continue: bool,
+    /// The last start of the agent was in the sandbox. A later change of the option does not change it.
+    pub sandbox: bool,
 }
 
 /// The seconds from the end of a run to the close of its terminal (G-140). The agent can still
@@ -532,6 +727,8 @@ pub struct Candidate {
     pub project: String,
     pub rule: RuleKind,
     pub entry: i64,
+    /// The `Reviewer::id` of a review. 0 for the other rules.
+    pub reviewer: i64,
     /// The agent, without the defaults of `Config` for a new run.
     pub choice: AgentChoice,
     /// The mode of the rule, or of the run to start again. `None`: the default of the agent.
@@ -593,6 +790,49 @@ mod tests {
     }
 
     #[test]
+    fn an_old_json_has_one_reviewer() {
+        let wf: Workflow =
+            serde_json::from_str(r#"{"review":{"enabled":true,"agent":"codex","prompt":"Read"},"review_since":7}"#)
+                .unwrap();
+        assert_eq!((wf.review_order, wf.last_reviewer_id, wf.review_name.as_str()), (ReviewOrder::Sequence, 0, ""));
+        let first =
+            Reviewer { choice: AgentChoice::of("codex"), prompt: "Read".into(), since: 7, ..Default::default() };
+        assert_eq!(wf.reviewers(), [first]);
+    }
+
+    #[test]
+    fn the_reviewers_stay_in_the_json() {
+        let extra = Reviewer {
+            id: 2,
+            name: "Security".into(),
+            choice: AgentChoice::of("claude"),
+            mode: Some(RunMode::Headless),
+            prompt: "Check".into(),
+            since: 9,
+        };
+        let wf = Workflow {
+            review_name: "Code".into(),
+            extra_reviewers: vec![extra.clone()],
+            review_order: ReviewOrder::Parallel,
+            last_reviewer_id: 2,
+            ..Default::default()
+        };
+        let back: Workflow = serde_json::from_str(&serde_json::to_string(&wf).unwrap()).unwrap();
+        assert_eq!(back, wf);
+        assert_eq!(back.reviewers()[0].name, "Code");
+        assert_eq!(back.reviewers()[1], extra);
+    }
+
+    #[test]
+    fn a_preset_gives_runs_to_each_reviewer() {
+        let setup = AutonomySetup { mode: Autonomy::Assisted, ..Default::default() };
+        for (extra, runs) in [(0, 12), (2, 20)] {
+            let wf = Workflow { extra_reviewers: vec![Reviewer::default(); extra], ..Default::default() };
+            assert_eq!(wf.with_autonomy(&setup, true).max_runs, runs);
+        }
+    }
+
+    #[test]
     fn the_values_give_the_preset() {
         for mode in Autonomy::ALL {
             let setup = AutonomySetup { mode, ..Default::default() };
@@ -617,6 +857,8 @@ mod tests {
             project: "api".into(),
             rule: RuleKind::Work,
             entry: 0,
+            reviewer: 0,
+            round: 0,
             choice: AgentChoice::default(),
             mode: RunMode::Kartaro,
             prompt: String::new(),
@@ -630,6 +872,7 @@ mod tests {
             ended_at,
             resume_at: None,
             can_continue: false,
+            sandbox: false,
         };
         let done = run(RunState::Done, Some(100));
         assert!(!done.terminal_finished(100 + TERMINAL_GRACE_S - 1));

@@ -34,8 +34,8 @@ pub fn script_program(script: &Path) -> (String, Vec<String>) {
 }
 
 /// The text of the script that runs the agent.
-pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
-    posix_script::text(req, log, Some(login_shell_path()), "$$")
+pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>, policy: Option<&Path>) -> String {
+    posix_script::text(req, log, Some(login_shell_path()), "$$", policy)
 }
 
 /// `Ok` when the shell of the agents and of the checks exists. A Unix system always has `sh`.

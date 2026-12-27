@@ -41,6 +41,16 @@ pub fn make_private(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes a new file, with the access of its folder. It fails when the file exists.
+pub fn create_private(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::File::options().write(true).create_new(true).open(path)
+}
+
+/// The file has the access of the data folder.
+pub fn restrict_to_user(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// The full path without links. Many programs do not read the prefix `\\?\` of `canonicalize`.
 pub fn real_path(path: &Path) -> io::Result<PathBuf> {
     dunce::canonicalize(path)

@@ -45,6 +45,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config \
             libfontconfig-dev libfreetype-dev libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+      # The sandbox tests need `bwrap` and user namespaces, which Ubuntu 24.04 blocks with AppArmor. On CI,
+      # the escape test fails and does not skip without them.
+      - name: Permit the sandbox
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --unshare-user --ro-bind / / true
       # The channel of `rust-toolchain.toml` (stable), with `rustfmt` and `clippy`.
       # The action reads only its inputs, not `rust-toolchain.toml`.
       - uses: dtolnay/rust-toolchain@master

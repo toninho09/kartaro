@@ -259,3 +259,27 @@
 - **Decision**: `start_plan` takes only the goal. It gives the plan number and the text of the prompt "Plan". The draft always goes through `propose_plan` with a number. Only a conversation of a project has `start_plan`. The server `kartaro-chat` has the question tools only for an agent that asks with them, so Claude Code and Command Code get only `start_plan`.
 - **Reason**: An agent with two tools for one operation can select the wrong one. A `propose_plan` with an optional number can create a second plan when the agent forgets the number.
 - **Consequence**: A new plan needs two calls. A test compares the exact tools of each type of conversation.
+
+## M-41 — The MCP of an agent in the sandbox runs outside it
+
+2026-12-25. Accepted.
+
+`kartaro sandbox-exec` starts `kartaro mcp-serve` outside the sandbox. `kartaro mcp` inside only relays stdio to its Unix socket, so the sandbox needs no write access to the database. The folder, so the project, and the ACP conversation come from the start of the agent (`Policy::talk`). The server opens no path that the client sends: the relay reads the attachments in the sandbox and sends their bytes. When `KARTARO_HOME` in the sandbox is not the data folder of the server, `kartaro mcp` does not use the socket, so a test there does not change the real board. Linux puts the socket in the new `/dev` of the sandbox, where no other user can write; other sandboxes do not see it. macOS has one `/tmp`, so the profile denies the sockets `kartaro-mcp-*` except its own.
+
+## M-42 — The agent in a sandbox uses only its project
+
+2026-12-25. Accepted.
+
+`Policy::project` gives the project of the agent to `kartaro mcp-serve`, which calls `Service::restrict`. The limit is in a temporary table of the connection, and the functions of `Service` that find a project, a card or a plan read it. So a new tool that uses them has the limit too. A test of the MCP server fails until a new tool has a line in it. Without a project in the policy, the server takes the project of the folder, and it refuses the connection when there is none.
+
+## M-43 — The sandbox hides the data folder
+
+2026-12-25. Accepted.
+
+`Policy::private` is the data folder. It has the database, the commands, the scripts and the GUI socket, which run or are read outside the sandbox. The agent sees only its worktree there. The attachments were paths in this folder, so the MCP server outside copies each one that a reply names to its own folder. A bind of the files at the start does not show a file that the human adds during the run. `mcp-serve` gets the hidden folder as `KARTARO_HOME`, so it uses the same database also when the start lost the variable.
+
+## M-44 — A member of a team has one tool for its memory
+
+2026-12-26. Accepted.
+
+`my_memory` reads, adds, changes and deletes the notes of the member, with one optional argument for each change. One tool keeps the schema small (M-30). The server reads `KARTARO_MEMBER` at its start, as `KARTARO_TALK`, and has the tool only for a member that is not archived. So the tools of an agent with no member do not change, and an agent cannot select a member.

@@ -76,7 +76,13 @@ impl KartaroApp {
     /// The agents of `wf` that can stop to ask for a permission: the ones that Kartaro can permit, and the
     /// others.
     pub(super) fn asking_agents(&self, wf: &Workflow) -> (Vec<String>, Vec<String>) {
-        self.config.asking_agents(wf).into_iter().partition(|bin| self.config.can_skip_permissions(bin))
+        let mut wf = wf.clone();
+        for kind in kartaro_core::RuleKind::ALL {
+            let choice = &mut wf.rule_mut(kind).choice;
+            // A choice of a member has no agent until the core fills it (P-132).
+            *choice = self.svc.expand_choice(choice.clone()).unwrap_or_else(|_| choice.clone());
+        }
+        self.config.asking_agents(&wf).into_iter().partition(|bin| self.config.can_skip_permissions(bin))
     }
 
     /// The names of agents, for example `Claude Code and Codex`.

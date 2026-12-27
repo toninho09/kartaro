@@ -1,13 +1,14 @@
 //! The tab "Plans" of a project (P-38): the drafts, the plans in progress and the finished plans.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, Hsla, div};
+use gpui::{AnyElement, Context, FontWeight, Hsla, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
-use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::{PlanProgress, PlanState, RunState, Status, Task, age, now};
 
+use super::super::dialogs::PendingDiscard;
 use super::super::palette::Cmd;
 use super::super::{KartaroApp, Scope, count_pill};
 use super::cards;
@@ -21,6 +22,8 @@ pub(in crate::app) struct PlansView {
     pub project: i64,
     /// The plan whose progress shows. `None`: the list.
     pub open: Option<i64>,
+    /// The progress shows the chart "Timeline" in place of the stages.
+    pub timeline: bool,
 }
 
 impl KartaroApp {
@@ -40,10 +43,54 @@ impl KartaroApp {
         self.leave_schedules();
         self.leave_costs();
         self.leave_chats();
-        self.plans_view = Some(PlansView { project, open });
+        self.plans_view = Some(PlansView { project, open, timeline: false });
+        self.load_plan_timelines();
+        self.plan_zoom.go_to_end();
+        self.plan_zoom.unhover();
+        self.roadmap_zoom.unhover();
         // The board and its selection are not on the screen.
         self.selection.clear();
         cx.notify();
+    }
+
+    /// Selects "Stages" or "Timeline" on the progress of a plan.
+    pub(in crate::app) fn show_timeline(&mut self, timeline: bool, cx: &mut Context<Self>) {
+        if let Some(view) = &mut self.plans_view {
+            view.timeline = timeline;
+            cx.notify();
+        }
+    }
+
+    /// Opens the progress of the plan `id` from a card of the project `project_id`. It closes the task
+    /// dialog and all that has priority over the tab "Plans" in the main area.
+    pub(in crate::app) fn open_plan_of_card(
+        &mut self,
+        id: i64,
+        project_id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) {
+            if self.has_unsaved_changes(cx) {
+                return self.open_discard(PendingDiscard::Plan(id, project_id), window, cx);
+            }
+            window.close_dialog(cx);
+        }
+        self.clear_dialog_state();
+        if self.current != Some(project_id) {
+            self.remember_page(cx);
+        }
+        self.terminal_open = None;
+        // A draft that the database refuses keeps its page open.
+        if self.close_plan_page(cx) {
+            if self.current != Some(project_id) {
+                self.set_scope(Scope::Project(project_id));
+                self.reload(cx);
+            }
+            self.show_plans(Some(id), cx);
+            self.focus_main(window, cx);
+        }
+        self.sync_terminal_visible(cx);
     }
 
     /// Esc: from the progress to the list, and from the list to the board. `false`: no tab is open.
@@ -137,7 +184,23 @@ impl KartaroApp {
             .small()
             .prefix(Icon::new(Lucide::Search).xsmall().text_color(muted))
             .cleanable(true);
-        let mut list = v_flex().w_full().max_w(px(860.)).gap_5().child(div().flex_none().child(search));
+        let options = [("plans-tab-list", "List"), ("plans-tab-timeline", "Timeline")];
+        let toolbar = h_flex()
+            .flex_none()
+            .w_full()
+            .max_w(px(860.))
+            .gap_2()
+            .child(div().flex_1().child(search))
+            .child(self.selector(options, self.plans_roadmap, Self::show_roadmap, cx));
+        if self.plans_roadmap {
+            // The chart has the full width.
+            return v_flex()
+                .size_full()
+                .child(h_flex().flex_none().justify_center().p_4().pb_0().child(toolbar))
+                .child(div().flex_1().min_h_0().child(self.render_roadmap(&query, cx)))
+                .into_any_element();
+        }
+        let mut list = v_flex().w_full().max_w(px(860.)).gap_5().child(toolbar);
         if found.is_empty() {
             list = list.child(h_flex().justify_center().text_sm().text_color(muted).child("No plans match"));
         }

@@ -23,6 +23,7 @@ use crate::{
 };
 
 mod acp;
+mod alerts;
 mod exec;
 mod logs;
 mod merges;
@@ -30,7 +31,8 @@ mod process;
 mod requests;
 
 pub(crate) use acp::chat_choice;
-pub use acp::{continue_chat, exec_talk, start_chat, start_talk};
+pub use acp::{continue_chat, exec_talk, exec_talk_with, start_chat, start_talk};
+pub use alerts::exec_alerts;
 pub use exec::{exec, exec_schedule, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
@@ -123,6 +125,8 @@ impl Dispatcher {
             let result = self.start_project(svc, config, &project.key, &mut tick.started);
             tick.check("project", &project.key, result);
         }
+        // After the other parts, so that their events go out in this step.
+        tick.check("alerts", "", self.start_alerts(svc));
         tick
     }
 
@@ -190,6 +194,7 @@ impl Dispatcher {
             return Ok(BUSY_PAUSE);
         }
         let next = next_at.map_or(IDLE_PAUSE, |at| Duration::from_secs((at - crate::now()).max(1) as u64));
+        let next = self.alert_pause(svc)?.map_or(next, |alert| alert.min(next));
         Ok(next.min(IDLE_PAUSE))
     }
 
@@ -275,10 +280,17 @@ impl Dispatcher {
             Some(s) => session::adopt(svc, s, run.id, &template, run.mode)?,
             None => None,
         };
+        // Only a new conversation gets the context of the member (P-133).
+        let new = kept.is_none() && !resume;
         let template = match kept {
             Some(command) => command,
-            None => session::prepare(svc, owner, agent, &template, run.mode, &folder, resume)?,
+            None => session::prepare(svc, owner, agent, &template, run.mode, &folder, resume, run.choice.member)?,
         };
+        let prompt = if new { svc.member_prompt(run.choice.member, &prompt)? } else { prompt };
+        // A conversation that continues keeps its member.
+        let member = svc.last_session(owner)?.and_then(|s| s.member);
+        let sandbox = svc.sandbox_policy(&run.project, &folder, agent, &self.home)?;
+        svc.set_run_sandbox(run.id, sandbox.is_some())?;
         let request = RunRequest {
             reference: &run.reference,
             bin: agent,
@@ -290,9 +302,10 @@ impl Dispatcher {
             exe: &self.exe,
             terminal: config.gui.terminal_app,
             session: None,
+            sandbox: sandbox.as_ref(),
+            member,
         };
-        std::fs::write(platform::new_script_path(&runs, &run_stem(run.id)), platform::script_text(&request, None))
-            .map_err(io)?;
+        run::write_script(&request, &platform::new_script_path(&runs, &run_stem(run.id)), None).map_err(io)?;
         if run.in_background() {
             self.spawn(&program.1).map_err(io)?;
         }
@@ -335,7 +348,11 @@ impl Dispatcher {
         }
         let agent = &run.choice.agent;
         let template = session::with_choice(&config.command_for(agent, mode), &run.choice)?;
-        let template = session::prepare(svc, SessionOwner::Schedule(run.id), agent, &template, mode, &repo, false)?;
+        let owner = SessionOwner::Schedule(run.id);
+        let member = run.choice.member;
+        let template = session::prepare(svc, owner, agent, &template, mode, &repo, false, member)?;
+        let prompt = svc.member_prompt(member, &prompt)?;
+        let sandbox = svc.sandbox_policy(&run.project, &repo, agent, &self.home)?;
         let request = RunRequest {
             reference: &run.project,
             bin: agent,
@@ -347,9 +364,10 @@ impl Dispatcher {
             exe: &self.exe,
             terminal: config.gui.terminal_app,
             session: None,
+            sandbox: sandbox.as_ref(),
+            member,
         };
-        std::fs::write(platform::new_script_path(&runs, &schedule_stem(run.id)), platform::script_text(&request, None))
-            .map_err(io)?;
+        run::write_script(&request, &platform::new_script_path(&runs, &schedule_stem(run.id)), None).map_err(io)?;
         self.spawn(&args).map_err(io)
     }
 
@@ -389,6 +407,11 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
     let mut prompt = config::fill_project_instructions(text, &instructions, |part| {
         part.replace("{ref}", &run.reference).replace("{moves}", &moves)
     });
+    // A prompt with no `{moves}` must still have the number: reviewers can work at the same time.
+    if moves.is_empty() && run.rule == crate::RuleKind::Review && svc.parallel_review(run.task_id)? {
+        prompt += "\n\n";
+        prompt += &crate::service::run_number_line(run.id);
+    }
     // The agent has work in the folder when the run started before, or when the card is in
     // `doing`: the human sends the card to the agent again (P-71). A new run of a card in
     // `todo` or `review` starts clean.
@@ -404,13 +427,17 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
 
 /// Starts `kartaro` with no terminal.
 fn spawn(exe: &Path, home: &Path, args: &[String]) -> std::io::Result<()> {
-    let mut command = Command::new(exe);
-    command.args(args).env("KARTARO_HOME", home);
-    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    let mut child = platform::spawn_tree(&mut command)?;
+    let mut child = spawn_process(exe, home, args, Stdio::null())?;
     // Collect the exit status, so the process does not stay as a zombie.
     std::thread::spawn(move || child.wait());
     Ok(())
+}
+
+fn spawn_process(exe: &Path, home: &Path, args: &[String], errors: Stdio) -> std::io::Result<Child> {
+    let mut command = Command::new(exe);
+    command.args(args).env("KARTARO_HOME", home);
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(errors);
+    platform::spawn_tree(&mut command)
 }
 
 /// Saves the end of a conversation whose process ended, or its use until now.

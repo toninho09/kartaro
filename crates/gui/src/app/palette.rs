@@ -178,7 +178,7 @@ impl KartaroApp {
                     self.move_task(&r, status, None, cx);
                 }
             }
-            Cmd::Project(id) => self.open_view(Scope::Project(id), cx),
+            Cmd::Project(id) => self.open_project(id, window, cx),
             Cmd::AllProjects => self.open_all_projects(cx),
             Cmd::Switcher => self.open_switcher(window, cx),
             Cmd::ProjectSettings => {

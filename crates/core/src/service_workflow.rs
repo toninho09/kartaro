@@ -1,6 +1,11 @@
 //! The business rules of the workflow (P-32): which cards start an agent, and when a run ends.
 
+use super::service_reviewers::{Round, parse_choice, present_reviewers, round_choice, round_of};
 use super::*;
+use crate::TaskDetail;
+use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+
 use crate::config::{Config, RunMode};
 use crate::schedule::{local_date, local_text, local_zone};
 use crate::session::{AgentSession, SessionOwner};
@@ -12,7 +17,8 @@ const START_GRACE_SECS: i64 = 30;
 const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.agent, r.mode, r.prompt, r.state, \
      r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
      EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
-     AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile, r.resume_at \
+     AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile, r.resume_at, r.sandbox, \
+     r.reviewer, r.round, r.member_id \
      FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
 
 fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
@@ -25,7 +31,15 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         project,
         rule: RuleKind::parse(&r.get::<_, String>(4)?).map_err(bad)?,
         entry: r.get(5)?,
-        choice: AgentChoice { agent: r.get(6)?, model: r.get(18)?, effort: r.get(19)?, profile: r.get(20)? },
+        reviewer: r.get(23)?,
+        round: r.get(24)?,
+        choice: AgentChoice {
+            agent: r.get(6)?,
+            model: r.get(18)?,
+            effort: r.get(19)?,
+            profile: r.get(20)?,
+            member: r.get(25)?,
+        },
         mode: RunMode::parse(&r.get::<_, String>(7)?),
         prompt: r.get(8)?,
         state: RunState::parse(&r.get::<_, String>(9)?).map_err(bad)?,
@@ -38,6 +52,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         ended_at: r.get(16)?,
         can_continue: r.get(17)?,
         resume_at: r.get(21)?,
+        sandbox: r.get(22)?,
     })
 }
 
@@ -55,7 +70,49 @@ pub(super) fn load_workflow(conn: &Connection, project_id: i64) -> Result<Workfl
     serde_json::from_str(&text).map_err(|e| Error::Invalid(format!("the saved workflow is not valid: {e}")))
 }
 
-fn save_workflow(tx: &Transaction, project_id: i64, mut wf: Workflow) -> Result<(), Error> {
+/// The reviewers with clean texts, or an error (P-122).
+fn clean_reviewers(wf: &mut Workflow) -> Result<(), Error> {
+    if wf.extra_reviewers.len() >= MAX_REVIEWERS {
+        return Err(Error::Invalid(format!("a project has at most {MAX_REVIEWERS} reviewers")));
+    }
+    wf.review_name = wf.review_name.trim().into();
+    let mut names = HashSet::from([wf.review_name.to_lowercase()]);
+    for reviewer in &mut wf.extra_reviewers {
+        reviewer.name = reviewer.name.trim().into();
+        if reviewer.name.is_empty() {
+            return Err(Error::Invalid("give each reviewer a name".into()));
+        }
+        if !names.insert(reviewer.name.to_lowercase()) {
+            return Err(Error::Invalid(format!("two reviewers have the name '{}'", reviewer.name)));
+        }
+        reviewer.prompt = reviewer.prompt.trim().into();
+        reviewer.choice = std::mem::take(&mut reviewer.choice).cleaned()?;
+    }
+    Ok(())
+}
+
+/// Gives an ID and `since` to each new reviewer. The others keep the saved `since`.
+fn number_reviewers(old: &Workflow, wf: &mut Workflow) -> Result<(), Error> {
+    wf.last_reviewer_id = old.last_reviewer_id;
+    let mut ids = HashSet::new();
+    for reviewer in &mut wf.extra_reviewers {
+        if reviewer.id == 0 {
+            wf.last_reviewer_id += 1;
+            reviewer.id = wf.last_reviewer_id;
+            reviewer.since = now();
+        } else {
+            let saved = old.extra_reviewers.iter().find(|r| r.id == reviewer.id);
+            let id = reviewer.id;
+            reviewer.since = saved.ok_or_else(|| Error::Invalid(format!("no reviewer has the ID {id}")))?.since;
+        }
+        if !ids.insert(reviewer.id) {
+            return Err(Error::Invalid(format!("two reviewers have the ID {}", reviewer.id)));
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn save_workflow(tx: &Transaction, project_id: i64, mut wf: Workflow) -> Result<(), Error> {
     let old = load_workflow(tx, project_id)?;
     wf.review_since = if wf.review.enabled && !old.review.enabled { now() } else { old.review_since };
     let text = serde_json::to_string(&wf).map_err(|e| Error::Invalid(e.to_string()))?;
@@ -132,12 +189,142 @@ fn last_human_entry(conn: &Connection, task_id: i64) -> Result<i64, Error> {
     )?)
 }
 
-/// `true` when the verdict `changes` sends the card back to `todo`: the rule is on and the card has
-/// review rounds left after the last move by the human. `runs` are all the runs of the card.
-fn changes_return(conn: &Connection, wf: &Workflow, runs: &[Run], task_id: i64) -> Result<bool, Error> {
+/// `true` when the verdict `changes` in the round `present` (the entry and the number) sends the card back
+/// to `todo`: the rule is on and the card has review rounds left after the last move by the human. `runs`
+/// are all the runs of the card.
+fn changes_return(
+    conn: &Connection,
+    wf: &Workflow,
+    runs: &[Run],
+    task_id: i64,
+    present: (i64, i64),
+) -> Result<bool, Error> {
     let human = last_human_entry(conn, task_id)?;
-    let used = runs.iter().filter(|r| r.verdict == Some(Verdict::Changes) && r.entry >= human).count() as i64;
+    let changes = runs.iter().filter(|r| r.verdict == Some(Verdict::Changes) && r.entry >= human);
+    let before = changes.map(|r| (r.entry, r.round)).filter(|round| *round != present);
+    let used = before.collect::<HashSet<_>>().len() as i64;
     Ok(wf.changes.enabled && used < wf.review_rounds)
+}
+
+/// The number of the present review round of the stay `entry` and its runs (P-123). `runs` are all the runs
+/// of the card.
+fn present_round(runs: &[Run], entry: i64) -> (i64, Vec<&Run>) {
+    let stay = || runs.iter().filter(move |r| r.rule == RuleKind::Review && r.entry == entry);
+    let round = stay().map(|r| r.round).max().unwrap_or(0);
+    (round, stay().filter(|r| r.round == round).collect())
+}
+
+/// The reviewers that must approve a round with the runs `runs`. A reviewer that was added after the start
+/// of the round is not one of them. A round that the human sent (`round` > 0) starts at its first run, and
+/// it always has the first reviewer. The other rounds start when the card goes to `review`.
+fn required_reviewers(round: &Round, runs: &[&Run], status_at: i64) -> Vec<Reviewer> {
+    let sent = runs.iter().filter(|r| r.round > 0).map(|r| r.created_at).min();
+    let in_round = |r: &Reviewer| match sent {
+        Some(at) => r.id == 0 || r.since <= at,
+        None => r.since <= status_at,
+    };
+    round.reviewers_in(in_round)
+}
+
+fn approved(runs: &[&Run], reviewer: i64) -> bool {
+    runs.iter().any(|r| r.reviewer == reviewer && r.verdict == Some(Verdict::Approve))
+}
+
+/// `runs` has the runs of one card. A reviewer without a name is the first one.
+fn reviewer_progress(
+    conn: &Connection,
+    round: &Round,
+    runs: &[Run],
+    entry: i64,
+    status_at: i64,
+) -> Result<Vec<ReviewerProgress>, Error> {
+    let done = present_round(runs, entry).1;
+    let progress = |r: Reviewer| {
+        let own = || done.iter().filter(|run| run.reviewer == r.id);
+        let last = own().max_by_key(|run| run.id);
+        let verdict = |v| own().any(|run| run.verdict == Some(v));
+        let state = if verdict(Verdict::Changes) {
+            ReviewerState::Changes
+        } else if verdict(Verdict::Approve) {
+            ReviewerState::Approved
+        } else {
+            match last.map(|run| run.state) {
+                Some(RunState::Starting | RunState::Running | RunState::Waiting) => ReviewerState::Working,
+                Some(RunState::Failed) => ReviewerState::Failed,
+                _ => ReviewerState::ToDo,
+            }
+        };
+        let name = if r.name.is_empty() { "Reviewer".into() } else { r.name };
+        let choice = match last {
+            Some(run) => run.choice.clone(),
+            None => expand(conn, r.choice)?,
+        };
+        Ok(ReviewerProgress { name, agent: choice.agent, member: choice.member, state })
+    };
+    required_reviewers(round, &done, status_at).into_iter().map(progress).collect()
+}
+
+/// `true` when the run `id` is the last one of its step, so it can start again. Each reviewer of the
+/// present round has its own last run. `runs` are all the runs of the card.
+fn is_latest(runs: &[Run], id: i64) -> bool {
+    let Some(run) = runs.iter().find(|r| r.id == id) else { return false };
+    let newer = runs.iter().filter(|r| r.id > id);
+    if run.rule != RuleKind::Review {
+        return newer.count() == 0;
+    }
+    present_round(runs, run.entry).0 == run.round
+        && newer.into_iter().all(|r| r.rule == RuleKind::Review && r.entry == run.entry && r.reviewer != run.reviewer)
+}
+
+/// The reviewers that can get a new run now (P-123). No reviewer starts after a `changes` in the round. In
+/// sequence, only the first one without an approval starts, and only when it has no run. In parallel, all the
+/// reviewers without a run start.
+fn open_reviewers(order: ReviewOrder, round: &Round, runs: &[Run], entry: i64, status_at: i64) -> Vec<Reviewer> {
+    let done = present_round(runs, entry).1;
+    if done.iter().any(|r| r.verdict == Some(Verdict::Changes)) {
+        return Vec::new();
+    }
+    let new = |r: &Reviewer| done.iter().all(|run| run.reviewer != r.id);
+    let mut list = required_reviewers(round, &done, status_at).into_iter();
+    match order {
+        ReviewOrder::Parallel => list.filter(new).collect(),
+        ReviewOrder::Sequence => list.find(|r| !approved(&done, r.id)).filter(new).into_iter().collect(),
+    }
+}
+
+/// After a `changes` in the present round: the runs of the round in the queue stop. The card goes back to
+/// `todo` when no reviewer of the round works and the card has review rounds left. `actor` moves it; else
+/// the agent of the run with `changes`.
+fn close_round(tx: &Transaction, task_id: i64, actor: Option<&Actor>) -> Result<Option<Task>, Error> {
+    let task = load_task(tx, task_id)?;
+    if task.status != Status::Review {
+        return Ok(None);
+    }
+    let runs = load_runs(tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task_id)?;
+    let entry = last_entry(tx, task_id)?.0;
+    let (round, done) = present_round(&runs, entry);
+    let Some(changes) = done.iter().find(|r| r.verdict == Some(Verdict::Changes)) else { return Ok(None) };
+    for run in done.iter().filter(|r| r.state == RunState::Queued) {
+        set_state(tx, run, RunState::Cancelled, "a reviewer asked for changes")?;
+    }
+    let works = |r: &&Run| r.verdict.is_none() && matches!(r.state, RunState::Starting | RunState::Running);
+    let wf = load_workflow(tx, task.project_id)?;
+    if done.iter().any(works) || !changes_return(tx, &wf, &runs, task_id, (entry, round))? {
+        return Ok(None);
+    }
+    let own = Actor::Agent(changes.choice.agent.clone());
+    // The reviewer is not the owner. The move to `todo` clears the owner for all actors.
+    move_by_workflow(tx, &task, Status::Todo, actor.unwrap_or(&own)).map(Some)
+}
+
+/// The mode and the prompt of a run: of the reviewer for a review, else of the rule.
+fn run_setup(wf: &Workflow, rule: RuleKind, reviewer: i64) -> (Option<RunMode>, String) {
+    // A member that only the card has: the default mode and prompt of a review.
+    if rule == RuleKind::Review && reviewer < 0 {
+        return (None, String::new());
+    }
+    let found = (rule == RuleKind::Review).then(|| wf.reviewers().into_iter().find(|r| r.id == reviewer)).flatten();
+    found.map_or_else(|| (wf.rule(rule).mode, wf.rule(rule).prompt.clone()), |r| (r.mode, r.prompt))
 }
 
 /// The slots that are not free: `busy_slots`, and the queued runs that hold the shared folder
@@ -204,132 +391,158 @@ fn candidates(
     let mut found = Vec::new();
     for task in tasks {
         let runs = load_runs(conn, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
-        let active = runs.iter().find(|r| r.state.active());
         let (entry, from) = last_entry(conn, task.id)?;
-        let resume = active.filter(|r| r.state == RunState::Queued);
         let plan = same_agent_plan(conn, task.id)?;
-        let mut kept = None;
-        let (kind, entry, mut mode, mut choice) = if let Some(run) = resume {
-            (run.rule, run.entry, Some(run.mode), run.choice.clone())
-        } else {
-            let kind = match (task.status, from.as_deref()) {
-                (Status::Review, _) => RuleKind::Review,
-                (_, Some("review")) => RuleKind::Changes,
-                _ => RuleKind::Work,
-            };
-            let rule = wf.rule(kind);
-            if active.is_some()
-                || !rule.enabled
-                || runs.iter().any(|r| r.entry == entry && r.rule == kind)
-                || (kind == RuleKind::Review && task.status_at < wf.review_since)
-                || (kind != RuleKind::Review && task.owner.is_some())
-            {
-                continue;
-            }
-            let mut choice = wf.agent_for(&task, kind);
-            let planned = match plan {
-                Some(id) if kind != RuleKind::Review => plan_agent(conn, &task, id, wf)?,
-                _ => None,
-            };
-            if let Some(found) = planned {
-                (kept, choice) = found;
-            } else if kind == RuleKind::Changes
-                && wf.keep_conversation
-                && let Some((s, author)) = kept_conversation(conn, &task, &runs, wf)?
-            {
-                (kept, choice) = (Some(s), author);
-            }
-            (kind, entry, rule.mode, choice)
+        // One start for a run in the queue, and one for each new run. Only reviewers can work at the same time.
+        let mut starts: Vec<(Option<&Run>, Option<Reviewer>)> =
+            runs.iter().rev().filter(|r| r.state == RunState::Queued).map(|r| (Some(r), None)).collect();
+        let kind = match (task.status, from.as_deref()) {
+            (Status::Review, _) => RuleKind::Review,
+            (_, Some("review")) => RuleKind::Changes,
+            _ => RuleKind::Work,
         };
-        // Two runs that hold the folder must not wait for each other: the first one that starts is busy.
-        let holds = resume.is_some_and(|r| r.holds_folder(task.status));
-        let full = if holds { busy } else { used } >= wf.slots();
-        let resume_at = resume.and_then(|r| r.resume_at).filter(|at| *at > now());
-        let waits = resume_at.map(|at| (choice.limit_key(), at));
-        let mut limit = match config {
-            Some(config) if waits.is_none() => usage_limit(conn, config, &choice, mode)?,
-            _ => waits,
-        };
-        let mut replaces = None;
-        // An open terminal can still change the folder. The reserve agent starts after its end.
-        if let (Some(config), Some((agent, until))) = (config, &limit)
-            && kept.as_ref().is_none_or(|s| !s.running)
-            && can_replace(conn, config, wf, config.run_mode(&wf.reserve, wf.rule(kind).mode), agent)?
+        let mut active = runs.iter().filter(|r| r.state.active());
+        if kind == RuleKind::Review {
+            let round = present_reviewers(conn, wf, &task)?;
+            let free = match wf.review_order {
+                ReviewOrder::Parallel => active.all(|r| r.rule == RuleKind::Review),
+                ReviewOrder::Sequence => active.next().is_none(),
+            };
+            // A card with its own reviewers does not depend on the time when the step was turned on.
+            let old = !round.own && present_round(&runs, entry).0 == 0 && task.status_at < wf.review_since;
+            if round.on && free && !old {
+                let open = open_reviewers(wf.review_order, &round, &runs, entry, task.status_at);
+                starts.extend(open.into_iter().map(|r| (None, Some(r))));
+            }
+        } else if wf.rule(kind).enabled
+            && active.next().is_none()
+            && task.owner.is_none()
+            && !runs.iter().any(|r| r.entry == entry && r.rule == kind)
         {
-            replaces = Some(limit_text(agent, *until));
-            (kept, mode, choice, limit) = (None, wf.rule(kind).mode, wf.reserve.clone(), None);
+            starts.push((None, None));
         }
-        let human = last_human_entry(conn, task.id)?;
-        let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
-        let author = kind != RuleKind::Review;
-        // The limits do not stop a run that the human started again.
-        let own_start = resume.is_none_or(|r| r.resume_at.is_some());
-        // The limit of the card itself holds it in the queue of the next card (P-70). The budget
-        // of the day does not: it stops all the cards of the project together.
-        let card_budget = if own_start { service_session::card_budget(conn, task.id, human, wf)? } else { None };
-        let budget = if own_start { card_budget.clone().or_else(|| day.clone()) } else { None };
-        let plan_busy = match plan {
-            Some(id) => plan_busy(conn, id, &task, resume)?,
-            None => None,
-        };
-        let blocked = if project.paused {
-            Some("the project is paused".to_string())
-        } else if !has_folder {
-            Some("link the repository folder first".into())
-        } else if author && task.waiting && task.status == Status::Todo {
-            Some(waiting_text(conn, &task))
-        } else if resume.is_none() && count >= wf.max_runs {
-            Some(format!("run limit ({count}/{}); move the card to start again", wf.max_runs))
-        } else if kind == RuleKind::Review && queued.contains(&task.id) {
-            Some("the card is in the merge queue".into())
-        } else if plan_busy.is_some() {
-            plan_busy.clone()
-        } else if budget.is_some() {
-            budget
-        } else if let Some((agent, until)) = limit.as_ref().filter(|_| resume_at.is_some()) {
-            Some(limit_text(agent, *until))
-        } else if full || still_stops(conn, task.id)? {
-            Some("waits for a free slot".into())
-        } else if author && task.status == Status::Todo && project.wip_limit > 0 && doing >= project.wip_limit {
-            Some(format!("WIP limit ({doing}/{})", project.wip_limit))
-        } else if let Some((agent, until)) = limit {
-            Some(limit_text(&agent, until))
-        } else if author && kept.is_none() {
-            // Another agent must not work in the folder of an open terminal (P-104). `dispatch::queue` has the
-            // rule for a conversation that continues.
-            let own = resume.map(|r| SessionOwner::Run(r.id));
-            let open = service_session::author_session(conn, task.id)?.filter(|s| s.running && Some(s.owner) != own);
-            open.map(|s| open_text(&s.agent))
-        } else {
-            None
-        };
-        // An obstacle of the card itself (P-70), also when an earlier reason hides it in `blocked`.
-        let at_limit = (resume.is_none() && count >= wf.max_runs) || card_budget.is_some();
-        let held = (author && task.waiting && task.status == Status::Todo)
-            || at_limit
-            || (kind == RuleKind::Review && queued.contains(&task.id))
-            || plan_busy.is_some();
-        let order = (task.effective_priority(), 2 - RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
-        found.push((
-            order,
-            task.position,
-            Candidate {
-                task_id: task.id,
-                reference: task.reference,
-                project: project.key.clone(),
-                rule: kind,
-                entry,
-                choice,
-                mode,
-                concurrency: wf.concurrency,
-                resume: resume.map(|r| r.id),
-                from: kept,
-                replaces,
-                blocked,
-                held,
-                at_limit,
-            },
-        ));
+        for (resume, reviewer) in starts {
+            let mut kept = None;
+            let (kind, entry, reviewer, mut mode, mut choice) = if let Some(run) = resume {
+                (run.rule, run.entry, run.reviewer, Some(run.mode), run.choice.clone())
+            } else {
+                let mut mode = wf.rule(kind).mode;
+                let mut choice = wf.agent_for(&task, kind);
+                let mut id = 0;
+                if let Some(reviewer) = reviewer {
+                    (id, mode, choice) = (reviewer.id, reviewer.mode, reviewer.choice);
+                }
+                let planned = match plan {
+                    Some(id) if kind != RuleKind::Review => plan_agent(conn, &task, id, wf, kind)?,
+                    _ => None,
+                };
+                if let Some(found) = planned {
+                    (kept, choice) = found;
+                } else if kind == RuleKind::Changes
+                    && wf.keep_conversation
+                    && let Some((s, author)) = kept_conversation(conn, &task, &runs, wf)?
+                {
+                    (kept, choice) = (Some(s), author);
+                }
+                (kind, entry, id, mode, choice)
+            };
+            // The preset of a member, before all the reads of the agent (P-132).
+            choice = expand(conn, choice)?;
+            // Two runs that hold the folder must not wait for each other: the first one that starts is busy.
+            let holds = resume.is_some_and(|r| r.holds_folder(task.status));
+            let full = if holds { busy } else { used } >= wf.slots();
+            let resume_at = resume.and_then(|r| r.resume_at).filter(|at| *at > now());
+            let waits = resume_at.map(|at| (choice.limit_key(), at));
+            let mut limit = match config {
+                Some(config) if waits.is_none() => usage_limit(conn, config, &choice, mode)?,
+                _ => waits,
+            };
+            let mut replaces = None;
+            let own_mode = run_setup(wf, kind, reviewer).0;
+            // An open terminal can still change the folder. The reserve agent starts after its end.
+            if let (Some(config), Some((agent, until))) = (config, &limit)
+                && kept.as_ref().is_none_or(|s| !s.running)
+                && let Some((reserve, _)) =
+                    find_reserve(conn, config, wf, choice.member, agent, |c| config.run_mode(c, own_mode))?
+            {
+                replaces = Some(limit_text(agent, *until));
+                // The run keeps its member: the new agent gets its guideline and writes in its memory (P-134).
+                (kept, mode, choice, limit) = (None, own_mode, reserve, None);
+            }
+            let human = last_human_entry(conn, task.id)?;
+            let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
+            let author = kind != RuleKind::Review;
+            // The limits do not stop a run that the human started again.
+            let own_start = resume.is_none_or(|r| r.resume_at.is_some());
+            // The limit of the card itself holds it in the queue of the next card (P-70). The budget
+            // of the day does not: it stops all the cards of the project together.
+            let card_budget = if own_start { service_session::card_budget(conn, task.id, human, wf)? } else { None };
+            let budget = if own_start { card_budget.clone().or_else(|| day.clone()) } else { None };
+            let plan_busy = match plan {
+                Some(id) => plan_busy(conn, id, &task, resume)?,
+                None => None,
+            };
+            let blocked = if project.paused {
+                Some("the project is paused".to_string())
+            } else if !has_folder {
+                Some("link the repository folder first".into())
+            } else if author && task.waiting && task.status == Status::Todo {
+                Some(waiting_text(conn, &task))
+            } else if resume.is_none() && count >= wf.max_runs {
+                Some(format!("run limit ({count}/{}); move the card to start again", wf.max_runs))
+            } else if kind == RuleKind::Review && queued.contains(&task.id) {
+                Some("the card is in the merge queue".into())
+            } else if plan_busy.is_some() {
+                plan_busy.clone()
+            } else if budget.is_some() {
+                budget
+            } else if let Some((agent, until)) = limit.as_ref().filter(|_| resume_at.is_some()) {
+                Some(limit_text(agent, *until))
+            } else if full || still_stops(conn, task.id, (kind == RuleKind::Review).then_some(reviewer))? {
+                Some("waits for a free slot".into())
+            } else if author && task.status == Status::Todo && project.wip_limit > 0 && doing >= project.wip_limit {
+                Some(format!("WIP limit ({doing}/{})", project.wip_limit))
+            } else if let Some((agent, until)) = limit {
+                Some(limit_text(&agent, until))
+            } else if author && kept.is_none() {
+                // Another agent must not work in the folder of an open terminal (P-104). `dispatch::queue` has the
+                // rule for a conversation that continues.
+                let own = resume.map(|r| SessionOwner::Run(r.id));
+                let open =
+                    service_session::author_session(conn, task.id)?.filter(|s| s.running && Some(s.owner) != own);
+                open.map(|s| open_text(&s.agent))
+            } else {
+                None
+            };
+            // An obstacle of the card itself (P-70), also when an earlier reason hides it in `blocked`.
+            let at_limit = (resume.is_none() && count >= wf.max_runs) || card_budget.is_some();
+            let held = (author && task.waiting && task.status == Status::Todo)
+                || at_limit
+                || (kind == RuleKind::Review && queued.contains(&task.id))
+                || plan_busy.is_some();
+            let order = (task.effective_priority(), 2 - RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
+            found.push((
+                order,
+                task.position,
+                Candidate {
+                    task_id: task.id,
+                    reference: task.reference.clone(),
+                    project: project.key.clone(),
+                    rule: kind,
+                    entry,
+                    reviewer,
+                    choice,
+                    mode,
+                    concurrency: wf.concurrency,
+                    resume: resume.map(|r| r.id),
+                    from: kept,
+                    replaces,
+                    blocked,
+                    held,
+                    at_limit,
+                },
+            ));
+        }
     }
     found.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
     Ok(found.into_iter().map(|(_, _, c)| c).collect())
@@ -356,20 +569,29 @@ fn usage_limit(
     Ok(service_session::load_limit(conn, &agent)?.map(|until| (agent, until)))
 }
 
-/// `true` when the reserve agent of the project can do the work of `agent`, which is at its usage
-/// limit (P-95): it is installed, it is not hidden, and it has no limit now.
-pub(super) fn can_replace(
+/// The reserve agent that can do the work of `agent`, which is at its usage limit, and its mode: the one of
+/// the member (P-145), else the one of the project (P-95). It is installed, it is not hidden, and it has no
+/// limit now. The choice keeps the member (P-134).
+pub(super) fn find_reserve(
     conn: &Connection,
     config: &Config,
     wf: &Workflow,
-    mode: RunMode,
+    member: Option<i64>,
     agent: &str,
-) -> Result<bool, Error> {
-    if !config.run_agents().iter().any(|(bin, _)| *bin == wf.reserve.agent) {
-        return Ok(false);
+    mode_of: impl Fn(&AgentChoice) -> RunMode,
+) -> Result<Option<(AgentChoice, RunMode)>, Error> {
+    let own = member.map(|id| service_team::find_member(conn, id)).transpose()?.map(|(m, _)| m.reserve);
+    for reserve in own.into_iter().chain([wf.reserve.clone()]) {
+        if !config.run_agents().iter().any(|(bin, _)| *bin == reserve.agent) {
+            continue;
+        }
+        let mode = mode_of(&reserve);
+        let key = config.resolve(reserve.clone(), mode).limit_key();
+        if key != agent && service_session::load_limit(conn, &key)?.is_none() {
+            return Ok(Some((AgentChoice { member, ..reserve }, mode)));
+        }
     }
-    let own = config.resolve(wf.reserve.clone(), mode).limit_key();
-    Ok(own != agent && service_session::load_limit(conn, &own)?.is_none())
+    Ok(None)
 }
 
 /// The reserve agent takes the run of another agent (P-95). The folder, the branch and the log stay.
@@ -378,8 +600,8 @@ fn replace_agent(tx: &Transaction, run: &Run, candidate: &Candidate, config: &Co
     let mode = config.run_mode(&candidate.choice, candidate.mode);
     let choice = config.resolve(candidate.choice.clone(), mode);
     tx.execute(
-        "UPDATE runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, mode = ?5 WHERE id = ?6",
-        params![choice.agent, choice.model, choice.effort, choice.profile, mode.as_str(), run.id],
+        "UPDATE runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, mode = ?5, member_id = ?6 WHERE id = ?7",
+        params![choice.agent, choice.model, choice.effort, choice.profile, mode.as_str(), choice.member, run.id],
     )?;
     service_session::close_sessions(tx, SessionOwner::Run(run.id))?;
     if run.rule != RuleKind::Review {
@@ -398,7 +620,7 @@ fn clear_owner(tx: &Transaction, task: &Task, actor: &Actor) -> Result<(), Error
 }
 
 /// The conversation that a new `changes` run continues, and the agent for it (P-61). The human can
-/// select another CLI on the card: then the run makes a new conversation.
+/// select another CLI or another member on the card: then the run makes a new conversation (P-134).
 fn kept_conversation(
     conn: &Connection,
     task: &Task,
@@ -413,10 +635,14 @@ fn kept_conversation(
     if worktree != (wf.concurrency == Concurrency::Worktree) || (s.session.is_empty() && !s.running) {
         return Ok(None);
     }
-    let choice = match &task.agent {
-        Some(own) if own.agent != s.agent => return Ok(None),
-        Some(own) => own.clone(),
-        None => run.map_or_else(|| AgentChoice::of(&s.agent), |r| r.choice.clone()),
+    let own = task.agent.clone().map(|own| expand(conn, own)).transpose()?;
+    let choice = match own {
+        Some(own) if own.agent != s.agent || own.member != s.member => return Ok(None),
+        Some(own) => own,
+        None => match run {
+            Some(run) => without_archived(conn, run.choice.clone())?,
+            None => AgentChoice { member: s.member, ..AgentChoice::of(&s.agent) },
+        },
     };
     Ok(Some((s, choice)))
 }
@@ -426,6 +652,38 @@ fn kept_conversation(
 pub(super) const OPEN_PLAN_SQL: &str = "EXISTS (SELECT 1 FROM plans l JOIN tasks o ON o.plan_id = l.id \
      WHERE l.id = t.plan_id AND l.same_agent = 1 AND (o.status NOT IN ('done', 'archived') OR EXISTS \
      (SELECT 1 FROM runs x WHERE x.task_id = o.id AND x.state IN ('queued', 'starting', 'running', 'waiting'))))";
+
+/// The ID of the run of the task `r.task_id` that stands for the card: an active run, else a failed run of
+/// the last review round, else the last run. Parallel reviewers end in any order.
+pub(crate) const SHOWN_RUN_SQL: &str = "(SELECT x.id FROM runs x JOIN runs m ON m.id = \
+     (SELECT MAX(id) FROM runs WHERE task_id = x.task_id) WHERE x.task_id = r.task_id \
+     ORDER BY x.state IN ('queued', 'starting', 'running', 'waiting') DESC, \
+     (x.state = 'failed' AND x.rule = 'review' AND m.rule = 'review' AND x.entry = m.entry AND x.round = m.round) DESC, \
+     x.id DESC LIMIT 1)";
+
+impl TaskDetail {
+    /// `true` when the run `id` of the card is the last one of its step (`Service::retry_run`).
+    pub fn is_latest_run(&self, id: i64) -> bool {
+        // A run of a reviewer can start again only while the card is in `review`.
+        let left = |r: &Run| r.id == id && r.rule == RuleKind::Review && self.task.status != Status::Review;
+        !self.runs.iter().any(left) && is_latest(&self.runs, id)
+    }
+
+    /// The run of the workflow that a full task shows: the run of `SHOWN_RUN_SQL`, when it is active or
+    /// failed.
+    pub fn shown_run(&self) -> Option<&Run> {
+        // `runs` has the newest first.
+        let last = self.runs.first()?;
+        let failed = |r: &&Run| {
+            r.state == RunState::Failed
+                && r.rule == RuleKind::Review
+                && last.rule == RuleKind::Review
+                && (r.entry, r.round) == (last.entry, last.round)
+        };
+        let run = self.runs.iter().find(|r| r.state.active()).or_else(|| self.runs.iter().find(failed));
+        Some(run.unwrap_or(last)).filter(|r| r.state.active() || r.state == RunState::Failed)
+    }
+}
 
 /// A finished dependency of a card, with the name of its worktree.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -447,23 +705,36 @@ pub(super) fn same_agent_plan(conn: &Connection, task_id: i64) -> Result<Option<
     Ok(conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?)
 }
 
-/// The agent of the plan and the conversation that the card continues (P-72). The first author of the
-/// plan gives the agent. `None`: no card of the plan started, or the human selected another CLI on the
-/// card. No conversation: the run makes a new one with the same agent.
+/// The agent of the plan and the conversation that the card continues (P-72). A card with a member (its
+/// own, by its tags or by the rule) uses that member, which continues its own last conversation in the plan
+/// (P-134). The other cards get the agent of the first author with no member. `None`: no such author
+/// started, or the human selected another CLI on the card. No conversation: the run makes a new one.
 fn plan_agent(
     conn: &Connection,
     task: &Task,
     plan_id: i64,
     wf: &Workflow,
+    kind: RuleKind,
 ) -> Result<Option<(Option<AgentSession>, AgentChoice)>, Error> {
-    let first = load_runs(conn, "WHERE t.plan_id = ?1 AND r.rule <> 'review' ORDER BY r.id LIMIT 1", plan_id)?.pop();
-    let Some(first) = first else { return Ok(None) };
-    let choice = match &task.agent {
-        Some(own) if own.agent != first.choice.agent => return Ok(None),
-        Some(own) => own.clone(),
-        None => first.choice,
+    let chosen = expand(conn, wf.agent_for(task, kind))?;
+    // An archived member does not count.
+    let other = if chosen.member.is_some() {
+        ""
+    } else {
+        "AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.id = r.member_id AND m.archived_at IS NULL)"
     };
-    let mut session = service_session::plan_session(conn, plan_id, &choice.agent)?;
+    let clause = format!("WHERE t.plan_id = ?1 AND r.rule <> 'review' {other} ORDER BY r.id LIMIT 1");
+    let Some(first) = load_runs(conn, &clause, plan_id)?.pop() else { return Ok(None) };
+    let choice = if chosen.member.is_some() {
+        chosen
+    } else {
+        match task.agent.clone() {
+            Some(own) if own.agent != first.choice.agent => return Ok(None),
+            Some(own) => own,
+            None => without_archived(conn, first.choice)?,
+        }
+    };
+    let mut session = service_session::plan_session(conn, plan_id, &choice.agent, choice.member)?;
     if let Some(SessionOwner::Run(id)) = session.as_ref().map(|s| s.owner) {
         let worktree = find_run(conn, id)?.branch.is_some();
         // The same conditions as in `kept_conversation`.
@@ -480,7 +751,10 @@ fn plan_agent(
 fn plan_busy(conn: &Connection, plan_id: i64, own_task: &Task, resume: Option<&Run>) -> Result<Option<String>, Error> {
     let runs = load_runs(
         conn,
-        "WHERE t.plan_id = ?1 AND r.id = (SELECT MAX(id) FROM runs WHERE task_id = t.id) ORDER BY r.id",
+        &format!(
+            "WHERE t.plan_id = ?1 AND (r.state IN {ACTIVE_RUNS} \
+             OR r.id = (SELECT MAX(id) FROM runs WHERE task_id = t.id)) ORDER BY r.id"
+        ),
         plan_id,
     )?;
     let order = |r: &Run, status| (!r.holds_folder(status), r.id);
@@ -506,24 +780,27 @@ fn plan_busy(conn: &Connection, plan_id: i64, own_task: &Task, resume: Option<&R
     Ok(None)
 }
 
-/// Writes one new run in `starting`. The caller sets the state of the run and commits.
-fn queue_run(
-    conn: &Connection,
-    wf: &Workflow,
+/// The card and the place of a new run.
+struct NewRun {
     task_id: i64,
     rule: RuleKind,
     entry: i64,
-    agent: AgentChoice,
-    config: &Config,
-) -> Result<i64, Error> {
+    reviewer: i64,
+    round: i64,
+}
+
+/// Writes one new run in `starting`. The caller sets the state of the run and commits.
+fn queue_run(conn: &Connection, wf: &Workflow, run: NewRun, agent: AgentChoice, config: &Config) -> Result<i64, Error> {
     let ts = now();
-    let rule_cfg = wf.rule(rule);
-    let mode = config.run_mode(&agent, rule_cfg.mode);
+    let NewRun { task_id, rule, entry, reviewer, round } = run;
+    let (mode, prompt) = run_setup(wf, rule, reviewer);
+    let agent = expand(conn, agent)?;
+    let mode = config.run_mode(&agent, mode);
     let choice = config.resolve(agent, mode);
     conn.execute(
         "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at,
-           effort, profile)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8, ?9, ?10)",
+           effort, profile, reviewer, round, member_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             task_id,
             rule.as_str(),
@@ -531,10 +808,13 @@ fn queue_run(
             choice.agent,
             choice.model,
             mode.as_str(),
-            rule_cfg.prompt,
+            prompt,
             ts,
             choice.effort,
-            choice.profile
+            choice.profile,
+            reviewer,
+            round,
+            choice.member
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -575,7 +855,12 @@ fn send_rule_in(conn: &Connection, task: &Task, project: &Project) -> Result<Opt
         _ => return Ok(None),
     };
     let wf = load_workflow(conn, project.id)?;
-    Ok(wf.rule(kind).enabled.then_some(kind))
+    // A send to the reviewers opens a new round, so it uses the present choice of the card.
+    let on = match kind {
+        RuleKind::Review => round_of(conn, &wf, project.id, task.reviewers.as_ref())?.on,
+        _ => wf.rule(kind).enabled,
+    };
+    Ok(on.then_some(kind))
 }
 
 fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Result<(), Error> {
@@ -607,10 +892,15 @@ fn free_slot(tx: &Transaction, run: &Run) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// `true` while an old agent of the card ends. It can still write in the folder of the card.
-fn still_stops(conn: &Connection, task_id: i64) -> Result<bool, Error> {
-    Ok(conn
-        .query_row("SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND stopping = 1)", [task_id], |r| r.get(0))?)
+/// `true` while an old agent of the card ends. It can still write in the folder of the card. For the run of
+/// `reviewer`, another reviewer does not count: the reviewers can work at the same time.
+fn still_stops(conn: &Connection, task_id: i64, reviewer: Option<i64>) -> Result<bool, Error> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND stopping = 1 \
+         AND (?2 IS NULL OR rule <> 'review' OR reviewer = ?2))",
+        params![task_id, reviewer],
+        |r| r.get(0),
+    )?)
 }
 
 /// The state of an active run from its card and its process. `None` = no change. A headless run keeps
@@ -678,6 +968,7 @@ impl Service {
             rule.prompt = rule.prompt.trim().into();
             rule.choice = std::mem::take(&mut rule.choice).cleaned()?;
         }
+        clean_reviewers(&mut wf)?;
         if wf.routes.len() > MAX_ROUTES {
             return Err(Error::Invalid(format!("a project has at most {MAX_ROUTES} rules for the agents")));
         }
@@ -691,6 +982,9 @@ impl Service {
                 return Err(Error::Invalid("give a tag or a priority".into()));
             }
         }
+        if wf.reserve.member.is_some() {
+            return Err(Error::Invalid("the reserve agent cannot be a member of the team".into()));
+        }
         wf.reserve = std::mem::take(&mut wf.reserve).cleaned()?;
         if wf.reserve.agent.is_empty() {
             wf.reserve = AgentChoice::default();
@@ -698,6 +992,12 @@ impl Service {
         wf.base_branch = wf.base_branch.trim().into();
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
+        let rules = RuleKind::ALL.into_iter().map(|k| &wf.rule(k).choice);
+        let routes = wf.routes.iter().map(|r| &r.choice);
+        for choice in rules.chain(routes).chain(wf.extra_reviewers.iter().map(|r| &r.choice)) {
+            check_member(&tx, p.id, choice)?;
+        }
+        number_reviewers(&load_workflow(&tx, p.id)?, &mut wf)?;
         save_workflow(&tx, p.id, wf)?;
         tx.commit()?;
         Ok(())
@@ -732,12 +1032,14 @@ impl Service {
         find_run(&self.conn, id)
     }
 
-    /// The latest run of each task that has an active run or a failed latest run. The board shows them.
+    /// The run to show of each task that has an active or a failed one (`SHOWN_RUN_SQL`). The board shows them.
     pub fn board_runs(&self) -> Result<Vec<Run>, Error> {
         let runs = load_runs(
             &self.conn,
-            "WHERE r.id > ?1 AND r.id = (SELECT MAX(id) FROM runs WHERE task_id = r.task_id) \
-             AND r.state NOT IN ('done', 'cancelled') AND t.status NOT IN ('done', 'archived')",
+            &format!(
+                "WHERE r.id > ?1 AND r.id = {SHOWN_RUN_SQL} \
+                 AND r.state NOT IN ('done', 'cancelled') AND t.status NOT IN ('done', 'archived')"
+            ),
             0,
         )?;
         // A failure is old when the card moved to another column after it.
@@ -753,26 +1055,89 @@ impl Service {
         Ok(shown)
     }
 
+    /// The reviewers of each card in `review` that has 2 or more of them and a review run in the present
+    /// stay (P-124). It reads all the cards with a fixed number of queries, one for each project and one for
+    /// each card with its own reviewers.
+    pub fn review_progress(&self) -> Result<HashMap<i64, Vec<ReviewerProgress>>, Error> {
+        let mut runs: HashMap<i64, Vec<Run>> = HashMap::new();
+        let tail = "WHERE r.id > ?1 AND r.rule = 'review' AND t.status = 'review' ORDER BY r.id";
+        for run in load_runs(&self.conn, tail, 0)? {
+            runs.entry(run.task_id).or_default().push(run);
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.id, t.project_id, t.status_at, COALESCE((SELECT MAX(id) FROM task_changes \
+                 WHERE task_id = t.id AND field = 'status'), 0), t.round_reviewers \
+                 FROM tasks t WHERE t.status = 'review'",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        let mut workflows = HashMap::new();
+        let mut found = HashMap::new();
+        for row in rows.collect::<Result<Vec<(i64, i64, i64, i64, Option<String>)>, _>>()? {
+            let (task_id, project_id, status_at, entry, choice) = row;
+            let Some(runs) = runs.get(&task_id).filter(|runs| runs.iter().any(|r| r.entry == entry)) else {
+                continue;
+            };
+            let wf = match workflows.entry(project_id) {
+                Entry::Occupied(wf) => wf.into_mut(),
+                Entry::Vacant(slot) => slot.insert(load_workflow(&self.conn, project_id)?),
+            };
+            let round = round_of(&self.conn, wf, project_id, parse_choice(choice)?.as_ref())?;
+            let reviewers = reviewer_progress(&self.conn, &round, runs, entry, status_at)?;
+            if reviewers.len() > 1 {
+                found.insert(task_id, reviewers);
+            }
+        }
+        Ok(found)
+    }
+
     fn task_status_at(&self, task_id: i64) -> Result<i64, Error> {
         Ok(self.conn.query_row("SELECT status_at FROM tasks WHERE id = ?1", [task_id], |r| r.get(0))?)
     }
 
-    /// The cards in `review` that the reviewer agent approved: the task ID and the agent name. The
-    /// board shows a mark for them. An approval counts only when it is the verdict of the latest
-    /// review run of the card, the run belongs to the present stay in `review` (`runs.entry` is the
-    /// last status change), and no code round came after the run started: the reviewer did not read
-    /// it. The state of the run does not matter: a headless run ends late (P-51).
-    pub fn agent_approvals(&self) -> Result<HashMap<i64, String>, Error> {
-        let sql = "SELECT r.task_id, r.agent FROM runs r JOIN tasks t ON t.id = r.task_id \
+    /// The cards in `review` that the reviewer agents approved: the task ID and the names of the agents. The
+    /// board shows a mark for them. An approval counts only when all the required reviewers approved the
+    /// present round (P-123), the round belongs to the present stay in `review` (`runs.entry` is the last
+    /// status change), and no code round came after the start of a run that approved: that reviewer did not
+    /// read it. The state of a run does not matter: a headless run ends late (P-51).
+    pub fn agent_approvals(&self) -> Result<HashMap<i64, Vec<String>>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT DISTINCT t.id, t.project_id, t.status_at FROM tasks t JOIN runs r ON r.task_id = t.id \
              WHERE t.status = 'review' AND r.rule = 'review' AND r.verdict = 'approve' \
-             AND r.id = (SELECT MAX(id) FROM runs WHERE task_id = r.task_id AND rule = 'review') \
              AND r.entry = COALESCE((SELECT MAX(id) FROM task_changes \
-                 WHERE task_id = r.task_id AND field = 'status'), 0) \
-             AND NOT EXISTS (SELECT 1 FROM code_rounds c \
-                 WHERE c.task_id = r.task_id AND c.created_at > r.started_at)";
-        let mut stmt = self.conn.prepare_cached(sql)?;
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
-        Ok(rows.collect::<Result<HashMap<_, _>, _>>()?)
+                 WHERE task_id = t.id AND field = 'status'), 0)",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let mut found = HashMap::new();
+        for (task_id, project_id, status_at) in rows.collect::<Result<Vec<(i64, i64, i64)>, _>>()? {
+            let wf = load_workflow(&self.conn, project_id)?;
+            let runs = load_runs(&self.conn, "WHERE r.task_id = ?1 ORDER BY r.id", task_id)?;
+            let done = present_round(&runs, last_entry(&self.conn, task_id)?.0).1;
+            let changes = done.iter().any(|r| r.verdict == Some(Verdict::Changes));
+            let round = round_of(&self.conn, &wf, project_id, round_choice(&self.conn, task_id)?.as_ref())?;
+            let required = required_reviewers(&round, &done, status_at);
+            // With no required reviewer, nobody approved the card: `all` of an empty list is `true`.
+            let all = !required.is_empty() && required.iter().all(|r| approved(&done, r.id));
+            if done.is_empty() || changes || !all {
+                continue;
+            }
+            let code: Option<i64> =
+                self.conn
+                    .query_row("SELECT MAX(created_at) FROM code_rounds WHERE task_id = ?1", [task_id], |r| r.get(0))?;
+            let approvals = done.iter().filter(|r| r.verdict == Some(Verdict::Approve));
+            if approvals.clone().any(|r| code.is_some_and(|at| at > r.started_at)) {
+                continue;
+            }
+            let mut agents: Vec<String> = Vec::new();
+            for run in approvals {
+                if !agents.contains(&run.choice.agent) {
+                    agents.push(run.choice.agent.clone());
+                }
+            }
+            if !agents.is_empty() {
+                found.insert(task_id, agents);
+            }
+        }
+        Ok(found)
     }
 
     /// All the runs with work.
@@ -926,11 +1291,26 @@ impl Service {
             clear_owner(&tx, &task, actor)?;
         }
         let planned = match same_agent_plan(&tx, task.id)? {
-            Some(id) if rule != RuleKind::Review => plan_agent(&tx, &task, id, &wf)?,
+            Some(id) if rule != RuleKind::Review => plan_agent(&tx, &task, id, &wf, rule)?,
             _ => None,
         };
-        let choice = planned.map_or_else(|| wf.agent_for(&task, rule), |(_, choice)| choice);
-        let id = queue_run(&tx, &wf, task.id, rule, last_entry(&tx, task.id)?.0, choice, config)?;
+        let mut choice = planned.map_or_else(|| wf.agent_for(&task, rule), |(_, choice)| choice);
+        let mut reviewer = 0;
+        let entry = last_entry(&tx, task.id)?.0;
+        // A send to the reviewers opens a round, from the first one (P-123).
+        let round = if rule == RuleKind::Review {
+            pin_reviewers(&tx, task.id)?;
+            // `send_rule_in` refused a card with no reviewer.
+            if let Some(first) = present_reviewers(&tx, &wf, &task)?.reviewers.into_iter().next() {
+                (reviewer, choice) = (first.id, first.choice);
+            }
+            let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
+            present_round(&runs, entry).0 + 1
+        } else {
+            0
+        };
+        let new = NewRun { task_id: task.id, rule, entry, reviewer, round };
+        let id = queue_run(&tx, &wf, new, choice, config)?;
         set_state(&tx, &find_run(&tx, id)?, RunState::Queued, "")?;
         tx.commit()?;
         Ok(())
@@ -955,15 +1335,21 @@ impl Service {
                 tx.execute("UPDATE runs SET started_at = ?1, resume_at = NULL WHERE id = ?2", params![ts, id])?;
                 id
             }
-            None => queue_run(
-                &tx,
-                &wf,
-                candidate.task_id,
-                candidate.rule,
-                candidate.entry,
-                candidate.choice.clone(),
-                config,
-            )?,
+            None => {
+                let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", candidate.task_id)?;
+                let round = match candidate.rule {
+                    RuleKind::Review => present_round(&runs, candidate.entry).0,
+                    _ => 0,
+                };
+                let new = NewRun {
+                    task_id: candidate.task_id,
+                    rule: candidate.rule,
+                    entry: candidate.entry,
+                    reviewer: candidate.reviewer,
+                    round,
+                };
+                queue_run(&tx, &wf, new, candidate.choice.clone(), config)?
+            }
         };
         set_state(&tx, &find_run(&tx, id)?, RunState::Starting, "")?;
         let run = find_run(&tx, id)?;
@@ -985,6 +1371,16 @@ impl Service {
             "UPDATE runs SET folder = ?1, branch = ?2 WHERE id = ?3",
             params![folder.to_string_lossy(), branch, id],
         )?;
+        set_state(&tx, &run, run.state, &run.reason)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Saves whether the agent of the run starts in the sandbox.
+    pub(crate) fn set_run_sandbox(&mut self, id: i64, on: bool) -> Result<(), Error> {
+        let tx = self.write()?;
+        let run = find_run(&tx, id)?;
+        tx.execute("UPDATE runs SET sandbox = ?1 WHERE id = ?2", params![on, id])?;
         set_state(&tx, &run, run.state, &run.reason)?;
         tx.commit()?;
         Ok(())
@@ -1022,6 +1418,7 @@ impl Service {
             && let Some((state, reason)) = next_state(&tx, &run, false, reason)?
         {
             set_state(&tx, &run, state, &reason)?;
+            close_round(&tx, run.task_id, None)?;
             changed = true;
         }
         if changed {
@@ -1042,6 +1439,7 @@ impl Service {
         if failed {
             tx.execute("UPDATE runs SET resume_at = ?1 WHERE id = ?2", [until, id])?;
             set_state(&tx, &run, RunState::Queued, &limit_text(&run.choice.limit_key(), until))?;
+            close_round(&tx, run.task_id, None)?;
         }
         service_session::save_limit(&tx, &run.choice.limit_key(), until)?;
         tx.commit()?;
@@ -1086,6 +1484,7 @@ impl Service {
                 if process && state == RunState::Cancelled {
                     keep_slot(&tx, &current)?;
                 }
+                close_round(&tx, current.task_id, None)?;
                 tx.commit()?;
             }
         }
@@ -1108,9 +1507,10 @@ impl Service {
         let tx = self.write()?;
         let run = find_run(&tx, id)?;
         let task = load_task(&tx, run.task_id)?;
-        let latest = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC LIMIT 1", run.task_id)?;
+        let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", run.task_id)?;
+        let latest = is_latest(&runs, id);
         let waits = run.state == RunState::Queued && run.resume_at.is_some();
-        if !(waits || matches!(run.state, RunState::Failed | RunState::Cancelled)) || latest[0].id != id {
+        if !(waits || matches!(run.state, RunState::Failed | RunState::Cancelled)) || !latest {
             return Err(Error::Invalid("only the latest run can start again, after it failed".into()));
         }
         let fits = match run.rule {
@@ -1148,6 +1548,7 @@ impl Service {
         };
         set_state(&tx, &run, state, "stopped by the human")?;
         keep_slot(&tx, &run)?;
+        close_round(&tx, run.task_id, None)?;
         tx.commit()?;
         Ok(())
     }
@@ -1160,14 +1561,37 @@ impl Service {
         let mut lines = vec!["The moves of this card, with the settings of the project now:".to_string()];
         if run.rule == RuleKind::Review {
             let runs = load_runs(&self.conn, "WHERE r.task_id = ?1 ORDER BY r.id DESC", run.task_id)?;
+            let task = load_task(&self.conn, run.task_id)?;
+            let done: Vec<&Run> = runs
+                .iter()
+                .filter(|r| r.rule == RuleKind::Review && (r.entry, r.round) == (run.entry, run.round))
+                .collect();
+            let round = present_reviewers(&self.conn, &wf, &task)?;
+            let required = required_reviewers(&round, &done, task.status_at);
+            let next = required.iter().any(|r| r.id != run.reviewer && !approved(&done, r.id));
+            let parallel = wf.review_order == ReviewOrder::Parallel;
+            let count = required.len();
+            if count > 1 {
+                let after = match () {
+                    () if parallel => " The reviewers work at the same time.",
+                    () if next => " The next reviewer starts after your approve.",
+                    () => "",
+                };
+                lines.push(format!("- All {count} reviewers must approve. Your approve is 1 of {count}.{after}"));
+            }
+            lines.push(run_number_line(run.id));
             lines.push("- Only review_task moves the card. Do not change its status with update_task.".into());
-            lines.push(if changes_return(&self.conn, &wf, &runs, run.task_id)? {
-                "- changes: the card goes back to todo, and an agent corrects the code.".into()
+            lines.push(if changes_return(&self.conn, &wf, &runs, run.task_id, (run.entry, run.round))? {
+                let wait = if parallel && count > 1 { " after the other reviewers at work end" } else { "" };
+                format!("- changes: the card goes back to todo{wait}, and an agent corrects the code.")
             } else {
                 "- changes: the card stays in review with your comment, and the human decides.".into()
             });
-            lines.push(if wf.auto_approve {
-                "- approve: Kartaro can merge the code and move the card to done with no look of a human.".into()
+            lines.push(if next && !parallel {
+                "- approve: the card stays in review, and the next reviewer starts.".into()
+            } else if wf.auto_approve {
+                let all = if next { "When all reviewers approve, " } else { "" };
+                format!("- approve: {all}Kartaro can merge the code and move the card to done with no look of a human.")
             } else {
                 "- approve: the card stays in review, and the human decides about the merge.".into()
             });
@@ -1181,8 +1605,9 @@ impl Service {
                 project.check_command
             );
         }
-        review +=
-            if wf.review.enabled { " Then an agent reviews the code." } else { " Then the human reviews the code." };
+        let choice = load_task(&self.conn, run.task_id)?.reviewers;
+        let agent = round_of(&self.conn, &wf, project.id, choice.as_ref())?.on;
+        review += if agent { " Then an agent reviews the code." } else { " Then the human reviews the code." };
         lines.push(review);
         lines.push(if project.agents_can_finish {
             "- done and archived: the project permits them, but this work ends in review.".into()
@@ -1194,32 +1619,27 @@ impl Service {
         Ok(lines.join("\n"))
     }
 
-    /// The verdict of the reviewer agent. The card needs an active review run. With `Changes` the
-    /// card goes back to `todo` while the project has review rounds left; else it stays in review.
+    /// The verdict of the reviewer agent. The card needs an active review run; `run` selects it when the card
+    /// has more than one. With `Changes` the card goes back to `todo` while the project has review rounds
+    /// left, after the other reviewers at work end; else it stays in review.
     pub fn review_task(
         &mut self,
         actor: &Actor,
         reference: &str,
         verdict: Verdict,
         comment: &str,
+        run: Option<i64>,
     ) -> Result<Task, Error> {
         actor.check()?;
         check_comment(comment)?;
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
         let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
-        let Some(run) = runs.iter().find(|r| {
-            r.rule == RuleKind::Review
-                && r.verdict.is_none()
-                && matches!(r.state, RunState::Starting | RunState::Running)
-        }) else {
-            return Err(Error::Forbidden(format!("{} has no active review run", task.reference)));
-        };
+        let run = verdict_run(&task.reference, &runs, run)?;
         if task.status != Status::Review {
             return Err(Error::Invalid(format!("{} is not in review", task.reference)));
         }
         let wf = load_workflow(&tx, task.project_id)?;
-        let returns = changes_return(&tx, &wf, &runs, task.id)?;
         let body = format!("Review: {}\n\n{}", verdict.as_str(), comment.trim());
         check_comment(&body)?;
         let up = TaskUpdate { comment: Some(body), ..Default::default() };
@@ -1229,11 +1649,15 @@ impl Service {
         if !run.headless() {
             set_state(&tx, run, RunState::Done, "")?;
         }
-        if verdict == Verdict::Changes && returns {
-            // The reviewer is not the owner. The move to `todo` clears the owner for all actors.
-            updated = move_by_workflow(&tx, &task, Status::Todo, actor)?;
+        // An approval can be the last verdict after the `changes` of another reviewer.
+        let own = (verdict == Verdict::Changes).then_some(actor);
+        if let Some(moved) = close_round(&tx, task.id, own)? {
+            updated = moved;
         }
-        if verdict == Verdict::Approve && wf.auto_approve {
+        let done = present_round(&runs, run.entry).1;
+        let required = required_reviewers(&present_reviewers(&tx, &wf, &task)?, &done, task.status_at);
+        let completes = !required.is_empty() && required.iter().all(|r| r.id == run.reviewer || approved(&done, r.id));
+        if verdict == Verdict::Approve && wf.auto_approve && completes {
             // The dispatcher merges the card (P-84).
             tx.execute("UPDATE runs SET auto_approve = 1 WHERE id = ?1", [run.id])?;
         }
@@ -1297,6 +1721,35 @@ impl Service {
         ))?;
         let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, PathBuf::from(r.get::<_, String>(2)?))))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+}
+
+/// The line of `{moves}` that tells a reviewer its run.
+pub(crate) fn run_number_line(id: i64) -> String {
+    format!("- Call review_task with run = {id}. It is the number of your run.")
+}
+
+/// The run that gets the verdict: the run `id`, or else the only review run that waits for a verdict.
+/// `runs` are all the runs of the card.
+fn verdict_run<'a>(reference: &str, runs: &'a [Run], id: Option<i64>) -> Result<&'a Run, Error> {
+    let open = |r: &Run| matches!(r.state, RunState::Starting | RunState::Running);
+    if let Some(id) = id {
+        let wrong = |why: &str| Error::Invalid(format!("the run {id} {why}"));
+        let run = runs.iter().find(|r| r.id == id).ok_or_else(|| wrong(&format!("is not a run of {reference}")))?;
+        return match () {
+            () if run.rule != RuleKind::Review => Err(wrong("is not a review run")),
+            () if run.verdict.is_some() => Err(wrong("has a verdict already")),
+            () if !open(run) => Err(wrong("is not active")),
+            () => Ok(run),
+        };
+    }
+    let mut found = runs.iter().filter(|r| r.rule == RuleKind::Review && r.verdict.is_none() && open(r));
+    match (found.next(), found.next()) {
+        (Some(run), None) => Ok(run),
+        (None, _) => Err(Error::Forbidden(format!("{reference} has no active review run"))),
+        _ => Err(Error::Invalid(format!(
+            "{reference} has more than one active review run; give `run`, the number of your run in your prompt"
+        ))),
     }
 }
 

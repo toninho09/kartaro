@@ -104,7 +104,10 @@ gpui_kit_assets::icon_assets!(
         Wrench,
         Server,
         GitPullRequest,
-        Download
+        Download,
+        Send,
+        BellRing,
+        Users
     ]
 );
 

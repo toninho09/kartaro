@@ -6,9 +6,11 @@
 //!   `command_of`, `all_commands`, `leave_console`. A process tree is an agent or a check with all its children.
 //! - Shell: `shell_command`, `quote`, `script_text`, `script_path`, `new_script_path`, `script_program`, `login_shell_path`,
 //!   `shell_ready`, `use_shell`.
-//! - Files: `user_home`, `env_path`, `program_in`, `make_executable`, `make_private`, `real_path`, `root_dir`, `random_bytes`,
-//!   `open_log`.
+//! - Files: `user_home`, `env_path`, `program_in`, `make_executable`, `make_private`, `create_private`,
+//!   `restrict_to_user`, `real_path`, `root_dir`, `random_bytes`,
+//!   `open_log`, `current_exe`.
 //! - `ipc`: the connection to the GUI.
+//! - Sandbox: `sandbox_ready`, `sandbox_exec`. Linux and macOS have one.
 //! - Desktop: `open_terminal`, `TERMINAL_APPS`, `OPTIONAL_PROGRAMS`.
 //! - `ChangeSignal`: the signal of a write in the data folder.
 
@@ -16,7 +18,17 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "windows")]
+mod no_sandbox;
 mod posix_script;
+#[cfg(target_os = "linux")]
+mod sandbox_linux;
+#[cfg(target_os = "macos")]
+mod sandbox_macos;
+// Also in the tests of the other systems, because it only makes text.
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod seatbelt;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
 #[cfg(target_os = "windows")]
@@ -26,6 +38,12 @@ mod windows;
 pub use linux::*;
 #[cfg(target_os = "macos")]
 pub use macos::*;
+#[cfg(target_os = "windows")]
+pub use no_sandbox::*;
+#[cfg(target_os = "linux")]
+pub use sandbox_linux::*;
+#[cfg(target_os = "macos")]
+pub use sandbox_macos::*;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use unix::*;
 #[cfg(target_os = "windows")]

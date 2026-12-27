@@ -229,6 +229,15 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         return Err(Error::Forbidden("agents cannot change the agent of a card".into()));
     }
     let agent = up.agent.clone().map(|a| a.map(AgentChoice::checked).transpose()).transpose()?;
+    if let Some(Some(choice)) = &agent {
+        check_member(tx, task.project_id, choice)?;
+    }
+    if let Some(choice) = &up.reviewers {
+        check_reviewers_actor(actor)?;
+        if let Some(choice) = choice {
+            check_card_reviewers(tx, task.project_id, choice)?;
+        }
+    }
     let dep_ids = match &up.waits_on {
         Some(refs) => {
             let ids = refs.iter().map(|r| find_task_id(tx, r)).collect::<Result<Vec<_>, _>>()?;
@@ -333,6 +342,10 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     let description = up.description.as_deref().unwrap_or(&task.description);
     check_task_text(&new_title, description, new_tags.as_deref().unwrap_or(&task.tags), steps)?;
     let steps = serde_json::to_string(steps).map_err(|e| Error::Invalid(e.to_string()))?;
+    // Before the status: a card that goes to `review` now uses the new choice.
+    if let Some(choice) = &up.reviewers {
+        set_task_reviewers(tx, task.id, choice.as_ref())?;
+    }
     tx.execute(
         "UPDATE tasks SET title = ?1, description = ?2, status = ?3, position = ?4, priority = ?5,
                           human_only = ?6, owner = ?7, status_at = ?8, updated_at = ?9, steps = ?10,
@@ -433,8 +446,13 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     if let Some(choice) = agent
         && choice != task.agent
     {
-        let text = |c: &Option<AgentChoice>| c.as_ref().map_or("by the workflow".into(), AgentChoice::text);
-        changes.push(("agent", text(&task.agent), text(&choice)));
+        changes.push(("agent", choice_text(tx, task.agent.as_ref())?, choice_text(tx, choice.as_ref())?));
+    }
+    if let Some(choice) = &up.reviewers
+        && *choice != task.reviewers
+    {
+        let text = |c: Option<&crate::CardReviewers>| reviewers_text(tx, task.project_id, c);
+        changes.push(("reviewers", text(task.reviewers.as_ref())?, text(choice.as_ref())?));
     }
     if new_title != task.title {
         changes.push(("title", task.title.clone(), new_title));

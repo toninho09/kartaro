@@ -254,6 +254,7 @@ fn try_merge(svc: &Service, home: &Path, job: &Job, gone: &dyn Fn() -> bool) -> 
         message: job.order.message.clone(),
         check: job.check.clone(),
         setup: svc.setup_for(&job.project)?,
+        sandbox: svc.project_sandbox(&job.project)?,
         passed: job.passed.clone(),
         force: false,
     };

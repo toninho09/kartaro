@@ -78,9 +78,16 @@ impl KartaroApp {
         }
         // The name of the run: the task reference, else the project key.
         let name = reference.unwrap_or(&project);
-        let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
-        // The defaults of the CLI (P-44).
-        let choice = self.config.resolve(AgentChoice::of(bin), mode);
+        let exe = match connect::kartaro_exe() {
+            Ok(exe) => exe,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
+        // A card with a member can run as the member (P-133). Else the defaults of the CLI (P-44).
+        let choice = match task.map(|task| self.svc.run_agent_choice(task, bin)).transpose() {
+            Ok(choice) => choice.unwrap_or_else(|| AgentChoice::of(bin)),
+            Err(e) => return self.error(e.to_string(), cx),
+        };
+        let choice = self.config.resolve(choice, mode);
         let template = self.config.command_for(bin, mode);
         let template = match session::with_choice(&template, &choice) {
             Ok(template) => template,
@@ -92,12 +99,21 @@ impl KartaroApp {
                 config::fill_prompt(&self.config.prompt_for(bin), r, instructions)
             })
             .unwrap_or_default();
+        let prompt = match self.svc.member_prompt(choice.member, &prompt) {
+            Ok(prompt) => prompt,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         let runs = kartaro_core::db::home_dir().join("runs");
+        let data = kartaro_core::db::home_dir();
+        let sandbox = match self.svc.sandbox_policy(&project, &repo, bin, &data) {
+            Ok(sandbox) => sandbox,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         // The task can continue this conversation later (P-45).
         let (template, saved) = match task.map(SessionOwner::Task) {
             None => (template, None),
             Some(owner) => {
-                let command = session::prepare(&mut self.svc, owner, bin, &template, mode, &repo, false);
+                let command = session::prepare(&mut self.svc, owner, bin, &template, mode, &repo, false, choice.member);
                 match command.and_then(|c| Ok((c, self.svc.last_session(owner)?.map(|s| s.id)))) {
                     Ok(prepared) => prepared,
                     Err(e) => return self.error(e.to_string(), cx),
@@ -115,6 +131,8 @@ impl KartaroApp {
             exe: &exe,
             terminal: self.config.gui.terminal_app,
             session: saved,
+            sandbox: sandbox.as_ref(),
+            member: choice.member,
         };
         match run::start(&request) {
             Ok(started) if mode == config::RunMode::Kartaro => {
@@ -127,7 +145,7 @@ impl KartaroApp {
                     }
                     return;
                 };
-                self.set_terminal_conversation(id, saved, cx);
+                self.set_terminal_conversation(id, saved, choice.member, cx);
                 match reference {
                     Some(reference) => self.show_task_terminal(reference, id, window, cx),
                     None => self.show_terminal(id, window, cx),
@@ -161,8 +179,10 @@ impl KartaroApp {
         resume: bool,
         cx: &mut Context<Self>,
     ) -> Result<Option<u64>, Error> {
-        let choice = self.config.resolve(AgentChoice::of(bin), config::RunMode::Acp);
-        let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
+        // A conversation that continues keeps its member, so it needs no choice of a member.
+        let choice = if resume { AgentChoice::of(bin) } else { self.svc.run_agent_choice(task, bin)? };
+        let choice = self.config.resolve(choice, config::RunMode::Acp);
+        let exe = connect::kartaro_exe()?;
         let (home, owner) = (kartaro_core::db::home_dir(), SessionOwner::Task(task));
         let id = kartaro_core::dispatch::start_talk(
             &mut self.svc,
@@ -219,6 +239,9 @@ impl KartaroApp {
             return self.start_task_talk(task.id, &s.agent, &s.folder, "", true, cx);
         }
         let choice = self.config.resolve(AgentChoice::of(&s.agent), mode);
+        let data = kartaro_core::db::home_dir();
+        let sandbox = self.svc.sandbox_policy(&task.project, &s.folder, &s.agent, &data)?;
+        let exe = connect::kartaro_exe()?;
         let template = session::with_choice(&self.config.command_for(&s.agent, mode), &choice)?;
         let template = session::continue_task(&mut self.svc, &s, &template)?;
         let request = run::RunRequest {
@@ -229,9 +252,11 @@ impl KartaroApp {
             prompt: "",
             repo: &s.folder,
             runs: &kartaro_core::db::home_dir().join("runs"),
-            exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
+            exe: &exe,
             terminal: self.config.gui.terminal_app,
             session: Some(s.id),
+            sandbox: sandbox.as_ref(),
+            member: s.member,
         };
         let started = run::start(&request).inspect_err(|_| {
             session::end(&mut self.svc, s.id).or_log("conversation.end");
@@ -240,15 +265,21 @@ impl KartaroApp {
         let agent = (task.project, Some(reference.to_string()));
         let id = self.start_terminal(format!("{} {reference}", s.agent), &s.folder, Some(program), Some(agent), cx);
         match id {
-            Some(id) => self.set_terminal_conversation(id, Some(s.id), cx),
+            Some(id) => self.set_terminal_conversation(id, Some(s.id), s.member, cx),
             None => session::end(&mut self.svc, s.id)?,
         }
         Ok(id)
     }
 
-    fn set_terminal_conversation(&self, id: u64, conversation: Option<i64>, cx: &mut Context<Self>) {
+    fn set_terminal_conversation(
+        &self,
+        id: u64,
+        conversation: Option<i64>,
+        member: Option<i64>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(t) = self.terminal(id, cx) {
-            t.update(cx, |t, _| t.conversation = conversation);
+            t.update(cx, |t, _| (t.conversation, t.member) = (conversation, member));
         }
     }
 
@@ -301,7 +332,7 @@ impl KartaroApp {
             .gap_2()
             .text_sm()
             .child(Icon::new(Lucide::Bot).small().text_color(cx.theme().muted_foreground))
-            .child(self.agent_label(&s.agent))
+            .child(self.agent_name(&s.agent, s.member))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(text))
             .child(div().flex_1())
             .children(button.map(|b| b.outline().xsmall()));

@@ -14,8 +14,8 @@ use crate::theme::px;
 use super::KartaroApp;
 
 /// The prefixes of the filter that have suggestions.
-pub(super) const SUGGESTION_PREFIXES: [&str; 10] =
-    ["tag", "owner", "project", "status", "priority", "is", "has", "no", "run", "sort"];
+pub(super) const SUGGESTION_PREFIXES: [&str; 11] =
+    ["tag", "owner", "member", "project", "status", "priority", "is", "has", "no", "run", "sort"];
 
 /// The autocomplete list under the filter box (G-35).
 #[derive(Clone, PartialEq, Eq)]
@@ -44,6 +44,14 @@ impl KartaroApp {
         self.reload(cx);
     }
 
+    /// Writes the filter text that the menu "Member" made, and reloads the board (G-189).
+    pub(super) fn set_filter(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.suggestions = None;
+        self.reload(cx);
+        cx.notify();
+    }
+
     /// Recomputes the filter suggestions for the text and the caret (G-35).
     pub(super) fn update_suggestions(&mut self, cx: &mut Context<Self>) {
         let (text, caret) = {
@@ -52,7 +60,8 @@ impl KartaroApp {
         };
         let updated = suggestion_prefix(&text, caret).and_then(|(prefix, typed)| {
             let all = self.suggestion_values(&prefix)?;
-            let typed_lower = typed.to_ascii_lowercase();
+            // The quote that opens a name with spaces is not a part of the name.
+            let typed_lower = typed.trim_start_matches('"').to_ascii_lowercase();
             let values: Vec<String> =
                 all.into_iter().filter(|v| v.to_ascii_lowercase().starts_with(&typed_lower)).take(8).collect();
             (!values.is_empty()).then_some(Suggestions { prefix, typed, caret, values, selected: 0 })
@@ -74,6 +83,7 @@ impl KartaroApp {
         match prefix {
             "tag" => self.svc.tags(self.suggestion_project_id()).or_log("read.tags"),
             "owner" => self.svc.owners(self.suggestion_project_id()).or_log("read.owners"),
+            "member" => Some(self.member_names()),
             "project" => {
                 self.svc.list_projects().or_log("read.list_projects").map(|ps| ps.into_iter().map(|p| p.key).collect())
             }
@@ -91,7 +101,20 @@ impl KartaroApp {
         }
     }
 
-    /// The project of the tag and owner suggestions. `None` = all visible projects.
+    /// The names of the active members of the project. With no project: of the visible projects, each name
+    /// one time.
+    fn member_names(&self) -> Vec<String> {
+        if let Some(project) = self.project() {
+            return self.team_of(&project.key).into_iter().map(|m| m.name.clone()).collect();
+        }
+        let teams = self.projects.iter().flat_map(|p| self.team_of(&p.key));
+        let mut names: Vec<String> = teams.map(|m| m.name.clone()).collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The project of the tag, owner and member suggestions. `None` = all visible projects.
     pub(super) fn suggestion_project_id(&self) -> Option<i64> {
         self.project().map(|p| p.id)
     }
@@ -160,7 +183,7 @@ impl KartaroApp {
         {
             end += ch.len_utf8();
         }
-        let replacement = format!("{value} ");
+        let replacement = format!("{} ", term_value(&s.prefix, &value));
         self.search.update(cx, |state, cx| {
             state.set_selected_range(start..end, cx);
             state.replace(replacement, window, cx);
@@ -201,7 +224,7 @@ impl KartaroApp {
                     .cursor_pointer()
                     .when(active, |d| d.bg(theme.accent))
                     .hover(|d| d.bg(theme.accent))
-                    .child(div().flex_1().truncate().child(format!("{}:{value}", s.prefix)))
+                    .child(div().flex_1().truncate().child(format!("{}:{}", s.prefix, term_value(&s.prefix, value))))
                     .on_click(cx.listener(move |this, _, window, cx| this.complete_value(i, window, cx))),
             );
         }
@@ -297,6 +320,11 @@ pub(super) fn suggestion_prefix(text: &str, caret: usize) -> Option<(String, Str
     Some((prefix.to_string(), typed.to_string()))
 }
 
+/// The value as the term has it: a member name with a space has quotes.
+pub(super) fn term_value(prefix: &str, value: &str) -> String {
+    if prefix == "member" { kartaro_core::filter::member_value(value) } else { value.to_string() }
+}
+
 /// The key of the suggestion list, when it has no modifier (G-35).
 pub(super) fn autocomplete_key(keystroke: &Keystroke) -> Option<&'static str> {
     let m = &keystroke.modifiers;
@@ -329,6 +357,17 @@ mod tests {
         assert_eq!(suggestion_prefix("", 0), None);
         assert_eq!(suggestion_prefix("tag:ap", 999), None);
         assert_eq!(suggestion_prefix("tag:ap", 2), None);
+    }
+
+    #[test]
+    fn a_member_name_with_a_space_has_quotes() {
+        assert_eq!(term_value("member", "Ana Maria"), r#""Ana Maria""#);
+        assert_eq!(term_value("member", "Ana"), "Ana");
+        assert_eq!(term_value("tag", "needs review"), "needs review");
+        // The completed term is one term, and the parser reads it.
+        let term = format!("member:{}", term_value("member", "Ana Maria"));
+        assert_eq!(kartaro_core::filter::terms(&format!("{term} ")), [term]);
+        assert_eq!(suggestion_prefix(r#"member:"An"#, 10), Some(("member".into(), r#""An"#.into())));
     }
 
     #[test]

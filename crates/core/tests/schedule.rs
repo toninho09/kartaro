@@ -502,8 +502,10 @@ fn the_dispatcher_sleeps_until_there_is_work() {
     let id = save(&mut s, hourly(prompt())).id;
     let sql = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
     let next = |secs: i64| sql.execute("UPDATE schedules SET next_at = ?1", [kartaro_core::now() + secs]).unwrap();
-    next(20);
-    assert!((15..=20).contains(&pause(&s)));
+    // A slow computer can take some seconds here. The result is not 5 (work in progress) or 60 (no work).
+    next(55);
+    let secs = pause(&s);
+    assert!((6..=55).contains(&secs), "{secs}");
     next(-20);
     assert_eq!(pause(&s), 1);
     // The agents of a paused project do not start, so their time does not count.

@@ -1,8 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    Answer, CodeRound, Comment, CommentKind, Draft, Note, Plan, ReviewHistory, Run, RunState, Status, TalkAnswer, Task,
-    TaskDetail, age, lease_expired, memory_text, now, size_text,
+    Answer, CodeRound, Comment, CommentKind, Draft, Member, MemberNote, Note, Plan, ReviewHistory, Status, TalkAnswer,
+    Task, TaskDetail, Workflow, age, lease_expired, memory_text, now, size_text,
 };
 use std::fmt::Write;
 
@@ -37,6 +37,14 @@ pub fn memory(key: &str, notes: &[Note]) -> String {
         return format!("the memory of {key} is empty");
     }
     memory_text(key, notes)
+}
+
+/// The memory of a member of a team, with the IDs of the notes.
+pub fn my_memory(notes: &[MemberNote]) -> String {
+    if notes.is_empty() {
+        return "your memory is empty".into();
+    }
+    notes.iter().fold("your memory:".into(), |text, note| format!("{text}\n- [{}] {}", note.id, note.body))
 }
 
 /// What the reviewer does with the notes of the earlier reviews (P-65).
@@ -148,11 +156,6 @@ pub fn no_signal(d: &TaskDetail, now: i64) -> Option<(&str, i64)> {
     Some((d.task.owner.as_deref()?, lease))
 }
 
-/// The run of the workflow that a full task shows: the last one, when it is active or failed.
-pub fn shown_run(d: &TaskDetail) -> Option<&Run> {
-    d.runs.first().filter(|r| r.state.active() || r.state == RunState::Failed)
-}
-
 /// The task line, the description and the comments.
 /// What an agent must know about a pull request (P-92).
 pub const REQUEST: &str = "The human pushes: do not push.";
@@ -165,7 +168,7 @@ pub fn task_detail(d: &TaskDetail) -> String {
     if let Some((owner, lease)) = no_signal(d, now) {
         let _ = write!(s, "\nNo signal from {owner} for {}", age(lease, now));
     }
-    if let Some(run) = shown_run(d) {
+    if let Some(run) = d.shown_run() {
         let _ = write!(s, "\nworkflow: {} by {} {}", run.rule.as_str(), run.choice.agent, run.state.as_str());
         if !run.reason.is_empty() {
             let _ = write!(s, " ({})", run.reason);
@@ -365,6 +368,11 @@ pub fn sent_draft(p: &Plan) -> Draft {
     p.asked.clone().unwrap_or_else(|| p.agent_draft())
 }
 
+/// The name of the member of a draft card. An archived member has no name here: the card gets no member.
+pub fn member_name(team: &[Member], id: Option<i64>) -> Option<&str> {
+    team.iter().find(|m| Some(m.id) == id).map(|m| m.name.as_str())
+}
+
 /// `true` when the human has changes that they did not send.
 pub fn unsent_changes(p: &Plan) -> bool {
     p.asked.is_none() && p.edits.is_some()
@@ -376,7 +384,7 @@ pub fn plan_started(id: i64, instructions: &str) -> String {
 }
 
 /// The draft of a plan for its agent. The numbers are the positions for `was`.
-pub fn plan(p: &Plan) -> String {
+pub fn plan(p: &Plan, team: &[Member], wf: &Workflow) -> String {
     let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
     if let Some(plans) = p.held_by() {
         let _ = write!(s, "\nwaits for plans: {plans}");
@@ -403,6 +411,13 @@ pub fn plan(p: &Plan) -> String {
         if !item.waits_on.is_empty() {
             let list: Vec<_> = item.waits_on.iter().map(usize::to_string).collect();
             let _ = write!(s, " waits_on:{}", list.join(","));
+        }
+        if let Some(member) = member_name(team, item.member) {
+            let _ = write!(s, " member:{member}");
+        }
+        if let Some(names) = wf.choice_names(item.reviewers.as_ref(), team) {
+            let list = if names.is_empty() { "none".into() } else { names.join(",") };
+            let _ = write!(s, " reviewers:{list}");
         }
         if d.skip {
             s.push_str(" (the human left this task out: it will not be created)");

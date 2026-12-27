@@ -1,5 +1,6 @@
 //! The check of a project (P-29): a shell command that an agent move to review must pass.
 
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::Stdio;
@@ -7,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use crate::platform;
+use crate::sandbox::Policy;
 
 /// The number of output lines that a failure keeps.
 pub const TAIL_LINES: usize = 40;
@@ -113,14 +115,16 @@ pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
 
 /// The same as `run`, but the command ends when `stop` gives `true`. Then the result is `None`.
 pub fn run_until(dir: &Path, command: &str, timeout: Duration, stop: impl Fn() -> bool) -> Option<CheckOutcome> {
-    run_with(dir, command, &[], timeout, stop)
+    run_with(dir, command, &[], None, timeout, stop)
 }
 
-/// The same as `run_until`, with more environment variables.
-pub(crate) fn run_with(
+/// The same as `run_until`, with more environment variables. With a `sandbox`, the command runs in it
+/// (A-41).
+pub fn run_with(
     dir: &Path,
     command: &str,
-    env: &[(&str, &Path)],
+    env: &[(&str, &OsStr)],
+    sandbox: Option<&Policy>,
     timeout: Duration,
     stop: impl Fn() -> bool,
 ) -> Option<CheckOutcome> {
@@ -133,7 +137,10 @@ pub(crate) fn run_with(
         Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),
     };
     let spawned = writer.try_clone().and_then(|stderr| {
-        let mut shell = platform::shell_command(command);
+        let mut shell = match sandbox {
+            Some(policy) => platform::sandbox_command(policy, &["sh", "-c", command].map(Into::into))?,
+            None => platform::shell_command(command),
+        };
         platform::spawn_tree(
             shell.envs(env.iter().copied()).current_dir(dir).stdin(Stdio::null()).stdout(writer).stderr(stderr),
         )

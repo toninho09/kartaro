@@ -19,6 +19,7 @@ fn task() -> Task {
         tags: vec!["auth".into(), "bug".into()],
         waits_on: vec!["api#3".into()],
         waits_on_plans: vec![14],
+        plan: None,
         parent: None,
         children: (0, 0),
         last_log: None,
@@ -32,6 +33,7 @@ fn task() -> Task {
         code_stat: None,
         checked: false,
         agent: None,
+        reviewers: None,
     }
 }
 

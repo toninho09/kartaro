@@ -5,8 +5,8 @@
 //! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
 
 use kartaro_core::{
-    Answer, Comment, CommentKind, Note, Plan, Project, Question, ReviewHistory, Status, Step, TalkAnswer, Task,
-    TaskChange, TaskDetail, WaitEnd, WorkLogEntry, now,
+    Answer, Comment, CommentKind, Member, MemberNote, Note, Plan, Project, Question, ReviewHistory, Status, Step,
+    TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry, Workflow, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -508,7 +508,7 @@ impl From<&TaskDetail> for TaskFull {
             created_at: iso(d.task.created_at),
             status_at: iso(d.task.status_at),
             no_signal_since: format::no_signal(d, now()).map(|(_, lease)| iso(lease)),
-            workflow: format::shown_run(d).map(|run| WorkflowOut {
+            workflow: d.shown_run().map(|run| WorkflowOut {
                 rule: run.rule.as_str().into(),
                 agent: run.choice.agent.clone(),
                 state: run.state.as_str().into(),
@@ -596,6 +596,24 @@ impl MemoryOut {
     }
 }
 
+/// The memory of a member of a team.
+#[derive(Serialize, JsonSchema)]
+pub struct MyMemoryOut {
+    pub notes: Vec<MyNoteOut>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct MyNoteOut {
+    pub id: i64,
+    pub note: String,
+}
+
+impl MyMemoryOut {
+    pub fn new(notes: &[MemberNote]) -> Self {
+        MyMemoryOut { notes: notes.iter().map(|n| MyNoteOut { id: n.id, note: n.body.clone() }).collect() }
+    }
+}
+
 /// One review note of another card.
 #[derive(Serialize, JsonSchema)]
 pub struct ReviewNoteOut {
@@ -660,6 +678,14 @@ pub struct PlanTaskOut {
     #[schemars(with = "i64")]
     pub position: usize,
     pub title: String,
+    /// The name of the member of the team that does the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub member: Option<String>,
+    /// The exact reviewers of the task. Absent: the task follows the project. Empty: none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<String>")]
+    pub reviewers: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub priority: Option<String>,
@@ -709,8 +735,8 @@ pub struct PlanOut {
     pub unsent_changes: bool,
 }
 
-impl From<&Plan> for PlanOut {
-    fn from(p: &Plan) -> Self {
+impl PlanOut {
+    pub fn new(p: &Plan, team: &[Member], wf: &Workflow) -> Self {
         let draft = format::sent_draft(p);
         let decisions = filled(&draft.summary);
         let tasks = draft.items.iter().enumerate();
@@ -727,6 +753,8 @@ impl From<&Plan> for PlanOut {
                 .map(|(i, d)| PlanTaskOut {
                     position: i + 1,
                     title: d.item.title.clone(),
+                    member: format::member_name(team, d.item.member).map(str::to_string),
+                    reviewers: wf.choice_names(d.item.reviewers.as_ref(), team),
                     priority: priority(d.item.priority),
                     tags: d.item.tags.clone(),
                     waits_on: d.item.waits_on.clone(),

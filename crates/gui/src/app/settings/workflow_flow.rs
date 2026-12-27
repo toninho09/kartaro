@@ -82,7 +82,7 @@ impl KartaroApp {
     /// The number of the agents of a stage that work now.
     fn stage_runs(&self, key: &str, kind: RuleKind) -> usize {
         let working = |s| matches!(s, RunState::Starting | RunState::Running | RunState::Waiting);
-        self.board_runs.values().filter(|r| r.project == key && r.rule == kind && working(r.state)).count()
+        self.all_runs().filter(|r| r.project == key && r.rule == kind && working(r.state)).count()
     }
 
     /// A stage: its name, its agent and its switch. A click shows its options.
@@ -100,7 +100,12 @@ impl KartaroApp {
         let running = if kind == RuleKind::Review { self.stage_runs(key, kind) } else { 0 };
         let mode = super::workflow::mode_name(rule.mode);
         let own_agent = self.workflow_form.saved.agent_rule(kind) == kind;
-        let agent = if own_agent { self.choice_label(&rule.choice) } else { "Same as Author".into() };
+        let others = self.workflow_form.saved.extra_reviewers.len();
+        let agent = match own_agent {
+            _ if kind == RuleKind::Review && others > 0 => format!("{} reviewers", others + 1),
+            true => self.choice_label(&rule.choice),
+            false => "Same as Author".into(),
+        };
         let toggle = Switch::new(("stage-on", i))
             .xsmall()
             .checked(on)

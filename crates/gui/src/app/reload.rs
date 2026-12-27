@@ -1,5 +1,6 @@
 //! The reads of the board: the watcher, the sounds and the reload of the cards.
 
+use kartaro_core::alert::notice;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -34,17 +35,14 @@ impl KartaroApp {
                     self.cursor_seq = self.cursor_seq.max(ev.seq);
                     if ev.kind == "merge.failed" {
                         if let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) {
-                            let title = format!("{} did not merge", t.reference);
+                            let title = notice::not_merged_title(&t.reference);
                             self.notify_if(NotificationKind::MergeFailed, title, t.title);
                         }
                         continue;
                     }
                     if ev.kind == "plan.merge_failed" {
-                        self.notify_if(
-                            NotificationKind::MergeFailed,
-                            "A plan did not merge".into(),
-                            "Open its page to see the reason".into(),
-                        );
+                        let (title, body) = notice::PLAN_NOT_MERGED;
+                        self.notify_if(NotificationKind::MergeFailed, title.into(), body.into());
                         continue;
                     }
                     if ev.kind != "task.moved" {
@@ -56,9 +54,7 @@ impl KartaroApp {
                         continue;
                     }
                     // The reviewer approves this card. `notify_stalled` tells when it needs the human (P-84).
-                    let automatic = t.status == Status::Review
-                        && !t.human
-                        && self.svc.auto_approves(&t.project).or_log("read.workflow").unwrap_or_default();
+                    let automatic = self.svc.reviews_itself(&t).or_log("read.workflow").unwrap_or_default();
                     if automatic {
                         human_moved.push(t.reference);
                         continue;
@@ -71,7 +67,7 @@ impl KartaroApp {
                     } else {
                         t.title.clone()
                     };
-                    notify::send(self.waiting_text(&t), body);
+                    notify::send(notice::waiting_title(&t), body);
                 }
             }
             Ok(None) => self.cursor_seq = self.svc.last_seq().or_log("read.last_seq").unwrap_or(self.cursor_seq),
@@ -95,8 +91,8 @@ impl KartaroApp {
         if let Some(old) = &self.stalled {
             for (id, reason) in cards.iter().filter(|(id, _)| !old.contains(*id)) {
                 if let Some(Some(t)) = self.svc.task_by_id(*id).or_log("read.task") {
-                    let title = format!("{} stopped", t.reference);
-                    self.notify_if(NotificationKind::CardStopped, title, format!("{}: {reason}", t.title));
+                    let title = notice::stopped_title(&t.reference);
+                    self.notify_if(NotificationKind::CardStopped, title, notice::stopped_body(&t.title, reason));
                 }
             }
         }
@@ -171,21 +167,7 @@ impl KartaroApp {
     /// The header and text of the first open question of a task, or `fallback`.
     pub(super) fn first_question(&mut self, reference: &str, fallback: String) -> String {
         let Some(d) = journal::found("read.task_detail", self.svc.task_detail(reference)) else { return fallback };
-        let q = d.comment_list.iter().rev().find(|c| c.kind == kartaro_core::CommentKind::Question);
-        match q.and_then(|c| c.questions.first()) {
-            Some(q) if q.header.is_empty() => q.question.clone(),
-            Some(q) => format!("{}: {}", q.header, q.question),
-            None => fallback,
-        }
-    }
-
-    /// The reason a card waits for the user, for the notifications and the menu bar.
-    pub(super) fn waiting_text(&self, t: &Task) -> String {
-        match t.status {
-            Status::AwaitingHuman => format!("{} asks you", t.reference),
-            Status::Review => format!("{} is ready for review", t.reference),
-            _ => format!("{} is {}", t.reference, t.status.label()),
-        }
+        notice::question_text(&d.comment_list, &fallback)
     }
 
     /// Puts the database in the GUI: the counts, then the full board.
@@ -236,6 +218,7 @@ impl KartaroApp {
             Err(e) => self.error(e.to_string(), cx),
         }
         self.agent_names = self.svc.agents().or_log("read.agents").unwrap_or_default();
+        self.reload_members();
         self.reload_runs();
         self.reload_merge(cx);
         // The Settings dialog reads no SQL at each render: a reload reads its lists while it is open.
@@ -332,7 +315,7 @@ impl KartaroApp {
         self.menu_cards = waiting
             .iter()
             .map(|t| crate::menubar::WaitingCard {
-                text: format!("{} · {}", self.waiting_text(t), t.title),
+                text: format!("{} · {}", notice::waiting_title(t), t.title),
                 reference: t.reference.clone(),
             })
             .collect::<Vec<_>>();
@@ -485,8 +468,11 @@ impl KartaroApp {
                 Err(e) => self.error(e.to_string(), cx),
             }
             self.read_revertable();
+            self.read_card_line();
+            self.read_card_reviewers();
             self.sync_code(cx);
         }
+        self.sync_new_card();
         if let Some((_, view)) = &self.floating {
             // `sync` updates this entity, so it runs after the current update. A direct call panics.
             let view = view.clone();
@@ -521,6 +507,32 @@ impl KartaroApp {
         ok
     }
 
+    /// The project of the card of the "New card" dialog. A subtask goes in the project of its parent (P-30).
+    pub(super) fn new_card_project(&self) -> Option<String> {
+        let parent = self.new_card.as_ref()?.parent.as_deref();
+        let key = parent.and_then(|p| p.split_once('#')).map(|(key, _)| key.to_string());
+        key.or_else(|| self.project().map(|p| p.key.clone()))
+    }
+
+    /// Gives the "New card" dialog its project and the workflow of that project.
+    pub(super) fn sync_new_card(&mut self) {
+        let Some(key) = self.new_card_project() else { return };
+        let workflow = self.svc.workflow(&key).or_log("read.workflow");
+        if let Some(n) = &mut self.new_card {
+            n.set_project(&key);
+            n.workflow = workflow;
+        }
+    }
+
+    /// Reads the reviewers of the open card. The renders run no SQL (G-67).
+    fn read_card_reviewers(&mut self) {
+        let read = self.detail.as_ref().and_then(|d| {
+            let wf = self.svc.workflow(&d.task.project).or_log("read.workflow")?;
+            Some((wf, self.svc.card_reviewers(&d.task.reference).or_log("read.card_reviewers")?))
+        });
+        self.detail_reviewers = read;
+    }
+
     /// Puts the task and its activity in the task dialog fields.
     pub(super) fn fill_detail(&mut self, d: TaskDetail, window: &mut Window, cx: &mut Context<Self>) {
         let tags = d.task.tags.join(", ");
@@ -553,6 +565,10 @@ impl KartaroApp {
         self.detail = Some(Rc::new(d));
         self.detail_baseline = Some(baseline);
         self.read_revertable();
+        self.read_card_line();
+        self.read_card_reviewers();
+        self.card_zoom.go_to_end();
+        self.card_zoom.unhover();
         self.sync_code(cx);
         if let Err(e) = self.svc.mark_seen(&reference) {
             self.error(e.to_string(), cx);

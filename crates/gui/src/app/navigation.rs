@@ -108,6 +108,9 @@ impl KartaroApp {
 
     /// Shows the view `scope` in the main area. The project stays the same, but a board opens its project.
     pub(super) fn open_view(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        if matches!(scope, Scope::Project(id) if self.current != Some(id)) {
+            self.remember_page(cx);
+        }
         self.hide_terminal(cx);
         self.set_scope(scope);
         self.reload(cx);
@@ -116,8 +119,70 @@ impl KartaroApp {
 
     /// "All projects": the views of all the projects together. The first one is "Waiting for me" (G-159).
     pub(super) fn open_all_projects(&mut self, cx: &mut Context<Self>) {
+        self.remember_page(cx);
         self.current = None;
         self.open_view(Scope::Inbox, cx);
+    }
+
+    /// Opens the project `id` with the page that it had when the human left it (G-195). For the open project,
+    /// this is the item "Board" and shows the board.
+    pub(super) fn open_project(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.last_pages.get(&id).cloned().filter(|_| self.current != Some(id));
+        self.open_view(Scope::Project(id), cx);
+        // The page of a plan of the other project had the focus.
+        self.focus_main(window, cx);
+        // The content of a page can go away at any time. Then the board or the list stays.
+        match page {
+            None => {}
+            Some(ProjectPage::View(place)) => self.restore_place(&place, cx),
+            Some(ProjectPage::Terminal(terminal)) => self.show_terminal(terminal, window, cx),
+            Some(ProjectPage::Talk(session)) => {
+                if let Some(talk) = self.talk_of_session(session, cx) {
+                    self.show_terminal(talk, window, cx);
+                    self.reload_talks(cx);
+                }
+            }
+            Some(ProjectPage::Plan(plan, tab)) => {
+                if self.plans.iter().any(|p| p.id == plan) {
+                    self.open_plan(plan, tab, window, cx);
+                }
+            }
+            Some(ProjectPage::Plans(view)) => {
+                let open = view.open.filter(|id| self.project_plans.iter().any(|p| p.plan.id == *id));
+                self.show_plans(open, cx);
+                self.show_timeline(view.timeline, cx);
+            }
+            Some(ProjectPage::Chats(shown)) => self.show_chats(shown, window, cx),
+            Some(ProjectPage::Schedules) => self.show_schedules(cx),
+            Some(ProjectPage::Costs) => self.show_costs(cx),
+        }
+    }
+
+    /// Keeps the page of the current project. Call it before the window shows a different project.
+    pub(super) fn remember_page(&mut self, cx: &gpui::App) {
+        let Some(project) = self.current else { return };
+        let page = if let Some(id) = self.terminal_open {
+            match self.talk(id, cx) {
+                Some(talk) => ProjectPage::Talk(talk.read(cx).session.id),
+                None => ProjectPage::Terminal(id),
+            }
+        } else if let Some(page) = &self.plan_page {
+            ProjectPage::Plan(page.id, page.tab)
+        } else if let Some(view) = self.plans_view.filter(|_| self.plans_open()) {
+            ProjectPage::Plans(view)
+        } else if self.chats_open() {
+            ProjectPage::Chats(self.chats.shown)
+        } else if self.schedules_open() {
+            ProjectPage::Schedules
+        } else if self.costs_open() {
+            ProjectPage::Costs
+        } else if self.board_project().is_some() {
+            self.last_pages.remove(&project);
+            return;
+        } else {
+            ProjectPage::View(self.place())
+        };
+        self.last_pages.insert(project, page);
     }
 
     /// Changes the view. The board of a project makes that project the current one.
@@ -284,6 +349,21 @@ pub(super) struct Place {
     pub(super) project: Option<i64>,
     /// `board`, `waiting`, `review`, `my-tasks`, `agents`, `guide` or `view:<name>`.
     pub(super) view: String,
+}
+
+/// The page of a project that is not its board (G-195).
+#[derive(Clone)]
+pub(super) enum ProjectPage {
+    /// "Waiting for me", "To review", "My tasks", "Agents", the guide or a saved filter.
+    View(Place),
+    Terminal(u64),
+    /// A conversation in the main area, by its session. Its view can go away when the agent ends.
+    Talk(i64),
+    Plan(i64, plan::PlanTab),
+    Plans(plan::PlansView),
+    Chats(Option<i64>),
+    Schedules,
+    Costs,
 }
 
 /// The view and the project after a reload. A project or a saved filter can go away at any time.

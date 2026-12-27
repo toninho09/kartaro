@@ -8,9 +8,14 @@ use std::time::{Duration, Instant};
 use crate::check::{PIPE_GRACE, PipeReader};
 use crate::platform::{self, quote};
 
-/// The path of this program for a config file or a new process.
-pub fn kartaro_exe() -> std::io::Result<PathBuf> {
-    let exe = platform::real_path(&std::env::current_exe()?)?;
+/// The path of this program for a config file or a new process. An error when its file went away: another
+/// `kartaro` of the PATH can be an old version that cannot open the database (P-107).
+pub fn kartaro_exe() -> Result<PathBuf, crate::Error> {
+    let gone = |path: &Path, e: std::io::Error| {
+        crate::Error::Invalid(format!("cannot find the program {}: {e}; start Kartaro again", path.display()))
+    };
+    let exe = platform::current_exe().map_err(|e| gone(Path::new("kartaro"), e))?;
+    let exe = platform::real_path(&exe).map_err(|e| gone(&exe, e))?;
     Ok(appimage(&exe, std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE")).unwrap_or(exe))
 }
 

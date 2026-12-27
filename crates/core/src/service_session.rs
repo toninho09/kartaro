@@ -11,7 +11,8 @@ use jiff::tz::TimeZone;
 use std::collections::BTreeMap;
 
 const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id, s.acp, s.turn, \
-     s.kind, s.title, (SELECT key FROM projects WHERE id = s.project_id) \
+     s.kind, s.title, (SELECT key FROM projects WHERE id = s.project_id), s.unread, s.pinned, \
+     (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL) \
      FROM agent_sessions s";
 
 const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
@@ -54,6 +55,9 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
         running: r.get(9)?,
         acp: r.get(11)?,
         turn: r.get(12)?,
+        unread: r.get(16)?,
+        pinned: r.get(17)?,
+        member: r.get(18)?,
     })
 }
 
@@ -105,14 +109,21 @@ pub(super) fn author_session(conn: &Connection, task_id: i64) -> Result<Option<A
     Ok(conn.query_row(&sql, [task_id], session_row).optional()?)
 }
 
-/// The last conversation of the authors of a plan with the CLI `agent` (P-72).
-pub(super) fn plan_session(conn: &Connection, plan_id: i64, agent: &str) -> Result<Option<AgentSession>, Error> {
+/// The last conversation of the authors of a plan with the CLI `agent` and the member `member` (P-72,
+/// P-134). No member: a conversation with no member.
+pub(super) fn plan_session(
+    conn: &Connection,
+    plan_id: i64,
+    agent: &str,
+    member: Option<i64>,
+) -> Result<Option<AgentSession>, Error> {
     let sql = format!(
         "SELECT {SESSION_COLUMNS} JOIN runs r ON r.id = s.run_id JOIN tasks t ON t.id = r.task_id \
          WHERE t.plan_id = ?1 AND r.rule <> 'review' AND s.agent = ?2 AND s.closed = 0 \
+         AND (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL) IS ?3 \
          ORDER BY s.started_at DESC, s.id DESC LIMIT 1"
     );
-    Ok(conn.query_row(&sql, params![plan_id, agent], session_row).optional()?)
+    Ok(conn.query_row(&sql, params![plan_id, agent, member], session_row).optional()?)
 }
 
 /// Why a card is over its budget (P-55). The count starts again at the last move by the human
@@ -172,6 +183,7 @@ impl Service {
         &mut self,
         owner: SessionOwner,
         agent: &str,
+        member: Option<i64>,
         session: &str,
         folder: &Path,
     ) -> Result<(), Error> {
@@ -195,10 +207,10 @@ impl Service {
         };
         tx.execute(
             &format!(
-                "INSERT INTO agent_sessions (project_id, kind, {column}, agent, session, folder, created_at, started_at) \
-                 VALUES (({project}), ?2, ?1, ?3, ?4, ?5, ?6, ?6)"
+                "INSERT INTO agent_sessions (project_id, kind, {column}, agent, session, folder, created_at, started_at, member_id) \
+                 VALUES (({project}), ?2, ?1, ?3, ?4, ?5, ?6, ?6, ?7)"
             ),
-            params![id, kind.key(), agent, session, folder.to_string_lossy(), now()],
+            params![id, kind.key(), agent, session, folder.to_string_lossy(), now(), member],
         )?;
         record_session(&tx, tx.last_insert_rowid())?;
         tx.commit()?;
@@ -220,8 +232,8 @@ impl Service {
         let tx = self.write()?;
         tx.execute("UPDATE agent_sessions SET closed = 1 WHERE id = ?1", [old])?;
         tx.execute(
-            "INSERT INTO agent_sessions (project_id, kind, run_id, agent, session, folder, created_at, started_at) \
-             SELECT project_id, ?1, ?2, agent, session, folder, ?3, ?3 FROM agent_sessions WHERE id = ?4",
+            "INSERT INTO agent_sessions (project_id, kind, run_id, agent, session, folder, created_at, started_at, member_id) \
+             SELECT project_id, ?1, ?2, agent, session, folder, ?3, ?3, member_id FROM agent_sessions WHERE id = ?4",
             params![CostKind::Workflow.key(), run, now(), old],
         )?;
         record_session(&tx, tx.last_insert_rowid())?;

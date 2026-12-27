@@ -1,6 +1,7 @@
 //! The conversations of a project with no card (P-89). The row in `agent_sessions` is its own owner.
 
 use super::service_memory::memory_text;
+use super::service_plan::load_plans;
 use super::service_session::record_session;
 use super::service_storage::chat_files;
 use super::*;
@@ -23,13 +24,29 @@ fn title_of(message: &str) -> String {
 
 impl Service {
     /// Saves a new conversation whose process starts now.
-    pub(crate) fn open_chat(&mut self, project: &str, agent: &str, message: &str, folder: &Path) -> Result<i64, Error> {
+    pub(crate) fn open_chat(
+        &mut self,
+        project: &str,
+        choice: &AgentChoice,
+        message: &str,
+        folder: &Path,
+    ) -> Result<i64, Error> {
         let tx = self.write()?;
         let project = find_project(&tx, project)?;
+        // The memory of a member never goes into another project.
+        check_member(&tx, project.id, choice)?;
         tx.execute(
-            "INSERT INTO agent_sessions (project_id, kind, agent, session, folder, title, acp, turn, created_at, started_at) \
-             VALUES (?1, ?2, ?3, '', ?4, ?5, 1, 'working', ?6, ?6)",
-            params![project.id, CostKind::Chat.key(), agent, folder.to_string_lossy(), title_of(message), now()],
+            "INSERT INTO agent_sessions (project_id, kind, agent, session, folder, title, acp, turn, created_at, started_at, member_id) \
+             VALUES (?1, ?2, ?3, '', ?4, ?5, 1, 'working', ?6, ?6, ?7)",
+            params![
+                project.id,
+                CostKind::Chat.key(),
+                choice.agent,
+                folder.to_string_lossy(),
+                title_of(message),
+                now(),
+                choice.member
+            ],
         )?;
         let id = tx.last_insert_rowid();
         record_session(&tx, id)?;
@@ -65,11 +82,61 @@ impl Service {
         Ok(())
     }
 
-    /// The conversations of the project `key`. The last one that started is the first.
+    /// The conversations of the project `key`. The newest one is the first. A new start does not move a conversation.
     pub fn chats(&self, key: &str) -> Result<Vec<AgentSession>, Error> {
         let project = find_project(&self.conn, key)?;
-        let tail = "WHERE s.project_id = ?1 AND s.kind = 'chat' AND s.closed = 0 ORDER BY s.started_at DESC, s.id DESC";
+        let tail = "WHERE s.project_id = ?1 AND s.kind = 'chat' AND s.closed = 0 ORDER BY s.created_at DESC, s.id DESC";
         self.sessions(tail, [project.id])
+    }
+
+    /// The human saw the conversation `id`. A seen one writes nothing, so a reload does not make a new event.
+    pub fn mark_chat_seen(&mut self, id: i64) -> Result<(), Error> {
+        let unread: bool =
+            self.conn.query_row("SELECT unread FROM agent_sessions WHERE id = ?1", [id], |r| r.get(0))?;
+        if !unread {
+            return Ok(());
+        }
+        let tx = self.write()?;
+        tx.execute("UPDATE agent_sessions SET unread = 0 WHERE id = ?1", [id])?;
+        record_session(&tx, id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Puts the conversation `id` in the pinned ones, or takes it out. Only the human can do it.
+    pub fn pin_chat(&mut self, actor: &Actor, id: i64, pinned: bool) -> Result<(), Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot pin a conversation".into()));
+        }
+        let s = self.last_session(SessionOwner::Chat(id))?.filter(|s| s.owner == SessionOwner::Chat(id));
+        s.ok_or_else(|| Error::NotFound(format!("no conversation {id}")))?;
+        let tx = self.write()?;
+        tx.execute("UPDATE agent_sessions SET pinned = ?1 WHERE id = ?2", rusqlite::params![pinned, id])?;
+        record_session(&tx, id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Starts the close of the idle conversation `id` (P-114). `false`: it must stay open, because a request or
+    /// a plan is open, or the agent has no ID to continue it. The caller ends the process after `true`. From
+    /// then on, `send_acp` refuses a message, so no message goes away with the process.
+    pub fn close_idle_chat(&mut self, id: i64) -> Result<bool, Error> {
+        let tx = self.write()?;
+        let quiet: bool = tx.query_row(
+            "SELECT session <> '' AND NOT EXISTS (SELECT 1 FROM acp_requests r WHERE r.session_id = s.id \
+             AND r.state <> 'done') FROM agent_sessions s WHERE s.id = ?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        if !quiet || load_plans(&tx, "l.chat_id = ?1", id)?.iter().any(|p| p.state.open()) {
+            return Ok(false);
+        }
+        // No turn and not `idle`: the process is on its way out.
+        tx.execute("UPDATE agent_sessions SET turn = '' WHERE id = ?1", [id])?;
+        record_session(&tx, id)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     /// Deletes the text of the ended conversation `id`. Its cost stays in the project. Only the human can

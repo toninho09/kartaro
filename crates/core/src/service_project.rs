@@ -1,7 +1,10 @@
 //! The projects: the list, the settings, the order and the repositories.
 
 use super::*;
+use crate::platform::{self, real_path, user_home};
+use crate::sandbox::{self, Policy, SECRETS};
 use crate::workflow::{Autonomy, AutonomySetup};
+use std::path::Component;
 
 pub(super) fn clean_project_key(key: &str) -> Result<String, Error> {
     let key = key.trim().to_lowercase();
@@ -33,7 +36,7 @@ pub(super) const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_fini
      (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
      (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','archived')), \
      p.archived, p.paused, p.wip_limit, p.icon, p.color, p.check_command, p.check_timeout_s, \
-     p.setup_command, p.setup_timeout_s, p.instructions";
+     p.setup_command, p.setup_timeout_s, p.instructions, p.sandbox";
 
 pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -56,6 +59,9 @@ pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
         setup_command: r.get(13)?,
         setup_timeout_s: r.get(14)?,
         instructions: r.get(15)?,
+        // A text that is not valid must not turn the sandbox off with no error.
+        sandbox: serde_json::from_str(&r.get::<_, String>(16)?)
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(16, rusqlite::types::Type::Text, Box::new(e)))?,
     })
 }
 
@@ -63,6 +69,7 @@ pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
 pub(super) fn find_project(conn: &Connection, key: &str) -> Result<Project, Error> {
     // The keys are in lower case (create_project).
     let key = key.trim().to_lowercase();
+    check_scope(conn, Some(&key))?;
     conn.query_row(&format!("SELECT {PROJECT_COLUMNS} FROM projects p WHERE p.key = ?1"), [&key], project_row)
         .optional()?
         .ok_or_else(|| Error::NotFound(format!("no project '{key}'")))
@@ -73,13 +80,54 @@ pub(super) fn list_projects(conn: &Connection, include_archived: bool) -> Result
     let sql = format!("SELECT {PROJECT_COLUMNS} FROM projects p {where_sql} ORDER BY p.position, p.id");
     let mut stmt = conn.prepare_cached(&sql)?;
     let rows = stmt.query_map([], project_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut projects = rows.collect::<Result<Vec<_>, _>>()?;
+    if let Some(own) = scope(conn)? {
+        projects.retain(|p| p.key == own);
+    }
+    Ok(projects)
 }
 
 /// `true` when the project links to at least one repository.
 pub(super) fn is_linked(conn: &Connection, project_id: i64) -> Result<bool, Error> {
     Ok(conn
         .query_row("SELECT EXISTS (SELECT 1 FROM project_repos WHERE project_id = ?1)", [project_id], |r| r.get(0))?)
+}
+
+/// The sandbox of a project with the option on.
+#[derive(Debug, Clone)]
+pub struct ProjectSandbox {
+    project: String,
+    settings: SandboxSettings,
+}
+
+impl ProjectSandbox {
+    /// The policy of a process of the CLI `agent` in `run_dir`, with the data folder `data`. `agent` is
+    /// empty for a command of the project (A-41). The process cannot write in `keep`: no extra folder of
+    /// the human opens it.
+    pub fn policy(&self, run_dir: &Path, agent: &str, data: &Path, keep: Option<&Path>) -> Result<Policy, Error> {
+        let key = &self.project;
+        let cannot = |why: String| Error::Invalid(format!("the sandbox of {key} is on, but it cannot start: {why}"));
+        platform::sandbox_ready().map_err(cannot)?;
+        let home = user_home().ok_or_else(|| cannot("HOME is not set".into()))?;
+        let full = |list: &[String]| list.iter().map(|p| full_path(p, &home)).collect::<Vec<_>>();
+        let real = |path: &Path| platform::real_path(path).unwrap_or_else(|_| path.to_path_buf());
+        // An extra folder cannot open the data folder again.
+        let (hidden_data, keep) = (real(data), keep.map(real));
+        let mut writable = full(&self.settings.writable);
+        writable.retain(|p| {
+            let p = real(p);
+            !p.starts_with(&hidden_data) && !keep.as_ref().is_some_and(|k| p.starts_with(k) || k.starts_with(&p))
+        });
+        // The sandbox does not let the agent run a file that it cannot read.
+        let mut hidden = full(&self.settings.hidden);
+        hidden.extend(blocked_files(&self.settings.blocked, platform::login_shell_path(), &home));
+        sandbox::policy(run_dir, agent, &writable, &hidden, &self.settings.allowed)
+            .and_then(|mut policy| {
+                policy.hide_data(data)?;
+                Ok(Policy { project: key.clone(), ..policy })
+            })
+            .map_err(|e| cannot(e.to_string()))
+    }
 }
 
 impl Service {
@@ -257,6 +305,47 @@ impl Service {
         record(&tx, "project.setup", p.id, None)?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The sandbox of a new start of an agent of the CLI `agent` of the project `key` in `run_dir`. `None`:
+    /// the project does not use it. All the starts of agents get the sandbox from here, at each start, so a
+    /// change applies only to the next one. An error means: do not start the agent. `data` is the data
+    /// folder of Kartaro, which the sandbox hides (M-43).
+    pub fn sandbox_policy(&self, key: &str, run_dir: &Path, agent: &str, data: &Path) -> Result<Option<Policy>, Error> {
+        self.project_sandbox(key)?.map(|sandbox| sandbox.policy(run_dir, agent, data, None)).transpose()
+    }
+
+    /// The agents of the project that log in through the keyring, so they get the session D-Bus (A-42):
+    /// the default agent and the agents of the workflow.
+    pub fn keyring_agents(&self, key: &str, default_agent: &str) -> Result<Vec<&'static str>, Error> {
+        let workflow = serde_json::to_string(&self.workflow(key)?).map_err(|e| Error::Invalid(e.to_string()))?;
+        let used = |agent: &&str| default_agent == *agent || workflow.contains(&format!(r#""agent":"{agent}""#));
+        Ok(sandbox::KEYRING.iter().copied().filter(used).collect())
+    }
+
+    /// The sandbox choice of a project, to make the policy of a folder later. `None`: the option is off.
+    pub fn project_sandbox(&self, key: &str) -> Result<Option<ProjectSandbox>, Error> {
+        let project = self.project(key)?;
+        Ok(project.sandbox.on.then_some(ProjectSandbox { project: project.key, settings: project.sandbox }))
+    }
+
+    /// Changes the sandbox choice and the path lists of a project, and returns the new values. Only a
+    /// human can do it (A-38).
+    pub fn set_sandbox(&mut self, actor: &Actor, key: &str, change: &SandboxChange) -> Result<SandboxSettings, Error> {
+        actor.check()?;
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot change the sandbox".into()));
+        }
+        let home = user_home().ok_or_else(|| Error::Invalid("the sandbox needs HOME".into()))?;
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        let mut sandbox = p.sandbox;
+        change_sandbox(&mut sandbox, change, &home)?;
+        let text = serde_json::to_string(&sandbox).map_err(|e| Error::Invalid(e.to_string()))?;
+        tx.execute("UPDATE projects SET sandbox = ?1 WHERE id = ?2", params![text, p.id])?;
+        record(&tx, "project.sandbox", p.id, None)?;
+        tx.commit()?;
+        Ok(sandbox)
     }
 
     /// Sets the instructions of the project that the prompts of the agents get (P-69). An empty
@@ -494,6 +583,10 @@ impl Service {
 
     /// Finds the project of a directory by its git remotes, then by its path.
     pub fn resolve_project(&self, dir: &Path) -> Result<Option<Project>, Error> {
+        // With a limit, the folder does not select the project: the agent can change the folder.
+        if let Some(own) = scope(&self.conn)? {
+            return self.project(&own).map(Some);
+        }
         for id in repo::identities(dir) {
             let key: Option<String> = self
                 .conn
@@ -508,5 +601,235 @@ impl Service {
             }
         }
         Ok(None)
+    }
+}
+
+fn change_sandbox(sandbox: &mut SandboxSettings, change: &SandboxChange, home: &Path) -> Result<(), Error> {
+    sandbox.on = change.on.unwrap_or(sandbox.on);
+    for path in &change.write {
+        let path = sandbox_path(path)?;
+        // Also the folders above the home, and a link to one of them.
+        let full = full_path(&path, home);
+        if full.parent().is_none() || full_path("~", home).starts_with(&full) {
+            return Err(Error::Invalid(format!("the sandbox cannot let the agents write in all of {path}")));
+        }
+        add_path(&mut sandbox.writable, path, home);
+    }
+    for path in &change.no_write {
+        let path = sandbox_path(path)?;
+        if !remove_path(&mut sandbox.writable, &path, home) {
+            return Err(Error::Invalid(format!("{path} is not in the writable list")));
+        }
+    }
+    for path in &change.hide {
+        let path = sandbox_path(path)?;
+        match secret(&path, home) {
+            // A default secret is hidden with no entry in the list.
+            Some(secret) => sandbox.allowed.retain(|allowed| *allowed != secret),
+            None => add_path(&mut sandbox.hidden, path, home),
+        }
+    }
+    for path in &change.unhide {
+        let path = sandbox_path(path)?;
+        let removed = remove_path(&mut sandbox.hidden, &path, home);
+        match secret(&path, home) {
+            Some(secret) => add_path(&mut sandbox.allowed, secret, home),
+            None if removed => {}
+            None => return Err(Error::Invalid(format!("{path} is not in the hidden list"))),
+        }
+    }
+    for program in &change.block {
+        let program = blocked_entry(program)?;
+        if !sandbox.blocked.iter().any(|entry| same_program(entry, &program, home)) {
+            sandbox.blocked.push(program);
+        }
+    }
+    for program in &change.unblock {
+        let (program, len) = (blocked_entry(program)?, sandbox.blocked.len());
+        sandbox.blocked.retain(|entry| !same_program(entry, &program, home));
+        if sandbox.blocked.len() == len {
+            return Err(Error::Invalid(format!("{program} is not in the blocked list")));
+        }
+    }
+    Ok(())
+}
+
+/// `true` when the entry of the blocked list is a name to search in `PATH`, not a path.
+fn is_name(program: &str) -> bool {
+    !program.contains('/') && !program.starts_with('~')
+}
+
+/// The text that the blocked list keeps: a path as in `sandbox_path`, or the name of a program.
+fn blocked_entry(text: &str) -> Result<String, Error> {
+    let name = text.trim();
+    if !is_name(name) {
+        return sandbox_path(name);
+    }
+    // `docker push` would block nothing: the sandbox does not see the arguments.
+    if name.is_empty() || name == "." || name == ".." || name.contains(char::is_whitespace) {
+        return Err(Error::Invalid(format!("'{text}' is not the name or the path of one program")));
+    }
+    Ok(name.into())
+}
+
+fn same_program(a: &str, b: &str, home: &Path) -> bool {
+    a == b || (!is_name(a) && !is_name(b) && full_path(a, home) == full_path(b, home))
+}
+
+/// The files of the blocked programs. A name gives its file in each folder of `path`.
+fn blocked_files(blocked: &[String], path: &str, home: &Path) -> Vec<PathBuf> {
+    let files = |program: &String| match is_name(program) {
+        true => std::env::split_paths(path).map(|dir| dir.join(program)).filter(|file| file.is_file()).collect(),
+        false => vec![full_path(program, home)],
+    };
+    blocked.iter().flat_map(files).collect()
+}
+
+/// The path that the list keeps: no `.` part and no `/` at the end.
+fn sandbox_path(text: &str) -> Result<String, Error> {
+    let path = Path::new(text.trim());
+    if !(path.is_absolute() || path.starts_with("~")) {
+        return Err(Error::Invalid(format!("'{text}' is not an absolute path or a path with ~")));
+    }
+    // `..` after a link goes to another folder than the text says.
+    if path.components().any(|part| part == Component::ParentDir) {
+        return Err(Error::Invalid(format!("'{text}' cannot have '..'")));
+    }
+    let path: PathBuf = path.components().collect();
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// The folder or file that `path` means: with the home for `~`, and with no link when it exists.
+pub(crate) fn full_path(path: &str, home: &Path) -> PathBuf {
+    let path = match Path::new(path).strip_prefix("~") {
+        Ok(rest) => home.join(rest).components().collect(),
+        Err(_) => PathBuf::from(path),
+    };
+    real_path(&path).unwrap_or(path)
+}
+
+/// The default secret that `path` is, as `~/` and its entry in `SECRETS`.
+fn secret(path: &str, home: &Path) -> Option<String> {
+    let full = full_path(path, home);
+    let entry = SECRETS.iter().find(|s| full_path(&format!("~/{s}"), home) == full)?;
+    Some(format!("~/{entry}"))
+}
+
+fn add_path(list: &mut Vec<String>, path: String, home: &Path) {
+    if !list.iter().any(|entry| full_path(entry, home) == full_path(&path, home)) {
+        list.push(path);
+    }
+}
+
+/// `true` when the list had the path.
+fn remove_path(list: &mut Vec<String>, path: &str, home: &Path) -> bool {
+    let (full, len) = (full_path(path, home), list.len());
+    list.retain(|entry| full_path(entry, home) != full);
+    list.len() < len
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_extra_folder_in_the_data_folder_is_not_writable() {
+        if let Err(why) = platform::sandbox_ready() {
+            assert!(why.contains("bwrap") || why.contains("sandbox"), "{why}");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("kartaro-extra-{}", std::process::id()));
+        for folder in ["data/extra", "run", "other"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let root = root.canonicalize().unwrap();
+        let mut svc = Service::open_in_memory().unwrap();
+        svc.create_project("api", "API").unwrap();
+        let write = ["data", "data/extra", "other"].map(|f| root.join(f).display().to_string()).to_vec();
+        let change = SandboxChange { on: Some(true), write, ..Default::default() };
+        svc.set_sandbox(&Actor::Human, "api", &change).unwrap();
+        let policy = svc.sandbox_policy("api", &root.join("run"), "claude", &root.join("data")).unwrap().unwrap();
+        assert!(policy.writable.contains(&root.join("other")));
+        assert!(!policy.writable.iter().any(|p| p.starts_with(root.join("data"))), "{:?}", policy.writable);
+        assert_eq!(policy.private, Some(root.join("data")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn change(sandbox: &mut SandboxSettings, f: impl FnOnce(&mut SandboxChange)) -> Result<(), Error> {
+        let mut change = SandboxChange::default();
+        f(&mut change);
+        // Not in `/home`: on macOS it is a link.
+        change_sandbox(sandbox, &change, Path::new("/nohome/u"))
+    }
+
+    #[test]
+    fn keeps_the_lists_and_the_exceptions() {
+        let mut s = SandboxSettings::default();
+        change(&mut s, |c| {
+            c.on = Some(true);
+            c.write = vec!["~/out/".into(), "/nohome/u/out".into(), "/srv/./data".into()];
+            c.hide = vec!["~/private".into()];
+            c.unhide = vec!["/nohome/u/.ssh".into(), "~/.ssh/".into()];
+        })
+        .unwrap();
+        assert!(s.on);
+        assert_eq!(
+            (&s.writable[..], &s.hidden[..]),
+            (&["~/out".into(), "/srv/data".into()][..], &["~/private".into()][..])
+        );
+        assert_eq!(s.allowed, ["~/.ssh"]);
+        change(&mut s, |c| {
+            c.no_write = vec!["/nohome/u/out".into()];
+            c.unhide = vec!["~/private".into()];
+            c.hide = vec!["~/.ssh".into()];
+        })
+        .unwrap();
+        assert!(s.on && s.hidden.is_empty() && s.allowed.is_empty());
+        assert_eq!(s.writable, ["/srv/data"]);
+    }
+
+    #[test]
+    fn blocks_a_program_by_name_or_path() {
+        let mut s = SandboxSettings::default();
+        change(&mut s, |c| {
+            c.block = vec![" docker ".into(), "docker".into(), "~/bin/tool".into(), "/nohome/u/bin/tool".into()];
+        })
+        .unwrap();
+        assert_eq!(s.blocked, ["docker", "~/bin/tool"]);
+        for program in ["", "docker push", "..", "bin/tool", "~bob", "/a/../b"] {
+            assert!(change(&mut s, |c| c.block = vec![program.into()]).is_err(), "{program}");
+        }
+        assert!(change(&mut s, |c| c.unblock = vec!["podman".into()]).is_err());
+        change(&mut s, |c| c.unblock = vec!["docker".into(), "/nohome/u/bin/tool".into()]).unwrap();
+        assert!(s.blocked.is_empty());
+    }
+
+    #[test]
+    fn a_blocked_name_gives_the_file_of_each_folder_of_the_path() {
+        let root = std::env::temp_dir().join(format!("kartaro-blocked-{}", std::process::id()));
+        for folder in ["a", "b", "c/tool"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let files = ["a/tool", "b/tool"].map(|f| root.join(f));
+        for file in &files {
+            std::fs::write(file, "").unwrap();
+        }
+        let path = std::env::join_paths(["a", "b", "c", "none"].map(|f| root.join(f))).unwrap();
+        let blocked = ["tool".to_string(), "missing".into(), "~/x".into()];
+        let found = blocked_files(&blocked, path.to_str().unwrap(), Path::new("/nohome/u"));
+        assert_eq!(found, [files[0].clone(), files[1].clone(), "/nohome/u/x".into()]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn refuses_bad_paths() {
+        let mut s = SandboxSettings::default();
+        for path in ["/", "~", "~/", "/nohome", "/nohome/u", "out", "", "~bob", "/a/../b"] {
+            assert!(change(&mut s, |c| c.write = vec![path.into()]).is_err(), "{path}");
+        }
+        assert!(change(&mut s, |c| c.hide = vec!["out".into()]).is_err());
+        assert!(change(&mut s, |c| c.no_write = vec!["~/out".into()]).is_err());
+        assert!(change(&mut s, |c| c.unhide = vec!["~/out".into()]).is_err());
+        assert_eq!(s, SandboxSettings::default());
     }
 }

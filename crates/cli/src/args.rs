@@ -63,6 +63,17 @@ pub(super) enum Cmd {
         #[arg(long, hide = true)]
         talk: Option<i64>,
     },
+    /// Serve the MCP of an agent in a sandbox, outside of it (`sandbox-exec` starts it).
+    #[command(hide = true)]
+    McpServe {
+        /// The process of the sandbox. The server ends with it.
+        #[arg(long)]
+        sandbox: u32,
+        #[arg(long)]
+        talk: Option<i64>,
+        #[arg(long)]
+        project: Option<String>,
+    },
     /// Add a task.
     Add {
         title: String,
@@ -213,6 +224,9 @@ pub(super) enum Cmd {
     /// The process of one agent of a schedule. Kartaro starts it.
     #[command(hide = true)]
     ScheduleExec { id: i64 },
+    /// The process that sends the alerts. Kartaro starts it.
+    #[command(hide = true)]
+    AlertExec,
     /// The process of the merge queue of a project. Kartaro starts it.
     #[command(hide = true)]
     MergeExec { key: String },
@@ -222,6 +236,13 @@ pub(super) enum Cmd {
     /// Saves the end of a conversation of "Run agent". The script of the run calls it.
     #[command(hide = true)]
     SessionEnd { id: i64 },
+    /// Runs a command in the sandbox of a policy file. It does not open the database.
+    #[command(hide = true)]
+    SandboxExec {
+        policy: PathBuf,
+        #[arg(last = true, required = true)]
+        command: Vec<OsString>,
+    },
     /// Developer tools.
     #[command(hide = true)]
     Dev {
@@ -277,6 +298,29 @@ pub(super) enum ProjectCmd {
         /// The time limit, in seconds.
         #[arg(long, default_value_t = 600)]
         timeout: i64,
+    },
+    /// Show or change the sandbox of the agents of a project. With no option, it only shows it.
+    Sandbox {
+        key: String,
+        value: Option<OnOff>,
+        /// An extra folder that the agents can write. You can repeat it.
+        #[arg(long, value_name = "PATH")]
+        write: Vec<String>,
+        /// Remove a folder from the writable list.
+        #[arg(long, value_name = "PATH")]
+        no_write: Vec<String>,
+        /// A path that the agents cannot read. You can repeat it.
+        #[arg(long, value_name = "PATH")]
+        hide: Vec<String>,
+        /// Let the agents read a path, also a default secret.
+        #[arg(long, value_name = "PATH")]
+        unhide: Vec<String>,
+        /// A program that the agents cannot run: a name in PATH or a path. You can repeat it.
+        #[arg(long, value_name = "PROGRAM")]
+        block: Vec<String>,
+        /// Remove a program from the blocked list.
+        #[arg(long, value_name = "PROGRAM")]
+        unblock: Vec<String>,
     },
     /// Show or change the git server of a project (GitHub or GitLab). With no option, it only shows it.
     Forge {

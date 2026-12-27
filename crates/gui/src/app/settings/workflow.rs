@@ -18,6 +18,7 @@ use kartaro_core::{
 };
 
 use super::budget::Limit;
+use super::reviewers::{ReviewerForm, stage_fields};
 use super::workflow_flow::{stage_icon, stage_name};
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::autonomy::{autonomy_cards, autonomy_name};
@@ -32,9 +33,12 @@ pub(in crate::app) struct WorkflowForm {
     pub saved: Workflow,
     /// The prompt of each rule, in the order of `RuleKind::ALL`.
     prompts: [Entity<TextareaState>; 3],
+    /// The default prompt of each rule when its field got its text.
+    defaults: [String; 3],
     /// The stage of the diagram that shows its options.
     pub selected: RuleKind,
-    prompt_open: bool,
+    pub(super) prompt_open: bool,
+    pub(super) reviewers: ReviewerForm,
     /// The branches of the repository, for the base of the worktrees.
     branches: Vec<String>,
     /// The agent of the selected stage (P-44).
@@ -57,10 +61,11 @@ pub(in crate::app) struct WorkflowForm {
 
 impl WorkflowForm {
     pub fn new(window: &mut Window, cx: &mut Context<KartaroApp>) -> Self {
-        let stage_picker = AgentPicker::new(AgentMenu::OrEmpty("Default agent"), window, cx);
+        let stage_picker = AgentPicker::with_team(AgentMenu::OrEmpty("Default agent"), window, cx);
         cx.subscribe_in(&stage_picker, window, |this, _, AgentPicked(choice), _, cx| {
             let (kind, choice) = (this.workflow_form.selected, choice.clone());
-            this.change_workflow(|wf| wf.rule_mut(kind).choice = choice, cx);
+            let id = this.shown_reviewer();
+            this.change_workflow(|wf| *stage_fields(wf, kind, id).0 = choice, cx);
         })
         .detach();
         let reserve_picker = AgentPicker::new(AgentMenu::OrEmpty("None: wait for the reset"), window, cx);
@@ -72,14 +77,16 @@ impl WorkflowForm {
         Self {
             saved: Workflow::default(),
             prompts: RuleKind::ALL.map(|_| cx.new(|cx| TextareaState::new(window, cx))),
+            defaults: Default::default(),
             selected: RuleKind::Work,
             prompt_open: false,
+            reviewers: ReviewerForm::default(),
             branches: Vec::new(),
             stage_picker,
             reserve_picker,
             route: Route::default(),
             route_tag: cx.new(|cx| InputState::new(window, cx).placeholder("Any tag")),
-            route_picker: AgentPicker::new(AgentMenu::Agents, window, cx),
+            route_picker: AgentPicker::with_team(AgentMenu::Agents, window, cx),
             route_cards: Vec::new(),
             confirm: None,
             setup: None,
@@ -99,6 +106,21 @@ impl WorkflowForm {
 
 fn index(kind: RuleKind) -> usize {
     RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
+}
+
+/// The text of a prompt field: the text of the project, or the default.
+pub(super) fn field_prompt<'a>(saved: &'a str, default: &'a str) -> &'a str {
+    if saved.trim().is_empty() { default } else { saved }
+}
+
+/// The text to save. The default saves as empty, thus the project follows a later change of the default.
+fn stored_prompt(text: &str, default: &str) -> String {
+    if text.trim() == default.trim() { String::new() } else { text.trim().to_string() }
+}
+
+/// `true` when a field must show a new default: no text of the project and no edit.
+fn follows_default(saved: &str, field: &str, old_default: &str) -> bool {
+    saved.trim().is_empty() && field.trim() == old_default.trim()
 }
 
 /// The name of the mode of a stage. `None`: the default of the agent.
@@ -125,7 +147,12 @@ impl KartaroApp {
     pub(super) fn workflow_has_changes(&self, cx: &gpui::App) -> bool {
         let form = &self.workflow_form;
         let prompt = |kind: RuleKind| form.prompts[index(kind)].read(cx).value();
-        RuleKind::ALL.iter().any(|kind| prompt(*kind).trim() != form.saved.rule(*kind).prompt.trim())
+        let unsaved = |kind: RuleKind| {
+            let shown = field_prompt(&form.saved.rule(kind).prompt, self.config.prompt(kind.prompt_kind()));
+            prompt(kind).trim() != shown.trim()
+        };
+        RuleKind::ALL.iter().any(|kind| unsaved(*kind))
+            || form.reviewers.has_changes(&form.saved, self.config.prompt(RuleKind::Review.prompt_kind()), cx)
             || !form.route_tag.read(cx).value().trim().is_empty()
     }
 
@@ -138,6 +165,8 @@ impl KartaroApp {
         form.branches = repo.map(|repo| merge::targets(&repo)).unwrap_or_default();
         form.confirm = None;
         form.setup = None;
+        form.reviewers = ReviewerForm::default();
+        self.reviewer_fields(window, cx);
         for kind in RuleKind::ALL {
             let value = self.workflow_form.saved.rule(kind).prompt.clone();
             self.set_rule_prompt(kind, value, window, cx);
@@ -149,20 +178,35 @@ impl KartaroApp {
         self.select_stage(RuleKind::Work, cx);
     }
 
-    /// Makes the prompt field of a rule. An empty field shows the default prompt.
+    /// Makes the prompt field of a rule, with the text of the project or the default.
     fn set_rule_prompt(&mut self, kind: RuleKind, value: String, window: &mut Window, cx: &mut Context<Self>) {
         let default = self.config.prompt(kind.prompt_kind()).to_string();
+        let text = field_prompt(&value, &default).to_string();
         self.workflow_form.prompts[index(kind)] =
-            cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12).placeholder(default).default_value(value));
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12).default_value(text));
+        self.workflow_form.defaults[index(kind)] = default;
     }
 
-    /// Shows a changed default prompt in the empty prompt fields of the rules.
+    /// Shows a changed default prompt in the fields that have no text of the project and no edit.
     pub(super) fn refresh_rule_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let old = self.workflow_form.defaults.clone();
+        let form = &mut self.workflow_form;
+        let review = &old[index(RuleKind::Review)];
+        let saved = &form.saved;
+        form.reviewers.prompts.retain(|id, field| {
+            let own = saved.extra_reviewers.iter().find(|r| r.id == *id).map_or("", |r| r.prompt.as_str());
+            !follows_default(own, &field.read(cx).value(), review)
+        });
         for kind in RuleKind::ALL {
-            if self.workflow_form.prompts[index(kind)].read(cx).value().is_empty() {
-                self.set_rule_prompt(kind, String::new(), window, cx);
+            let own = self.workflow_form.saved.rule(kind).prompt.clone();
+            let field = self.workflow_form.prompts[index(kind)].read(cx).value();
+            if follows_default(&own, &field, &old[index(kind)]) {
+                self.set_rule_prompt(kind, own, window, cx);
             }
         }
+        // Also for the fields that did not change. "Save" and "Restore default" can put the new default in them.
+        self.workflow_form.defaults = RuleKind::ALL.map(|kind| self.config.prompt(kind.prompt_kind()).to_string());
+        self.reviewer_fields(window, cx);
     }
 
     /// Shows the options of a stage. The prompt is open when the user wrote one.
@@ -235,7 +279,11 @@ impl KartaroApp {
     fn save_autonomy(&mut self, mode: Autonomy, cx: &mut Context<Self>) {
         self.workflow_form.setup = None;
         let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
-        let setup = self.config.autonomy_setup(mode, &self.workflow_form.saved.work.choice);
+        let author = match self.svc.expand_choice(self.workflow_form.saved.work.choice.clone()) {
+            Ok(author) => author,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
+        let setup = self.config.autonomy_setup(mode, &author);
         if self.write(cx, |svc| svc.set_autonomy(&Actor::Human, &key, &setup)) {
             self.notice(format!("Autonomy: {}", autonomy_name(mode)), cx);
         }
@@ -287,9 +335,10 @@ impl KartaroApp {
 
     /// The note of a headless stage. Kartaro can propose a command for some CLIs (P-75). An agent that
     /// skips the permissions needs no note (P-79).
-    fn permissions_banner(&self, kind: RuleKind, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let wf = &self.workflow_form.saved;
-        let agent = self.config.resolve(wf.rule(wf.agent_rule(kind)).choice.clone(), RunMode::Headless).agent;
+    fn permissions_banner(&self, choice: AgentChoice, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // A choice of a member has no agent until the core fills it (P-132).
+        let choice = self.svc.expand_choice(choice.clone()).unwrap_or(choice);
+        let agent = self.config.resolve(choice, RunMode::Headless).agent;
         if self.config.skips_permissions(&agent, RunMode::Headless) {
             return None;
         }
@@ -368,7 +417,7 @@ impl KartaroApp {
             }
             when.extend(route.priority.map(|p| format!("P{p}")));
             let cards = form.route_cards.get(i).copied().unwrap_or(0);
-            let mut agent = self.agent_label(&route.choice.agent);
+            let mut agent = self.agent_name(&route.choice.agent, route.choice.member);
             if !route.choice.options().is_empty() {
                 agent += &format!(" · {}", route.choice.options());
             }
@@ -458,6 +507,9 @@ impl KartaroApp {
 
     /// The agent of a stage: its profile, or the name of the CLI.
     pub(super) fn choice_label(&self, choice: &AgentChoice) -> String {
+        if choice.member.is_some() {
+            return self.agent_name(&choice.agent, choice.member);
+        }
         match (choice.agent.is_empty(), choice.profile.is_empty()) {
             (true, _) => self.agent_label(&self.config.default_agent()),
             (_, true) => self.agent_label(&choice.agent),
@@ -474,7 +526,12 @@ impl KartaroApp {
     fn stage_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let kind = self.workflow_form.selected;
         let i = index(kind);
-        let rule = self.workflow_form.saved.rule(kind).clone();
+        let reviewer = self.shown_reviewer();
+        // The fields of the stage, or of the selected reviewer.
+        let mut shown = self.workflow_form.saved.clone();
+        let mut rule = shown.rule(kind).clone();
+        let (choice_of, mode_of, prompt_of) = stage_fields(&mut shown, kind, reviewer);
+        (rule.choice, rule.mode, rule.prompt) = (choice_of.clone(), *mode_of, prompt_of.clone());
         let text = match kind {
             RuleKind::Work => {
                 "Starts when a card is in Todo and waits on no other card. Writes the code and moves the card to Review."
@@ -505,9 +562,15 @@ impl KartaroApp {
                     this.change_workflow(|wf| wf.auto_approve = on, cx);
                 }),
             );
-            let text = "When the reviewer approves, Kartaro merges the card into the base branch and moves it to Done. \
-                        It does not push. Off: you approve.";
+            let text = if self.workflow_form.saved.extra_reviewers.is_empty() {
+                "When the reviewer approves, Kartaro merges the card into the base branch and moves it to Done. \
+                 It does not push. Off: you approve."
+            } else {
+                "When all the reviewers approve, Kartaro merges the card into the base branch and moves it to Done. \
+                 It does not push. Off: you approve."
+            };
             items.push(setting_row("Approve automatically", Some(text), switch, cx));
+            items.push(self.reviewers_block(cx));
         }
 
         if kind == RuleKind::Work {
@@ -524,7 +587,7 @@ impl KartaroApp {
 
         // The changes have no agent of their own when they continue the conversation (P-63).
         if self.workflow_form.saved.agent_rule(kind) == kind {
-            let mode = self.config.run_mode(&rule.choice, rule.mode);
+            let mode = self.config.run_mode(&self.member_preset(&rule.choice), rule.mode);
             let project = self.edited_project().map(|p| p.key.clone());
             let picker = &self.workflow_form.stage_picker;
             picker.update(cx, |p, cx| p.sync(&rule.choice, Some(mode), project.as_deref(), cx));
@@ -542,7 +605,7 @@ impl KartaroApp {
         let mode = h_flex().gap_1p5().children(modes.into_iter().enumerate().map(|(n, (icon, mode))| {
             choice(("rule-mode", n), mode_name(mode), rule.mode == mode).icon(Icon::new(icon)).on_click(cx.listener(
                 move |this, _, _, cx| {
-                    this.change_workflow(|wf| wf.rule_mut(kind).mode = mode, cx);
+                    this.change_workflow(|wf| *stage_fields(wf, kind, reviewer).1 = mode, cx);
                 },
             ))
         }));
@@ -555,6 +618,8 @@ impl KartaroApp {
         items.push(setting_block("Opens in", Some(where_text), mode, cx));
 
         let open = self.workflow_form.prompt_open;
+        let extra = self.workflow_form.reviewers.prompts.get(&reviewer).filter(|_| reviewer != 0);
+        let prompt_field = extra.unwrap_or(&self.workflow_form.prompts[i]).clone();
         let mut prompt = v_flex().gap_1p5().py_2().child(
             h_flex()
                 .gap_2()
@@ -576,22 +641,55 @@ impl KartaroApp {
                 })),
         );
         if open {
+            let field = prompt_field.clone();
             let save = Button::new("rule-prompt").label("Save").outline().small().on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let text = this.workflow_form.prompts[i].read(cx).value().to_string();
-                    if this.change_workflow(|wf| wf.rule_mut(kind).prompt = text, cx) {
+                move |this, _, window, cx| {
+                    let default = this.config.prompt(kind.prompt_kind()).to_string();
+                    let text = stored_prompt(&field.read(cx).value(), &default);
+                    if this.change_workflow(|wf| *stage_fields(wf, kind, reviewer).2 = text.clone(), cx) {
+                        let shown = field_prompt(&text, &default).to_string();
+                        field.update(cx, |s, cx| s.set_value(shown, window, cx));
                         this.notice("Saved the prompt", cx);
                     }
                 },
             ));
-            prompt = prompt.child(Textarea::new(&self.workflow_form.prompts[i])).child(
+            let default = self.config.prompt(kind.prompt_kind());
+            let changed = !rule.prompt.is_empty() || prompt_field.read(cx).value().trim() != default.trim();
+            let restore = changed.then(|| {
+                let field = prompt_field.clone();
+                let own = !rule.prompt.is_empty();
+                Button::new("rule-prompt-reset").label("Restore default").ghost().small().on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        let field = field.clone();
+                        let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                            if own {
+                                let empty = |wf: &mut Workflow| stage_fields(wf, kind, reviewer).2.clear();
+                                if !this.change_workflow(empty, cx) {
+                                    return;
+                                }
+                                this.notice("Restored the default prompt", cx);
+                            }
+                            let default = this.config.prompt(kind.prompt_kind()).to_string();
+                            field.update(cx, |s, cx| s.set_value(default, window, cx));
+                            cx.notify();
+                        };
+                        if !own {
+                            return run(this, window, cx);
+                        }
+                        let note = "The text of the project goes away. You cannot undo this.";
+                        this.ask_delete("Restore the default prompt?", note, "Restore", run, window, cx);
+                    },
+                ))
+            });
+            prompt = prompt.child(Textarea::new(&prompt_field)).child(
                 h_flex()
                     .gap_2()
                     .child(div().flex_1().min_w_0().text_xs().text_color(cx.theme().muted_foreground).child(
                         "{ref} is the card. {project_instructions} is the instructions from the Project \
                                  page; it disappears when they are empty. {moves} is the moves that the agent can do with the \
-                                 settings of the project. Empty = the text of Settings → Prompts.",
+                                 settings of the project. The default text is the one of Settings → Prompts.",
                     ))
+                    .children(restore)
                     .child(save),
             );
         }
@@ -615,7 +713,14 @@ impl KartaroApp {
                 )));
             banner(Icon::new(stage_icon(kind)), ready_text(count), buttons, accent)
         });
-        let permissions = (rule.mode == Some(RunMode::Headless)).then(|| self.permissions_banner(kind, cx)).flatten();
+        let permissions = (rule.mode == Some(RunMode::Headless))
+            .then(|| {
+                let own = self.workflow_form.saved.agent_rule(kind);
+                let choice =
+                    if own == kind { rule.choice.clone() } else { self.workflow_form.saved.rule(own).choice.clone() };
+                self.permissions_banner(choice, cx)
+            })
+            .flatten();
 
         let t = cx.theme();
         v_flex()
@@ -835,7 +940,7 @@ impl KartaroApp {
             let picker = &self.workflow_form.reserve_picker;
             picker.update(cx, |picker, cx| picker.sync(&wf.reserve, None, Some(&p.key), cx));
             let text = "Continues the work when an agent is at its usage limit. It gets the branch, the log and \
-                        the notes, but not the conversation.";
+                        the notes, but not the conversation. The reserve agent of a member comes first.";
             setting_block("Reserve agent", Some(text), picker.clone(), cx)
         };
         let limits = rows(
@@ -884,4 +989,29 @@ fn banner(icon: Icon, text: String, action: impl IntoElement, color: Hsla) -> An
         .child(div().flex_1().min_w_0().text_sm().child(text))
         .child(div().flex_none().child(action))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_with_no_text_of_the_project_shows_the_default() {
+        assert_eq!(field_prompt("", "Default"), "Default");
+        assert_eq!(field_prompt("Own", "Default"), "Own");
+    }
+
+    #[test]
+    fn the_default_saves_as_empty() {
+        assert_eq!(stored_prompt("Default\n", "Default"), "");
+        assert_eq!(stored_prompt("  ", "Default"), "");
+        assert_eq!(stored_prompt("Own\n", "Default"), "Own");
+    }
+
+    #[test]
+    fn only_a_field_with_no_text_and_no_edit_follows_a_new_default() {
+        assert!(follows_default("", "Old", "Old"));
+        assert!(!follows_default("", "Old and an edit", "Old"));
+        assert!(!follows_default("Own", "Own", "Old"));
+    }
 }

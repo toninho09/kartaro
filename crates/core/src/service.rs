@@ -21,6 +21,8 @@ use crate::{Error, db, repo};
 mod service_query;
 #[path = "service_rows.rs"]
 mod service_rows;
+#[path = "service_scope.rs"]
+mod service_scope;
 #[path = "service_update.rs"]
 mod service_update;
 
@@ -35,6 +37,8 @@ pub const LEASE_SECS: i64 = 7_200;
 
 #[path = "service_acp.rs"]
 mod service_acp;
+#[path = "service_alert.rs"]
+mod service_alert;
 #[path = "service_approval.rs"]
 mod service_approval;
 #[path = "service_attachment.rs"]
@@ -67,16 +71,25 @@ mod service_queue;
 mod service_request;
 #[path = "service_revert.rs"]
 mod service_revert;
+#[path = "service_reviewers.rs"]
+mod service_reviewers;
 #[path = "service_schedule.rs"]
 mod service_schedule;
 #[path = "service_session.rs"]
 mod service_session;
 #[path = "service_storage.rs"]
 mod service_storage;
+#[path = "service_team.rs"]
+mod service_team;
+#[path = "service_team_memory.rs"]
+mod service_team_memory;
+#[path = "service_timeline.rs"]
+mod service_timeline;
 #[path = "service_workflow.rs"]
 mod service_workflow;
 pub(crate) use service_acp::check_message;
 pub use service_acp::{AcpRequest, AcpRequestKind, TalkAnswer, TalkQuestion};
+pub use service_alert::{AlertSettings, DestinationState, LastDelivery, QueuedAlert, SendResult};
 pub(crate) use service_approval::PlanMerge;
 pub(crate) use service_attachment::guess_mime;
 use service_attachment::*;
@@ -90,12 +103,24 @@ pub use service_memory::{
     memory_text, review_note,
 };
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
+pub use service_project::ProjectSandbox;
+pub(crate) use service_project::full_path;
 use service_project::*;
 pub use service_queue::{MergeOrder, QueuedMerge};
 pub use service_request::{CardRequest, RequestOf, RequestStart};
 pub use service_revert::{CardRevert, PlanRevert};
+pub use service_reviewers::{EffectiveReviewers, ReviewerWarning};
+use service_reviewers::{check_card_reviewers, pin_reviewers, reviewers_text, set_task_reviewers};
+use service_scope::*;
 pub use service_storage::{Cleanup, StorageUse};
+pub(crate) use service_team::expand;
+pub use service_team::{
+    MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_USE_FOR_CHARS, Member, MemberDraft, MemberUses,
+};
+use service_team::{check_member, choice_text, without_archived};
+pub use service_team_memory::{MemberNote, NoteAction, NoteChange};
 pub(crate) use service_workflow::limit_text;
+pub(crate) use service_workflow::{SHOWN_RUN_SQL, run_number_line};
 
 pub struct Service {
     conn: Connection,
@@ -168,10 +193,19 @@ fn check_new_task(new: &NewTask) -> Result<(), Error> {
 fn set_task_agent(tx: &Transaction, id: i64, choice: Option<&AgentChoice>) -> Result<(), Error> {
     let c = choice.cloned().unwrap_or_default();
     tx.execute(
-        "UPDATE tasks SET agent = ?1, model = ?2, effort = ?3, profile = ?4 WHERE id = ?5",
-        params![choice.map(|c| &c.agent), c.model, c.effort, c.profile, id],
+        "UPDATE tasks SET agent = ?1, model = ?2, effort = ?3, profile = ?4, member_id = ?5 WHERE id = ?6",
+        params![choice.map(|c| &c.agent), c.model, c.effort, c.profile, c.member, id],
     )?;
     Ok(())
+}
+
+/// Refuses a choice of reviewers by an agent: it selects the commands that run on the computer of the
+/// human.
+fn check_reviewers_actor(actor: &Actor) -> Result<(), Error> {
+    match actor {
+        Actor::Human => Ok(()),
+        Actor::Agent(_) => Err(Error::Forbidden("agents cannot change the reviewers of a card".into())),
+    }
 }
 
 /// Creates a task in the transaction of the caller. Call `check_new_task` first.
@@ -194,6 +228,10 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
     };
     if let Some(id) = parent_id {
         check_subtask_actor(tx, actor, id)?;
+    }
+    if let Some(choice) = &new.reviewers {
+        check_reviewers_actor(actor)?;
+        check_card_reviewers(tx, project.id, choice)?;
     }
     let number: i64 = tx.query_row(
         "UPDATE projects SET next_number = next_number + 1 WHERE id = ?1 RETURNING next_number - 1",
@@ -225,6 +263,12 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
     for tag in &tags {
         tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![id, tag])?;
     }
+    if new.reviewers.is_some() {
+        set_task_reviewers(tx, id, new.reviewers.as_ref())?;
+        if status == Status::Review {
+            pin_reviewers(tx, id)?;
+        }
+    }
     // Only a new subtask can close a cycle: its parent waits on it. The error drops the transaction.
     if parent_id.is_some()
         && let Some(message) = cycle(tx, &format!("{}#{number}", project.key), id, parent_id, &dep_ids)?
@@ -241,6 +285,7 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
 fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     let (key, number) = parse_reference(reference)?;
     let key = key.trim().to_lowercase();
+    check_scope(conn, Some(&key))?;
     conn.query_row(
         "SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.key = ?1 AND t.number = ?2",
         params![key, number],
@@ -483,7 +528,9 @@ impl Service {
 
     pub fn open(path: &Path) -> Result<Service, Error> {
         let files = db::files_dir(path);
-        Ok(Service { conn: db::open(path)?, files, own_files: false })
+        let conn = db::open(path)?;
+        conn.execute_batch(service_scope::SCOPE_TABLE)?;
+        Ok(Service { conn, files, own_files: false })
     }
 
     /// A service with a database in memory. The `files/` directory is temporary and goes away
@@ -495,7 +542,9 @@ impl Service {
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        Ok(Service { conn: db::open_in_memory()?, files, own_files: true })
+        let conn = db::open_in_memory()?;
+        conn.execute_batch(service_scope::SCOPE_TABLE)?;
+        Ok(Service { conn, files, own_files: true })
     }
 
     pub fn create_task(&mut self, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {

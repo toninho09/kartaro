@@ -292,6 +292,10 @@ impl Service {
     /// Without a project, the tasks of archived projects are left out.
     pub(super) fn task_filter(&self, project_id: Option<i64>, query: &str) -> Result<Filter, Error> {
         let mut filter = Filter::parse(query)?;
+        // With a limit, a list needs its project. `find_project` checks the project of an ID.
+        if project_id.is_none() {
+            check_scope(&self.conn, None)?;
+        }
         if let Some(pid) = project_id {
             filter.params.push(pid.into());
             filter.sql = format!("t.project_id = ?{} AND ({})", filter.params.len(), filter.sql);

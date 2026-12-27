@@ -1,7 +1,7 @@
 //! Folders of the user and permissions of files.
 
 use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// The home folder of the user.
@@ -42,6 +42,20 @@ pub fn make_private(dir: &Path) -> io::Result<()> {
         return Ok(());
     }
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
+/// Makes a new file that only the user can read and write. It fails when the file exists.
+pub fn create_private(path: &Path) -> io::Result<std::fs::File> {
+    std::fs::File::options().write(true).create_new(true).mode(0o600).open(path)
+}
+
+/// Removes the permissions of the file that are wider than the ones of `create_private`.
+pub fn restrict_to_user(path: &Path) -> io::Result<()> {
+    let mode = path.metadata()?.permissions().mode() & 0o777;
+    if mode & !0o600 == 0 {
+        return Ok(());
+    }
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & 0o600))
 }
 
 /// Opens the log of an agent, to write after its end.

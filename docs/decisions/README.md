@@ -123,6 +123,22 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-103 | 2026-12-25 | Accepted | The merge of the request of a plan closes its cards "Fix …". |
 | P-104 | 2026-12-25 | Accepted | The workflow waits for the open terminal of the author. |
 | P-105 | 2026-12-25 | Accepted | The agent of a conversation can start a plan. The changes go to the conversation. |
+| P-106 | 2026-12-25 | Accepted | Kartaro can make the first commit of a folder, only after a click of the user. |
+| P-107 | 2026-12-25 | Accepted | A conversation shows why its process failed. The board starts only its own program. |
+| P-108 | 2026-12-25 | Accepted | Alerts that go out of the computer can use a command of the user; off by default. No templates. |
+| P-109 | 2026-12-25 | Accepted | The queue of the external alerts is in SQLite and records no event. |
+| P-110 | 2026-12-25 | Accepted | A process apart sends the external alerts, with a claim in the database. |
+| P-111 | 2026-12-25 | Accepted | The newest conversation is first, and the context of the project is on by default. |
+| P-112 | 2026-12-25 | Accepted | A conversation of a project has unread answers. |
+| P-113 | 2026-12-25 | Accepted | The human can pin a conversation of a project. |
+| P-114 | 2026-12-25 | Accepted | An idle conversation of a project closes after 1 hour. |
+| P-115 | 2026-12-26 | Accepted | The file of events of an ACP conversation has the model and the effort in use. |
+| P-116 | 2026-12-26 | Accepted | The secrets of the integrations are in a private file of the data folder, not in the keyring. |
+| P-117 | 2026-12-26 | Accepted | The core sends HTTP with `ureq` and `rustls`; no `curl`. |
+| P-118 | 2026-12-26 | Accepted | Each destination of an alert has its own delivery, attempts and result. |
+| P-119 | 2026-12-26 | Accepted | Telegram connects a chat with a link and a random code, and sends in HTML. |
+| P-120 | 2026-12-26 | Accepted | Slack sends the same blocks through a webhook or a bot, with no automatic mention. |
+| P-121 | 2026-12-26 | Accepted | ntfy gets a JSON message; only a review and a ready plan have the default priority. |
 | M-01 | 2026-12-19 | Accepted | MCP over stdio, from the same binary. |
 | M-02 | 2026-12-19 | Accepted | Atomic claim with no expiry. |
 | M-03 | 2026-12-19 | Accepted | `wait_for_decision` blocks, with a timeout up to 300 s. |
@@ -163,6 +179,10 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-38 | 2026-12-24 | Accepted | `task` is an alias of `id` in the MCP tools of a card. |
 | M-39 | 2026-12-24 | Accepted | The number of a question in a conversation is optional. |
 | M-40 | 2026-12-25 | Accepted | `start_plan` opens a plan in a conversation of a project. Each operation has one tool. |
+| M-41 | 2026-12-25 | Accepted | The MCP server of an agent in the sandbox runs outside it, on a socket. |
+| M-42 | 2026-12-25 | Accepted | The agent in a sandbox uses only its project. |
+| M-43 | 2026-12-25 | Accepted | The sandbox hides the data folder. |
+| M-44 | 2026-12-26 | Accepted | A member of a team has one tool for its memory, `my_memory`. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -196,6 +216,17 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-31 | 2026-12-22 | Accepted | The large source files are in smaller modules. |
 | A-32 | 2026-12-24 | Accepted | Kartaro protects the files of the user from the git config and from its own processes. |
 | A-33 | 2026-12-25 | Accepted | Only the user can open the data folder. |
+| A-34 | 2026-12-25 | Accepted | A copy of the database before the migrations of an update, 3 copies. |
+| A-35 | 2026-12-25 | Accepted | Sandbox on Linux: policy in core, `kartaro sandbox-exec` with `bwrap`, missing git files are made. |
+| A-36 | 2026-12-25 | Accepted | The sandbox keeps the terminal session (no `--new-session`). |
+| A-37 | 2026-12-25 | Accepted | Sandbox on macOS: an SBPL profile with `sandbox-exec`; the Keychain stays open. |
+| A-38 | 2026-12-25 | Accepted | The sandbox choice of a project is JSON in `projects.sandbox`; only a human changes it. |
+| A-39 | 2026-12-25 | Accepted | `Service::sandbox_policy` gives the sandbox of each start; only the command of the agent is in it. |
+| A-40 | 2026-12-25 | Accepted | The Linux sandbox ignores HUP, INT and TERM in `bwrap`, so a stop reaches the agent. |
+| A-41 | 2026-12-25 | Accepted | The check and the setup run in the sandbox of the project. |
+| A-42 | 2026-12-25 | Accepted | The sandbox closes the services of the system, and the CLIs of the keyring keep the session D-Bus. |
+| A-43 | 2026-12-25 | Accepted | A hostile agent proves the sandbox, and CI cannot skip it. |
+| A-44 | 2026-12-27 | Accepted | The human can block programs in the sandbox. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -213,7 +244,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-15 | 2026-12-19 | Changed | Menu bar item with the count and a menu, Dock badge, close button hides the board window. |
 | G-16 | 2026-12-19 | Accepted | The statuses that wait for the user are in `[gui] waiting_statuses`. |
 | G-17 | 2026-12-19 | Accepted | Small answer window from the menu bar item. |
-| G-18 | 2026-12-19 | Accepted | The GUI checks `data_version` every 50 ms. |
+| G-18 | 2026-12-19 | Changed (A-24) | The GUI checks `data_version` every 50 ms. |
 | G-19 | 2026-12-19 | Accepted | The menu bar reads 20 cards and a count. |
 | G-20 | 2026-12-19 | Accepted | The task dialog shows "Blocks". The dependency IDs are links. |
 | G-21 | 2026-12-19 | Accepted | Reorder projects by drag in the sidebar and with palette commands. |
@@ -366,6 +397,30 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-170 | 2026-12-24 | Accepted | The merge, pull request and revert dialogs ask before they drop a text. |
 | G-171 | 2026-12-25 | Accepted | A window, the app and Settings ask before they drop a text. |
 | G-172 | 2026-12-25 | Accepted | A conversation shows its open plan. |
+| G-173 | 2026-12-25 | Accepted | "New project" offers the first commit of a folder with no git. |
+| G-174 | 2026-12-25 | Accepted | The project settings have a page Sandbox. |
+| G-175 | 2026-12-25 | Accepted | A dot for unread answers replaces the count of conversations. |
+| G-176 | 2026-12-25 | Accepted | The pinned conversations have a section at the top of the list. |
+| G-177 | 2026-12-26 | Accepted | A line below the field of a conversation shows the agent, the model, the effort, the context and the cost. |
+| G-178 | 2026-12-26 | Accepted | The task dialog shows the plan of a card, and a click opens the progress page of the plan. |
+| G-179 | 2026-12-26 | Accepted | A card of a plan shows the plan on the board, and a click opens the progress page of the plan. |
+| G-180 | 2026-12-26 | Accepted | The external alerts and the git servers have the page Integrations in Settings. |
+| G-181 | 2026-12-26 | Accepted | Telegram connects with the token of the bot and one message; Kartaro finds the chat. |
+| G-182 | 2026-12-26 | Accepted | Slack connects through a webhook or a bot, and only after a test that works. |
+| G-183 | 2026-12-26 | Accepted | ntfy connects after a test that works; only the topic can be copied later. |
+| G-184 | 2026-12-26 | Accepted | The first reviewer does not move on the Workflow page. |
+| G-185 | 2026-12-26 | Accepted | The progress page of a plan has the selector "Stages \| Timeline". The chart is a component that does not know the plans. |
+| G-186 | 2026-12-26 | Accepted | The tab "Plans" has the selector "List \| Timeline", with a chart of all the plans. |
+| G-187 | 2026-12-26 | Accepted | The charts "Timeline" have the scales "Fit \| Hour \| Day \| Week" with a horizontal scroll. |
+| G-188 | 2026-12-26 | Accepted | The charts "Timeline" show the newest first: the last stage and the latest start. |
+| G-189 | 2026-12-27 | Accepted | The header of the board has a "Member" menu that writes the `member:` terms. |
+| G-190 | 2026-12-27 | Accepted | The task dialog has a section "Timeline" with the phases of its card. |
+| G-191 | 2026-12-27 | Accepted | The task dialog chooses the reviewers of a card in a menu of check boxes. |
+| G-192 | 2026-12-27 | Accepted | The draft of a plan chooses the reviewers of each card. |
+| G-193 | 2026-12-27 | Accepted | "New card" chooses the reviewers. |
+| G-194 | 2026-12-27 | Accepted | The prompt fields of a project show the default. |
+| G-195 | 2026-12-27 | Accepted | A project opens with its last page. |
+| G-196 | 2026-12-27 | Accepted | "Open" and "Show in folder" on the attachments of a card. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -391,3 +446,23 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-23 | 2026-12-24 | Accepted | The landing page uses the demo of the visitor, and has a command palette. |
 | T-24 | 2026-12-24 | Accepted | `make docs-shots` updates the images of the landing page. |
 | T-25 | 2026-12-25 | Accepted | Toolchain `stable` (Rust 1.101 or later). |
+| T-26 | 2026-12-27 | Accepted | The landing page opens in English and shows the features of 0.7.0. |
+| T-27 | 2026-12-27 | Accepted | `make deny` ignores the report `RUSTSEC-2026-0724` of `zbus` 5. |
+| P-122 | 2026-12-26 | Accepted | A project can have 8 reviewers; all of them must approve. |
+| P-123 | 2026-12-26 | Accepted | The reviewers work in sequence; only the approval that completes the round permits the merge. |
+| P-124 | 2026-12-26 | Accepted | Parallel reviewers share the folder; `review_task` takes the number of the run. |
+| P-125 | 2026-12-26 | Accepted | A `/` command of the agent in a conversation goes alone; context and news wait for a normal message. |
+| P-126 | 2026-12-26 | Accepted | The message field of a conversation has its own menu of commands, above the field. |
+| P-127 | 2026-12-26 | Accepted | `@path` in a conversation also goes as a `resource_link`; the core lists the files with git. |
+| P-128 | 2026-12-26 | Accepted | The menu of `@` uses the menu of the commands and reads the files in the background. |
+| P-129 | 2026-12-26 | Accepted | The timeline of a plan comes from the history of the cards. A card that left `done` has no mark until the next `done`. |
+| P-137 | 2026-12-26 | Accepted | The page "Team" shows and edits the memory of a member, with its history. |
+| P-136 | 2026-12-26 | Accepted | The project settings have the page "Team": the members, their form, archive with the uses, and restore. |
+| P-138 | 2026-12-26 | Accepted | The agent fields offer the members before the CLIs; a warning shows when a member can review their own work. |
+| P-139 | 2026-12-26 | Accepted | The plan dialog offers the members; a draft card shows its member and the human changes it. |
+| P-140 | 2026-12-26 | Accepted | The filter `member:<name>` finds the cards that a member is assigned to or worked on. |
+| P-141 | 2026-12-27 | Accepted | The timeline of P-129 also applies to one card with no plan. |
+| P-142 | 2026-12-27 | Accepted | A card can have its own reviewers; with no choice it follows the project. |
+| P-143 | 2026-12-27 | Accepted | A review round keeps the reviewers that the card had at its start. |
+| P-144 | 2026-12-27 | Accepted | A plan can choose the reviewers of each card. |
+| P-145 | 2026-12-27 | Accepted | A member can have its own reserve agent; it comes before the one of the project. |

@@ -1,5 +1,6 @@
 //! The start of the board: the state, the watcher and the screenshot.
 
+use super::reviewer_picker::{ReviewerPicker, ReviewersPicked};
 use super::*;
 
 impl KartaroApp {
@@ -29,6 +30,17 @@ impl KartaroApp {
         let terminal_name_input = cx.new(|cx| InputState::new(window, cx));
         let view_query_input = cx.new(|cx| InputState::new(window, cx).placeholder("priority:<=P1 is:open"));
         let my_tasks_input = cx.new(|cx| InputState::new(window, cx).placeholder("is:human is:open"));
+        let alert_command_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Shell command that sends an alert. Empty: off."));
+        let telegram_token_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("123456:ABC…"));
+        let slack_webhook_input =
+            cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("https://hooks.slack.com/services/…"));
+        let slack_token_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("xoxb-…"));
+        let slack_search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search a channel"));
+        let ntfy_server_input = cx.new(|cx| InputState::new(window, cx).placeholder("https://ntfy.sh"));
+        let ntfy_topic_input = cx.new(|cx| InputState::new(window, cx).placeholder("Generate one, or type yours"));
+        let ntfy_token_input = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("tk_…"));
+        let alert_delay_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let custom_agent_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example aider"));
         let wip_limit_input = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
         let log_search = cx.new(|cx| InputState::new(window, cx).placeholder("Card, operation or text"));
@@ -46,12 +58,32 @@ impl KartaroApp {
                 .placeholder("For example: Write the docs in English. Run make check before you finish.")
         });
         let workflow_form = settings::WorkflowForm::new(window, cx);
-        let title_input = cx.new(|cx| InputState::new(window, cx).placeholder("Title"));
+        let title_input =
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 6).submit_on_enter(true).placeholder("Title"));
         let tags_input = cx.new(|cx| InputState::new(window, cx).placeholder("Comma separated"));
-        let card_picker = AgentPicker::new(AgentMenu::OrEmpty("By the workflow"), window, cx);
+        let card_picker = AgentPicker::with_team(AgentMenu::OrEmpty("By the workflow"), window, cx);
         cx.subscribe_in(&card_picker, window, |this, _, AgentPicked(choice), _, cx| {
-            let choice = (!choice.agent.is_empty()).then(|| choice.clone());
+            let choice = (!choice.agent.is_empty() || choice.member.is_some()).then(|| choice.clone());
             this.update_selected(TaskUpdate { agent: Some(choice), ..Default::default() }, cx);
+        })
+        .detach();
+        let reviewer_picker = ReviewerPicker::new(cx);
+        cx.subscribe_in(&reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
+            this.update_selected(TaskUpdate { reviewers: Some(choice.clone()), ..Default::default() }, cx);
+        })
+        .detach();
+        let plan_reviewer_picker = ReviewerPicker::new(cx);
+        cx.subscribe_in(&plan_reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
+            this.set_plan_reviewers(choice.clone(), cx);
+        })
+        .detach();
+        let new_reviewer_picker = ReviewerPicker::new(cx);
+        cx.subscribe_in(&new_reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
+            if let Some(n) = &mut this.new_card {
+                n.reviewers = choice.clone();
+                n.error = None;
+            }
+            cx.notify();
         })
         .detach();
         let custom_models_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example gpt-6, opus"));
@@ -130,6 +162,52 @@ impl KartaroApp {
                     this.save_terminal_prefs(cx);
                 }
             }),
+            cx.subscribe_in(&alert_command_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_alert_command(cx);
+                }
+            }),
+            cx.subscribe_in(&telegram_token_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.connect_telegram(window, cx);
+                }
+            }),
+            cx.subscribe_in(&slack_webhook_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.connect_slack_webhook(window, cx);
+                }
+            }),
+            cx.subscribe_in(&slack_token_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.connect_slack_bot(window, cx);
+                }
+            }),
+            cx.subscribe_in(&slack_search_input, window, |_, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::Change = ev {
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&ntfy_server_input, window, |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => this.connect_ntfy(window, cx),
+                // The warning of http:// follows the text.
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
+            cx.subscribe_in(&ntfy_topic_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.connect_ntfy(window, cx);
+                }
+            }),
+            cx.subscribe_in(&ntfy_token_input, window, |this, _, ev: &InputEvent, window, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.connect_ntfy(window, cx);
+                }
+            }),
+            cx.subscribe_in(&alert_delay_input, window, |this, _, ev: &InputEvent, _, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    this.save_alert_delay(cx);
+                }
+            }),
             cx.subscribe_in(&code_font_input, window, |this, _, ev: &InputEvent, _, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
                     this.save_code_font_size(cx);
@@ -140,20 +218,26 @@ impl KartaroApp {
                     this.add_step(window, cx);
                 }
             }),
+            // The conversation on the screen is seen when the window is active (P-112).
+            cx.observe_window_activation(window, |this, window, cx| {
+                this.window_active = window.is_window_active();
+                this.see_chat(cx);
+            }),
             cx.observe_window_appearance(window, |this, window, cx| {
                 if this.theme == ThemeChoice::System {
                     theme::apply(ThemeChoice::System, Some(window), cx);
                 }
             }),
         ];
-        for input in [&title_input, &tags_input, &waits_input, &parent_input] {
+        subs.push(cx.subscribe_in(&title_input, window, |this, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { shift: false, .. } = ev {
+                this.submit_card(window, cx);
+            }
+        }));
+        for input in [&tags_input, &waits_input, &parent_input] {
             subs.push(cx.subscribe_in(input, window, |this, _, ev: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = ev {
-                    if this.new_card.is_some() {
-                        this.create_card(window, cx);
-                    } else {
-                        this.save_detail(cx);
-                    }
+                    this.submit_card(window, cx);
                 }
             }));
         }
@@ -260,6 +344,8 @@ impl KartaroApp {
             conflicts: HashMap::new(),
             review_branches: HashMap::new(),
             agent_approvals: HashMap::new(),
+            review_progress: HashMap::new(),
+            other_runs: Vec::new(),
             merge_form: None,
             revert_form: None,
             request_form: None,
@@ -274,13 +360,23 @@ impl KartaroApp {
             away: Default::default(),
             merge_queue: Vec::new(),
             memory_form: memory::MemoryForm::new(window, cx),
+            team_form: settings::TeamForm::new(window, cx),
+            sandbox_form: settings::SandboxForm::new(window, cx),
             plans: Vec::new(),
             plan_revisions: None,
             goal_form: None,
             plan_page: None,
             guide: Default::default(),
             project_plans: Vec::new(),
+            plan_timelines: Default::default(),
             plans_view: None,
+            last_pages: HashMap::new(),
+            plans_roadmap: false,
+            plan_zoom: Default::default(),
+            card_line: None,
+            card_zoom: Default::default(),
+            roadmap_zoom: Default::default(),
+            expanded_plans: Default::default(),
             archived_plans_open: false,
             archive_confirm: None,
             plan_finishing: Vec::new(),
@@ -288,12 +384,19 @@ impl KartaroApp {
             schedule_form: None,
             costs: Default::default(),
             chats: Default::default(),
+            window_active: window.is_window_active(),
             card_costs: HashMap::new(),
             alerts: Default::default(),
             failed_runs: None,
             title_input,
             tags_input,
+            members: Vec::new(),
+            reviewing: HashSet::new(),
             card_picker,
+            reviewer_picker,
+            plan_reviewer_picker,
+            new_reviewer_picker,
+            detail_reviewers: None,
             agent_lists: HashMap::new(),
             default_pickers: Vec::new(),
             custom_models_input,
@@ -310,6 +413,7 @@ impl KartaroApp {
             palette: None,
             project_form: None,
             project_folder: None,
+            folder_git: Default::default(),
             project_error: None,
             project_mode: None,
             project_skip: false,
@@ -356,6 +460,23 @@ impl KartaroApp {
             terminal_font_input,
             terminal_idle_input,
             code_font_input,
+            alert_command_input,
+            alert_delay_input,
+            telegram_token_input,
+            telegram: Default::default(),
+            slack_webhook_input,
+            slack_token_input,
+            slack_search_input,
+            slack: Default::default(),
+            ntfy_server_input,
+            ntfy_topic_input,
+            ntfy_token_input,
+            ntfy: Default::default(),
+            alert_testing: false,
+            alert_last: Vec::new(),
+            secrets: Default::default(),
+            integration_open: None,
+            git_logins: None,
             prompt_inputs: Vec::new(),
             default_prompt_inputs: Vec::new(),
             command_inputs: Vec::new(),
@@ -478,18 +599,47 @@ impl KartaroApp {
                     this.settings_page = settings::SettingsPage::Storage;
                     this.open_settings(window, cx);
                 }
+                "settings-integrations" => {
+                    this.settings_page = settings::SettingsPage::Integrations;
+                    this.integration_open = Some(kartaro_core::config::Destination::Command);
+                    this.open_settings(window, cx);
+                }
                 "settings-log" => {
                     this.settings_page = settings::SettingsPage::Log;
                     this.open_settings(window, cx);
                 }
-                "workflow" | "budget" | "git-server" => {
+                "workflow" | "budget" | "git-server" | "sandbox" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_project_settings(&key, window, cx);
                         this.settings_page = match target.as_str() {
                             "budget" => settings::SettingsPage::Budget,
                             "git-server" => settings::SettingsPage::Server,
+                            "sandbox" => settings::SettingsPage::Sandbox,
                             _ => settings::SettingsPage::Workflow,
                         };
+                    }
+                }
+                "team" | "team-new" | "team-archive" | "team-memory" | "team-memory-empty" | "team-history" => {
+                    if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
+                        this.open_project_settings(&key, window, cx);
+                        this.settings_page = settings::SettingsPage::Team;
+                        if target == "team-new" {
+                            this.edit_member(None, window, cx);
+                        }
+                        let first = this.svc.team(&key).ok().and_then(|team| team.first().map(|m| m.id));
+                        if let Some(id) = first.filter(|_| target == "team-archive") {
+                            this.ask_archive_member(id, window, cx);
+                        }
+                        // The first member has notes, the second one has none.
+                        let team = this.svc.team(&key).unwrap_or_default();
+                        let member = team.get(usize::from(target == "team-memory-empty")).map(|m| m.id);
+                        let memory = ["team-memory", "team-memory-empty", "team-history"].contains(&target.as_str());
+                        if let Some(id) = member.filter(|_| memory) {
+                            this.open_member_memory(id, window, cx);
+                        }
+                        if target == "team-history" {
+                            this.show_member_history();
+                        }
                     }
                 }
                 "plan" => {
@@ -538,6 +688,14 @@ impl KartaroApp {
                         this.show_terminal(id, window, cx);
                     }
                 }
+                // The same, with the menu of the commands or of the files open.
+                "talk-commands" | "talk-files" => {
+                    if let Some(talk) = this.talks.first().cloned() {
+                        let draft = if target == "talk-files" { "@" } else { "/" };
+                        talk.update(cx, |t, _| t.set_draft(draft));
+                        this.show_talk(&talk, window, cx);
+                    }
+                }
                 // `<task>@<path>` opens the task and shows the image `path` of its code round large.
                 value if value.contains('@') => {
                     let (reference, path) = value.split_once('@').expect("the value has '@'");
@@ -580,12 +738,25 @@ impl KartaroApp {
                         this.open_plan(plan.id, plan::PlanTab::Card, window, cx);
                     }
                 }
-                "plan-progress" => {
+                "plan-progress" | "plan-timeline" => {
                     let in_progress = |p: &kartaro_core::PlanProgress| {
                         p.plan.state == kartaro_core::PlanState::Approved && !p.plan.archived && !p.finished()
                     };
                     if let Some(plan) = this.project_plans.iter().find(|p| in_progress(p)) {
                         this.show_plans(Some(plan.plan.id), cx);
+                        if target == "plan-timeline" {
+                            this.show_timeline(true, cx);
+                        }
+                    }
+                }
+                "plans-timeline" => {
+                    this.show_plans(None, cx);
+                    this.plans_roadmap = true;
+                    let first = kartaro_core::timeline::roadmap(&this.project_plans, &this.plan_timelines)
+                        .first()
+                        .map(|(p, _)| p.plan.id);
+                    if let Some(id) = first {
+                        this.toggle_roadmap_plan(id, cx);
                     }
                 }
                 // The revert dialog of the first plan that can revert.

@@ -131,3 +131,12 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - The project in the center of the GUI (2026-12-24, G-159): the project switcher, "All projects" and the views of one project, in `crates/gui/src/app/switcher.rs`.
 - Issues and pull requests of GitHub and GitLab (2026-12-24, P-90 to P-93, G-163 to G-165): `forge.rs`, `request.rs`, `service_request.rs`, migration 54.
 - Toolchain `stable` (2026-12-25, T-25): Rust 1.101 is released.
+- A stop reaches the agent in the Linux sandbox (2026-12-25, A-40): `platform/sandbox_linux.rs`.
+- The check and setup commands run in the sandbox of the project (2026-12-25, A-41): `check.rs`, `ProjectSandbox`.
+- The sandbox check of `kartaro doctor` and the guide section "Sandbox" (2026-12-25): `doctor.rs`, `guide.md`.
+- The sandbox in the project settings and the mark on a run (2026-12-25, G-174): `settings/sandbox.rs`, migration 59.
+- The escape tests of the sandbox, the texts of the barrier and the runs of the real CLIs (2026-12-25, A-43). Pi: `~/.pi/pi-acp` is writable.
+- CI is green with the sandbox on Linux and macOS, with no test skipped (2026-12-25, A-43).
+- The task dialog shows and changes the reviewers of a card (2026-12-27, P-142, G-191): `app/reviewer_picker.rs`.
+- The draft of a plan shows and changes the reviewers of each card (2026-12-27, P-144, G-192): `app/plan/panel.rs`.
+- The dialog "New card" chooses the reviewers (2026-12-27, P-142, G-193): `app/detail/new_card.rs`.

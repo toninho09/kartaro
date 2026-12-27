@@ -223,3 +223,84 @@
 - **Decision**: Kartaro sets the mode of the data folder to 0700 at the open of the database.
 - **Reason**: The conversations, the logs and the attachments can have secrets.
 - **Consequence**: Only the folder of `KARTARO_HOME` or `~/.kartaro` changes. On Windows, the profile folder is already private. The human can change this decision later.
+
+## A-34 — A copy of the database before an update
+
+- **Date**: 2026-12-25 · **Status**: Accepted (completes A-22)
+- **Decision**: When a new version of Kartaro must migrate a database that has data, it first makes the copy `backups/before-update-<time>-v<schema version>.db`. The last 3 of these copies stay. The copy runs in the transaction of the first migration, so two processes that start together make one copy. An error of the copy goes to the log and does not stop the update.
+- **Reason**: The daily copy starts after the migrations. After an update, the newest copy with the old schema could be some days old, or not exist.
+- **Consequence**: An old Kartaro cannot open a migrated database. To go back, install the old version and run `kartaro restore before-update-…`. The first start after an update takes the time of one copy. The content of deleted cards can stay in these copies for more than 7 days.
+
+## A-35: The sandbox of the agents on Linux
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: The policy is a type of core with no system code. The hidden command `kartaro sandbox-exec` turns into `bwrap`. When a protected file of git does not exist, Kartaro makes it: an empty `hooks` folder, an empty `config.worktree`, `commondir` with `.`. A protected file that is a symbolic link is an error.
+- **Reason**: A mount cannot protect a file that does not exist: the agent can make it, and git outside the sandbox reads it. Git works the same with these files. The agent can replace a symbolic link.
+- **Consequence**: The first sandbox of a repository adds these files to its git folder. An agent cannot change the config of the repository, so `git branch --set-upstream-to` and `git remote add` fail in the sandbox.
+
+## A-36: The sandbox keeps the terminal session
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: `bwrap` runs without `--new-session`.
+- **Reason**: A new session breaks the job control and the resize of an agent in a terminal, and takes the agent out of the process group that a stop signals.
+- **Consequence**: A process in the sandbox can use `TIOCSTI` to type in the terminal, when the system permits it (`dev.tty.legacy_tiocsti` = 1, or a kernel before 6.2). Only an agent that attacks does this. Look at it again for the barrier against such an agent (seccomp).
+
+## A-37: The sandbox of the agents on macOS uses `sandbox-exec`
+
+- **Date**: 2026-12-25 · **Status**: Accepted (the human chose `sandbox-exec`)
+- **Decision**: Kartaro makes an SBPL profile from the policy and runs `/usr/bin/sandbox-exec -p`. It does not block the Keychain.
+- **Reason**: It is part of macOS and needs no signed app. Some agent CLIs keep their login in the Keychain.
+- **Consequence**: Apple marks `sandbox-exec` as deprecated: a new macOS can remove it or change the profile language. Then `sandbox_ready` gives the reason. An agent can read the Keychain items that the system gives to its CLI. As on Linux, a process in the sandbox can use `TIOCSTI` (A-36).
+
+## A-38: The sandbox choice is a JSON value of the project
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: `projects.sandbox` keeps `on`, the extra writable folders, the extra hidden paths and the default secrets that the human allows. Only a human changes it. A path is absolute or starts with `~`, and has no `..`. A writable path cannot be `/`, the home or a folder above the home.
+- **Reason**: One column is sufficient for one value that changes as a whole. A folder above the home contains all the home.
+- **Consequence**: The lists keep `~`, so they are correct when the home folder moves.
+
+## A-39: One function gives the sandbox of each start
+
+- **Date**: 2026-12-25
+- **Status**: Accepted
+- **Decision**: `Service::sandbox_policy` decides the sandbox of each start of an agent. `RunRequest` has the field `sandbox`, thus a new start point must give it. The command of the agent runs through `/bin/sh -c` in the sandbox. The data folder of Kartaro is writable (M-43 changes this).
+- **Reason**: One place cannot forget a rule. The shell keeps the variables, quotes and operators of the command of the user. `kartaro mcp` writes the database, its `-wal` and its `-shm`.
+- **Consequence**: The sandbox does not protect the database. The second phase of the plan changes this.
+
+## A-40: A stop reaches the agent in the Linux sandbox
+
+- **Date**: 2026-12-25
+- **Status**: Accepted
+- **Decision**: `bwrap` starts from a shell that ignores HUP, INT and TERM. In the sandbox, `env --default-signal` sets them back for the command. `bwrap` runs without `--die-with-parent`: the script of the agent ends at once on a stop, and this option would then kill all in the sandbox. The human decided to solve this before the agents use the sandbox.
+- **Reason**: A `bwrap` that ends on TERM kills all in the sandbox at once, so the agent CLI cannot save its state. The shell and `env` need no new dependency.
+- **Consequence**: The Linux sandbox needs GNU `env` 8.31 or later. `sandbox_ready` checks it, and the agent does not start without it.
+
+## A-41: The check and the setup run in the sandbox of the project
+
+- **Date**: 2026-12-25
+- **Status**: Accepted
+- **Decision**: With the sandbox on, `check::run_with` runs the check and setup commands in a sandbox. The policy is the one of an agent with no CLI state folders and no MCP socket. `merge_check::Request` carries the choice of the project (`ProjectSandbox`), because the merge chooses the folder later. Kartaro replaces the setup mark in the git folder and does not follow a link there.
+- **Reason**: These commands run code that the agent wrote. Outside the sandbox, a test can do all that the sandbox refuses to the agent.
+- **Consequence**: A check that writes out of its folder, the caches and the extra folders fails. The human adds the folder to the project.
+
+## A-42: The sandbox closes the services of the system, and the CLIs of the keyring keep the session D-Bus
+
+- **Date**: 2026-12-25
+- **Status**: Accepted
+- **Decision**: The sandbox hides the sockets of the services that run a command (D-Bus, systemd of the user, Docker, Podman), removes the variables that give access to them or to an account, and keeps read only the files that a CLI or a toolchain runs later. `agy`, `copilot` and `junie` get the socket and the variable of the session D-Bus, and `kartaro project sandbox` warns about them (decision of the human). The list of the open ways is in `architecture.md`.
+- **Reason**: A local service runs a command outside the sandbox. These three CLIs read their login from the keyring through the session D-Bus, so without it the login fails. Claude Code, Codex, OpenCode and Pi log in without it (test of 2026-12-25).
+- **Alternatives**: `xdg-dbus-proxy` with only the Secret Service (a new program, and the agent reads all the keyring). No login for these CLIs in the sandbox.
+
+## A-43: A hostile agent proves the sandbox, and CI cannot skip it
+
+- **Date**: 2026-12-25 · **Status**: Accepted
+- **Decision**: `crates/cli/tests/sandbox_escape.rs` runs a hostile fake agent through the dispatcher. It looks at the host, not at what the agent says. When `CI` is set and the computer has no sandbox, the test fails. The Linux job installs `bubblewrap` and permits user namespaces.
+- **Reason**: A test that skips in silence proves nothing.
+- **Consequence**: A change that opens one of these ways out fails the test. The test runs itself again with a `HOME` of its own, for a secret of the default list.
+
+## A-44: The human can block programs in the sandbox
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: The sandbox choice of a project has the list `blocked`: names or paths of programs. Each start finds the files of a name in `PATH` and adds them to the hidden paths of the policy. On macOS a hidden path also denies `process-exec*`.
+- **Reason**: Request of the human. A hidden file already does not run on Linux, where `/dev/null` covers it. On macOS the profile permitted the run, because it is not a read.
+- **Consequence**: The list prevents a mistake, not a hostile agent: a copy of the program in another folder runs. The sandbox does not see the arguments, so it cannot block only `docker push`.

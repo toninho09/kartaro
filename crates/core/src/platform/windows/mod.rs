@@ -16,6 +16,9 @@ pub use shell::*;
 use crate::Error;
 use crate::config::TerminalApp;
 
+/// The path of this program.
+pub use std::env::current_exe;
+
 /// The apps that Settings shows. `Terminal` is Windows Terminal, or the console of the system.
 pub const TERMINAL_APPS: &[TerminalApp] = &[TerminalApp::Terminal];
 

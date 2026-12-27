@@ -167,13 +167,14 @@ pub fn script_program(script: &Path) -> (String, Vec<String>) {
     (shell_program(is_powershell).to_string_lossy().into_owned(), args)
 }
 
-/// The text of the script that runs the agent.
-pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>) -> String {
+/// The text of the script that runs the agent. Windows has no sandbox: `Service::sandbox_policy` refuses
+/// the start.
+pub(crate) fn script_text(req: &RunRequest, log: Option<&Path>, _policy: Option<&Path>) -> String {
     if powershell() {
         return powershell_text(req, log);
     }
     // `$$` of Git Bash is not the process ID of Windows.
-    let text = posix_script::text(req, log, None, "\"$(cat /proc/$$/winpid)\"");
+    let text = posix_script::text(req, log, None, "\"$(cat /proc/$$/winpid)\"", None);
     if !req.prompt.starts_with('/') {
         return text;
     }
@@ -191,6 +192,10 @@ fn powershell_text(req: &RunRequest, log: Option<&Path>) -> String {
     if let Some(home) = std::env::var_os("KARTARO_HOME") {
         text += &format!("$env:KARTARO_HOME = {}\n", powershell_string(&home.to_string_lossy()));
     }
+    text += &match req.member {
+        Some(id) => format!("$env:KARTARO_MEMBER = '{id}'\n"),
+        None => "Remove-Item Env:KARTARO_MEMBER -ErrorAction Ignore\n".into(),
+    };
     text += &format!("Set-Location -LiteralPath {}\n", path(req.repo));
     let pid_file = req.session.map(|id| path(&pid_file(req.runs, id)));
     if let Some(file) = &pid_file {
@@ -275,6 +280,7 @@ mod tests {
             .enumerate()
             {
                 let request = RunRequest {
+                    member: None,
                     reference: "api#1",
                     bin: "git",
                     mode: RunMode::Headless,
@@ -286,9 +292,10 @@ mod tests {
                     exe: Path::new("git"),
                     terminal: TerminalApp::Terminal,
                     session: Some(i as i64),
+                    sandbox: None,
                 };
                 let script = script_path(&dir, &format!("s{i}"));
-                std::fs::write(&script, script_text(&request, None)).unwrap();
+                std::fs::write(&script, script_text(&request, None, None)).unwrap();
                 let (program, args) = script_program(&script);
                 let out = Command::new(program).args(args).output().unwrap();
                 let read = ["config", "--file", "values", "--get", "kartaro.prompt"];

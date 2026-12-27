@@ -1,6 +1,7 @@
 //! The arguments of the tools.
 
 use super::*;
+use kartaro_core::MAX_ATTACHMENT_BYTES;
 
 /// Status accepted when creating a task.
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -80,6 +81,26 @@ pub struct MemoryArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct MyMemoryArgs {
+    /// The text of a new note.
+    #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
+    pub add: Option<String>,
+    /// The new text of a note.
+    pub change: Option<NoteChangeArg>,
+    /// The ID of the note to delete.
+    pub delete: Option<i64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NoteChangeArg {
+    pub id: i64,
+    #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
+    pub note: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct NextArgs {
     /// Limits the claim, with the search of list_tasks.
     pub query: Option<String>,
@@ -90,7 +111,7 @@ pub struct NextArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListArgs {
-    /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `is:mine`, `owner:claude`, `tag:a OR tag:b`, `updated:<7d`, free text. Default: open tasks.
+    /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `is:mine`, `owner:claude`, `member:Ana` (a member of the team), `tag:a OR tag:b`, `updated:<7d`, free text. Default: open tasks.
     pub query: Option<String>,
     /// Default: the current repo. `*`: all projects.
     pub project: Option<String>,
@@ -171,6 +192,11 @@ pub struct PlanTaskArg {
     pub waits_on: Option<Vec<usize>>,
     /// The position of this task in the last draft or in get_plan. Absent for a new task.
     pub was: Option<usize>,
+    /// The name of a member of the team that fits this task. Only with a team.
+    pub member: Option<String>,
+    /// The exact reviewers of this task: names of reviewers of the project and of members. Absent: the task
+    /// follows the project. Empty: no agent reviews it.
+    pub reviewers: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -210,6 +236,8 @@ pub(super) fn plan_item(arg: PlanTaskArg) -> Result<PlanItem, String> {
         steps: arg.steps.unwrap_or_default(),
         waits_on: arg.waits_on.unwrap_or_default(),
         was: arg.was,
+        member: None,
+        reviewers: None,
     })
 }
 
@@ -246,10 +274,33 @@ pub struct UpdateArgs {
     pub parent: Option<String>,
     /// Local file paths to add, max 10 MB each.
     pub attachments: Option<Vec<String>>,
+    /// The content of the attachments of an agent in a sandbox (M-41). Only the relay gives it.
+    #[schemars(skip)]
+    pub files: Option<Vec<FileArg>>,
     /// The code for the review: `commits`, or `branch` with `base`, or `none: true`.
     pub code: Option<CodeArg>,
     /// The comment IDs of the line notes that you solved.
     pub resolve_notes: Option<Vec<i64>>,
+}
+
+/// A file as name and bytes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FileArg {
+    name: String,
+    /// Two hexadecimal digits for each byte.
+    data: String,
+}
+
+impl FileArg {
+    pub(super) fn read(self) -> Result<(String, Vec<u8>), Error> {
+        if self.data.len() > 2 * MAX_ATTACHMENT_BYTES {
+            return Err(Error::Invalid("attachment is larger than 10 MB".into()));
+        }
+        let bytes = crate::socket::decode(&self.data)
+            .ok_or_else(|| Error::Invalid(format!("the content of {} is not valid", self.name)))?;
+        Ok((self.name, bytes))
+    }
 }
 
 /// The code of a task: give `commits`, or `branch` with `base`, or `none: true`.
@@ -294,6 +345,8 @@ pub struct ReviewArgs {
     /// The result of the review. For each problem, give the file, the line and what to change.
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub comment: String,
+    /// The number of your run, from your prompt. Necessary when the card has more than one reviewer at work.
+    pub run: Option<i64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

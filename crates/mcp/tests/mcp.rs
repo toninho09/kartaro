@@ -8,7 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, AgentChoice, Answer, LineNote, LineRef, NewTask, Rule, Service, Side, Status, Step, TaskUpdate, Workflow,
+    Actor, AgentChoice, Answer, CardReviewers, LineNote, LineRef, MemberDraft, NewTask, Rule, Service, Side, Status,
+    Step, TaskUpdate, Workflow,
 };
 use kartaro_mcp::{Chat, KartaroMcp};
 use rmcp::ServiceExt;
@@ -1520,4 +1521,212 @@ async fn each_conversation_has_one_tool_for_each_operation() {
     talk.cancel().await.unwrap();
     own.cancel().await.unwrap();
     let _ = std::fs::remove_dir_all(&home);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_check_of_a_move_to_review_runs_in_the_sandbox() {
+    if kartaro_core::platform::sandbox_ready().is_err() {
+        return;
+    }
+    // Not in `/tmp`: the sandbox has its own.
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("mcp-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for folder in ["home", "work"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let db = root.join("home/kartaro.db");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let change = kartaro_core::SandboxChange { on: Some(true), ..Default::default() };
+    svc.set_sandbox(&Actor::Human, "api", &change).unwrap();
+    let out = root.join("out");
+    let check = format!("if echo x > '{}'; then echo escaped; exit 1; fi; echo built > built", out.display());
+    svc.set_check(&Actor::Human, "api", &check, 30).unwrap();
+
+    let server = KartaroMcp::new(db, root.join("work")).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let client =
+        ClientConfig::new(ClientCapabilities::default(), Implementation::new("pi", "1")).serve(b).await.unwrap();
+    let (e, text) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e, "{text}");
+    let (e, text) = call(&client, "update_task", json!({"id": "api#1", "status": "review"})).await;
+    assert!(!e, "{text}");
+    assert!(!out.exists() && root.join("work/built").exists());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_task_takes_the_run_of_a_parallel_reviewer() {
+    let db = temp_db("review-run");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    let second = kartaro_core::Reviewer { name: "second".into(), ..Default::default() };
+    let wf = Workflow {
+        review,
+        extra_reviewers: vec![kartaro_core::Reviewer { choice: AgentChoice::of("codex"), ..second }],
+        review_order: kartaro_core::ReviewOrder::Parallel,
+        concurrency: kartaro_core::Concurrency::Parallel,
+        ..Default::default()
+    };
+    svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let new = NewTask { title: "Fix".into(), status: Some(Status::Review), ..Default::default() };
+    svc.create_task(&Actor::Human, "api", new).unwrap();
+    let mut runs = Vec::new();
+    while let Some(c) = svc.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()) {
+        let run = svc.claim_run(&c, &kartaro_core::config::Config::default()).unwrap().unwrap();
+        runs.push(run.id);
+    }
+    assert_eq!(runs.len(), 2);
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    let args = |run: Option<i64>| json!({"id": "api#1", "verdict": "approve", "comment": "ok", "run": run});
+    let (e, out) = call(&client, "review_task", args(None)).await;
+    assert!(e && out.contains("give `run`"), "{out}");
+    let (e, out) = call(&client, "review_task", args(Some(999))).await;
+    assert!(e && out.contains("is not a run of api#1"), "{out}");
+    let (e, out) = call(&client, "review_task", args(Some(runs[1]))).await;
+    assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+    svc.end_run(runs[1], "exit 0").unwrap();
+    // The later reviewer ended. The task shows the earlier one: at work, then failed.
+    let get = || call_full(&client, "get_task", json!({"id": "api#1"}));
+    let (_, out, data) = get().await;
+    assert!(out.contains("workflow: review by claude starting"), "{out}");
+    assert_eq!(data["task"]["workflow"]["agent"], "claude");
+    svc.end_run(runs[0], "exit 1").unwrap();
+    let (_, out, data) = get().await;
+    assert!(out.contains("workflow: review by claude failed"), "{out}");
+    assert_eq!(data["task"]["workflow"]["state"], "failed");
+}
+
+/// A client of a server with the member `member`.
+async fn member_client(db: &std::path::Path, member: Option<i64>) -> Client {
+    let server = KartaroMcp::new(db.to_path_buf(), std::env::temp_dir()).unwrap().with_member(member);
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    info.serve(b).await.unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_reads_and_changes_only_its_own_memory() {
+    let db = temp_db("member");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let mut add = |name: &str| {
+        let draft = MemberDraft { name: name.into(), choice: AgentChoice::of("claude"), ..Default::default() };
+        svc.create_member(&Actor::Human, "api", draft).unwrap()
+    };
+    let (ana, bia) = (add("Ana"), add("Bia"));
+    let foreign = svc.add_member_note(&Actor::Human, bia, "Not for Ana.").unwrap();
+
+    let client = member_client(&db, Some(ana)).await;
+    let (error, text) = call(&client, "my_memory", json!({})).await;
+    assert!(!error && text == "your memory is empty", "{text}");
+    let (error, text, data) = call_full(&client, "my_memory", json!({"add": "Tests are slow."})).await;
+    let id = data["notes"][0]["id"].as_i64().unwrap();
+    assert!(!error && text == format!("your memory:\n- [{id}] Tests are slow."), "{text}");
+    let change = json!({"change": {"id": id, "note": "Tests are fast."}});
+    let (error, _, data) = call_full(&client, "my_memory", change).await;
+    assert!(!error && data["notes"] == json!([{"id": id, "note": "Tests are fast."}]), "{data}");
+
+    for args in [json!({"delete": foreign}), json!({"change": {"id": foreign, "note": "x"}})] {
+        let (error, text) = call(&client, "my_memory", args).await;
+        assert!(error, "{text}");
+    }
+    let (error, text) = call(&client, "my_memory", json!({"add": "a", "delete": id})).await;
+    assert!(error && text.contains("only one of"), "{text}");
+    assert_eq!(svc.member_notes(bia).unwrap()[0].body, "Not for Ana.");
+
+    let (error, _, data) = call_full(&client, "my_memory", json!({"delete": id})).await;
+    assert!(!error && data["notes"] == json!([]), "{data}");
+    // 8 KiB in total: the ninth note of 1000 characters does not go in.
+    for n in 0..9 {
+        let (error, text) = call(&client, "my_memory", json!({"add": format!("{n}{}", "x".repeat(999))})).await;
+        assert_eq!(error, n == 8, "{n}: {text}");
+    }
+    assert_eq!(svc.member_notes(ana).unwrap().len(), 8);
+
+    svc.archive_member(&Actor::Human, ana).unwrap();
+    let (error, text) = call(&client, "my_memory", json!({})).await;
+    assert!(error && text.contains("archived"), "{text}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_active_member_the_tools_are_as_before() {
+    let db = temp_db("no-member");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let draft = MemberDraft { name: "Ana".into(), choice: AgentChoice::of("claude"), ..Default::default() };
+    let ana = svc.create_member(&Actor::Human, "api", draft).unwrap();
+    let names = async |member| {
+        let tools = member_client(&db, member).await.list_all_tools().await.unwrap();
+        tools.iter().map(|t| serde_json::to_string(t).unwrap()).collect::<Vec<_>>()
+    };
+    let plain = names(None).await;
+    assert!(!plain.iter().any(|t| t.contains("my_memory")));
+    assert_eq!(names(Some(ana + 1)).await, plain);
+    assert_eq!(names(Some(ana)).await.len(), plain.len() + 1);
+    svc.archive_member(&Actor::Human, ana).unwrap();
+    assert_eq!(names(Some(ana)).await, plain);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plan_draft_names_the_suggested_members() {
+    let db = temp_db("plan-member");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let draft = MemberDraft { name: "Ana".into(), choice: AgentChoice::of("claude"), ..Default::default() };
+    let ana = svc.create_member(&Actor::Human, "api", draft).unwrap();
+    let plan = svc.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let client = member_client(&db, None).await;
+
+    let bad = json!({"plan": plan, "tasks": [{"title": "A", "member": "Zed"}]});
+    let (e, out) = call(&client, "propose_plan", bad).await;
+    assert!(e && out.contains("The members are: Ana"), "{out}");
+    let tasks = json!([{"title": "A", "member": "ana"}, {"title": "B"}]);
+    assert!(!call(&client, "propose_plan", json!({"plan": plan, "tasks": tasks})).await.0);
+    assert_eq!(svc.plan(plan).unwrap().items[0].member, Some(ana));
+    let (_, out, data) = call_full(&client, "get_plan", json!({"plan": plan})).await;
+    assert_eq!(out.matches("member:Ana").count(), 1, "{out}");
+    assert_eq!(data["tasks"][0]["member"], "Ana");
+    assert!(data["tasks"][1].get("member").is_none(), "{data}");
+}
+
+#[tokio::test]
+async fn a_plan_draft_names_the_reviewers_of_each_task() {
+    let db = temp_db("plan-reviewers");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let draft = MemberDraft { name: "Ana".into(), choice: AgentChoice::of("claude"), ..Default::default() };
+    let ana = svc.create_member(&Actor::Human, "api", draft).unwrap();
+    let plan = svc.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let client = member_client(&db, None).await;
+
+    let bad = json!({"plan": plan, "tasks": [{"title": "A", "reviewers": ["Zed"]}]});
+    let (e, out) = call(&client, "propose_plan", bad).await;
+    assert!(e && out.contains("The reviewers are: Reviewer, Ana"), "{out}");
+    let tasks =
+        json!([{"title": "A", "reviewers": ["ana", "reviewer"]}, {"title": "B", "reviewers": []}, {"title": "C"}]);
+    assert!(!call(&client, "propose_plan", json!({"plan": plan, "tasks": tasks})).await.0);
+    let all = CardReviewers { project: None, members: vec![ana] };
+    assert_eq!(svc.plan(plan).unwrap().items[0].reviewers, Some(all));
+    let (_, out, data) = call_full(&client, "get_plan", json!({"plan": plan})).await;
+    assert!(out.contains("reviewers:Reviewer,Ana") && out.contains("reviewers:none"), "{out}");
+    assert_eq!(data["tasks"][0]["reviewers"], json!(["Reviewer", "Ana"]));
+    assert_eq!(data["tasks"][1]["reviewers"], json!([]));
+    assert!(data["tasks"][2].get("reviewers").is_none(), "{data}");
+
+    svc.archive_member(&Actor::Human, ana).unwrap();
+    let (_, _, data) = call_full(&client, "get_plan", json!({"plan": plan})).await;
+    assert_eq!(data["tasks"][0]["reviewers"], json!(["Reviewer"]));
 }

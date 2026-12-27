@@ -9,9 +9,14 @@ mod list;
 mod page;
 mod panel;
 mod progress;
+mod roadmap;
 mod stages;
+mod timeline;
 mod waits;
 
+pub(in crate::app) use timeline::{ChartRow, Place, chart, period};
+
+use kartaro_core::alert::notice;
 use std::collections::HashMap;
 
 use gpui::prelude::*;
@@ -23,7 +28,7 @@ use kartaro_core::config::{NotificationKind, RunMode};
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
-use kartaro_core::{AcpRequestKind, Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, plan, run};
+use kartaro_core::{AcpRequestKind, Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, run};
 
 use super::KartaroApp;
 use crate::theme;
@@ -32,12 +37,17 @@ use crate::theme::px;
 pub(super) use goal::GoalForm;
 pub(super) use list::PlansView;
 pub(super) use page::{PlanPage, PlanTab};
+pub(super) use timeline::Zoom;
 
 impl KartaroApp {
     fn start_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.goal_form else { return };
         let (project, goal) = (form.project.clone(), form.goal.read(cx).value().to_string());
-        let choice = self.config.resolve(form.picker.read(cx).choice.clone(), RunMode::Kartaro);
+        let mut choice = form.picker.read(cx).choice.clone();
+        // A member brings its preset. The defaults here would replace it with the default agent (P-135).
+        if choice.member.is_none() {
+            choice = self.config.resolve(choice, RunMode::Kartaro);
+        }
         match self.try_write(cx, |svc| svc.start_plan(&Actor::Human, &project, &goal, choice)) {
             Ok(plan) => {
                 self.goal_form = None;
@@ -80,7 +90,10 @@ impl KartaroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
+        let text = match self.svc.plan_prompt(&self.config, prompt, plan) {
+            Ok(text) => text,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         let running = self.svc.session(chat).or_log("read.session").is_some_and(|s| s.running);
         if running {
             self.write(cx, |svc| svc.send_acp(chat, AcpRequestKind::Message, &text));
@@ -103,9 +116,9 @@ impl KartaroApp {
         let repo = repo.ok_or("The repository folder does not exist.")?;
         let agent = &plan.choice.agent;
         let mode = RunMode::Kartaro;
+        let exe = connect::kartaro_exe().map_err(|e| e.to_string())?;
+        let text = self.svc.plan_prompt(&self.config, prompt, plan).map_err(|e| e.to_string())?;
         if self.config.run_mode(&plan.choice, None) == RunMode::Acp {
-            let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
-            let exe = connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into());
             let owner = SessionOwner::Plan(plan.id);
             let home = db::home_dir();
             let id = dispatch::start_talk(
@@ -122,12 +135,18 @@ impl KartaroApp {
             .map_err(|e| e.to_string())?;
             return Ok(self.talk_of_session(id, cx));
         }
+        let sandbox =
+            self.svc.sandbox_policy(&plan.project, &repo, agent, &db::home_dir()).map_err(|e| e.to_string())?;
         let template =
             session::with_choice(&self.config.command_for(agent, mode), &plan.choice).map_err(|e| e.to_string())?;
         let owner = SessionOwner::Plan(plan.id);
         let template =
-            session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume).map_err(|e| e.to_string())?;
-        let text = plan::prompt(self.config.prompt(prompt), plan, self.project_instructions(&plan.project));
+            session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume, plan.choice.member)
+                .map_err(|e| e.to_string())?;
+        // Only a new conversation gets the context of the member (P-135). A conversation keeps its member.
+        let text =
+            if resume { text } else { self.svc.member_prompt(plan.choice.member, &text).map_err(|e| e.to_string())? };
+        let member = self.svc.last_session(owner).map_err(|e| e.to_string())?.and_then(|s| s.member);
         let request = run::RunRequest {
             reference: &format!("{}-plan-{}", plan.project, plan.id),
             bin: agent,
@@ -136,9 +155,11 @@ impl KartaroApp {
             prompt: &text,
             repo: &repo,
             runs: &db::home_dir().join("runs"),
-            exe: &connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()),
+            exe: &exe,
             terminal: self.config.gui.terminal_app,
             session: None,
+            sandbox: sandbox.as_ref(),
+            member,
         };
         let started = run::start(&request).map_err(|e| e.to_string())?;
         let program = kartaro_core::platform::script_program(&started.script);
@@ -223,24 +244,36 @@ impl KartaroApp {
         let revisions: HashMap<i64, i64> = plans.iter().map(|p| (p.id, p.revision)).collect();
         if let Some(old) = self.plan_revisions.replace(revisions) {
             for p in plans.iter().filter(|p| p.revision > old.get(&p.id).copied().unwrap_or(0)) {
-                self.notify_if(
-                    NotificationKind::PlanReady,
-                    format!("The plan for {} is ready", p.project),
-                    format!("{} cards to review", p.items.len()),
-                );
+                let (title, body) = notice::plan_ready(&p.project, p.items.len());
+                self.notify_if(NotificationKind::PlanReady, title, body);
             }
         }
         let failed = || plans.iter().filter(|p| p.state == PlanState::Failed);
         let new = self.alerts.failed_plans.update(failed().map(|p| p.id));
         for p in failed().filter(|p| new.contains(&p.id)) {
-            let title = format!("The planning for {} failed", p.project);
+            let title = notice::plan_failed_title(&p.project);
             self.notify_if(NotificationKind::PlanFailed, title, p.reason.clone());
         }
         self.plans = plans;
+        if let Some(page) = &mut self.plan_page
+            && let Some(plan) = self.plans.iter().find(|p| p.id == page.id)
+            && let Some(wf) = self.svc.workflow(&plan.project).or_log("read.workflow")
+        {
+            page.workflow = wf;
+        }
         self.project_plans = match self.current {
             Some(id) => self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default(),
             None => Vec::new(),
         };
+        // The charts are on the screen of the tab "Plans" only.
+        if self.plans_open() {
+            self.load_plan_timelines();
+        }
+    }
+
+    pub(in crate::app) fn load_plan_timelines(&mut self) {
+        let lines = self.current.and_then(|id| self.svc.plan_timelines(id).or_log("read.plan_timelines"));
+        self.plan_timelines = lines.unwrap_or_default();
     }
 
     /// The plans of all the projects that wait for the user.

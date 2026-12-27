@@ -4,6 +4,7 @@ use rusqlite::{Connection, TransactionBehavior};
 use std::path::{Path, PathBuf};
 
 use crate::Error;
+use crate::backup;
 use crate::journal::OrLog;
 
 /// Each entry is one migration. The index + 1 is the `user_version` after it runs.
@@ -674,6 +675,135 @@ ALTER TABLE plans ADD COLUMN chat_id INTEGER REFERENCES agent_sessions(id) ON DE
 ALTER TABLE plans ADD COLUMN chat_news INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX plans_chat ON plans(chat_id) WHERE chat_id IS NOT NULL;
 "#,
+    // 58: the sandbox of the agents of a project (A-38). `{}` = off, with no extra paths.
+    "ALTER TABLE projects ADD COLUMN sandbox TEXT NOT NULL DEFAULT '{}';",
+    // 59: whether the agent of a run started in the sandbox.
+    "ALTER TABLE runs ADD COLUMN sandbox INTEGER NOT NULL DEFAULT 0;",
+    // 60: the queue of the alerts that go out of the computer (P-109). `mark` is what `still valid` reads:
+    // the status change of a card, a run or the time of a restart. `alert_cursor` is the last event read.
+    r#"
+CREATE TABLE alerts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    key         TEXT NOT NULL UNIQUE,
+    kind        TEXT NOT NULL,
+    project     TEXT NOT NULL,
+    task_id     INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    mark        INTEGER NOT NULL,
+    created_at  INTEGER NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    next_try_at INTEGER NOT NULL DEFAULT 0,
+    state       TEXT NOT NULL
+);
+CREATE TABLE alert_cursor (
+    id  INTEGER PRIMARY KEY CHECK (id = 1),
+    seq INTEGER NOT NULL
+);
+"#,
+    // The answer of a conversation of a project that the human did not see (P-112).
+    "ALTER TABLE agent_sessions ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;",
+    // The human keeps a conversation of a project at the top of the list (P-113).
+    "ALTER TABLE agent_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
+    // 63: each destination of an alert has its own delivery (P-118). The pending alerts go to the command,
+    // which was the only destination. `alerts` then has only the event.
+    r#"
+CREATE TABLE alert_deliveries (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    alert_id    INTEGER NOT NULL REFERENCES alerts(id) ON DELETE CASCADE,
+    destination TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 0,
+    next_try_at INTEGER NOT NULL DEFAULT 0,
+    ended_at    INTEGER,
+    error       TEXT NOT NULL DEFAULT '',
+    UNIQUE (alert_id, destination)
+);
+INSERT INTO alert_deliveries (alert_id, destination, state, attempts, next_try_at)
+    SELECT id, 'command', state, attempts, next_try_at FROM alerts WHERE state = 'pending';
+ALTER TABLE alerts DROP COLUMN attempts;
+ALTER TABLE alerts DROP COLUMN next_try_at;
+ALTER TABLE alerts DROP COLUMN state;
+"#,
+    // 64: the reviewer of a review run and its round in one stay in `review` (P-123).
+    r#"
+ALTER TABLE runs ADD COLUMN reviewer INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN round INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 65: the reviewers of a card can work at the same time (P-124).
+    r#"
+DROP INDEX runs_active;
+CREATE UNIQUE INDEX runs_active ON runs(task_id, reviewer) WHERE state IN ('queued', 'starting', 'running', 'waiting');
+"#,
+    // 66: the members of the team of a project (P-130).
+    r#"
+CREATE TABLE team_members (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    use_for     TEXT NOT NULL,
+    agent       TEXT NOT NULL,
+    model       TEXT NOT NULL,
+    effort      TEXT NOT NULL,
+    profile     TEXT NOT NULL,
+    guideline   TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    archived_at INTEGER
+);
+CREATE INDEX team_members_project ON team_members(project_id);
+"#,
+    // 67: the memory of each member and its history (P-131). `note_id` has no reference, because the
+    // history stays when a note goes away.
+    r#"
+CREATE TABLE member_notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id  INTEGER NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
+    body       TEXT NOT NULL,
+    author     TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX member_notes_member ON member_notes(member_id);
+CREATE TABLE member_note_changes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    member_id  INTEGER NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
+    note_id    INTEGER NOT NULL,
+    actor      TEXT NOT NULL,
+    action     TEXT NOT NULL,
+    old_body   TEXT,
+    new_body   TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX member_note_changes_member ON member_note_changes(member_id);
+"#,
+    // 68: a choice of an agent can be a member of the team (P-132).
+    r#"
+ALTER TABLE tasks ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
+ALTER TABLE runs ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
+ALTER TABLE schedule_runs ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
+"#,
+    // 69: the member of a conversation (P-133).
+    r#"
+ALTER TABLE agent_sessions ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
+"#,
+    // 70: the suggestion of members in a plan and the member that plans (P-135).
+    r#"
+ALTER TABLE plans ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
+"#,
+    // The reviewers that the human chose for a card, as JSON. NULL: the card follows the project (P-142).
+    "ALTER TABLE tasks ADD COLUMN reviewers TEXT;",
+    // The choice of the reviewers that the present review round uses. A card gets it when it goes to
+    // `review` (P-143).
+    r#"
+ALTER TABLE tasks ADD COLUMN round_reviewers TEXT;
+UPDATE tasks SET round_reviewers = reviewers;
+CREATE TRIGGER tasks_round_reviewers AFTER UPDATE OF status ON tasks
+WHEN NEW.status = 'review' AND OLD.status <> 'review'
+BEGIN UPDATE tasks SET round_reviewers = reviewers WHERE id = NEW.id; END;
+"#,
+    // The reserve agent of a member, as JSON. NULL: the member has none (P-145).
+    "ALTER TABLE team_members ADD COLUMN reserve TEXT;",
 ];
 
 /// The version of the schema that this program writes.
@@ -708,6 +838,7 @@ pub fn gui_socket_path() -> PathBuf {
 }
 
 /// Opens the database, sets the PRAGMAs and runs the migrations.
+/// Before the migrations of an update, it makes a copy of the database (A-34).
 pub fn open(path: &Path) -> Result<Connection, Error> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| Error::Invalid(format!("cannot create {}: {e}", dir.display())))?;
@@ -718,7 +849,18 @@ pub fn open(path: &Path) -> Result<Connection, Error> {
     }
     let mut conn = Connection::open(path)?;
     configure(&conn)?;
-    migrate(&mut conn)?;
+    migrate(&mut conn, |version| {
+        // An error does not stop the update, as for the daily copy.
+        backup::before_update(path, version).or_log("backup.update");
+    })?;
+    Ok(conn)
+}
+
+/// Opens a work copy of the database and runs the migrations. It makes no backup.
+pub(crate) fn open_work_copy(path: &Path) -> Result<Connection, Error> {
+    let mut conn = Connection::open(path)?;
+    configure(&conn)?;
+    migrate(&mut conn, |_| ())?;
     Ok(conn)
 }
 
@@ -726,7 +868,7 @@ pub fn open(path: &Path) -> Result<Connection, Error> {
 pub fn open_in_memory() -> Result<Connection, Error> {
     let mut conn = Connection::open_in_memory()?;
     configure(&conn)?;
-    migrate(&mut conn)?;
+    migrate(&mut conn, |_| ())?;
     Ok(conn)
 }
 
@@ -742,7 +884,9 @@ fn configure(conn: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-fn migrate(conn: &mut Connection) -> Result<(), Error> {
+/// `before_update` gets the old version, one time, before the first migration of a database with data.
+fn migrate(conn: &mut Connection, before_update: impl FnOnce(usize)) -> Result<(), Error> {
+    let mut before_update = Some(before_update);
     // Each migration is one IMMEDIATE transaction, and the read of the version is in it.
     // Two processes that start together do not run the same migration.
     loop {
@@ -755,6 +899,12 @@ fn migrate(conn: &mut Connection) -> Result<(), Error> {
         }
         if version == MIGRATIONS.len() {
             return Ok(());
+        }
+        // The transaction has the write lock, so no other process migrates or writes during the copy.
+        if let Some(before_update) = before_update.take()
+            && version > 0
+        {
+            before_update(version);
         }
         tx.execute_batch(MIGRATIONS[version])?;
         tx.pragma_update(None, "user_version", (version + 1) as i64)?;

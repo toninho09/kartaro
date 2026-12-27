@@ -40,7 +40,7 @@ All the text that you read stays in your context. Find the place first, then rea
 
 | Path | Content |
 |---|---|
-| `crates/core/src/service.rs` | All reads, writes and business rules. Start here: it has the create, the claim and the delete of the tasks. `service_query.rs` has the reads, `service_update.rs` the changes, `service_rows.rs` the SQL rows. `service_{project,question,attachment,code,comment,event}.rs` have the other parts of the board. |
+| `crates/core/src/service.rs` | All reads, writes and business rules. Start here: it has the create, the claim and the delete of the tasks. `service_query.rs` has the reads, `service_update.rs` the changes, `service_rows.rs` the SQL rows. `service_{project,reviewers,question,attachment,code,comment,event,team,team_memory}.rs` have the other parts of the board. |
 | `crates/core/src/journal.rs` | The service log: errors, warnings and operations. |
 | `crates/core/src/model.rs` | Types: `Status`, `Task`, `TaskUpdate`, `Actor`. `model/`: questions, code rounds, activity, dates. |
 | `crates/core/src/db.rs` | Schema and migrations. |
@@ -62,6 +62,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/models.rs` | The models and the profiles that the agent CLIs know. |
 | `crates/core/src/usage.rs` | The time, tokens and cost of the agents. |
 | `crates/core/src/schedule.rs`, `service_schedule.rs` | The schedules of a project. |
+| `crates/core/src/timeline.rs`, `service_timeline.rs` | When the cards of the plans were in each phase, the milestones and the marks of a time axis. `crates/gui/src/app/plan/timeline.rs` is the chart, `roadmap.rs` the chart of all the plans. |
 | `crates/core/src/service_memory.rs` | The memory of a project. |
 | `crates/core/src/service_storage.rs` | The space of the data folder and the cleanup of old content. |
 | `crates/core/src/quota.rs`, `conflicts.rs` | The usage limit of an agent CLI. The conflicts between the cards. |
@@ -71,7 +72,10 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/gui_client.rs` | One request to the GUI socket. |
 | `crates/core/src/acp.rs`, `service_acp.rs`, `dispatch/acp.rs` | The conversations with an agent through ACP. `crates/gui/src/app/conversation/` is their view. |
 | `crates/core/src/service_chat.rs` | The conversations of a project, with no card. |
+| `crates/core/src/first_commit.rs` | The git state of a folder and its first commit, for a new project. |
 | `crates/core/src/merge.rs`, `service_merge.rs`, `service_revert.rs` | Merge of the branch of a card and its revert. `revert.rs` has the git code of the revert. `service_queue.rs` has the merge queue, `dispatch/merges.rs` its process. |
+| `crates/core/src/alert.rs`, `service_alert.rs`, `dispatch/alerts.rs` | The external alerts: the command, the queue and the process that sends. |
+| `crates/core/src/integrations/`, `http.rs`, `secrets.rs` | Telegram, Slack and ntfy, their HTTP client and `secrets.toml`. `crates/gui/src/app/settings/integrations.rs` is the page, with one file for each form. |
 | `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`. The issues. `crates/gui/src/app/issues.rs` is their dialog. |
 | `crates/core/src/request.rs`, `service_request.rs`, `dispatch/requests.rs` | The pull requests and merge requests of the cards. `crates/gui/src/app/request.rs` is their dialog. |
 | `crates/core/src/service_approval.rs`, `crates/gui/src/app/autonomy.rs` | The automatic approval of cards and plans. The choice of the autonomy of a project. |
@@ -103,6 +107,7 @@ Read the doc for the area before you change it. Start at `docs/business-rules.md
 
 - The toolchain is `stable`. GPUI 0.3.0 needs Rust 1.101 or later. If the build does not find `str::trim_prefix`, run `rustup update stable`.
 - For manual runs, set `KARTARO_HOME` (the Makefile uses `/tmp/kartaro-dev`). Without it, you change the user's real board in `~/.kartaro`.
+- An agent that Kartaro starts has its variables. Run the tests without them: `env -u KARTARO_HOME -u KARTARO_TALK -u KARTARO_MEMBER make check`.
 - A GPUI build uses about 5 GB of disk. Check free space before `make release`.
 - `gpui_platform` needs the `font-kit` feature. Without it GPUI uses `NoopTextSystem` and the window shows no text.
 - In GPUI, a scroll list in a flex column needs `.min_h_0()`. Without it, the list renders all rows (start time went from 0.3 s to 4 s).

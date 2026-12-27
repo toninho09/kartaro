@@ -3,6 +3,9 @@
 use super::*;
 use crate::acp::{self, Asks, End, Job, Limits, Talk};
 
+/// The process of a conversation of a project closes after this time with no work (P-114).
+const CHAT_IDLE: Duration = Duration::from_secs(60 * 60);
+
 /// The variable of `claude-agent-acp` for the text of the thinking.
 const THINKING: &str = "CLAUDE_CODE_THINKING_DISPLAY";
 
@@ -28,6 +31,7 @@ pub(super) fn prepare(
 ) -> Result<AgentSession, Error> {
     check_command(config, choice)?;
     let agent = &choice.agent;
+    let new = !resume && !matches!((kept, owner), (Some(_), SessionOwner::Run(_)));
     let mut old = None;
     if let (Some(s), SessionOwner::Run(run)) = (kept, owner) {
         svc.adopt_session(s.id, run)?;
@@ -38,11 +42,16 @@ pub(super) fn prepare(
             last.ok_or_else(|| Error::Invalid("the agent cannot continue its conversation; start over".into()))?;
         svc.resume_session(last.id)?;
     } else {
-        svc.open_session(owner, agent, "", folder)?;
+        svc.open_session(owner, agent, choice.member, "", folder)?;
     }
     let s = svc.last_session(owner)?.ok_or_else(|| Error::NotFound("no conversation".into()))?;
     svc.mark_acp(s.id)?;
-    write_files(home, exe, config, &s, choice, "", prompt)?;
+    // A refused start, for example by the sandbox, must not leave an open conversation.
+    // Only a new conversation gets the context of the member (P-133).
+    let context = if new { svc.member_context(s.member)? } else { String::new() };
+    if let Err(e) = write_files(svc, home, exe, config, &s, choice, [&context, ""], prompt) {
+        cancel_start(svc, &s, e)?;
+    }
     // The human also sees the messages before the change of the owner.
     if let Some(from) = old.map(|id| acp::events_path(home, id)).filter(|f| f.is_file()) {
         std::fs::copy(from, acp::events_path(home, s.id)).map_err(start_error)?;
@@ -78,13 +87,15 @@ fn check_command(config: &Config, choice: &AgentChoice) -> Result<(), Error> {
 }
 
 /// Writes the script and the job of the process of the conversation `s`.
+#[allow(clippy::too_many_arguments)]
 fn write_files(
+    svc: &mut Service,
     home: &Path,
     exe: &Path,
     config: &Config,
     s: &AgentSession,
     choice: &AgentChoice,
-    context: &str,
+    [member_context, context]: [&str; 2],
     prompt: &str,
 ) -> Result<(), Error> {
     let (agent, runs, io) = (&choice.agent, runs_dir(home), start_error);
@@ -93,9 +104,15 @@ fn write_files(
     std::fs::create_dir_all(&runs).map_err(io)?;
     let stem = stem_of(s);
     let skip = config.skip_permissions.iter().any(|b| b == agent);
-    let job = Job { prompt: prompt.to_string(), context: context.to_string(), choice: choice.clone(), skip };
+    let (context, member_context) = (context.to_string(), member_context.to_string());
+    let job = Job { prompt: prompt.to_string(), context, member_context, choice: choice.clone(), skip };
     let job = serde_json::to_string(&job).map_err(|e| Error::Invalid(e.to_string()))?;
     std::fs::write(runs.join(format!("{stem}.json")), job).map_err(io)?;
+    let sandbox = svc.sandbox_policy(&s.project, &s.folder, agent, home)?;
+    if let SessionOwner::Run(id) = s.owner {
+        svc.set_run_sandbox(id, sandbox.is_some())?;
+    }
+    let sandbox = sandbox.map(|policy| crate::sandbox::Policy { talk: Some(s.id), ..policy });
     let request = RunRequest {
         reference: "",
         bin: agent,
@@ -107,8 +124,10 @@ fn write_files(
         exe,
         terminal: config.gui.terminal_app,
         session: None,
+        sandbox: sandbox.as_ref(),
+        member: s.member,
     };
-    std::fs::write(platform::new_script_path(&runs, &stem), platform::script_text(&request, None)).map_err(io)
+    run::write_script(&request, &platform::new_script_path(&runs, &stem), None).map_err(io)
 }
 
 fn stem_of(s: &AgentSession) -> String {
@@ -138,10 +157,26 @@ pub fn start_talk(
     Ok(s.id)
 }
 
-/// Starts the process of the conversation `s`.
+/// Starts the process of the conversation `s`. When the process fails, the conversation shows its error (P-107).
 fn spawn_talk(svc: &mut Service, home: &Path, exe: &Path, s: &AgentSession) -> Result<(), Error> {
     let args = ["acp-exec".to_string(), s.id.to_string()];
-    spawn(exe, home, &args).map_err(start_error).or_else(|e| cancel_start(svc, s, e))
+    let log = runs_dir(home).join(format!("{}.log", stem_of(s)));
+    let before = exec::size(&log);
+    let started = platform::open_log(&log).and_then(|errors| super::spawn_process(exe, home, &args, errors.into()));
+    let mut child = match started {
+        Ok(child) => child,
+        Err(e) => return cancel_start(svc, s, start_error(e)),
+    };
+    let events = acp::events_path(home, s.id);
+    // The thread also collects the exit status, so the process does not stay as a zombie.
+    std::thread::spawn(move || {
+        let result = child.wait();
+        if result.as_ref().is_ok_and(|status| !status.success()) {
+            let output = exec::failed_output(&log, before, &result);
+            acp::write_failure(&events, &output).or_log("acp.failure");
+        }
+    });
+    Ok(())
 }
 
 /// Ends the conversation `s` whose process did not start.
@@ -168,9 +203,11 @@ pub fn start_chat(
     let message = message.trim();
     check_message(message)?;
     check_command(config, choice)?;
-    let context = if context { svc.project_context(project)? } else { String::new() };
-    let id = svc.open_chat(project, &choice.agent, message, folder)?;
-    launch_chat(svc, home, exe, config, id, choice, &context, message)?;
+    let project_context = if context { svc.project_context(project)? } else { String::new() };
+    let id = svc.open_chat(project, choice, message, folder)?;
+    // The context of the member goes always; the option is only for the project.
+    let member_context = svc.member_context(choice.member)?;
+    launch_chat(svc, home, exe, config, id, choice, [&member_context, &project_context], message)?;
     Ok(id)
 }
 
@@ -198,12 +235,12 @@ pub fn continue_chat(
     let message = message.trim();
     check_message(message)?;
     let s = svc.session(id)?;
-    let (choice, context) = saved_job(home, id).map_or_else(
-        || (config.resolve(AgentChoice::of(&s.agent), RunMode::Acp), String::new()),
-        |job| (job.choice, job.context),
+    let (choice, member_context, context) = saved_job(home, id).map_or_else(
+        || (config.resolve(AgentChoice::of(&s.agent), RunMode::Acp), String::new(), String::new()),
+        |job| (job.choice, job.member_context, job.context),
     );
     // The conversation of the agent has the context already, unless the first start failed.
-    let context = if s.session.is_empty() { context.as_str() } else { "" };
+    let context = if s.session.is_empty() { [member_context.as_str(), context.as_str()] } else { ["", ""] };
     check_command(config, &choice)?;
     // The old process saves the end of the conversation after its agent stops. That end would close the new start.
     if !s.running && alive(&runs_dir(home), &talk_stem(id)) {
@@ -221,11 +258,11 @@ fn launch_chat(
     config: &Config,
     id: i64,
     choice: &AgentChoice,
-    context: &str,
+    context: [&str; 2],
     message: &str,
 ) -> Result<(), Error> {
     let s = svc.session(id)?;
-    match write_files(home, exe, config, &s, choice, context, message) {
+    match write_files(svc, home, exe, config, &s, choice, context, message) {
         Ok(()) => spawn_talk(svc, home, exe, &s),
         Err(e) => cancel_start(svc, &s, e),
     }
@@ -293,6 +330,12 @@ pub(super) fn finish(svc: &mut Service, home: &Path, s: &AgentSession, end: Opti
 
 /// The process of a conversation with no run (`kartaro acp-exec <id>`).
 pub fn exec_talk(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
+    exec_talk_with(svc, home, id, CHAT_IDLE)
+}
+
+/// `exec_talk` with another time than `CHAT_IDLE`. Only the tests use it.
+#[doc(hidden)]
+pub fn exec_talk_with(svc: &mut Service, home: &Path, id: i64, idle: Duration) -> Result<(), Error> {
     let io = |e: std::io::Error| Error::Invalid(format!("cannot run the agent: {e}"));
     let lock = lock_file(&runs_dir(home), &talk_stem(id)).map_err(io)?;
     // A dispatcher can hold the shared lock for a moment (`alive`), so wait for it.
@@ -310,7 +353,9 @@ pub fn exec_talk(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
     };
     // A new start or a deleted owner closes the conversation.
     let stop = |svc: &Service, _: bool| !svc.last_session(owner).is_ok_and(|l| l.is_some_and(|l| l.id == id));
-    let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: false, grace: Duration::ZERO };
+    let idle_chat = matches!(owner, SessionOwner::Chat(_));
+    let grace = if idle_chat { idle } else { Duration::ZERO };
+    let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: false, grace, idle_chat };
     let (end, _) = talk(svc, home, owner, limits);
     journal::info("agent.end", "", format!("conversation {id}: {end:?}"));
     finish(svc, home, &svc.session(id)?, Some(crate::now()))?;

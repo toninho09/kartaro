@@ -43,6 +43,7 @@ Start with one agent and `next_task`. Add the workflow, the plans and the schedu
 - **Agents that work alone, inside limits.** The workflow starts the agents, in one worktree for each card or in a shared folder. Parallel slots, a run limit, a budget for each card and for the day, a WIP limit, a time limit and an alert for a quiet agent. When a CLI reaches its usage limit, the run waits and starts again after the reset.
 - **A second agent reads every diff.** The reviewer writes its notes on the lines, and sends the card back to the author. You read the same diff, then approve and merge.
 - **You keep the control.** Agents stop at `Review` until you approve. They ask with `ask_human`. You pause a project, release a card, and keep the tasks that are "Human only". The memory of the project tells each agent the decisions that you do not want to repeat.
+- **A sandbox, when you want it.** For each project, the agents run in a sandbox (Linux and macOS, off by default): they write only in their folders, and they do not see your secrets or the board. The network stays open, and they read the rest of your home. [What it protects and what it does not](docs/guide.md#sandbox).
 - **Know the cost.** Each card shows its time, tokens and cost. The tab Costs shows the total by day, by source, by agent, by plan, and the most expensive cards. `kartaro costs` prints the same in a terminal.
 - **One binary, one file.** `kartaro` opens the board. `kartaro mcp` is the MCP server. All the data is in `~/.kartaro/kartaro.db`, with a daily backup. No account, no server, no cloud. The agents continue when the window is closed, with `kartaro work`.
 - **Works with the agents that you have.** MCP over stdio. Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi, OpenCode, Command Code, Copilot CLI and Junie connect with one command. A custom CLI takes a command with `{agent}`, `{model}` and `{effort}`.
@@ -180,6 +181,7 @@ When an agent needs a decision, it asks 1 to 4 questions. The card goes to `Awai
 - The list **To review** shows the cards in Review of all the projects, with "Approve" and "Request changes" in each row.
 - The menu bar item counts the cards that wait for you. A click opens a small answer window. The board window can stay closed.
 - A system notification and a sound (optional) tell you that a card waits for you.
+- Away from the computer, the alert can go to Telegram, Slack, ntfy or a command of yours ([guide](docs/guide.md#alerts-away-from-the-computer)). It is off by default.
 - **Send answer** moves the card back to `Doing` for the same agent, in the same conversation.
 - **Save to memory** makes a note of the project from the question and the answer.
 

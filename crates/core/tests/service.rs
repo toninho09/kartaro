@@ -1833,3 +1833,16 @@ fn last_log_only_for_a_task_in_doing() {
     s.update_task(&Actor::Human, "api#1", up).unwrap();
     assert_eq!(last(&s), Some("é".repeat(200)));
 }
+
+#[test]
+fn only_a_human_changes_the_sandbox() {
+    let mut s = setup();
+    assert_eq!(s.project("api").unwrap().sandbox, SandboxSettings::default());
+    let change = SandboxChange { on: Some(true), ..Default::default() };
+    let agent = Actor::Agent("claude".into());
+    assert!(matches!(s.set_sandbox(&agent, "api", &change), Err(Error::Forbidden(_))));
+    assert!(!s.project("api").unwrap().sandbox.on);
+    assert!(s.set_sandbox(&Actor::Human, "api", &change).unwrap().on);
+    assert!(s.project("api").unwrap().sandbox.on);
+    assert!(s.set_sandbox(&Actor::Human, "no", &change).is_err());
+}

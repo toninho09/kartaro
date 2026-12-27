@@ -276,6 +276,7 @@ fn request(dir: &Path, repo: &Path, folder: Option<PathBuf>, command: &str) -> m
         message: "m".into(),
         check: Some((command.into(), std::time::Duration::from_secs(20))),
         setup: None,
+        sandbox: None,
         passed: None,
         force: false,
     }

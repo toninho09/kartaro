@@ -2,7 +2,7 @@
 //! The list is on the left. The right side has the selected conversation, or the fields of a new one.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, ElementId, Entity, FontWeight, Window, div};
+use gpui::{AnyElement, Context, Entity, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
@@ -14,7 +14,7 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, AgentChoice, AgentSession, age, connect, db, dispatch, now};
 
 use super::terminals::{TerminalState, state_icon};
-use super::{AgentMenu, AgentPicker, KartaroApp, Scope};
+use super::{AgentMenu, AgentPicker, KartaroApp, Scope, section_label, tooltip_text};
 use crate::theme;
 use crate::theme::px;
 
@@ -25,7 +25,7 @@ pub(super) struct ChatsView {
     /// The project whose page is open.
     open: Option<i64>,
     /// The conversation on the right (`AgentSession::id`). `None`: the fields of a new one.
-    shown: Option<i64>,
+    pub(super) shown: Option<i64>,
     /// The conversations of the current project, also when the page is not open.
     list: Vec<AgentSession>,
     form: Option<ChatForm>,
@@ -51,15 +51,17 @@ impl KartaroApp {
     }
 }
 
-/// The state of a conversation of a project. It has the icon of a message, not of a terminal.
-pub(super) fn chat_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gpui::App) -> AnyElement {
-    let muted = cx.theme().muted_foreground;
-    let color = match state {
-        TerminalState::Idle => muted,
-        TerminalState::Exited(_) => muted.opacity(0.5),
-        _ => return state_icon(state, id, cx),
+/// The state of a conversation of a project. It has the icon of a message, not of a terminal. `text` is the
+/// tooltip of an agent that works or asks.
+pub(super) fn chat_icon(state: TerminalState, text: &'static str, key: u64, cx: &gpui::App) -> AnyElement {
+    let ended = cx.theme().muted_foreground.opacity(0.5);
+    let message = |color| Icon::new(Lucide::MessageSquare).small().text_color(color).into_any_element();
+    let (icon, text) = match state {
+        TerminalState::Idle => (message(theme::hex(theme::GREEN)), "Active"),
+        TerminalState::Exited(_) => (message(ended), "Ended"),
+        _ => (state_icon(state, ("chat-state", key), cx), text),
     };
-    Icon::new(Lucide::MessageSquare).small().text_color(color).into_any_element()
+    div().id(("chat-mark", key)).child(icon).tooltip(tooltip_text(text)).into_any_element()
 }
 
 impl KartaroApp {
@@ -67,9 +69,22 @@ impl KartaroApp {
         self.chats.open.is_some_and(|id| self.scope == Some(Scope::Project(id)))
     }
 
-    /// The number of conversations of the project whose agent runs.
-    pub(super) fn chats_running(&self) -> usize {
-        self.chats.list.iter().filter(|s| s.running).count()
+    /// `true` when a conversation of the current project has an answer that the human did not see.
+    pub(super) fn chats_unread(&self) -> bool {
+        self.chats.list.iter().any(|s| s.unread)
+    }
+
+    /// Marks the conversation on the screen as seen, when its window is active (P-112).
+    pub(super) fn see_chat(&mut self, cx: &mut Context<Self>) {
+        if !self.window_active || self.chat_talk(cx).is_none() {
+            return;
+        }
+        let Some(id) = self.chats.list.iter().find(|s| s.unread && self.chats.shown == Some(s.id)).map(|s| s.id) else {
+            return;
+        };
+        self.svc.mark_chat_seen(id).or_log("write.chat_seen");
+        self.reload_chats();
+        cx.notify();
     }
 
     /// Shows the page with the conversation `shown`, or with the fields of a new one.
@@ -115,10 +130,10 @@ impl KartaroApp {
             }
         })
         .detach();
-        let picker = AgentPicker::new(AgentMenu::Agents, window, cx);
+        let picker = AgentPicker::with_team(AgentMenu::Agents, window, cx);
         let choice = AgentChoice::of(self.config.default_agent());
         picker.update(cx, |p, cx| p.sync(&choice, Some(RunMode::Acp), Some(&project), cx));
-        ChatForm { project, picker, input, context: false }
+        ChatForm { project, picker, input, context: true }
     }
 
     pub(super) fn leave_chats(&mut self) {
@@ -152,13 +167,18 @@ impl KartaroApp {
         if self.config.run_agents().is_empty() {
             return self.error("Connect an agent CLI, or show one in Settings > Agents", cx);
         }
-        let choice = self.config.resolve(form.picker.read(cx).choice.clone(), RunMode::Acp);
+        // The preset of a member, before the defaults of its CLI (P-132).
+        let choice = self.member_preset(&form.picker.read(cx).choice);
+        let choice = self.config.resolve(choice, RunMode::Acp);
         let folder = match self.svc.repo_path(&project) {
             Ok(Some(folder)) => folder,
             Ok(None) => return self.error("Link the repository folder first", cx),
             Err(e) => return self.error(e.to_string(), cx),
         };
-        let (home, exe) = (db::home_dir(), connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()));
+        let (home, exe) = match connect::kartaro_exe() {
+            Ok(exe) => (db::home_dir(), exe),
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         let svc = &mut self.svc;
         let started = dispatch::start_chat(svc, &home, &exe, &self.config, &project, &choice, &folder, context, &text);
         match started {
@@ -166,7 +186,7 @@ impl KartaroApp {
                 input.update(cx, |s, cx| s.set_value("", window, cx));
                 // Each conversation has its own choice.
                 if let Some(form) = &mut self.chats.form {
-                    form.context = false;
+                    form.context = true;
                 }
                 self.show_chats(Some(id), window, cx);
             }
@@ -180,8 +200,8 @@ impl KartaroApp {
 
     /// Starts the agent of an ended conversation again. `false`: the text must stay in the field.
     pub(super) fn continue_chat(&mut self, id: i64, text: &str, cx: &mut Context<Self>) -> bool {
-        let (home, exe) = (db::home_dir(), connect::kartaro_exe().unwrap_or_else(|_| "kartaro".into()));
-        let started = dispatch::continue_chat(&mut self.svc, &home, &exe, &self.config, id, text);
+        let started = connect::kartaro_exe()
+            .and_then(|exe| dispatch::continue_chat(&mut self.svc, &db::home_dir(), &exe, &self.config, id, text));
         self.reload_chats();
         self.reload_talks(cx);
         cx.notify();
@@ -194,6 +214,13 @@ impl KartaroApp {
         let note = "Its messages go away. Its cost stays in the project. You cannot undo this.";
         let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.delete_chat(id, cx);
         self.ask_delete(heading, note, "Delete", run, window, cx);
+    }
+
+    fn pin_chat(&mut self, id: i64, pinned: bool, cx: &mut Context<Self>) {
+        if self.write(cx, |svc| svc.pin_chat(&Actor::Human, id, pinned)) {
+            self.reload_chats();
+            cx.notify();
+        }
     }
 
     fn delete_chat(&mut self, id: i64, cx: &mut Context<Self>) {
@@ -210,7 +237,17 @@ impl KartaroApp {
             return None;
         }
         let header = self.render_header(cx);
-        let rows: Vec<AnyElement> = self.chats.list.iter().map(|s| self.render_chat_row(s, cx)).collect();
+        // Each section keeps the order by creation. With no pin, the list has no labels.
+        let (pinned, others): (Vec<_>, Vec<_>) = self.chats.list.iter().partition(|s| s.pinned);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (label, chats) in [("PINNED", &pinned), ("CONVERSATIONS", &others)] {
+            if !pinned.is_empty() && !chats.is_empty() {
+                rows.push(div().px_2().pt_2().pb_1().child(section_label(label, cx)).into_any_element());
+            }
+            for s in chats {
+                rows.push(self.render_chat_row(s, cx));
+            }
+        }
         let talk = self.chat_talk(cx).and_then(|id| self.talk(id, cx));
         let content = match talk {
             Some(talk) => {
@@ -279,17 +316,17 @@ impl KartaroApp {
     }
 
     fn render_chat_row(&self, s: &AgentSession, cx: &mut Context<Self>) -> AnyElement {
-        let (id, key, running) = (s.id, s.id as u64, s.running);
+        let (id, key, running, pinned) = (s.id, s.id as u64, s.running, s.pinned);
         let talk = self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == id && t.running());
-        let state = match talk {
-            Some(talk) => talk.state(),
-            None if running => TerminalState::Working,
-            None => TerminalState::Exited(0),
+        let (state, text) = match talk {
+            Some(talk) => (talk.state(), talk.state_text()),
+            None if running => (TerminalState::Working, "Working"),
+            None => (TerminalState::Exited(0), "Ended"),
         };
-        let mark = chat_icon(state, ("chat-state", key), cx);
+        let mark = chat_icon(state, text, key, cx);
         let theme = cx.theme();
         let (muted, hover, active) = (theme.muted_foreground, theme.accent, self.chats.shown == Some(id));
-        let note = format!("{} · {}", self.agent_label(&s.agent), age(s.started_at, now()));
+        let note = format!("{} · {}", self.agent_name(&s.agent, s.member), age(s.created_at, now()));
         let app = cx.weak_entity();
         h_flex()
             .id(("chat-row", key))
@@ -307,15 +344,32 @@ impl KartaroApp {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_sm().truncate().child(s.title.clone()))
+                    .child(
+                        div()
+                            .text_sm()
+                            .truncate()
+                            .when(s.unread, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(s.title.clone()),
+                    )
                     .child(div().text_xs().text_color(muted).truncate().child(note)),
             )
+            .when(s.unread, |d| {
+                let dot = div().id(("chat-unread", key)).flex_none().self_center().size(px(6.)).rounded_full();
+                d.child(dot.bg(theme::hex(theme::ACCENT)).tooltip(tooltip_text("New messages")))
+            })
             .context_menu(move |menu, _, _| {
                 let app = app.clone();
-                // The agent must end first.
-                menu.item(PopupMenuItem::new("Delete…").disabled(running).on_click(move |_, window, cx| {
-                    let _ = app.update(cx, |this, cx| this.ask_delete_chat(id, window, cx));
+                let pin = app.clone();
+                let label = if pinned { "Unpin" } else { "Pin" };
+                menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    let _ = pin.update(cx, |this, cx| this.pin_chat(id, !pinned, cx));
                 }))
+                // The agent must end first.
+                .item(PopupMenuItem::new("Delete…").disabled(running).on_click(
+                    move |_, window, cx| {
+                        let _ = app.update(cx, |this, cx| this.ask_delete_chat(id, window, cx));
+                    },
+                ))
             })
             .into_any_element()
     }

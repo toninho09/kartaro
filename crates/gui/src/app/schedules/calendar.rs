@@ -50,6 +50,9 @@ struct Entry {
     count: usize,
     /// The worst result of the starts that occurred. `None`: they did not occur yet.
     state: Option<ScheduleState>,
+    /// The CLI and the member. For past starts, those of the run that gives the state.
+    agent: String,
+    member: Option<i64>,
 }
 
 #[derive(Default)]
@@ -87,17 +90,28 @@ fn group(
     let tz = local_zone();
     for (s, runs) in list {
         let past = runs.iter().rev().filter(|r| (from..to).contains(&r.created_at));
-        let past = past.map(|r| (r.created_at, Some(r.state)));
-        for (at, state) in past.chain(s.starts(from, to, &tz).into_iter().map(|at| (at, None))) {
+        let past = past.map(|r| (r.created_at, Some(r.state), &r.choice));
+        let next = s.starts(from, to, &tz).into_iter().map(|at| (at, None, s.draft.action.choice()));
+        for (at, state, choice) in past.chain(next) {
             let Some(entries) = slot(at).and_then(|i| slots.get_mut(i)) else { continue };
             // The entries of this schedule are the last ones of the slot.
             match entries.iter_mut().rev().find(|e| e.schedule == s.id && e.state.is_some() == state.is_some()) {
                 Some(e) => {
                     e.count += 1;
                     e.at = e.at.min(at);
-                    e.state = e.state.into_iter().chain(state).max_by_key(|s| rank(*s));
+                    if state.is_some_and(|new| e.state.is_none_or(|old| rank(new) >= rank(old))) {
+                        (e.state, e.agent, e.member) = (state, choice.agent.clone(), choice.member);
+                    }
                 }
-                None => entries.push(Entry { schedule: s.id, name: s.draft.name.clone(), at, count: 1, state }),
+                None => entries.push(Entry {
+                    schedule: s.id,
+                    name: s.draft.name.clone(),
+                    at,
+                    count: 1,
+                    state,
+                    agent: choice.agent.clone(),
+                    member: choice.member,
+                }),
             }
         }
     }
@@ -261,11 +275,16 @@ impl KartaroApp {
     fn render_entry(&self, e: &Entry, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         let (id, color, base) = (e.schedule, theme::tag_color(&e.name), cx.theme().background);
         let result = e.state.map_or("next", ScheduleState::as_str);
-        let tip = if e.count == 1 {
+        let mut tip = if e.count == 1 {
             format!("{} at {} · {result}", e.name, clock(e.at))
         } else {
             format!("{}: {} starts, the first at {} · {result}", e.name, e.count, clock(e.at))
         };
+        let mut text = entry_text(e);
+        if let Some((name, cli)) = self.member_label(&e.agent, e.member) {
+            text += &format!(" · {name}");
+            tip += &format!(" · {name} · {cli}");
+        }
         h_flex()
             .id(SharedString::from(format!("entry-{ix}-{id}-{}", e.state.is_some())))
             .flex_none()
@@ -282,7 +301,7 @@ impl KartaroApp {
             .cursor_pointer()
             .text_xs()
             .children(e.state.map(|state| state_icon(state, cx)))
-            .child(div().min_w_0().truncate().child(entry_text(e)))
+            .child(div().min_w_0().truncate().child(text))
             .tooltip(tooltip_text(tip))
             .on_click(cx.listener(move |this, _, window, cx| {
                 // The day below the entry makes a new schedule.
@@ -563,6 +582,19 @@ mod tests {
         assert_eq!(short(1), [(9600, 2, None)]);
         assert_eq!(entry_text(&slots[1][0]), "2× Logs");
         assert_eq!(entry_text(&slots[0][1]), format!("{} Logs", clock(6000)));
+    }
+
+    #[test]
+    fn a_past_entry_has_the_member_of_the_run_that_gives_its_state() {
+        let of = |state, at, member| {
+            let choice = AgentChoice { member: Some(member), ..Default::default() };
+            ScheduleRun { choice, ..run(state, at) }
+        };
+        // The runs are newest first. The schedule has no member now.
+        let runs = vec![of(ScheduleState::Done, 5000, 1), of(ScheduleState::Failed, 3000, 2)];
+        let list = [(schedule(Timing::Every { hours: 1, start: 0 }, 6000), runs)];
+        let slots = group(&list, (1000, 7200), 1, |_| Some(0));
+        assert_eq!(slots[0].iter().map(|e| e.member).collect::<Vec<_>>(), [Some(2), None]);
     }
 
     #[test]

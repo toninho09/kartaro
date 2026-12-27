@@ -22,10 +22,11 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 |---|---|
 | `crates/core/src/model.rs` | `Status`, `Actor`, `Project`, `Task`, `Comment`, `Event`, `NewTask`, `TaskUpdate`, ID helpers. `model/`: `question.rs`, `code.rs`, `activity.rs`, `time.rs` (dates). |
 | `crates/core/src/db.rs` | Data folder, connection, PRAGMAs, migrations. |
-| `crates/core/src/backup.rs` | Daily copies of the database and the restore (A-22). |
+| `crates/core/src/backup.rs` | Daily copies of the database, the copies from before an update (A-34) and the restore (A-22). |
 | `crates/core/src/service.rs` | `Service`: all reads and writes. This file has the create, the claim and the delete of the tasks. `service_query.rs` has the reads, `service_update.rs` the changes, `service_rows.rs` the SQL rows. |
 | `crates/core/src/service_project.rs`, `service_question.rs`, `service_attachment.rs`, `service_code.rs`, `service_comment.rs`, `service_event.rs` | The other parts of the board: projects, questions, attachments, code rounds, comments and work log, events. |
 | `crates/core/src/journal.rs` | The service log (A-29). |
+| `crates/core/src/sandbox.rs` | The policy of the sandbox of an agent (A-35). |
 | `crates/core/src/workflow.rs`, `service_workflow.rs` | Types and rules of the workflow (P-32). |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Types and rules of the plans of agents (P-35). |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs: start, continue, find the ID (P-39). |
@@ -36,6 +37,9 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/usage.rs` | The tokens and the cost from the files of the CLIs (P-40). |
 | `crates/core/src/service_queue.rs`, `dispatch/merges.rs` | The merge queue and its process (P-67). |
 | `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`, and the import of issues (P-90, P-91). |
+| `crates/core/src/alert.rs`, `service_alert.rs`, `dispatch/alerts.rs` | The external alerts: the queue, the rules of the send and the process that sends (P-108, P-109, P-110). |
+| `crates/core/src/http.rs` | The HTTP client of the integrations (P-117). |
+| `crates/core/src/integrations/` | The services that get the alerts: `telegram.rs`, `slack.rs`, `ntfy.rs`. |
 | `crates/core/src/request.rs`, `service_request.rs`, `dispatch/requests.rs` | The pull requests: the push, the rules and the follow-up (P-92, P-93). |
 | `crates/core/src/service_digest.rs` | What happened while the human was away (P-68). |
 | `crates/core/src/merge.rs` | The merge of the branch of a card with git (P-34). |
@@ -43,6 +47,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `crates/core/src/dispatch.rs`, `worktree.rs` | Start of the agents of the workflow (`dispatch/`: `exec.rs` is the process of one run, `logs.rs`, `process.rs`), git worktrees (P-33). |
 | `crates/core/src/service_chat.rs` | The conversations of a project, with no card (P-89). |
 | `crates/core/src/acp.rs`, `service_acp.rs`, `dispatch/acp.rs` | The ACP client, the messages between the board and the conversation, the process of a conversation (P-80). |
+| `crates/core/src/files.rs` | The files of the folder of a conversation, their search and the `@path` mentions (P-127). |
 | `crates/core/src/platform/` | All the code that depends on the operating system: processes, shell, scripts, socket, terminal apps, inotify (A-27). |
 | `crates/core/src/gui_client.rs` | One request to the GUI that runs. The CLI, the MCP server and a second GUI use it. |
 | `crates/core/src/filter.rs` | Search parser to SQL `WHERE` with parameters. |
@@ -56,6 +61,78 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 - The names tell what the caller wants, for example `kill_tree`, not how the system does it.
 - `platform` has no business rules.
 - `windows/` is experimental (A-28). A process tree is a job object. A different Kartaro process has no handle of the job, so it follows the parents of the processes. `posix_script.rs` has the script that `unix/` and Git Bash share.
+
+## Sandbox
+
+With the choice of the project on (business rules §28), each start of an agent gets its `Policy` from `Service::sandbox_policy`, and puts it in `RunRequest::sandbox` (A-39). `run::write_script` saves it as `<script>.policy` in `<home>/runs`, and the script runs only the command of the agent in the sandbox: `kartaro sandbox-exec <script>.policy -- /bin/sh -c '<command>'`. The `cd`, `kartaro log` and `session-end` stay outside.
+
+The sandbox is a barrier against a hostile agent, with the limits in "Ways out of the sandbox". `crates/cli/tests/sandbox_escape.rs` starts such an agent through the dispatcher, in a worktree and in a shared folder, and each way out that is closed has its own assertion (A-43). The network stays open, the agent reads the home folder except the secrets, and it writes in the common git folder.
+
+`kartaro sandbox-exec <policy.json> -- <command>` (hidden command) reads the policy and becomes the sandbox of the system with the command: `bwrap` on Linux (A-35), `sandbox-exec` on macOS (A-37). It does not open the database, the config or the log. First it starts `kartaro mcp-serve` for the MCP of the agent (M-41). The streams, the terminal, the process group and the exit code stay.
+
+`sandbox::policy` makes the `Policy` from the folder of the run, the agent CLI and the extra lists:
+
+| List | Content |
+|---|---|
+| `writable` | The folder of the run, the common git folder, the state folders of the CLI, the caches of the toolchains, the extra folders. An extra folder in the data folder is not in the list. |
+| `read_only` | In the common git folder, its submodules and the worktrees of all of them: `hooks`, `config`, `config.worktree`, `commondir`. The `.git` file of the folder of the run. The files that a CLI or a toolchain runs later (see below). |
+| `hidden` | The secrets (`sandbox::SECRETS`), the sockets of the services of the system, the extra paths and the files of the blocked programs (A-44). |
+| `shown` | For `agy`, `copilot` and `junie` only: the socket of the session D-Bus, in a hidden folder (A-42). |
+| `unset` | The variables that the command does not get (A-42). |
+| `private` | The data folder of Kartaro. The agent sees in it only the paths of `writable` and `read_only` (M-43). |
+
+- A path that does not exist is not in the lists. A symbolic link is replaced by its target. A hidden path in a hidden folder is not in the list: the folder hides it.
+- The function makes the protected files of git that do not exist: an empty `hooks` folder, an empty `config.worktree`, and `commondir` with `.`.
+- A protected file of git that is a symbolic link is an error.
+- On Linux (`platform/sandbox_linux.rs`), all the disk is read only, `/dev`, `/proc` and `/tmp` are new, and the process has its own PID namespace. The network stays open. `bwrap` ignores HUP, INT and TERM, and `env --default-signal` sets them back for the command (A-40). Thus a stop lets the agent save its state, and the KILL of the process group after the grace time ends the sandbox. `bwrap` runs without `--die-with-parent`, because the stop ends the script, its parent, at once.
+- Linux also mounts each folder between a writable folder and a protected path. A mount point cannot move, so the agent cannot replace the protected files with a new folder. A writable folder outside the data folder adds no mount in it.
+- On macOS, `platform/seatbelt.rs` makes the profile and `platform/sandbox_macos.rs` runs it with `/usr/bin/sandbox-exec -p`. All is permitted, then writes are denied, except in the writable lists, `/private/tmp`, `TMPDIR` and the terminal devices. A hidden path has a rule for the read and one for the run (`process-exec*`). There is no own `/tmp` and no PID namespace. The writable folders and the folders above a protected path cannot be moved or removed. The network and the Keychain stay open.
+- The MCP server of an agent in the sandbox is outside (M-41). `mcp-serve` listens on `/tmp/kartaro-mcp-<random>/mcp.sock` and ends when the sandbox ends. Linux binds the socket to `/dev/kartaro-mcp.sock`. macOS keeps the path and denies the sockets of the other sandboxes. `KARTARO_MCP_SOCKET` has the path. `kartaro mcp` with this socket only relays its messages (`crates/mcp/src/socket.rs`).
+- The data folder is hidden, also when `KARTARO_HOME` moves it: the database, `config.toml`, `runs/`, the backups, `gui.sock`, the attachments and the other worktrees (M-43). Linux mounts an empty read-only folder with the worktree of the run in it, and the mark `.kartaro-sandbox`. macOS denies the folder. The git data of the other worktrees is read only. Kartaro also locks each worktree that it makes (`git worktree add --lock`), so `git worktree prune` in the sandbox does not remove the data of a worktree that comes later. Kartaro unlocks a worktree before it removes it.
+- A `kartaro` command in the sandbox that needs the hidden data folder fails and names the MCP tools. It makes no database. `kartaro mcp` works through the socket. When the `kartaro` binary is in the data folder or in `/tmp`, it stays readable.
+- For each attachment of the project that a reply names, `mcp-serve` makes a copy in the `files/` folder next to its socket, and the reply has the path of the copy (`crates/mcp/src/share.rs`). This applies to the list of attachments and to the paths in the texts, for example in a description or an answer. Linux shows the folder at `/dev/kartaro-files`, read only. macOS denies the folders of the other sandboxes. The folder is removed with the server.
+- The check command and the setup command get a policy from `ProjectSandbox::policy` with no agent CLI and no MCP socket (A-41). `check::run_with` runs them with `platform::sandbox_command`.
+- `sandbox_ready` makes a real sandbox to check that the system permits it. Windows has no sandbox.
+
+### Ways out of the sandbox
+
+Closed (A-42):
+
+- Linux: `/run/user/<uid>` and `XDG_RUNTIME_DIR` (session D-Bus, systemd of the user, Wayland, rootless Podman), `/run/dbus` (system D-Bus), `/run/docker.sock`, `/run/podman`, the Docker folders in the home folder. `/tmp` is new, so `/tmp/.X11-unix` is not there. `systemd-run --user` and `docker` fail.
+- macOS (not tested on a Mac): the Docker and Podman sockets, the SSH agent of launchd, Apple Events and LaunchServices (`lsopen`).
+- Variables: `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `DISPLAY`, `WAYLAND_DISPLAY`, `GH_TOKEN`, `GITLAB_TOKEN`. Copilot keeps `GH_TOKEN`, which can be its API key. The other API keys stay.
+- Files that run later, read only: `~/.claude/settings.json`, `settings.local.json` and `hooks`; `~/.codex/config.toml` and `hooks.json`; `settings.json`, `extensions` and `bin` of Pi; `opencode.json`, `opencode.jsonc` and the plugins of OpenCode; `~/.gemini/settings.json`; `settings.json` and `bin` of `antigravity-cli`, and `mcp_config.json` and `plugins` in `~/.gemini/config`; `settings.json`, `mcp-config.json`, `hooks` and `installed-plugins` of Copilot; `mcp.json` and `mods` of Command Code; `settings.json`, `mcp` and `versions` of Junie; `~/.cargo/bin`, `config.toml` and `config`; `~/.npmrc`. The variables that move these folders are used.
+
+Open:
+
+- `agy`, `copilot` and `junie` get the session D-Bus, because they read their login from the keyring. They can run a command outside the sandbox, for example with systemd. On other computers, another CLI that keeps its login in the keyring cannot log in.
+- `kartaro project sandbox` and the page Sandbox of the project settings give a warning about these CLIs from the default agent and the workflow only. A card with its own agent or a schedule can use one with no warning.
+- `GITHUB_TOKEN` and `GITLAB_ACCESS_TOKEN` stay: `gh` and `glab` read them. Copilot can need `GITHUB_TOKEN`.
+- `~/.copilot/config.json`, `~/.commandcode/config.json` and the other files of `~/.junie` stay writable, because the CLI writes them or their use is not known. The files of Cursor and Gemini CLI were not tested: they are not installed.
+- Linux: the abstract sockets (for example the one of X11) stay visible, because the sandbox uses the network of the host. A service on `localhost` stays open too.
+- Other sockets of the system that a group of the user can open, for example libvirt or LXD, and the varlink sockets in `/run/systemd`.
+- A blocked program is a path, not a content: a copy in another folder runs, and so does another program that does the same.
+- A protected file that does not exist can be made. A protected file that is a symbolic link: only its target is protected.
+- `~/.claude.json` stays writable, because Claude Code writes it. It can name MCP servers, which run later. The commands, agents and skills of the CLIs, the plugins of Claude Code and Codex, the other programs in the caches (for example `~/.rustup` and `~/.npm`) stay writable.
+
+Folders that the real CLIs wrote (test of 2026-12-25): Claude Code 2.1.358 `~/.claude`, `~/.claude.json`, `~/.cache`, `~/.local/state/claude`; Codex 0.179.0 `~/.codex`. The own sandbox of Codex works inside `bwrap`, and it keeps `.git` read only, with or without `bwrap`. Kartaro does not change the sandbox of Codex: a Codex agent commits only when its command turns it off (`--sandbox danger-full-access`), with or without the sandbox of Kartaro.
+
+A real card, from the claim to the review, with the sandbox on (Linux, 2026-12-25):
+
+| CLI | Version | Mode | Result |
+|---|---|---|---|
+| Claude Code | 2.1.358 | ACP | Review. |
+| Pi | 1.11.0 | ACP | Review, after `~/.pi/pi-acp` became writable. |
+| OpenCode | 2.6.6 | ACP | Review. |
+| Junie | 26.12.2 | ACP | Review. |
+| Codex | 0.179.0 | ACP | No commit: the sandbox of Codex keeps `.git` read only. |
+| Codex | 0.179.0 | headless | No start: `codex exec` cannot approve an MCP call. |
+| Antigravity CLI | 1.6.4 | ACP | No result: it waited for a permission, and no human answered. |
+| Antigravity CLI | 1.6.4 | headless | No start: the MCP permission is denied. |
+| Command Code | 1.96.2 | ACP | Not tested: the account has no credits. |
+| Copilot CLI | 1.0.129 | ACP | Not tested: the account is not authorized. |
+
+The runs of Codex and Antigravity CLI did not use "Skip permissions".
 
 ## Processes
 
@@ -71,8 +148,9 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 ```
 
 - `kartaro` with no command opens the GUI.
-- Each agent CLI starts its own `kartaro mcp` process.
-- There is no server process. The GUI can be closed. Agents still work.
+- Each agent CLI starts its own `kartaro mcp` process. In the sandbox, this process only relays to `kartaro mcp-serve` (M-41).
+- There is no permanent server process. The GUI can be closed. Agents still work.
+- Each step of the dispatcher, in the GUI or in `kartaro work`, collects the external alerts and starts `kartaro alert-exec` when one is due. The step does not wait for the command. With the GUI and `kartaro work` closed, no alert goes out.
 - Set `KARTARO_HOME` to use a different data folder.
 
 ## IPC
@@ -105,7 +183,7 @@ A future share mode can serve this feed over HTTP. No other change is necessary 
 
 ## Backup
 
-The GUI and `kartaro mcp` make one copy of the database each day in `backups/` and keep 7 (A-22). A restore writes the copy in the live database and leaves one event, `database.restored`, with a `seq` above all cursors. So `events_since` returns `None` and each reader reads everything again. The copies do not contain `files/`.
+The GUI and `kartaro mcp` make one copy of the database each day in `backups/` and keep 7 (A-22). Before the migrations of an update, `db::open` makes the copy `before-update-<time>-v<schema version>.db` and keeps 3 (A-34). A restore writes the copy in the live database and leaves one event, `database.restored`, with a `seq` above all cursors. So `events_since` returns `None` and each reader reads everything again. The copies do not contain `files/`.
 
 ## Service log
 
@@ -149,9 +227,21 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 - `busy_timeout = 5000`: a writer waits up to 5 s for the lock.
 - The claim in `next_task` runs inside one `IMMEDIATE` transaction. Two agents never get the same task. The test `concurrent_claim` in `crates/core/tests/service.rs` proves this with 8 threads.
 
+## HTTP client
+
+`crates/core/src/http.rs` sends the requests of the integrations with `ureq` and `rustls` (P-117). Its callers are in `integrations/`.
+
+- The calls block. Never call them on the thread of the interface.
+- `get` and `post`, with headers. The body of a POST is JSON or text.
+- One request has at most 30 s. The body of a reply has at most 1 MiB.
+- No redirect: a redirect can carry a token to another host.
+- TLS uses the certificates of the system. The proxy variables of the environment apply (`ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`), also with a SOCKS proxy.
+- Each status is a reply, with the body and `Retry-After`.
+- An error is `NoConnection`, `TimedOut`, `Tls` or `Other`. It never has the URL, a header or a body.
+
 ## Config file
 
-`config.toml` is in the data folder (`~/.kartaro/` or `$KARTARO_HOME`). Code: `crates/core/src/config.rs`, `config/gui.rs` (the `[gui]` section), `config/agents.rs` (the agent CLIs).
+`config.toml` is in the data folder (`~/.kartaro/` or `$KARTARO_HOME`). Code: `crates/core/src/config.rs`, `config/gui.rs` (the `[gui]` section), `config/agents.rs` (the agent CLIs), `config/alerts.rs` (the `[alerts]` section), `config/integrations.rs` (the `[integrations]` section).
 
 ```toml
 log_level = "debug"                             # the least important level in the service log: error, warn, info or debug (A-29)
@@ -205,3 +295,48 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 - The GUI reads the file at start. A change in the Settings window writes the full file: it replaces the changes that the user made in the file after the start, and the comments. At quit, the GUI reads the file again and changes only the window position, the size, the position of the floating card window and the last project.
 - No file: the default values.
 - A file that Kartaro cannot read or parse: the file moves to `config.toml.bad`, so that the next save does not replace it. The GUI shows an error toast and uses the default values. The user can repair the copy and move it back. `kartaro run` and the processes of the agents do not move the file: they write the error to the service log, and `kartaro run` starts no agent until the file is correct.
+
+The `[alerts]` section (P-108). Kartaro does not write it while all the values are the defaults:
+
+```toml
+[alerts]
+command = ""          # the shell command that sends an alert. Empty: off.
+when = "always"       # "always", "board_closed" or "unanswered"
+delay_minutes = 5     # 1 to 1440, only for "unanswered"
+muted = []            # the events that do not go to the command, for example ["review"]
+```
+
+The `[integrations]` section (P-116) has the services that get the alerts. Kartaro does not write it while all the values are the defaults. `[alerts] when` and `delay_minutes` apply to all the destinations. Telegram, Slack and ntfy have a send (business rules, section 29).
+
+```toml
+[integrations.telegram]
+enabled = false
+muted = []                  # the events that are off for this destination
+chat_id = ""
+chat_name = ""              # only to show the chat
+bot_name = ""               # only to show the bot
+
+[integrations.slack]
+enabled = false
+muted = []
+mode = "webhook"            # "webhook" or "bot"
+channel_id = ""             # only for "bot"
+channel_name = ""           # only to show the channel
+workspace = ""              # only to show the workspace of the bot
+
+[integrations.ntfy]
+enabled = false
+muted = []
+server = "https://ntfy.sh"
+```
+
+A destination is ready when it is on and has all that a send needs: `telegram` needs `chat_id` and the token; `slack` needs the webhook URL, or `channel_id` and the bot token; `ntfy` needs `server` and the topic (the token is optional). `command` is ready when it is not empty. Each destination is ready only when its switch is on: `enabled` for the services, and not `command_off` for the command.
+
+## Secrets file
+
+`secrets.toml` is in the data folder. Code: `crates/core/src/secrets.rs`. It has the secrets of the integrations, one key for each: `telegram_token`, `slack_webhook_url`, `slack_bot_token`, `ntfy_topic` and `ntfy_token`.
+
+- Only the user can read the file (mode 0600 on Linux and macOS). Kartaro corrects a wider mode when it reads the file. On Windows the file has the access of the data folder.
+- A write goes to a new private file, which then replaces `secrets.toml`.
+- A file that Kartaro cannot parse gives an error with the line number. Kartaro does not change that file.
+- The sandbox hides the file with the data folder. The backups have only the database.

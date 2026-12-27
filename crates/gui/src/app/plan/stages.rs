@@ -136,6 +136,11 @@ impl KartaroApp {
         if d.item.description.trim().is_empty() {
             badges.push(badge("No description", muted, cx));
         }
+        // An archived member does not get the card (P-135).
+        let member = d.item.member.map(|id| {
+            let name = self.active_member(Some(id)).map_or("No member", |m| m.name.as_str());
+            pill(name.to_string().into(), muted, cx).max_w(px(96.))
+        });
         let title = if d.item.title.trim().is_empty() {
             "No title".to_string()
         } else {
@@ -193,6 +198,7 @@ impl KartaroApp {
                     .gap_1p5()
                     .min_w_0()
                     .overflow_hidden()
+                    .children(member)
                     .children(d.item.priority.map(|p| priority_bars(p, cx)))
                     .children(tags)
                     .when(steps > 0, |s| {

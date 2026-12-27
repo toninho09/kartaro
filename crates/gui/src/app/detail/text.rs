@@ -137,13 +137,14 @@ pub(in crate::app) fn rich_text(
     if parts.iter().all(|p| matches!(p, Segment::Text(_))) {
         return markdown(base, text.to_string()).w_full().into_any_element();
     }
-    let mut row = h_flex().flex_wrap().items_center().gap_1().text_sm();
+    let mut row = h_flex().w_full().min_w_0().flex_wrap().items_center().gap_1().text_sm();
     for (i, part) in parts.into_iter().enumerate() {
         match part {
             Segment::Text(text) => {
                 if !text.is_empty() {
                     let id = SharedString::from(format!("{base}-t{i}"));
-                    row = row.child(markdown(id, text));
+                    // Without a maximum, a long text stays on one line and the card cuts it.
+                    row = row.child(markdown(id, text).min_w_0().max_w_full());
                 }
             }
             Segment::Reference(reference) => {

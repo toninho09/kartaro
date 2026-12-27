@@ -44,6 +44,7 @@ function setLang(next, save) {
   place();
   renderAgents();
   renderMode();
+  renderTeam();
   renderSetup();
   renderMemory();
   renderReceipt();
@@ -273,6 +274,36 @@ function renderAgents() {
     `<tr><th scope="row">${name ?? t().custom}</th>${cell(1)}${cell(tokens)}${cell(cost)}</tr>`).join("");
 }
 
+// The members of the example team. The second agent is the reserve.
+const MEMBERS = [
+  { agents: [["CC", "Claude Code"], ["CX", "Codex"]],
+    en: ["Backend", "API, database and payments.", "Write the test first. Ask before you add a dependency.", "The idempotency key is the order ID.", "The webhook tests need the Stripe CLI."],
+    pt: ["Backend", "API, banco de dados e pagamentos.", "Escreva o teste primeiro. Pergunte antes de adicionar uma dependência.", "A chave de idempotência é o ID do pedido.", "Os testes de webhook precisam da CLI do Stripe."] },
+  { agents: [["CX", "Codex"], ["CC", "Claude Code"]],
+    en: ["Frontend", "Screens, forms and styles.", "Use the components that exist. Check each screen at 390 px.", "The buttons of the checkout are in ui/actions.", "The human prefers short error messages."],
+    pt: ["Frontend", "Telas, formulários e estilos.", "Use os componentes que já existem. Confira cada tela em 390 px.", "Os botões do checkout ficam em ui/actions.", "O humano prefere mensagens de erro curtas."] },
+  { agents: [["GE", "Gemini CLI"], ["CC", "Claude Code"]],
+    en: ["Security", "Reviews of login and payments.", "Read the diff as an attacker. Give a line for each problem.", "The logs must not have the card number.", "Each webhook must have a valid signature."],
+    pt: ["Segurança", "Revisões de login e pagamentos.", "Leia o diff como um invasor. Aponte a linha de cada problema.", "Os logs não podem ter o número do cartão.", "Todo webhook precisa de uma assinatura válida."] },
+];
+let atLimit = false;
+
+function renderTeam() {
+  const { agents, [lang]: [name, when, guide, ...notes] } = MEMBERS[$("[name=member]:checked").value];
+  const [who, agentName] = agents[atLimit ? 1 : 0];
+  const first = agents[0][1];
+  $("#member-name").textContent = name;
+  $("#member-who").className = "who who-" + who.toLowerCase();
+  $("#member-who").textContent = who;
+  $("#member-agent").textContent = agentName;
+  $("#member-when").textContent = when;
+  $("#member-guide").textContent = guide;
+  $("#member-notes").replaceChildren(...notes.map((note) => Object.assign(document.createElement("li"), { textContent: note })));
+  $("#member-note").textContent = atLimit ? t().reserve(first) : "";
+  $("#member-limit").textContent = t().limit(first);
+  $("#member-limit").setAttribute("aria-pressed", atLimit);
+}
+
 // The steps that the human does.
 const YOURS = { off: ["start", "review", "merge"], assisted: ["merge"], auto: [] };
 
@@ -309,6 +340,8 @@ function renderSetup() {
 }
 
 for (const r of $$("[name=mode]")) r.addEventListener("change", renderMode);
+for (const r of $$("[name=member]")) r.addEventListener("change", () => { atLimit = false; renderTeam(); });
+$("#member-limit").addEventListener("click", () => { atLimit = !atLimit; renderTeam(); });
 for (const b of $$("[data-lang]")) b.addEventListener("click", () => setLang(b.dataset.lang, true));
 for (const b of $$("[data-os]")) b.addEventListener("click", () => { os = b.dataset.os; renderSetup(); });
 $(".tabs").addEventListener("keydown", (e) => {
@@ -373,7 +406,7 @@ const REPO = "https://github.com/toninho09/kartaro";
 const go = (id) => () => { location.hash = id; };
 const open = (url) => () => { location.href = url; };
 const COMMANDS = {
-  board: go("board"), card: go("card"), git: go("git"), limits: go("limits"), mcp: go("mcp"), agents: go("agents"),
+  board: go("board"), card: go("card"), git: go("git"), limits: go("limits"), mcp: go("mcp"), team: go("team"), sandbox: go("sandbox"), agents: go("agents"),
   price: go("price"), faq: go("faq"), install: go("install"),
   copy: () => { location.hash = "install"; copySetup(); },
   lang: () => setLang(lang === "pt" ? "en" : "pt", true),
@@ -460,7 +493,7 @@ next = 3;
 
 let wanted = new URLSearchParams(location.search).get("lang");
 try { wanted ??= localStorage.getItem("lang"); } catch {}
-wanted ??= navigator.language;
+wanted ??= "en"; // the language of the browser does not change the page (T-26)
 setLang(wanted.toLowerCase().startsWith("pt") ? "pt" : "en");
 
 // On a small screen the three columns do not fit. Show the column of the visitor first.

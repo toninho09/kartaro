@@ -27,6 +27,12 @@ pub fn talk_router(board: bool, tools: TalkTools) -> ToolRouter<KartaroMcp> {
     small_tools(router)
 }
 
+/// `tools` with `my_memory`, for a member of a team (M-44).
+pub fn with_member_tools(mut tools: ToolRouter<KartaroMcp>) -> ToolRouter<KartaroMcp> {
+    tools += small_tools(KartaroMcp::member_router());
+    tools
+}
+
 fn small_tools(mut router: ToolRouter<KartaroMcp>) -> ToolRouter<KartaroMcp> {
     for route in router.map.values_mut() {
         let tool = &mut route.attr;

@@ -228,9 +228,40 @@ for n, deps in {3: [1, 2], 4: [2], 5: [3], 6: [3, 4], 7: [3], 8: [3], 9: [5], 10
     for d in deps:
         cur.execute("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", (T[n], T[d]))
 
+def history(n, *moves):
+    """The status changes of the card `n` from `todo`: each move is (status, time)."""
+    old = "todo"
+    for status, at in moves:
+        cur.execute("INSERT INTO task_changes (task_id, field, old_value, new_value, actor_kind, actor_name, created_at) \
+                     VALUES (?, 'status', ?, ?, 'agent', 'claude-code', ?)", (T[n], old, status, at))
+        old = status
+
+
+# The phases of plan A, for the chart "Timeline". The last move of a card is its `status_at`.
+# Card 4 was done and then reopened. Cards 10 to 12 did not start.
+history(1, ("doing", ago(days=2, hours=2)), ("review", ago(days=1, hours=23)), ("done", ago(days=1, hours=22)))
+history(2, ("doing", ago(days=2, hours=2)), ("review", ago(days=1, hours=21)), ("done", ago(days=1, hours=20)))
+history(3, ("doing", ago(days=1, hours=20)), ("awaiting_human", ago(days=1, hours=18)), ("doing", ago(days=1, hours=16)),
+        ("review", ago(days=1, hours=15)), ("done", ago(days=1, hours=14)))
+history(4, ("doing", ago(days=1, hours=19)), ("review", ago(days=1, hours=16)), ("done", ago(days=1, hours=15)),
+        ("doing", ago(days=1, hours=12)), ("review", ago(days=1, hours=10)), ("done", ago(days=1, hours=9)))
+history(5, ("doing", ago(hours=13)), ("review", ago(hours=9)), ("done", ago(hours=7)))
+history(6, ("doing", ago(hours=8)), ("review", ago(hours=6)), ("doing", ago(minutes=14)))
+history(9, ("doing", ago(minutes=6)))
+
 # Plan C: finished 12 days ago. Plan D: in progress in the project "web".
 for i, it in enumerate(PLAN_C_ITEMS, 1):
     T[25 + i] = card(P, 25 + i, it["title"], "done", owner="claude-code" if i % 2 else "codex", tags=it["tags"], plan=(PLAN_C, i), created=ago(days=12), status_at=ago(days=11, hours=20 - i * 2))
+    history(25 + i, ("doing", ago(days=11, hours=26 - i * 2)), ("review", ago(days=11, hours=22 - i * 2)), ("done", ago(days=11, hours=20 - i * 2)))
+
+# An archived plan, for the chart of all the plans. Its second card was dropped with no `done`.
+ARCHIVED_ITEMS = [item("Add the coupon table"), item("Import the coupons of the old shop")]
+ARCHIVED = insert_plan(P, "Move the coupons out of the old shop", ARCHIVED_ITEMS, "codex", "approved", ago(days=7), ago(days=7))
+cur.execute("UPDATE plans SET archived_at = ? WHERE id = ?", (ago(days=4), ARCHIVED))
+for i, it in enumerate(ARCHIVED_ITEMS, 1):
+    T[30 + i] = card(P, 30 + i, it["title"], "archived", owner="codex", plan=(ARCHIVED, i), created=ago(days=7), status_at=ago(days=4))
+history(31, ("doing", ago(days=6, hours=20)), ("review", ago(days=6, hours=6)), ("done", ago(days=6)), ("archived", ago(days=4)))
+history(32, ("doing", ago(days=6)), ("archived", ago(days=4)))
 WEB = project_id("web")
 for i, it in enumerate(PLAN_D_ITEMS, 1):
     status = "done" if i <= 3 else "todo" if i <= 5 else "backlog"
@@ -509,6 +540,27 @@ for day in range(3, 30):
                       verdict="approve" if rule == "review" and random.random() < 0.7 else None)
             session(agent, created, run_id=rid, size=size)
 session("gemini", ago(days=1, hours=2), task_id=T[16], size=0.6)
+
+# One open conversation of the project, with the commands of its agent (`--open talk-commands`).
+cur.execute(
+    "INSERT INTO agent_sessions (project_id, kind, agent, session, folder, created_at, started_at, acp, turn, title) \
+     VALUES (?, 'chat', 'claude', 'claude-commands', ?, ?, ?, 1, 'idle', 'Explain the checkout flow')",
+    (P, str(REPO), ago(minutes=12), ago(minutes=12)),
+)
+COMMANDS = [
+    ("compact", "Clear the history but keep a summary in the context"),
+    ("context", "Show the use of the context"),
+    ("cost", "Show the cost and the time of the session"),
+    ("init", "Make a CLAUDE.md file with the documentation of the code base"),
+    ("review", "Review a pull request"),
+    ("security-review", "Review the pending changes for security problems"),
+]
+EVENTS = [
+    {"kind": "user", "text": "How does the checkout apply a coupon?"},
+    {"kind": "update", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "`apply` takes the value of the coupon from the total of the cart."}}},
+    {"kind": "update", "update": {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": n, "description": d} for n, d in COMMANDS]}},
+]
+(HOME / "runs" / f"acp-{cur.lastrowid}.jsonl").write_text("".join(json.dumps(e) + "\n" for e in EVENTS))
 
 cur.execute("UPDATE projects SET next_number = (SELECT max(number) + 1 FROM tasks WHERE tasks.project_id = projects.id)")
 conn.commit()

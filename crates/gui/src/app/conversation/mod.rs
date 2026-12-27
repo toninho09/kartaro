@@ -3,8 +3,11 @@
 //! A conversation has an ID of the terminals, so the sidebar, the tabs and the menus show it in the same way.
 
 mod events;
+mod mentions;
+mod menu;
 mod view;
 
+use kartaro_core::alert::notice;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -56,6 +59,11 @@ pub(in crate::app) struct Conversation {
     /// The first render makes the field, because it needs the window.
     input: Option<Entity<TextareaState>>,
     focus_input: bool,
+    /// The text that the field gets when the first render makes it. Only `--open talk-commands` and
+    /// `talk-files` set it.
+    draft: Option<&'static str>,
+    menu: menu::Menu,
+    mentions: mentions::Mentions,
     _read: Task<()>,
 }
 
@@ -83,6 +91,9 @@ impl Conversation {
             detail: TalkDetail::default(),
             input: None,
             focus_input: false,
+            draft: None,
+            menu: Default::default(),
+            mentions: Default::default(),
             _read: Self::read(path, cx),
         }
     }
@@ -160,17 +171,16 @@ impl Conversation {
     /// `true` when the turn ended and the card is not finished. A question of the card and the draft of
     /// a plan have their own items in "Waiting for me".
     fn waits(&self) -> bool {
-        let finished = [Status::AwaitingHuman, Status::Review, Status::Done, Status::Archived];
-        self.status.is_some_and(|s| !finished.contains(&s))
+        self.status.is_some_and(notice::card_waits_for_message)
     }
 
     pub fn state_text(&self) -> &'static str {
         match self.state() {
             TerminalState::Exited(_) => "The conversation ended",
             TerminalState::Asks if acp::questions(&self.requests).next().is_some() => "Asks a question",
-            TerminalState::Asks => "Waits for your permission",
+            TerminalState::Asks => notice::PERMISSION_TEXT,
             TerminalState::Bell if self.late_answer => "Your answer came late. Send a message to continue",
-            TerminalState::Bell => "Waits for your message",
+            TerminalState::Bell => notice::MESSAGE_TEXT,
             TerminalState::Working => "Working",
             TerminalState::Idle => "Idle",
         }
@@ -195,6 +205,11 @@ impl Conversation {
     /// The field of the next message.
     pub(super) fn message_input(&self) -> Option<&Entity<TextareaState>> {
         self.input.as_ref()
+    }
+
+    /// Types `text` in the field of a new conversation view, for a screenshot.
+    pub(super) fn set_draft(&mut self, text: &'static str) {
+        self.draft = Some(text);
     }
 
     fn focus(&mut self, cx: &mut Context<Self>) {
@@ -228,12 +243,10 @@ impl KartaroApp {
             let (reference, project, status) = self.talk_owner(&session);
             let title = match (&reference, &project) {
                 _ if matches!(session.owner, SessionOwner::Chat(_)) => session.title.clone(),
-                (Some(r), _) => format!("{} {r}", session.agent),
-                (None, Some(p)) if matches!(session.owner, SessionOwner::Plan(_)) => {
-                    format!("{} plan {p}", session.agent)
+                (r, p) => {
+                    let plan = matches!(session.owner, SessionOwner::Plan(_));
+                    notice::talk_title(&session.agent, r.as_deref(), p.as_deref(), plan)
                 }
-                (None, Some(p)) => format!("{} {p}", session.agent),
-                _ => session.agent.clone(),
             };
             let (before, new, answered, text) = talk.update(cx, |t, cx| {
                 let (before, worked) = (t.needs_human(), t.state() == TerminalState::Working);

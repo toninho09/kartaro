@@ -67,8 +67,39 @@ fn main_root(dir: &Path) -> Option<std::path::PathBuf> {
     (common.file_name()? == ".git").then(|| common.parent().map(Path::to_path_buf))?
 }
 
+/// The program and the environment of git in the tests of this thread. So a test does not use the git
+/// config of the machine.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct TestGit {
+    pub program: &'static str,
+    pub env: Vec<(&'static str, Option<std::ffi::OsString>)>,
+}
+
+#[cfg(test)]
+thread_local!(pub(crate) static TEST_GIT: std::cell::RefCell<Option<TestGit>> = const { std::cell::RefCell::new(None) });
+
+/// A git command that runs in `dir`.
+fn command(dir: &Path) -> Command {
+    #[cfg(test)]
+    if let Some(test) = TEST_GIT.with_borrow(Clone::clone) {
+        let mut command = Command::new(test.program);
+        command.arg("-C").arg(dir);
+        for (name, value) in test.env {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        return command;
+    }
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir);
+    command
+}
+
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    let out = command(dir).args(args).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -80,9 +111,7 @@ pub(crate) fn run(dir: &Path, args: &[&str]) -> Result<String, Error> {
 
 /// Runs git in `dir` and returns the bytes of the standard output.
 fn run_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = command(dir)
         .args(["-c", "core.quotepath=false"])
         .args(args)
         .output()

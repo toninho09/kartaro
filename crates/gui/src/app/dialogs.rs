@@ -12,7 +12,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::kbd::Kbd;
-use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
 
 use kartaro_core::{AgentChoice, Autonomy, Status, Workflow, key_from_name, repo};
 
@@ -168,6 +168,8 @@ pub(super) enum PendingDiscard {
     Switch(String),
     /// Close the dialog, then open the task dialog of the reference. It comes from the socket.
     OpenTask(String),
+    /// Close the dialog, then open the plan of a card: the plan and the project of the card.
+    Plan(i64, i64),
     /// Open the merge dialog of the reference (P-34).
     Merge(String),
     /// Open the revert dialog of the reference (P-77).
@@ -190,11 +192,37 @@ pub(super) enum PendingDiscard {
 }
 
 impl KartaroApp {
+    /// Drops the connections of the page Integrations that run.
+    fn cancel_connections(&mut self) {
+        self.telegram.cancel();
+        self.slack.cancel();
+        self.ntfy.cancel();
+    }
+
+    /// The forms of the page Integrations of a Settings dialog that opens: empty.
+    fn reset_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_connections();
+        (self.telegram.error, self.slack.calls.error, self.slack.way) = (None, None, None);
+        self.ntfy.error = None;
+        let inputs = [
+            &self.telegram_token_input,
+            &self.slack_webhook_input,
+            &self.slack_token_input,
+            &self.slack_search_input,
+            &self.ntfy_topic_input,
+            &self.ntfy_token_input,
+        ];
+        for input in inputs {
+            input.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+    }
+
     /// Opens a dialog. It first closes the open dialog: a dialog never opens on top of another one.
     /// When the dialog closes (any way), `dialog_closed` clears the dialog state.
     pub(super) fn open_dialog(&mut self, spec: DialogSpec, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog_seq += 1;
         let seq = self.dialog_seq;
+        self.cancel_connections();
         if window.has_active_dialog(cx) {
             window.close_all_dialogs(cx);
         }
@@ -316,6 +344,7 @@ impl KartaroApp {
     pub(super) fn clear_dialog_state(&mut self) {
         self.settings_open = false;
         self.settings_return = false;
+        self.cancel_connections();
         self.detail = None;
         self.detail_baseline = None;
         self.code = None;
@@ -324,6 +353,7 @@ impl KartaroApp {
         self.new_card = None;
         self.project_form = None;
         self.project_folder = None;
+        self.folder_git.reset();
         self.project_subs.clear();
         self.group_edit = None;
         self.merge_form = None;
@@ -427,6 +457,11 @@ impl KartaroApp {
                 window.close_dialog(cx);
                 self.clear_dialog_state();
                 let _ = self.open_reference(&reference, window, cx);
+            }
+            PendingDiscard::Plan(id, project_id) => {
+                window.close_dialog(cx);
+                self.clear_dialog_state();
+                self.open_plan_of_card(id, project_id, window, cx);
             }
             PendingDiscard::Merge(reference) => {
                 self.clear_dialog_state();
@@ -734,7 +769,9 @@ impl KartaroApp {
         self.refresh_command_inputs(window, cx);
         self.refresh_workflow_inputs(window, cx);
         self.refresh_memory_inputs(window, cx);
+        self.refresh_team_inputs();
         self.refresh_server_inputs(window, cx);
+        self.refresh_sandbox(window, cx);
         if let Some(name) = self.edited_project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
@@ -749,6 +786,11 @@ impl KartaroApp {
             self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));
             self.check_command_input.update(cx, |s, cx| s.set_value(command, window, cx));
             self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));
+        }
+        self.refresh_alert_inputs(window, cx);
+        self.reset_connections(window, cx);
+        if self.settings_page == super::settings::SettingsPage::Integrations {
+            self.check_git_logins(cx);
         }
         let q = self.config.gui.my_tasks_query.clone();
         self.my_tasks_input.update(cx, |s, cx| s.set_value(q, window, cx));
@@ -824,9 +866,10 @@ impl KartaroApp {
         if !self.prepare_dialog(PendingDiscard::NewCard(status, parent.clone()), window, cx) {
             return;
         }
-        for input in [&self.title_input, &self.tags_input, &self.waits_input] {
+        for input in [&self.tags_input, &self.waits_input] {
             input.update(cx, |s, cx| s.set_value("", window, cx));
         }
+        self.title_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.description.update(cx, |s, cx| s.set_value("", window, cx));
         self.desc_preview = false;
         let spec = DialogSpec {
@@ -846,7 +889,17 @@ impl KartaroApp {
         self.detail = None;
         self.detail_baseline = None;
         self.discard = None;
-        self.new_card = Some(NewCardForm { status, priority: None, human: false, parent, error: None });
+        self.new_card = Some(NewCardForm {
+            status,
+            priority: None,
+            human: false,
+            parent,
+            error: None,
+            project: String::new(),
+            reviewers: None,
+            workflow: None,
+        });
+        self.sync_new_card();
         self.title_input.update(cx, |s, cx| s.focus(window, cx));
     }
 
@@ -893,12 +946,17 @@ impl KartaroApp {
         self.project_error = None;
         self.project_mode = None;
         self.project_skip = false;
+        self.folder_git.reset();
         // `open_dialog` focuses the dialog. Focus the name input after it.
         name.update(cx, |s, cx| s.focus(window, cx));
     }
 
     fn create_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((name, key)) = &self.project_form else { return };
+        // `Enter` in a field also comes here.
+        if self.folder_git.blocks_create() {
+            return;
+        }
         let name = name.read(cx).value().trim().to_string();
         // An empty key comes from the name.
         let key = key.read(cx).value().trim().to_string();
@@ -933,6 +991,7 @@ impl KartaroApp {
                     let (can, _) = self.asking_agents(&Workflow::default().with_autonomy(&setup, true));
                     self.skip_permissions_of(&can, cx);
                 }
+                self.remember_page(cx);
                 self.hide_terminal(cx);
                 // The guide continues with the new project (G-155).
                 if self.scope == Some(Scope::Guide) {
@@ -962,10 +1021,12 @@ impl KartaroApp {
         let Some(form) = self.project_form.as_ref().map(|(name, _)| name.entity_id()) else { return };
         self.pick_folder(window, cx, move |this, dir, window, cx| {
             // The user can close the dialog while the folder dialog is open.
-            if this.project_form.as_ref().is_some_and(|(name, _)| name.entity_id() == form) {
+            let same = this.project_form.as_ref().is_some_and(|(name, _)| name.entity_id() == form);
+            if same && !this.folder_git.committing() {
                 this.name_from_folder(&dir, window, cx);
-                this.project_folder = Some(dir);
+                this.project_folder = Some(dir.clone());
                 this.project_error = None;
+                this.read_folder_git(dir, cx);
                 cx.notify();
             }
         });
@@ -1040,7 +1101,12 @@ impl KartaroApp {
         if self.discard.is_some() {
             return self.render_discard(cx);
         }
+        if let Some(confirm) = self.render_first_commit(cx) {
+            return confirm;
+        }
         let Some((name, key)) = &self.project_form else { return div().into_any_element() };
+        let committing = self.folder_git.committing();
+        let folder_git = self.render_folder_git(cx);
         let (muted_fg, danger) = (cx.theme().muted_foreground, cx.theme().danger);
         let field = |label: &'static str, help: &'static str, input: &Entity<InputState>| {
             v_flex()
@@ -1066,13 +1132,13 @@ impl KartaroApp {
                             .child(picked.clone().unwrap_or_else(|| "No folder".into())),
                     )
                     .when(picked.is_some(), |row| {
-                        row.child(Button::new("project-folder-clear").label("Clear").ghost().small().on_click(
-                            cx.listener(|this, _, _, cx| {
-                                this.project_folder = None;
-                                this.project_error = None;
-                                cx.notify();
-                            }),
-                        ))
+                        let clear = Button::new("project-folder-clear").label("Clear").ghost().small();
+                        row.child(clear.disabled(committing).on_click(cx.listener(|this, _, _, cx| {
+                            this.project_folder = None;
+                            this.project_error = None;
+                            this.folder_git.reset();
+                            cx.notify();
+                        })))
                     })
                     .child(
                         Button::new("project-folder")
@@ -1080,6 +1146,7 @@ impl KartaroApp {
                             .label("Choose folder…")
                             .outline()
                             .small()
+                            .disabled(committing)
                             .on_click(cx.listener(|this, _, window, cx| this.pick_project_folder(window, cx))),
                     ),
             )
@@ -1088,7 +1155,8 @@ impl KartaroApp {
                     .text_xs()
                     .text_color(muted_fg)
                     .child("Links the repository, so the agents that start in this folder find the project."),
-            );
+            )
+            .children(folder_git);
         v_flex()
             .gap_4()
             .child(field("Name", "The name in the sidebar.", name))
@@ -1135,6 +1203,7 @@ impl KartaroApp {
                             .label("Create project")
                             .primary()
                             .small()
+                            .disabled(committing)
                             .on_click(cx.listener(|this, _, window, cx| this.create_project(window, cx))),
                     ),
             )

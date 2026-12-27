@@ -222,9 +222,9 @@ impl KartaroApp {
         };
         let description = area(card.description, "What must the card do?");
         let prompt = area(prompt, "What must the agent do?");
-        let card_picker = AgentPicker::new(AgentMenu::OrEmpty("Workflow"), window, cx);
+        let card_picker = AgentPicker::with_team(AgentMenu::OrEmpty("Workflow"), window, cx);
         card_picker.update(cx, |p, cx| p.sync(&card.choice, None, Some(&project), cx));
-        let agent_picker = AgentPicker::new(AgentMenu::OrEmpty("Default agent"), window, cx);
+        let agent_picker = AgentPicker::with_team(AgentMenu::OrEmpty("Default agent"), window, cx);
         agent_picker.update(cx, |p, cx| p.sync(&choice, Some(RunMode::Headless), Some(&project), cx));
         name.update(cx, |s, cx| s.focus(window, cx));
         let (date, start) = (DateField::new(date, false, window, cx), DateField::new(start, true, window, cx));

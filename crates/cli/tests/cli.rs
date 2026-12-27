@@ -157,6 +157,29 @@ fn project_link_list_rename_archive_and_delete() {
     assert_eq!(home.ok(&["project", "list"]), "");
 }
 
+// The paths are of Unix. Windows has no sandbox.
+#[cfg(unix)]
+#[test]
+fn project_sandbox_shows_and_changes_the_choice() {
+    let home = Home::new("sandbox");
+    home.ok(&["project", "add", "api", "--no-link"]);
+    let shown = home.ok(&["project", "sandbox", "api"]);
+    assert!(shown.starts_with("sandbox: off\nwrite: -\nhide: -\nblock: -\nhidden secrets: ~/.ssh"), "{shown}");
+    assert!(shown.contains("applies to the next start"));
+    let options = ["--write", "/srv/data", "--hide", "/srv/key", "--unhide", "~/.ssh", "--block", "docker"];
+    let shown = home.ok(&[&["project", "sandbox", "api", "on"][..], &options].concat());
+    assert!(shown.starts_with("sandbox: on\nwrite: /srv/data\nhide: /srv/key\nblock: docker\n"), "{shown}");
+    assert!(shown.contains("allowed secrets: ~/.ssh\n"), "{shown}");
+    let shown = home.ok(&["project", "sandbox", "api", "off", "--no-write", "/srv/data", "--unblock", "docker"]);
+    assert!(shown.starts_with("sandbox: off\nwrite: -\nhide: /srv/key\nblock: -\n"), "{shown}");
+    assert!(home.error(&["project", "sandbox", "api", "--write", "/"]).contains("cannot let the agents write"));
+    // `agy` keeps the session D-Bus (A-42).
+    std::fs::write(home.dir.join("config.toml"), "default_agent = \"agy\"\n").unwrap();
+    assert!(!home.ok(&["project", "sandbox", "api"]).contains("Warning"));
+    let shown = home.ok(&["project", "sandbox", "api", "on"]);
+    assert!(shown.contains("Warning: this project uses agy"), "{shown}");
+}
+
 #[test]
 fn export_prints_json_and_markdown() {
     let home = Home::new("export");

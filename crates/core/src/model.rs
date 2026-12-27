@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::Error;
-use crate::workflow::AgentChoice;
+use crate::workflow::{AgentChoice, CardReviewers};
 
 mod activity;
 mod code;
@@ -204,6 +204,45 @@ pub struct Project {
     /// The instructions of the project that the prompts of the agents get (P-69). Empty = none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub instructions: String,
+    /// The sandbox of the agents of the project (A-38).
+    #[serde(skip_serializing_if = "SandboxSettings::is_default")]
+    pub sandbox: SandboxSettings,
+}
+
+/// The sandbox choice of a project. A path is absolute or starts with `~`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SandboxSettings {
+    pub on: bool,
+    /// Extra folders that the agents can write.
+    pub writable: Vec<String>,
+    /// Extra paths that the agents cannot read.
+    pub hidden: Vec<String>,
+    /// The default secrets that the agents can read, as `~/` and an entry of `sandbox::SECRETS`.
+    pub allowed: Vec<String>,
+    /// The programs that the agents cannot run: a path, or a name that is searched in `PATH`.
+    pub blocked: Vec<String>,
+}
+
+impl SandboxSettings {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What a human changes in `SandboxSettings`.
+#[derive(Clone, Debug, Default)]
+pub struct SandboxChange {
+    pub on: Option<bool>,
+    /// Folders to add to the writable list, and to remove from it.
+    pub write: Vec<String>,
+    pub no_write: Vec<String>,
+    /// Paths to hide, and to show. To show a default secret makes an exception for it.
+    pub hide: Vec<String>,
+    pub unhide: Vec<String>,
+    /// Programs to block, and to permit again.
+    pub block: Vec<String>,
+    pub unblock: Vec<String>,
 }
 
 /// The icons that a project can use (G-59). The names match the icon assets of the GUI.
@@ -252,6 +291,9 @@ pub struct Task {
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on: Vec<String>,
+    /// The plan that made the card. Only the GUI shows it (G-179).
+    #[serde(skip)]
+    pub plan: Option<i64>,
     /// The plans that hold the plan of the task: they are not finished (P-85).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on_plans: Vec<i64>,
@@ -286,6 +328,9 @@ pub struct Task {
     /// The agent that the human selected for the card (P-41). `None`: the workflow decides.
     #[serde(skip)]
     pub agent: Option<AgentChoice>,
+    /// The reviewers that the human chose for the card (P-142). `None`: the card follows the project.
+    #[serde(skip)]
+    pub reviewers: Option<CardReviewers>,
 }
 
 /// `true` when the lease that started at `lease_at` is expired at `now` (rule 12).
@@ -496,6 +541,8 @@ pub struct NewTask {
     pub steps: Vec<Step>,
     /// The parent task, for example `api#3` (P-30).
     pub parent: Option<String>,
+    /// The reviewers of the card (P-142). Only a human can set it.
+    pub reviewers: Option<CardReviewers>,
 }
 
 /// Changes for one task. `None` means "do not change".
@@ -524,6 +571,9 @@ pub struct TaskUpdate {
     pub parent: Option<Option<String>>,
     /// The agent of the card (P-41). Only a human can set it. `Some(None)`: the workflow decides.
     pub agent: Option<Option<AgentChoice>>,
+    /// The reviewers of the card (P-142). Only a human can set it. `Some(None)`: the card follows the
+    /// project.
+    pub reviewers: Option<Option<CardReviewers>>,
     /// The seconds of a passed check (P-29). Only the MCP server sets this, after it runs the check.
     pub check: Option<u32>,
 }
@@ -545,6 +595,7 @@ impl TaskUpdate {
             && self.resolve_notes.is_empty()
             && self.parent.is_none()
             && self.agent.is_none()
+            && self.reviewers.is_none()
     }
 
     /// `true` when the update has a comment and no other change.

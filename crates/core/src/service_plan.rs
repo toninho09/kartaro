@@ -1,12 +1,15 @@
 //! The business rules of the plans (P-35).
 
+use super::service_reviewers::{check_card_reviewers, check_reviewer_count, set_task_reviewers};
 use super::*;
 use crate::SessionOwner;
+use crate::config::{Config, RunMode};
 use crate::filter::open_plan_sql;
 use crate::plan::{
     Draft, FinishedPlan, Plan, PlanContext, PlanItem, PlanProgress, PlanState, PlanWait, check_draft, check_items,
     check_summary, match_items,
 };
+use crate::prompts::PromptKind;
 
 /// The plans that the plan `l` waits for: `14:1 15:0`. 1 = the plan is not finished (P-85).
 const WAITS: &str = concat!(
@@ -16,13 +19,13 @@ const WAITS: &str = concat!(
      FROM (SELECT waits_on_id FROM plan_deps WHERE plan_id = l.id ORDER BY waits_on_id) d)"
 );
 
-fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
+pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT l.id, p.key, l.goal, l.agent, l.state, l.items, l.revision, l.reason, l.created_at, \
                 l.edits, l.asked, l.previous, l.summary, l.model, l.effort, l.profile, \
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE (s.plan_id = l.id OR s.id = l.chat_id) AND s.closed = 0 AND s.session <> '' \
                 AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL, {WAITS}, \
-                (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0) \
+                (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0), l.member_id \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -30,7 +33,13 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
             id: r.get(0)?,
             project: r.get(1)?,
             goal: r.get(2)?,
-            choice: AgentChoice { agent: r.get(3)?, model: r.get(13)?, effort: r.get(14)?, profile: r.get(15)? },
+            choice: AgentChoice {
+                agent: r.get(3)?,
+                model: r.get(13)?,
+                effort: r.get(14)?,
+                profile: r.get(15)?,
+                member: r.get(21)?,
+            },
             state: PlanState::parse(&r.get::<_, String>(4)?),
             items: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
             revision: r.get(6)?,
@@ -60,7 +69,9 @@ fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Plan>, Error
 }
 
 pub(super) fn load_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
-    load_plans(conn, "l.id = ?1", id)?.pop().ok_or_else(|| Error::NotFound(format!("no plan {id}")))
+    let plan = load_plans(conn, "l.id = ?1", id)?.pop().ok_or_else(|| Error::NotFound(format!("no plan {id}")))?;
+    check_scope(conn, Some(&plan.project))?;
+    Ok(plan)
 }
 
 /// What the card `task_id` shows of its plan. `None`: no plan made the card.
@@ -122,13 +133,15 @@ fn insert_plan(
     chat: Option<i64>,
 ) -> Result<Plan, Error> {
     let project = find_project(tx, project_key)?;
+    // The memory of a member never goes into another project.
+    check_member(tx, project.id, choice)?;
     if project.archived {
         return Err(Error::Invalid(format!("project '{}' is archived", project.key)));
     }
     tx.execute(
-        "INSERT INTO plans (project_id, goal, agent, state, created_at, updated_at, model, effort, profile, chat_id) \
-         VALUES (?1, ?2, ?3, 'planning', ?4, ?4, ?5, ?6, ?7, ?8)",
-        params![project.id, goal, choice.agent, now(), choice.model, choice.effort, choice.profile, chat],
+        "INSERT INTO plans (project_id, goal, agent, state, created_at, updated_at, model, effort, profile, chat_id, member_id) \
+         VALUES (?1, ?2, ?3, 'planning', ?4, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![project.id, goal, choice.agent, now(), choice.model, choice.effort, choice.profile, chat, choice.member],
     )?;
     let plan = load_plan(tx, tx.last_insert_rowid())?;
     record(tx, "plan.changed", project.id, None)?;
@@ -229,7 +242,12 @@ impl Service {
         choice: AgentChoice,
     ) -> Result<Plan, Error> {
         need_human(actor)?;
-        let choice = choice.checked()?;
+        let mut choice = choice.checked()?;
+        // A member brings its preset: there is no other model or effort (P-135).
+        if choice.member.is_some() {
+            let preset = expand(&self.conn, choice)?;
+            choice = crate::config::load(self.home())?.resolve(preset, RunMode::Kartaro);
+        }
         let goal = check_goal(goal)?;
         let tx = self.write()?;
         let plan = insert_plan(&tx, project_key, goal, &choice, None)?;
@@ -248,6 +266,8 @@ impl Service {
         }
         // The planner after the delete of the conversation uses the same model and effort.
         let choice = crate::dispatch::chat_choice(self.home(), chat).unwrap_or_else(|| AgentChoice::of(&s.agent));
+        // The plan has the member of the conversation. An archived member stays out.
+        let choice = AgentChoice { member: s.member, ..choice };
         let tx = self.write()?;
         super::service_acp::check_open(&tx, chat)?;
         let open = load_plans(&tx, "l.chat_id = ?1 AND l.state IN ('planning', 'ready', 'failed')", chat)?.pop();
@@ -299,9 +319,65 @@ impl Service {
     /// The text of the prompt "Plan" for `plan`, with the changes of the user. The agent of a conversation
     /// gets the same instructions as an agent that Kartaro starts to plan.
     pub fn plan_instructions(&self, plan: &Plan) -> Result<String, Error> {
-        let config = crate::config::load(self.home())?;
+        self.plan_prompt(&crate::config::load(self.home())?, PromptKind::Plan, plan)
+    }
+
+    /// The prompt `kind` for the agent of `plan`. The prompt "Plan" has the team of the project at its end,
+    /// also when the user changed the text (P-135). The other prompts go to a conversation that has the list.
+    pub fn plan_prompt(&self, config: &Config, kind: PromptKind, plan: &Plan) -> Result<String, Error> {
         let project = self.project(&plan.project)?;
-        Ok(crate::plan::prompt(config.prompt(crate::prompts::PromptKind::Plan), plan, &project.instructions))
+        let mut text = crate::plan::prompt(config.prompt(kind), plan, &project.instructions);
+        let team = if kind == PromptKind::Plan { self.team(&plan.project)? } else { Vec::new() };
+        if kind == PromptKind::Plan {
+            let wf = self.workflow(&plan.project)?;
+            // With the step off, one reviewer and no team, there is nothing to choose.
+            if wf.review.enabled || !wf.extra_reviewers.is_empty() || !team.is_empty() {
+                let names = wf.reviewers().iter().map(|r| r.label().to_string()).collect::<Vec<_>>().join(", ");
+                let (step, default) = if wf.review.enabled {
+                    ("on", "they review each task")
+                } else {
+                    ("off", "no agent reviews a task")
+                };
+                text += &format!(
+                    "\n\nThe reviewers of this project (the step \"Reviewer\" is {step}): {names}. With no \
+                     `reviewers` on a task, {default}. In propose_plan, set `reviewers` on a task only when the task \
+                     needs something else. It is the exact list of names, of these reviewers and of members of the \
+                     team. An empty list means that no agent reviews the task."
+                );
+            }
+        }
+        if !team.is_empty() {
+            text += "\n\nThe team of this project. In propose_plan, set `member` to the name of a member on a task \
+                     only when the member fits the task. Else do not set it.";
+            for member in team {
+                let choice = config.resolve(member.choice, RunMode::Kartaro);
+                text += &format!("\n- {}", member.name);
+                if !member.use_for.is_empty() {
+                    text += &format!(": {}", member.use_for.replace('\n', " "));
+                }
+                text += &format!(" (CLI: {}", choice.agent);
+                if !choice.model.is_empty() {
+                    text += &format!(", model: {}", choice.model);
+                }
+                text.push(')');
+            }
+        }
+        Ok(text)
+    }
+
+    /// The ID of the active member `name` of the project of the plan `plan`. The case does not count.
+    pub fn plan_member(&self, plan: i64, name: &str) -> Result<i64, Error> {
+        let team = self.team(&self.plan(plan)?.project)?;
+        let wanted = name.trim().to_lowercase();
+        if let Some(member) = team.iter().find(|m| m.name.to_lowercase() == wanted) {
+            return Ok(member.id);
+        }
+        let names = team.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ");
+        Err(Error::Invalid(if names.is_empty() {
+            format!("no member '{name}': this project has no team, so do not set `member`")
+        } else {
+            format!("no member '{name}'. The members are: {names}")
+        }))
     }
 
     /// Saves the draft of the agent. A new draft replaces the draft before it. It also replaces the
@@ -324,7 +400,13 @@ impl Service {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
         }
         let base = plan.base();
+        let project = find_project(&tx, &plan.project)?.id;
         for (i, item) in items.iter().enumerate() {
+            check_member(&tx, project, &AgentChoice { member: item.member, ..Default::default() })?;
+            if let Some(choice) = &item.reviewers {
+                check_card_reviewers(&tx, project, choice)
+                    .map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
+            }
             if let Some(n) = item.was.filter(|n| *n == 0 || *n > base.len()) {
                 return Err(Error::Invalid(format!("task {}: was {n} is not a position in the last draft", i + 1)));
             }
@@ -382,6 +464,15 @@ impl Service {
         let plan = load_plan(&tx, id)?;
         if plan.state != PlanState::Ready {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        }
+        if let Some(draft) = draft {
+            let project = find_project(&tx, &plan.project)?.id;
+            for (i, d) in draft.items.iter().enumerate() {
+                if let Some(reviewers) = &d.item.reviewers {
+                    check_reviewer_count(&tx, project, reviewers)
+                        .map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
+                }
+            }
         }
         let edits = draft.map(|d| if ask { json(&d.without_comments()) } else { json(d) }).transpose()?;
         tx.execute("UPDATE plans SET edits = ?1 WHERE id = ?2", params![edits.unwrap_or_default(), id])?;
@@ -487,6 +578,29 @@ impl Service {
         }
         let tasks =
             new.into_iter().map(|new| create_task_tx(&tx, actor, &plan.project, new)).collect::<Result<Vec<_>, _>>()?;
+        let project = find_project(&tx, &plan.project)?.id;
+        for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
+            // A member that the human archived after the draft does not stop the approval.
+            let choice = AgentChoice { member: item.member, ..Default::default() };
+            let choice = without_archived(&tx, choice)?;
+            if choice.member.is_some() {
+                check_member(&tx, project, &choice)?;
+                set_task_agent(&tx, task.id, Some(&choice))?;
+            }
+            // An archived member and a removed reviewer stay in the choice and are ignored, as on a card.
+            if let Some(reviewers) = &item.reviewers {
+                for member in &reviewers.members {
+                    let choice = AgentChoice { member: Some(*member), ..Default::default() };
+                    let choice = without_archived(&tx, choice)?;
+                    if choice.member.is_some() {
+                        check_member(&tx, project, &choice)?;
+                    }
+                }
+                check_reviewer_count(&tx, project, reviewers)
+                    .map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
+                set_task_reviewers(&tx, task.id, Some(reviewers))?;
+            }
+        }
         // A card can wait for a later card, so the dependencies come after all the cards.
         for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
             tx.execute(

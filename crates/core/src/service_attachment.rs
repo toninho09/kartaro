@@ -132,6 +132,18 @@ pub(super) fn load_attachments(conn: &Connection, task_id: i64, files: &Path) ->
 }
 
 impl Service {
+    /// The `files/` directory of the attachments.
+    pub fn files_dir(&self) -> &Path {
+        &self.files
+    }
+
+    /// `true` when `file` is an attachment of a task that this connection can see (M-42).
+    pub fn has_attachment(&self, file: &str) -> Result<bool, Error> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM attachments a JOIN tasks t ON t.id = a.task_id
+             JOIN projects p ON p.id = t.project_id WHERE a.file = ?1 AND (?2 IS NULL OR p.key = ?2))";
+        Ok(self.conn.query_row(sql, params![file, scope(&self.conn)?], |r| r.get(0))?)
+    }
+
     /// Attaches the file at `path` to the task (P-19). The file is copied to the `files/`
     /// directory. Any file type is accepted, up to 10 MB.
     /// Reads the file `path` for an attachment. Returns the display name and the bytes.

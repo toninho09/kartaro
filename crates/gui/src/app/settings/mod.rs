@@ -1,17 +1,28 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
-//! `agents`, `budget`, `server` (Git server), `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
+//! `integrations`, `agents`, `budget`, `server` (Git server), `sandbox`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `team`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
 mod budget;
 mod general;
+mod integrations;
+pub(super) use integrations::Calls;
+mod slack;
+pub(super) use slack::SlackForm;
+mod telegram;
+pub(super) use telegram::TelegramForm;
 mod lists;
 mod log;
 mod memory;
+mod ntfy;
 mod project;
 mod prompts;
+mod reviewers;
+mod sandbox;
 mod server;
 mod storage;
+mod team;
+mod team_memory;
 mod workflow;
 mod workflow_flow;
 
@@ -24,8 +35,10 @@ use kartaro_core::journal::OrLog;
 
 pub(in crate::app) use agents::{AgentRow, CommandInputs};
 pub(in crate::app) use log::LogView;
+pub(in crate::app) use sandbox::SandboxForm;
 pub(in crate::app) use server::ServerForm;
 pub(in crate::app) use storage::StorageView;
+pub(in crate::app) use team::TeamForm;
 pub(in crate::app) use workflow::WorkflowForm;
 
 use super::KartaroApp;
@@ -43,6 +56,7 @@ pub(in crate::app) enum SettingsPage {
     General,
     Appearance,
     Notifications,
+    Integrations,
     Agents,
     Prompts,
     Terminals,
@@ -51,8 +65,10 @@ pub(in crate::app) enum SettingsPage {
     Sidebar,
     Project,
     Workflow,
+    Team,
     Budget,
     Server,
+    Sandbox,
     Memory,
     Columns,
     Archived,
@@ -64,6 +80,7 @@ impl SettingsPage {
             Self::General => "General",
             Self::Appearance => "Appearance",
             Self::Notifications => "Notifications",
+            Self::Integrations => "Integrations",
             Self::Agents => "Agents",
             Self::Prompts => "Prompts",
             Self::Terminals => "Terminals",
@@ -72,8 +89,10 @@ impl SettingsPage {
             Self::Sidebar => "Sidebar",
             Self::Project => "Project",
             Self::Workflow => "Workflow",
+            Self::Team => "Team",
             Self::Budget => "Budget",
             Self::Server => "Git server",
+            Self::Sandbox => "Sandbox",
             Self::Memory => "Memory",
             Self::Columns => "Columns",
             Self::Archived => "Archived projects",
@@ -85,6 +104,7 @@ impl SettingsPage {
             Self::General => IconName::Settings.into(),
             Self::Appearance => IconName::Palette.into(),
             Self::Notifications => IconName::Bell.into(),
+            Self::Integrations => IconName::Globe.into(),
             Self::Agents => IconName::Bot.into(),
             Self::Prompts => gpui_kit_assets::IconName::MessageSquare.into(),
             Self::Terminals => Icon::new(gpui_kit_assets::IconName::SquareTerminal),
@@ -93,8 +113,10 @@ impl SettingsPage {
             Self::Sidebar => IconName::PanelLeft.into(),
             Self::Project => IconName::Folder.into(),
             Self::Workflow => Icon::new(gpui_kit_assets::IconName::Workflow),
+            Self::Team => Icon::new(gpui_kit_assets::IconName::Users),
             Self::Budget => Icon::new(gpui_kit_assets::IconName::Wallet),
             Self::Server => Icon::new(gpui_kit_assets::IconName::Server),
+            Self::Sandbox => Icon::new(gpui_kit_assets::IconName::Shield),
             Self::Memory => Icon::new(gpui_kit_assets::IconName::BookOpen),
             Self::Columns => Icon::new(gpui_kit_assets::IconName::Kanban),
             Self::Archived => Icon::new(gpui_kit_assets::IconName::Archive),
@@ -104,13 +126,14 @@ impl SettingsPage {
 
 impl KartaroApp {
     /// The pages of Settings now. Archived projects needs an archived project. The settings dialog of a
-    /// project has only its six pages (G-102, G-159, G-163).
+    /// project has only its eight pages (G-102, G-159, G-163).
     pub(in crate::app) fn settings_pages(&self) -> Vec<SettingsPage> {
         use SettingsPage::*;
         if self.project_edit_key.is_some() {
-            return vec![Project, Workflow, Budget, Server, Memory, Columns];
+            return vec![Project, Workflow, Team, Budget, Server, Sandbox, Memory, Columns];
         }
-        let mut pages = vec![General, Appearance, Notifications, Agents, Prompts, Terminals, Storage, Log, Sidebar];
+        let mut pages =
+            vec![General, Appearance, Notifications, Integrations, Agents, Prompts, Terminals, Storage, Log, Sidebar];
         if !self.archived_projects.is_empty() {
             pages.push(Archived);
         }
@@ -127,6 +150,7 @@ impl KartaroApp {
             SettingsPage::General => self.render_general_page(cx),
             SettingsPage::Appearance => self.render_appearance_page(cx),
             SettingsPage::Notifications => self.render_notifications_page(cx),
+            SettingsPage::Integrations => self.render_integrations_page(cx),
             SettingsPage::Agents => self.render_agents_page(cx),
             SettingsPage::Prompts => self.render_prompts_page(cx),
             SettingsPage::Terminals => self.render_terminals_page(cx),
@@ -135,8 +159,10 @@ impl KartaroApp {
             SettingsPage::Sidebar => self.render_sidebar_page(cx),
             SettingsPage::Project => self.render_project_page(cx),
             SettingsPage::Workflow => self.render_workflow_page(cx),
+            SettingsPage::Team => self.render_team_page(cx),
             SettingsPage::Budget => self.render_budget_page(cx),
             SettingsPage::Server => self.render_server_page(cx),
+            SettingsPage::Sandbox => self.render_sandbox_page(cx),
             SettingsPage::Memory => self.render_memory_page(cx),
             SettingsPage::Columns => self.render_columns_page(cx),
             SettingsPage::Archived => self.render_archived_page(cx),
@@ -177,6 +203,10 @@ impl KartaroApp {
                             this.save_limits(window, cx);
                         }
                         this.settings_page = p;
+                        if p == SettingsPage::Integrations {
+                            this.reload_integrations();
+                            this.check_git_logins(cx);
+                        }
                         if p == SettingsPage::Storage {
                             this.refresh_storage(cx);
                         }
@@ -220,7 +250,15 @@ impl KartaroApp {
         let edited = differs(&self.my_tasks_input, &gui.my_tasks_query, cx)
             || differs(&self.terminal_font_input, &gui.terminal_font_size().to_string(), cx)
             || differs(&self.terminal_idle_input, &gui.terminal_idle().as_secs().to_string(), cx)
-            || differs(&self.code_font_input, &gui.code_font_size().to_string(), cx);
+            || differs(&self.code_font_input, &gui.code_font_size().to_string(), cx)
+            || differs(&self.alert_command_input, &self.config.alerts.command, cx)
+            || differs(&self.telegram_token_input, "", cx)
+            || differs(&self.slack_webhook_input, "", cx)
+            || differs(&self.slack_token_input, "", cx)
+            || differs(&self.ntfy_server_input, &self.config.integrations.ntfy.server, cx)
+            || differs(&self.ntfy_topic_input, "", cx)
+            || differs(&self.ntfy_token_input, "", cx)
+            || differs(&self.alert_delay_input, &self.config.alerts.delay_minutes.to_string(), cx);
         edited || self.agents_have_changes(cx) || self.prompts_have_changes(cx) || self.project_has_changes(cx)
     }
 
@@ -237,6 +275,8 @@ impl KartaroApp {
             || self.workflow_has_changes(cx)
             || self.server_has_changes(cx)
             || self.memory_has_changes(cx)
+            || self.team_has_changes(cx)
+            || self.sandbox_has_changes(cx)
     }
 
     /// Reads the list of archived projects of the Settings dialog. `open_settings_dialog` and the
@@ -246,6 +286,8 @@ impl KartaroApp {
             self.svc.list_archived_projects().or_log("read.list_archived_projects").unwrap_or_default();
         self.reload_workflow();
         self.reload_memory();
+        self.reload_team();
+        self.reload_integrations();
     }
 
     /// Closes the dialog after a save. When a Settings page opened the dialog, Settings opens
@@ -270,7 +312,12 @@ fn page(groups: impl IntoIterator<Item = AnyElement>) -> AnyElement {
 }
 
 /// A group of a page: an icon and a title, then the content in a rounded box (G-78).
-fn settings_group(icon: Icon, title: &'static str, content: impl IntoElement, cx: &gpui::App) -> AnyElement {
+fn settings_group(
+    icon: Icon,
+    title: impl Into<gpui::SharedString>,
+    content: impl IntoElement,
+    cx: &gpui::App,
+) -> AnyElement {
     let theme = cx.theme();
     let accent = theme::hex(theme::ACCENT);
     v_flex()
@@ -288,7 +335,7 @@ fn settings_group(icon: Icon, title: &'static str, content: impl IntoElement, cx
                         .bg(accent.opacity(0.14))
                         .child(icon.xsmall().text_color(accent)),
                 )
-                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title)),
+                .child(div().text_sm().font_weight(gpui::FontWeight::SEMIBOLD).child(title.into())),
         )
         .child(
             div()

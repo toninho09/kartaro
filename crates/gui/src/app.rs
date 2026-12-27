@@ -20,11 +20,13 @@ mod costs;
 mod detail;
 mod dialogs;
 mod filter_box;
+mod first_commit;
 mod floating;
 mod guide;
 mod header;
 mod inbox;
 mod issues;
+mod members;
 mod memory;
 mod merge;
 mod merge_queue;
@@ -38,6 +40,7 @@ mod reload;
 mod request;
 mod revert;
 mod review;
+mod reviewer_picker;
 mod schedules;
 mod selection;
 mod settings;
@@ -67,8 +70,8 @@ use gpui_component::{ActiveTheme, Icon, IconName, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
-    ActivityItem, Attention, CardBranch, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState,
-    TaskUpdate, db, now,
+    ActivityItem, Attention, CardBranch, CardReviewers, HUMAN, InboxItem, Project, Service, Status, Step, Task,
+    TaskDetail, TaskState, TaskUpdate, Workflow, db, now,
 };
 
 use crate::platform::primary_key;
@@ -179,6 +182,22 @@ struct NewCardForm {
     /// The parent of a new subtask (P-30).
     parent: Option<String>,
     error: Option<SharedString>,
+    /// The key of the project of `reviewers` and `workflow`.
+    project: String,
+    /// The reviewers that the human chose (P-142). `None`: the card follows the project.
+    reviewers: Option<CardReviewers>,
+    /// The workflow of the project. The renders run no SQL (G-67).
+    workflow: Option<Workflow>,
+}
+
+impl NewCardForm {
+    /// The members and the reviewers belong to one project, so a different project drops the choice.
+    fn set_project(&mut self, key: &str) {
+        if self.project != key {
+            self.project = key.to_string();
+            self.reviewers = None;
+        }
+    }
 }
 
 /// The view of the main area. `KartaroApp::current` gives its project, or all the projects (G-159).
@@ -265,6 +284,28 @@ pub struct KartaroApp {
     search: Entity<InputState>,
     project_name_input: Entity<InputState>,
     my_tasks_input: Entity<InputState>,
+    /// The command of the external alerts and the minutes of "When nobody acts" in Settings (P-108).
+    alert_command_input: Entity<InputState>,
+    alert_delay_input: Entity<InputState>,
+    telegram_token_input: Entity<InputState>,
+    telegram: settings::TelegramForm,
+    slack_webhook_input: Entity<InputState>,
+    slack_token_input: Entity<InputState>,
+    slack_search_input: Entity<InputState>,
+    slack: settings::SlackForm,
+    ntfy_server_input: Entity<InputState>,
+    ntfy_topic_input: Entity<InputState>,
+    ntfy_token_input: Entity<InputState>,
+    ntfy: settings::Calls,
+    /// `true` while the test of the alert command runs.
+    alert_testing: bool,
+    /// The last send of each destination, for the page Integrations.
+    alert_last: Vec<kartaro_core::LastDelivery>,
+    secrets: kartaro_core::secrets::Secrets,
+    /// The destination of the page Integrations that is open.
+    integration_open: Option<kartaro_core::config::Destination>,
+    /// The logins of `gh` and `glab`. `None`: the check runs.
+    git_logins: Option<Vec<(kartaro_core::forge::ForgeKind, kartaro_core::forge::CliLogin)>>,
     wip_limit_input: Entity<InputState>,
     /// The check command of the project and its time limit in Settings (P-29).
     check_command_input: Entity<InputState>,
@@ -292,7 +333,11 @@ pub struct KartaroApp {
     /// The cards in review that have a branch to merge (P-34).
     review_branches: HashMap<i64, CardBranch>,
     /// The cards in review that the reviewer agent approved, with the agent name (G-138).
-    agent_approvals: HashMap<i64, String>,
+    agent_approvals: HashMap<i64, Vec<String>>,
+    /// The reviewers of the cards in `review` with 2 or more of them (P-124).
+    review_progress: HashMap<i64, Vec<kartaro_core::ReviewerProgress>>,
+    /// The active runs that `board_runs` does not have: the other reviewers that work on a card.
+    other_runs: Vec<kartaro_core::Run>,
     merge_form: Option<merge::MergeForm>,
     revert_form: Option<revert::RevertForm>,
     request_form: Option<request::RequestForm>,
@@ -314,6 +359,9 @@ pub struct KartaroApp {
     merge_queue: Vec<kartaro_core::QueuedMerge>,
     /// The memory of the projects (P-43).
     memory_form: memory::MemoryForm,
+    team_form: settings::TeamForm,
+    /// The page Sandbox of the settings of a project.
+    sandbox_form: settings::SandboxForm,
     /// The open plans (P-35), the goal dialog and the page of a plan.
     plans: Vec<kartaro_core::Plan>,
     /// The revision of each open plan at the last read. A higher revision sends a notification.
@@ -325,8 +373,22 @@ pub struct KartaroApp {
     guide: guide::GuideState,
     /// The plans of the project of the board (P-38).
     project_plans: Vec<kartaro_core::PlanProgress>,
+    /// The phases of the cards of the plans, by card ID. Only the tab "Plans" reads them.
+    plan_timelines: std::collections::HashMap<i64, kartaro_core::timeline::CardTimeline>,
     /// The tab "Plans", when it is open.
     plans_view: Option<plan::PlansView>,
+    /// The page of each project when the human left it (G-195). A project on its board has no entry.
+    last_pages: HashMap<i64, navigation::ProjectPage>,
+    /// The list of the plans shows the chart "Timeline".
+    plans_roadmap: bool,
+    /// The scales of the charts of one plan and of all the plans.
+    plan_zoom: plan::Zoom,
+    /// The timeline of the card of the task dialog, and the scale of its chart (G-190).
+    card_line: Option<kartaro_core::timeline::CardTimeline>,
+    card_zoom: plan::Zoom,
+    roadmap_zoom: plan::Zoom,
+    /// The plans that show their cards on that chart.
+    expanded_plans: std::collections::HashSet<i64>,
     /// The section "Archived" of the tab "Plans" is open. It is not saved.
     archived_plans_open: bool,
     /// The plan of the dialog "Archive plan".
@@ -340,16 +402,30 @@ pub struct KartaroApp {
     costs: costs::CostsView,
     /// The page "Conversations" (P-89).
     chats: chats::ChatsView,
+    window_active: bool,
     /// The use of the agents of each card, by task ID.
     card_costs: HashMap<i64, kartaro_core::Spent>,
     /// What the notifications know from the last reads (G-154).
     alerts: alerts::Alerts,
     /// The failed runs of the last reload. `None` before the first reload.
     failed_runs: Option<HashSet<i64>>,
-    title_input: Entity<InputState>,
+    /// The title wraps, so a long title shows in full.
+    title_input: Entity<TextareaState>,
     tags_input: Entity<InputState>,
+    /// The members of all the teams, also the archived ones (P-138).
+    members: Vec<kartaro_core::Member>,
+    /// The members that review in the workflow of their project.
+    reviewing: HashSet<i64>,
     /// The agent of the open card (P-41).
     card_picker: Entity<AgentPicker>,
+    /// The "Reviewers" field of the task dialog (P-142).
+    reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
+    /// The "Reviewers" field of the draft card of a plan.
+    plan_reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
+    /// The "Reviewers" field of the "New card" dialog.
+    new_reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
+    /// The workflow of the open card and its reviewers.
+    detail_reviewers: Option<(kartaro_core::Workflow, kartaro_core::EffectiveReviewers)>,
     /// The models and the profiles that the agent CLIs gave (P-44).
     agent_lists: HashMap<AgentListKey, AgentList>,
     /// The defaults of each CLI in Settings → Agents (P-44).
@@ -380,6 +456,8 @@ pub struct KartaroApp {
     project_form: Option<(Entity<InputState>, Entity<InputState>)>,
     /// The repository folder of the "New project" dialog (G-96).
     project_folder: Option<PathBuf>,
+    /// The git state of `project_folder` (G-173).
+    folder_git: first_commit::FolderGit,
     /// The autonomy of the "New project" dialog (P-84). `None` = the user did not select one.
     project_mode: Option<kartaro_core::Autonomy>,
     /// The user permits all the commands of the agents of the new project.

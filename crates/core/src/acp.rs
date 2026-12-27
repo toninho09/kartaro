@@ -18,8 +18,10 @@ pub(crate) use form::Asks;
 use form::Form;
 pub use form::TalkTools;
 
-use crate::journal::OrLog;
-use crate::{AcpRequest, AcpRequestKind, AgentChoice, Answer, Error, Service, TalkQuestion, connect, db, platform};
+use crate::journal::{self, OrLog};
+use crate::{
+    AcpRequest, AcpRequestKind, AgentChoice, Answer, Error, Service, TalkQuestion, connect, db, files, platform,
+};
 
 /// The time between two looks at the database.
 const POLL: Duration = Duration::from_millis(250);
@@ -31,6 +33,16 @@ const CLOSE_GRACE: Duration = Duration::from_secs(30);
 /// The file with the events of the conversation `session`: one JSON value for each line.
 pub fn events_path(home: &Path, session: i64) -> PathBuf {
     crate::dispatch::runs_dir(home).join(format!("acp-{session}.jsonl"))
+}
+
+/// Writes the error of a process that failed in the events, so the conversation shows it. `output` is its
+/// error output: the last line has the cause.
+pub(crate) fn write_failure(events: &Path, output: &str) -> std::io::Result<()> {
+    let line = output.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("no error text");
+    let text = format!("The process of the agent failed: {}", line.trim_start_matches("Error: "));
+    let at = crate::now();
+    let lines = format!("{}\n{}\n", json!({"kind": "error", "text": text, "at": at}), json!({"kind": "end", "at": at}));
+    platform::open_log(events)?.write_all(lines.as_bytes())
 }
 
 /// The end of the first message to an agent with the tools in its own settings. It can have another question
@@ -45,6 +57,9 @@ pub(crate) struct Job {
     /// The text before the first prompt (P-89). The view of the conversation shows it apart. Empty = none.
     #[serde(default)]
     pub context: String,
+    /// The context of the member (P-133). It goes with the first turn, also when that is a command. Empty = none.
+    #[serde(default)]
+    pub member_context: String,
     pub choice: AgentChoice,
     /// Kartaro permits each request one time (P-79).
     pub skip: bool,
@@ -80,6 +95,9 @@ pub(crate) struct Limits<'a> {
     pub fail: bool,
     /// The time that a finished conversation stays open.
     pub grace: Duration,
+    /// A conversation of a project (P-114): after `grace` with no work, `close_idle_chat` decides, not
+    /// `finished`. An agent that cannot continue stays open.
+    pub idle_chat: bool,
 }
 
 impl Limits<'_> {
@@ -92,6 +110,8 @@ pub(crate) struct Talk<'a> {
     /// The row in `agent_sessions`.
     row: i64,
     session: String,
+    /// The folder of the conversation.
+    folder: PathBuf,
     input: ChildStdin,
     lines: Receiver<String>,
     events: File,
@@ -101,9 +121,13 @@ pub(crate) struct Talk<'a> {
     asks: Asks,
     /// The open requests of the agent: the row and the ID of the JSON-RPC request.
     asked: HashMap<i64, (Value, Asked)>,
+    /// The names of the commands of the agent, from the last `available_commands_update`.
+    commands: Vec<String>,
     /// `session/load` sends the old messages again.
     replay: bool,
     prompting: bool,
+    /// The agent can continue this conversation in a new process.
+    resumes: bool,
     /// The agent closed its input or its output.
     died: bool,
     polled: Instant,
@@ -129,10 +153,14 @@ impl<'a> Talk<'a> {
                 line.clear();
             }
         });
+        // Before the agent sends its list, the list of the conversation is the last one in the events.
+        let commands = last_commands(events);
         Ok(Self {
+            commands,
             svc,
             row,
             session: String::new(),
+            folder: PathBuf::new(),
             input,
             lines,
             events: platform::open_log(events)?,
@@ -143,6 +171,7 @@ impl<'a> Talk<'a> {
             asked: HashMap::new(),
             replay: false,
             prompting: false,
+            resumes: false,
             died: false,
             polled: Instant::now(),
         })
@@ -150,10 +179,8 @@ impl<'a> Talk<'a> {
 
     /// Starts or continues the conversation `old`, sends the prompt and waits for its end.
     pub(crate) fn run(&mut self, job: &Job, old: &str, folder: &Path) -> End {
-        let end = self
-            .open(&job.choice, old, folder)
-            .and_then(|()| self.turns(&job.context, &job.prompt))
-            .unwrap_or_else(|end| end);
+        self.folder = folder.to_path_buf();
+        let end = self.open(&job.choice, old, folder).and_then(|()| self.turns(job)).unwrap_or_else(|end| end);
         if let End::Failed(text) = &end {
             self.event(json!({"kind": "error", "text": text}));
         }
@@ -171,6 +198,9 @@ impl<'a> Talk<'a> {
         if agent["protocolVersion"] != 1 {
             return Err(End::Failed(format!("the agent has version {} of ACP, not 1", agent["protocolVersion"])));
         }
+        let able = &agent["agentCapabilities"];
+        let resume = able["sessionCapabilities"]["resume"].is_object();
+        self.resumes = resume || able["loadSession"] == true;
         // The agent has the MCP server of Kartaro in its own settings. This one has only the tools of the conversation.
         let mut servers = Vec::new();
         let tools = TalkTools::of(&self.svc.session(self.row).map_err(failed)?);
@@ -181,19 +211,15 @@ impl<'a> Talk<'a> {
             servers.push(json!({"name": form::SERVER, "command": exe, "args": args, "env": env}));
         }
         let mut params = json!({"cwd": folder, "mcpServers": servers});
-        let mut opened = if old.is_empty() {
+        let opened = if old.is_empty() {
             let new = self.call("session/new", params)?;
             self.session = new["sessionId"].as_str().unwrap_or_default().to_string();
             new
         } else {
-            let able = &agent["agentCapabilities"];
-            let method = if able["sessionCapabilities"]["resume"].is_object() {
-                "session/resume"
-            } else if able["loadSession"] == true {
-                "session/load"
-            } else {
+            if !self.resumes {
                 return Err(End::Failed("the agent cannot continue its conversation; start over".into()));
-            };
+            }
+            let method = if resume { "session/resume" } else { "session/load" };
             self.session = old.to_string();
             params["sessionId"] = old.into();
             self.replay = true;
@@ -205,40 +231,60 @@ impl<'a> Talk<'a> {
             return Err(End::Failed("the agent gave no session ID".into()));
         }
         self.svc.save_talk_id(self.row, &self.session).map_err(failed)?;
-        for (category, name, value) in [("model", "model", &choice.model), ("thought_level", "effort", &choice.effort)]
-        {
+        // The answer of `session/set_config_option` has all the options with their current values.
+        let mut options = opened["configOptions"].as_array().cloned().unwrap_or_default();
+        let chosen = [("model", "model", &choice.model), ("thought_level", "effort", &choice.effort)];
+        for (category, name, value) in chosen {
             if value.is_empty() {
                 continue;
             }
-            let options = opened["configOptions"].as_array().cloned().unwrap_or_default();
-            let Some(option) = options.iter().find(|o| o["category"] == category) else {
+            let Some(at) = options.iter().position(|o| o["category"] == category) else {
                 return Err(End::Failed(format!("the agent cannot take the {name} {value}")));
             };
-            let value = full_value(&option["options"], value);
-            if option["currentValue"] == value {
+            let value = full_value(&options[at]["options"], value).to_string();
+            if options[at]["currentValue"] == value {
                 continue;
             }
-            let params = json!({"sessionId": self.session, "configId": option["id"], "value": value});
-            opened = self.call("session/set_config_option", params).map_err(|end| match end {
+            let params = json!({"sessionId": self.session, "configId": options[at]["id"], "value": value});
+            let mut answer = self.call("session/set_config_option", params).map_err(|end| match end {
                 End::Failed(e) => End::Failed(format!("the agent cannot take the {name} {value}: {e}")),
                 end => end,
             })?;
+            match answer["configOptions"].take() {
+                Value::Array(all) if !all.is_empty() => options = all,
+                // No list: the value that Kartaro applied stays.
+                _ => options[at]["currentValue"] = value.into(),
+            }
         }
+        // The model and the effort in use. A later change comes as an `update` of the agent.
+        let mut setup = json!({"kind": "setup"});
+        for (category, key, value) in chosen {
+            let current = options.iter().find(|o| o["category"] == category).and_then(|o| o["currentValue"].as_str());
+            if let Some(value) = current.or(Some(value.as_str())).filter(|v| !v.is_empty()) {
+                setup[key] = value.into();
+            }
+        }
+        self.event(setup);
         Ok(())
     }
 
-    fn turns(&mut self, context: &str, prompt: &str) -> Result<End, End> {
-        let mut context = context.to_string();
+    fn turns(&mut self, job: &Job) -> Result<End, End> {
+        let mut member = job.member_context.clone();
+        let mut context = job.context.clone();
         let mut hint = if self.asks == Asks::Env { ASK_HINT } else { "" };
-        let mut message = Some(prompt.to_string()).filter(|p| !p.is_empty());
+        let mut message = Some(job.prompt.clone()).filter(|p| !p.is_empty());
         let mut idle = Instant::now();
         loop {
-            if let Some(text) = message.take() {
+            if let Some(text) = message.take_if(|m| self.is_command(m)) {
+                // A command goes first: only the context of the member goes with it, after it. The context of the
+                // project, the news and the hint wait for a normal message.
+                self.turn("", &text, &std::mem::take(&mut member), "")?;
+                idle = Instant::now();
+            } else if let Some(text) = message.take() {
                 let news = self.svc.take_chat_news(self.row).map_err(failed)?;
-                if !news.is_empty() {
-                    context = if context.is_empty() { news } else { format!("{context}\n\n{news}") };
-                }
-                self.turn(&std::mem::take(&mut context), &text, std::mem::take(&mut hint))?;
+                let before = [std::mem::take(&mut member), std::mem::take(&mut context), news];
+                let before = before.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
+                self.turn(&before, &text, "", std::mem::take(&mut hint))?;
                 idle = Instant::now();
             }
             self.svc.set_talk_turn(self.row, "idle").map_err(failed)?;
@@ -267,7 +313,7 @@ impl<'a> Talk<'a> {
                 return Ok(End::Closed);
             }
             if message.is_none() {
-                if (self.limits.finished)(self.svc) && idle.elapsed() >= self.limits.grace {
+                if idle.elapsed() >= self.limits.grace && self.may_close() {
                     return Ok(End::Closed);
                 }
                 self.wait(POLL)?;
@@ -275,21 +321,46 @@ impl<'a> Talk<'a> {
         }
     }
 
-    /// One prompt and its answer. The agent gets `context` before `text` and `hint` after it. The
-    /// conversation does not show `hint`.
-    fn turn(&mut self, context: &str, text: &str, hint: &str) -> Result<(), End> {
+    /// The message starts with `/` and the name of a command that the agent has.
+    fn is_command(&self, text: &str) -> bool {
+        let name = text.strip_prefix('/').and_then(|t| t.split(char::is_whitespace).next());
+        name.is_some_and(|name| self.commands.iter().any(|c| c == name))
+    }
+
+    fn may_close(&mut self) -> bool {
+        if !self.limits.idle_chat {
+            return (self.limits.finished)(self.svc);
+        }
+        let close = self.resumes && self.svc.close_idle_chat(self.row).or_log("acp.idle").unwrap_or_default();
+        if close {
+            journal::info("agent.idle", "", format!("conversation {}: closed because it was idle", self.row));
+        }
+        close
+    }
+
+    /// One prompt and its answer. The agent gets `context` before `text`, then `after` and `hint` after it. The
+    /// conversation shows `context` and `after` apart, and does not show `hint`. Each `@path` of `text` also goes as a link, but not with a command.
+    fn turn(&mut self, context: &str, text: &str, after: &str, hint: &str) -> Result<(), End> {
         self.svc.set_talk_turn(self.row, "working").map_err(failed)?;
         let mut full = text.to_string();
         if !context.is_empty() {
             self.event(json!({"kind": "context", "text": context}));
             full = format!("{context}\n\n{text}");
         }
+        if !after.is_empty() {
+            self.event(json!({"kind": "context", "text": after}));
+            full = format!("{full}\n\n{after}");
+        }
         if !hint.is_empty() {
             full = format!("{full}\n\n{hint}");
         }
         self.event(json!({"kind": "user", "text": text}));
         self.prompting = true;
-        let prompt = json!([{"type": "text", "text": full}]);
+        let mut prompt = vec![json!({"type": "text", "text": full})];
+        if !self.is_command(text) {
+            let link = |m: files::Mention| json!({"type": "resource_link", "uri": m.uri, "name": m.name});
+            prompt.extend(files::mentions(&self.folder, text).into_iter().map(link));
+        }
         let result = self.call("session/prompt", json!({"sessionId": self.session, "prompt": prompt}));
         self.prompting = false;
         // Nothing waits for these answers anymore.
@@ -365,8 +436,16 @@ impl<'a> Talk<'a> {
         let Ok(message) = serde_json::from_str::<Value>(&line) else { return Ok(None) };
         let Some(method) = message["method"].as_str() else { return Ok(Some(message)) };
         match (method, message.get("id")) {
-            ("session/update", _) if !self.replay => {
-                self.event(json!({"kind": "update", "update": message["params"]["update"]}));
+            ("session/update", _) => {
+                let update = &message["params"]["update"];
+                let commands = command_names(update);
+                // A replay sends the old messages again, but the list of commands is the current one.
+                if !self.replay || commands.is_some() {
+                    self.event(json!({"kind": "update", "update": update}));
+                }
+                if let Some(commands) = commands {
+                    self.commands = commands;
+                }
             }
             ("session/request_permission", Some(id)) => self.ask(id.clone(), &message["params"])?,
             ("elicitation/create", Some(id)) if self.asks == Asks::Form => {
@@ -566,6 +645,24 @@ fn full_value<'a>(options: &'a Value, name: &'a str) -> &'a str {
         (Some(value), None) => value,
         _ => name,
     }
+}
+
+/// The names in an `available_commands_update`. `None` for another update.
+fn command_names(update: &Value) -> Option<Vec<String>> {
+    if update["sessionUpdate"] != "available_commands_update" {
+        return None;
+    }
+    let list = update["availableCommands"].as_array().into_iter().flatten();
+    Some(list.filter_map(|c| c["name"].as_str()).map(String::from).collect())
+}
+
+/// The names in the last list of commands of the events. Empty when there is none.
+fn last_commands(events: &Path) -> Vec<String> {
+    let Ok(file) = File::open(events) else { return Vec::new() };
+    let lines = BufReader::new(file).lines().map_while(Result::ok);
+    let names = |line: String| command_names(&serde_json::from_str::<Value>(&line).ok()?["update"]);
+    // Only the lines with a list are parsed: the file can be large.
+    lines.filter(|l| l.contains("\"available_commands_update\"")).filter_map(names).last().unwrap_or_default()
 }
 
 /// The cost in the last usage update of the events, in US dollars. It counts from the start of the conversation.

@@ -95,6 +95,8 @@ impl KartaroApp {
         let mut list = v_flex().gap_2();
         for a in attachments {
             let (id, name) = (a.id, a.name.clone());
+            let path = std::path::PathBuf::from(&a.file);
+            let opens = opens_safely(&path);
             let thumb = if a.mime.starts_with("image/") {
                 div()
                     .flex_none()
@@ -103,7 +105,7 @@ impl KartaroApp {
                     .border_1()
                     .border_color(theme.border)
                     .overflow_hidden()
-                    .child(img(std::path::PathBuf::from(&a.file)).size_full().object_fit(gpui::ObjectFit::Contain))
+                    .child(img(path.clone()).size_full().object_fit(gpui::ObjectFit::Contain))
                     .into_any_element()
             } else {
                 div()
@@ -123,7 +125,12 @@ impl KartaroApp {
                     .id(("attachment", a.id as u64))
                     .gap_3()
                     .items_center()
-                    .child(thumb)
+                    .child(div().id(("attachment-thumb", a.id as u64)).flex_none().child(thumb).when(opens, |d| {
+                        let path = path.clone();
+                        d.cursor_pointer()
+                            .tooltip(tooltip_text("Open"))
+                            .on_click(move |_, _, cx| cx.open_with_system(&path))
+                    }))
                     .child(
                         v_flex()
                             .flex_1()
@@ -139,6 +146,23 @@ impl KartaroApp {
                                     .tooltip(tooltip_text(a.file.clone()))
                                     .child(format!("{} · {}", size_text(a.size), a.file)),
                             ),
+                    )
+                    .when(opens, |d| {
+                        let path = path.clone();
+                        d.child(
+                            Button::new(("open-attachment", a.id as u64))
+                                .label("Open")
+                                .ghost()
+                                .xsmall()
+                                .on_click(move |_, _, cx| cx.open_with_system(&path)),
+                        )
+                    })
+                    .child(
+                        Button::new(("show-attachment", a.id as u64))
+                            .label("Show in folder")
+                            .ghost()
+                            .xsmall()
+                            .on_click(move |_, _, cx| cx.reveal_path(&path)),
                     )
                     .child(
                         Button::new(("delete-attachment", a.id as u64))
@@ -179,11 +203,43 @@ pub(super) fn has_file_payload(item: &ClipboardItem) -> bool {
     })
 }
 
+/// The file types that "Open" gives to the app of the system (G-196). An agent can attach a file, so
+/// a type that can start a program is not here.
+const OPEN_TYPES: [&str; 37] = [
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "ico", "tif", "tiff", "pdf", "txt", "md", "log", "csv",
+    "tsv", "json", "yaml", "yml", "toml", "xml", "html", "htm", "diff", "patch", "docx", "xlsx", "pptx", "mp4", "webm",
+    "mov", "mp3", "wav", "ogg", "flac", "m4a",
+];
+
+/// `true` when the system can open the file and not run it.
+fn opens_safely(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| OPEN_TYPES.iter().any(|allowed| e.eq_ignore_ascii_case(allowed)))
+}
+
 /// The Markdown reference of an attachment: an image or a link.
 fn attachment_markdown(a: &Attachment) -> String {
     if a.mime.starts_with("image/") {
         format!("![{}]({})", a.name, a.file)
     } else {
         format!("[{}]({})", a.name, a.file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::opens_safely;
+
+    #[test]
+    fn a_file_that_can_run_does_not_open() {
+        for name in ["a.png", "a.PDF", "report.final.txt"] {
+            assert!(opens_safely(Path::new(name)), "{name}");
+        }
+        for name in ["a.desktop", "a.command", "a.exe", "a.js", "a.sh", "a.png.bat", "Makefile", ".png"] {
+            assert!(!opens_safely(Path::new(name)), "{name}");
+        }
     }
 }

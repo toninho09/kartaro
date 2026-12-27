@@ -23,6 +23,8 @@ use kartaro_core::{
 use kartaro_core::{config, connect, run, session};
 
 use super::dialogs::{PendingDiscard, TASK_W};
+use super::members::warning_line;
+use super::reviewer_picker::warning_text;
 use crate::theme::px;
 
 mod agent;
@@ -31,11 +33,12 @@ mod fields;
 mod menus;
 mod new_card;
 mod text;
+mod timeline;
 
 pub(super) use agent::{RunTarget, can_run, mode_label, run_label, run_modes};
 pub(super) use attachments::PasteTarget;
 use attachments::has_file_payload;
-use fields::{property, ref_chip, ref_links, status_pill};
+use fields::{plan_link, property, ref_chip, ref_links, status_pill};
 use menus::status_menu;
 pub(super) use menus::{fill_task_menu, priority_menu};
 pub(super) use text::{markdown, rich_text, segment};
@@ -183,9 +186,14 @@ impl KartaroApp {
             .child(property(Lucide::CircleUser, "Owner", owner, cx))
             .child(property(Lucide::User, "Human only", human.into_any_element(), cx))
             .when(self.detail_agent, |d| d.child(property(Lucide::Bot, "Agent", self.agent_field(t, cx), cx)))
+            .child(property(Lucide::Users, "Reviewers", self.reviewers_field(t, cx), cx))
             .child(property(Lucide::Tag, "Tags", Input::new(&self.tags_input).small().into_any_element(), cx))
             .child(property(Lucide::Link, "Waits on", self.waits_field(Some(t), cx), cx))
             .child(property(Lucide::ListChecks, "Steps", self.steps_field(cx), cx));
+        if let Some(plan) = &d.plan {
+            let link = plan_link(plan, t.project_id, cx);
+            properties = properties.child(property(Lucide::ListOrdered, "Plan", link, cx));
+        }
         // One level of subtasks (P-30): a task with subtasks has no parent, and a subtask has no subtasks.
         if t.children.1 == 0 {
             properties = properties.child(property(Lucide::CornerDownRight, "Parent", self.parent_field(t, cx), cx));
@@ -390,6 +398,7 @@ impl KartaroApp {
             .children(self.request_section(d.task.id, d.plan.as_ref().map(|p| p.id), cx))
             .children(self.runs_section(&d, cx))
             .children(self.conversation_section(&d, cx))
+            .children(self.timeline_section(&d.task, cx))
             .child(
                 v_flex()
                     .gap_3()
@@ -682,7 +691,6 @@ impl KartaroApp {
     fn sync_detail_fields(&mut self, t: &Task, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut base) = self.detail_baseline.clone() else { return };
         let mut fields = [
-            (&self.title_input, &mut base.title, t.title.clone()),
             (&self.tags_input, &mut base.tags, t.tags.join(", ")),
             (&self.waits_input, &mut base.waits, t.waits_on.join(", ")),
             (&self.parent_input, &mut base.parent, t.parent.clone().unwrap_or_default()),
@@ -692,6 +700,10 @@ impl KartaroApp {
                 input.update(cx, |s, cx| s.set_value(new.clone(), window, cx));
                 **base = new.clone();
             }
+        }
+        if base.title != t.title && self.title_input.read(cx).value().as_str() == base.title {
+            self.title_input.update(cx, |s, cx| s.set_value(t.title.clone(), window, cx));
+            base.title = t.title.clone();
         }
         if base.description != t.description && self.description.read(cx).value().as_str() == base.description {
             self.description.update(cx, |s, cx| s.set_value(t.description.clone(), window, cx));
@@ -721,6 +733,24 @@ impl KartaroApp {
         let choice = t.agent.clone().unwrap_or_default();
         self.card_picker.update(cx, |p, cx| p.sync(&choice, None, Some(&t.project), cx));
         self.card_picker.clone().into_any_element()
+    }
+
+    /// The reviewers of this card and the warnings of the core (P-142).
+    fn reviewers_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
+        let Some((wf, now)) = &self.detail_reviewers else { return muted("Cannot read the reviewers.", cx) };
+        self.reviewer_picker.update(cx, |p, _| p.sync(&t.project, wf, t.reviewers.as_ref()));
+        let warnings = now.warnings.iter().map(|w| warning_line(warning_text(w)));
+        let color = cx.theme().muted_foreground;
+        let next = (t.status == Status::Review)
+            .then(|| div().text_xs().text_color(color).child("A change applies to the next review round."));
+        v_flex()
+            .w_full()
+            .py_1()
+            .gap_1()
+            .child(self.reviewer_picker.clone())
+            .children(warnings)
+            .children(next)
+            .into_any_element()
     }
 
     // --------------------------------------------------------- new card dialog
@@ -791,15 +821,17 @@ impl KartaroApp {
             }))
             .child(
                 div()
+                    // A `Textarea` keeps its inner padding. This margin aligns the title with the other rows.
+                    // The padding does not change with the zoom, thus the margin uses `gpui::px`.
+                    .mx(gpui::px(-12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     // The default line has the height of the text, so the font of Windows loses the end of a "g".
                     .child(
-                        Input::new(&self.title_input)
+                        Textarea::new(&self.title_input)
                             .appearance(false)
                             .large()
                             .text_xl()
-                            .line_height(gpui::relative(1.4))
-                            .px_0(),
+                            .line_height(gpui::relative(1.4)),
                     ),
             )
             .child(

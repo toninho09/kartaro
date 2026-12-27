@@ -25,6 +25,7 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 | Move a task | Drag the card, or the Status menu in the task dialog. |
 | Release a task | "Release" next to the owner in the task dialog. |
 | Edit a task | Task dialog fields, then "Save". |
+| Open the plan of a card | Click the plan mark (`#21`) of the card. It does not open the task or change the selected card (G-179). A batch selection clears, because the board is no longer on the screen. |
 | Filter by tag or priority | Click a tag or the priority of a card: the filter box gets `tag:<tag>` or `priority:P<n>`, or loses the term when it is already there (G-33). |
 | Approve a review task | Task dialog "Approve", or the check button on the card (hover or selected). The task goes to Done. |
 | Request changes on a review task | Enter a comment in the task dialog. Select "Request changes" to save the comment and move the task to Todo. |
@@ -63,7 +64,7 @@ A selected card has a blue border and a check mark. While there is a selection, 
 | `u` | Show "My tasks". |
 | `a` | Show "Agents". |
 | `p` | Open the project switcher. `Enter` opens the first match (G-159). |
-| `cmd-1` … `cmd-9` | Open the board of a project, in the order of the switcher. They do nothing when a dialog is open (G-159). |
+| `cmd-1` … `cmd-9` | Open a project with its last page, in the order of the switcher (G-195). The number of the open project shows its board. They do nothing when a dialog is open (G-159). |
 | `Shift+A` | Approve the selected card in Review (G-135). |
 | `Shift+R` | Request changes for the selected card in Review: it opens the dialog with the focus in the comment box. |
 | `cmd-z` | Undo the last human change of a card (move or field edit). |

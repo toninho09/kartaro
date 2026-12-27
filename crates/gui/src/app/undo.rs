@@ -127,6 +127,7 @@ pub(super) fn matches_update(task: &Task, up: &TaskUpdate) -> bool {
         && up.waits_on.as_ref().is_none_or(|v| &task.waits_on == v)
         && up.human.is_none_or(|v| task.human == v)
         && up.agent.as_ref().is_none_or(|v| &task.agent == v)
+        && up.reviewers.as_ref().is_none_or(|v| &task.reviewers == v)
 }
 
 /// The Undo entry for a field change from `before` to `after`. `None` when no field changes.
@@ -160,6 +161,10 @@ pub(super) fn edit_undo(before: &Task, after: &Task, up: &TaskUpdate) -> Option<
     if up.agent.is_some() && after.agent != before.agent {
         revert.agent = Some(before.agent.clone());
         after_update.agent = Some(after.agent.clone());
+    }
+    if up.reviewers.is_some() && after.reviewers != before.reviewers {
+        revert.reviewers = Some(before.reviewers.clone());
+        after_update.reviewers = Some(after.reviewers.clone());
     }
     if after_update.is_empty() {
         return None;
@@ -198,6 +203,7 @@ pub(super) mod tests {
             tags: vec!["a".into()],
             waits_on: Vec::new(),
             waits_on_plans: Vec::new(),
+            plan: None,
             parent: None,
             children: (0, 0),
             last_log: None,
@@ -211,6 +217,7 @@ pub(super) mod tests {
             code_stat: None,
             checked: false,
             agent: None,
+            reviewers: None,
         }
     }
 

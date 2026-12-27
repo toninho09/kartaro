@@ -29,6 +29,8 @@ pub enum SessionOwner {
 /// One conversation of an agent CLI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSession {
+    /// The member of the team in this conversation, while the member is not archived (P-133).
+    pub member: Option<i64>,
     pub id: i64,
     pub owner: SessionOwner,
     /// The key of the project.
@@ -49,6 +51,10 @@ pub struct AgentSession {
     pub acp: bool,
     /// The turn of an ACP agent: `working`, or `idle` when it waits for a message. Else empty.
     pub turn: String,
+    /// A conversation of a project has an answer that the human did not see.
+    pub unread: bool,
+    /// The human keeps this conversation of a project at the top of the list.
+    pub pinned: bool,
 }
 
 impl AgentSession {
@@ -393,6 +399,7 @@ pub(crate) fn adopt(
 
 /// Saves the start of an agent and gives the command for it. With `resume`, the agent continues
 /// the last conversation of `owner`.
+#[allow(clippy::too_many_arguments)]
 pub fn prepare(
     svc: &mut Service,
     owner: SessionOwner,
@@ -401,6 +408,7 @@ pub fn prepare(
     mode: RunMode,
     folder: &Path,
     resume: bool,
+    member: Option<i64>,
 ) -> Result<String, Error> {
     if resume {
         let old = svc.last_session(owner)?.filter(|s| s.continues_in(mode));
@@ -413,13 +421,13 @@ pub fn prepare(
     }
     let id = new_id()?;
     let command = start_command(agent, template, &id);
-    svc.open_session(owner, agent, command.as_ref().map_or("", |_| &id), folder)?;
+    svc.open_session(owner, agent, member, command.as_ref().map_or("", |_| &id), folder)?;
     Ok(command.unwrap_or_else(|| template.to_string()))
 }
 
 /// The command that opens the conversation `s` of a task again, with no prompt: the human writes the next message.
 pub fn continue_task(svc: &mut Service, s: &AgentSession, template: &str) -> Result<String, Error> {
-    let command = prepare(svc, s.owner, &s.agent, template, RunMode::Kartaro, &s.folder, true)?;
+    let command = prepare(svc, s.owner, &s.agent, template, RunMode::Kartaro, &s.folder, true, None)?;
     // Without a prompt, the full terminal of OpenCode can open the conversation.
     Ok(command.replacen(" run -i --session ", " --session ", 1))
 }
