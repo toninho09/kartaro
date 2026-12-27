@@ -889,7 +889,17 @@ impl KartaroApp {
         self.detail = None;
         self.detail_baseline = None;
         self.discard = None;
-        self.new_card = Some(NewCardForm { status, priority: None, human: false, parent, error: None });
+        self.new_card = Some(NewCardForm {
+            status,
+            priority: None,
+            human: false,
+            parent,
+            error: None,
+            project: String::new(),
+            reviewers: None,
+            workflow: None,
+        });
+        self.sync_new_card();
         self.title_input.update(cx, |s, cx| s.focus(window, cx));
     }
 

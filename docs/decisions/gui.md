@@ -1280,3 +1280,11 @@
 - **Decision**: The section "Reviewers" is below "Member" and uses the picker of G-191. The reading view shows the value as text, as "Member". "Apply to all cards" copies only the reviewers, to the cards that are not left out, with no question before it. The warnings come from the core (`Workflow::draft_reviewers`).
 - **Reason**: The plan is the place where the human chooses who does each card, so the choice of who reviews is there too. A card that is left out is not created, thus it keeps its choice.
 - **Consequence**: See [gui/agents.md](../gui/agents.md). The dialog "New card" has no selector yet.
+
+## G-193 — "New card" chooses the reviewers
+
+- **Date**: 2026-12-27
+- **Status**: Accepted
+- **Decision**: The dialog "New card" has the field "Reviewers" below "Priority", with the picker of G-191. As "Priority" and "Tags", a choice alone does not make the dialog ask before it closes.
+- **Reason**: A new card starts with the correct reviewers. All the properties of the dialog behave the same way.
+- **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md).

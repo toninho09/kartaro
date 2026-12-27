@@ -70,8 +70,8 @@ use gpui_component::{ActiveTheme, Icon, IconName, TitleBar, h_flex, v_flex};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{
-    ActivityItem, Attention, CardBranch, HUMAN, InboxItem, Project, Service, Status, Step, Task, TaskDetail, TaskState,
-    TaskUpdate, db, now,
+    ActivityItem, Attention, CardBranch, CardReviewers, HUMAN, InboxItem, Project, Service, Status, Step, Task,
+    TaskDetail, TaskState, TaskUpdate, Workflow, db, now,
 };
 
 use crate::platform::primary_key;
@@ -182,6 +182,22 @@ struct NewCardForm {
     /// The parent of a new subtask (P-30).
     parent: Option<String>,
     error: Option<SharedString>,
+    /// The key of the project of `reviewers` and `workflow`.
+    project: String,
+    /// The reviewers that the human chose (P-142). `None`: the card follows the project.
+    reviewers: Option<CardReviewers>,
+    /// The workflow of the project. The renders run no SQL (G-67).
+    workflow: Option<Workflow>,
+}
+
+impl NewCardForm {
+    /// The members and the reviewers belong to one project, so a different project drops the choice.
+    fn set_project(&mut self, key: &str) {
+        if self.project != key {
+            self.project = key.to_string();
+            self.reviewers = None;
+        }
+    }
 }
 
 /// The view of the main area. `KartaroApp::current` gives its project, or all the projects (G-159).
@@ -404,6 +420,8 @@ pub struct KartaroApp {
     reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
     /// The "Reviewers" field of the draft card of a plan.
     plan_reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
+    /// The "Reviewers" field of the "New card" dialog.
+    new_reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
     /// The workflow of the open card and its reviewers.
     detail_reviewers: Option<(kartaro_core::Workflow, kartaro_core::EffectiveReviewers)>,
     /// The models and the profiles that the agent CLIs gave (P-44).

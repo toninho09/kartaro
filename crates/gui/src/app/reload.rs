@@ -472,6 +472,7 @@ impl KartaroApp {
             self.read_card_reviewers();
             self.sync_code(cx);
         }
+        self.sync_new_card();
         if let Some((_, view)) = &self.floating {
             // `sync` updates this entity, so it runs after the current update. A direct call panics.
             let view = view.clone();
@@ -504,6 +505,23 @@ impl KartaroApp {
         };
         cx.notify();
         ok
+    }
+
+    /// The project of the card of the "New card" dialog. A subtask goes in the project of its parent (P-30).
+    pub(super) fn new_card_project(&self) -> Option<String> {
+        let parent = self.new_card.as_ref()?.parent.as_deref();
+        let key = parent.and_then(|p| p.split_once('#')).map(|(key, _)| key.to_string());
+        key.or_else(|| self.project().map(|p| p.key.clone()))
+    }
+
+    /// Gives the "New card" dialog its project and the workflow of that project.
+    pub(super) fn sync_new_card(&mut self) {
+        let Some(key) = self.new_card_project() else { return };
+        let workflow = self.svc.workflow(&key).or_log("read.workflow");
+        if let Some(n) = &mut self.new_card {
+            n.set_project(&key);
+            n.workflow = workflow;
+        }
     }
 
     /// Reads the reviewers of the open card. The renders run no SQL (G-67).

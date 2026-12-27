@@ -72,12 +72,11 @@ impl KartaroApp {
 
     /// Creates the card of the "New card" dialog, selects it and closes the dialog.
     pub(super) fn create_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(n) = &self.new_card else { return };
-        // A subtask goes in the project of its parent (P-30).
-        let parent_key = n.parent.as_deref().and_then(|p| p.split_once('#')).map(|(key, _)| key.to_string());
-        let Some(key) = parent_key.or_else(|| self.project().map(|p| p.key.clone())) else {
+        let Some(key) = self.new_card_project() else {
             return self.error("select a project first", cx);
         };
+        let Some(n) = &mut self.new_card else { return };
+        n.set_project(&key);
         let title = one_line(&self.title_input.read(cx).value());
         let new = NewTask {
             title,
@@ -89,7 +88,7 @@ impl KartaroApp {
             human: n.human,
             steps: Vec::new(),
             parent: n.parent.clone(),
-            reviewers: None,
+            reviewers: n.reviewers.clone(),
         };
         let error = if new.title.is_empty() {
             Some("Enter a title.".to_string())
