@@ -940,7 +940,7 @@ impl KartaroApp {
             let picker = &self.workflow_form.reserve_picker;
             picker.update(cx, |picker, cx| picker.sync(&wf.reserve, None, Some(&p.key), cx));
             let text = "Continues the work when an agent is at its usage limit. It gets the branch, the log and \
-                        the notes, but not the conversation.";
+                        the notes, but not the conversation. The reserve agent of a member comes first.";
             setting_block("Reserve agent", Some(text), picker.clone(), cx)
         };
         let limits = rows(

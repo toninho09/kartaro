@@ -713,8 +713,13 @@ fn the_roadmap_has_the_approved_plans_that_started_with_the_latest_start_first()
 
 fn member(s: &mut Service, name: &str, use_for: &str) -> i64 {
     let choice = AgentChoice { model: "opus".into(), ..AgentChoice::of("claude") };
-    let draft =
-        MemberDraft { name: name.into(), use_for: use_for.into(), choice, guideline: "Secret guideline.".into() };
+    let draft = MemberDraft {
+        name: name.into(),
+        use_for: use_for.into(),
+        choice,
+        guideline: "Secret guideline.".into(),
+        ..Default::default()
+    };
     s.create_member(&Actor::Human, "api", draft).unwrap()
 }
 

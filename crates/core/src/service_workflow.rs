@@ -462,11 +462,11 @@ fn candidates(
             // An open terminal can still change the folder. The reserve agent starts after its end.
             if let (Some(config), Some((agent, until))) = (config, &limit)
                 && kept.as_ref().is_none_or(|s| !s.running)
-                && can_replace(conn, config, wf, config.run_mode(&wf.reserve, own_mode), agent)?
+                && let Some((reserve, _)) =
+                    find_reserve(conn, config, wf, choice.member, agent, |c| config.run_mode(c, own_mode))?
             {
                 replaces = Some(limit_text(agent, *until));
                 // The run keeps its member: the new agent gets its guideline and writes in its memory (P-134).
-                let reserve = AgentChoice { member: choice.member, ..wf.reserve.clone() };
                 (kept, mode, choice, limit) = (None, own_mode, reserve, None);
             }
             let human = last_human_entry(conn, task.id)?;
@@ -569,20 +569,29 @@ fn usage_limit(
     Ok(service_session::load_limit(conn, &agent)?.map(|until| (agent, until)))
 }
 
-/// `true` when the reserve agent of the project can do the work of `agent`, which is at its usage
-/// limit (P-95): it is installed, it is not hidden, and it has no limit now.
-pub(super) fn can_replace(
+/// The reserve agent that can do the work of `agent`, which is at its usage limit, and its mode: the one of
+/// the member (P-145), else the one of the project (P-95). It is installed, it is not hidden, and it has no
+/// limit now. The choice keeps the member (P-134).
+pub(super) fn find_reserve(
     conn: &Connection,
     config: &Config,
     wf: &Workflow,
-    mode: RunMode,
+    member: Option<i64>,
     agent: &str,
-) -> Result<bool, Error> {
-    if !config.run_agents().iter().any(|(bin, _)| *bin == wf.reserve.agent) {
-        return Ok(false);
+    mode_of: impl Fn(&AgentChoice) -> RunMode,
+) -> Result<Option<(AgentChoice, RunMode)>, Error> {
+    let own = member.map(|id| service_team::find_member(conn, id)).transpose()?.map(|(m, _)| m.reserve);
+    for reserve in own.into_iter().chain([wf.reserve.clone()]) {
+        if !config.run_agents().iter().any(|(bin, _)| *bin == reserve.agent) {
+            continue;
+        }
+        let mode = mode_of(&reserve);
+        let key = config.resolve(reserve.clone(), mode).limit_key();
+        if key != agent && service_session::load_limit(conn, &key)?.is_none() {
+            return Ok(Some((AgentChoice { member, ..reserve }, mode)));
+        }
     }
-    let own = config.resolve(wf.reserve.clone(), mode).limit_key();
-    Ok(own != agent && service_session::load_limit(conn, &own)?.is_none())
+    Ok(None)
 }
 
 /// The reserve agent takes the run of another agent (P-95). The folder, the branch and the log stay.

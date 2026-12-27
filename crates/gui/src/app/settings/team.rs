@@ -30,6 +30,8 @@ pub(in crate::app) struct TeamForm {
     name: Entity<InputState>,
     use_for: Entity<InputState>,
     picker: Entity<AgentPicker>,
+    /// The reserve agent (P-145).
+    reserve_picker: Entity<AgentPicker>,
     guideline: Entity<TextareaState>,
     /// The error of the last save.
     error: Option<String>,
@@ -50,6 +52,7 @@ impl TeamForm {
             name: input("For example: Ana", window, cx),
             use_for: input("For example: changes in the database", window, cx),
             picker: AgentPicker::new(AgentMenu::Agents, window, cx),
+            reserve_picker: AgentPicker::new(AgentMenu::OrEmpty("None: use the one of the project"), window, cx),
             guideline: cx.new(|cx| {
                 TextareaState::new(window, cx).auto_grow(4, 12).placeholder("How this member works, and what to avoid.")
             }),
@@ -68,6 +71,7 @@ impl TeamForm {
             name: self.name.read(cx).value().trim().to_string(),
             use_for: self.use_for.read(cx).value().trim().to_string(),
             choice: self.picker.read(cx).choice.clone(),
+            reserve: self.reserve_picker.read(cx).choice.clone(),
             guideline: self.guideline.read(cx).value().trim().to_string(),
         }
     }
@@ -153,6 +157,7 @@ impl KartaroApp {
                 name: m.name.clone(),
                 use_for: m.use_for.clone(),
                 choice: m.choice.clone(),
+                reserve: m.reserve.clone(),
                 guideline: m.guideline.clone(),
             },
             None => MemberDraft { choice: AgentChoice::of(self.config.default_agent()), ..Default::default() },
@@ -165,6 +170,7 @@ impl KartaroApp {
         form.use_for.update(cx, |s, cx| s.set_value(start.use_for.clone(), window, cx));
         form.guideline.update(cx, |s, cx| s.set_value(start.guideline.clone(), window, cx));
         form.picker.update(cx, |p, cx| p.sync(&start.choice, None, Some(&key), cx));
+        form.reserve_picker.update(cx, |p, cx| p.sync(&start.reserve, None, Some(&key), cx));
         form.start = start;
         form.editing = Some(id);
         form.error = None;
@@ -259,7 +265,10 @@ impl KartaroApp {
                     .gap_0p5()
                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(SharedString::from(m.name.clone())))
                     .when(!m.use_for.is_empty(), |d| d.child(div().text_sm().child(m.use_for.clone())))
-                    .child(line(self.member_agent_text(&m.choice))),
+                    .child(line(self.member_agent_text(&m.choice)))
+                    .when(!m.reserve.agent.is_empty(), |d| {
+                        d.child(line(format!("Reserve: {}", self.member_agent_text(&m.reserve))))
+                    }),
             )
             .child(buttons.flex_none())
             .into_any_element()
@@ -291,6 +300,15 @@ impl KartaroApp {
                 cx,
             ))
             .child(setting_block("Agent", None, form.picker.clone(), cx))
+            .child(setting_block(
+                "Reserve agent",
+                Some(
+                    "Continues the work when the agent is at its usage limit. If it cannot start, the reserve agent of \
+                     the project does.",
+                ),
+                form.reserve_picker.clone(),
+                cx,
+            ))
             .child(setting_block(
                 "Guideline",
                 Some("The member gets this text when a conversation starts."),

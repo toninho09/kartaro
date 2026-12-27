@@ -19,6 +19,8 @@ pub struct MemberDraft {
     pub use_for: String,
     /// The agent is mandatory.
     pub choice: AgentChoice,
+    /// Works while `choice` is at its usage limit (P-145). An empty agent = none.
+    pub reserve: AgentChoice,
     pub guideline: String,
 }
 
@@ -31,6 +33,8 @@ pub struct Member {
     pub name: String,
     pub use_for: String,
     pub choice: AgentChoice,
+    /// The agent during the usage limit of `choice` (P-145). An empty agent = none.
+    pub reserve: AgentChoice,
     pub guideline: String,
     pub created_at: i64,
     pub updated_at: i64,
@@ -41,7 +45,7 @@ pub struct Member {
 fn load_members(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Member>, Error> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT m.id, p.key, m.name, m.use_for, m.agent, m.model, m.effort, m.profile, m.guideline, \
-         m.created_at, m.updated_at, m.archived_at \
+         m.created_at, m.updated_at, m.archived_at, m.reserve \
          FROM team_members m JOIN projects p ON p.id = m.project_id WHERE {tail} ORDER BY m.id"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -61,6 +65,12 @@ fn load_members(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Member>, E
             created_at: r.get(9)?,
             updated_at: r.get(10)?,
             archived_at: r.get(11)?,
+            reserve: match r.get::<_, Option<String>>(12)? {
+                Some(text) => serde_json::from_str(&text).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(12, rusqlite::types::Type::Text, Box::new(e))
+                })?,
+                None => AgentChoice::default(),
+            },
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -78,6 +88,12 @@ pub(super) fn find_member(conn: &Connection, id: i64) -> Result<(Member, i64), E
         .ok_or_else(|| Error::NotFound("this member does not exist anymore".into()))?;
     let project = find_project(conn, &member.project)?.id;
     Ok((member, project))
+}
+
+/// The value of the column `reserve`.
+fn reserve_json(reserve: &AgentChoice) -> Result<Option<String>, Error> {
+    let text = (!reserve.agent.is_empty()).then(|| serde_json::to_string(reserve)).transpose();
+    text.map_err(|e| Error::Invalid(e.to_string()))
 }
 
 /// The draft with clean texts, or an error.
@@ -99,7 +115,15 @@ fn clean(draft: MemberDraft) -> Result<MemberDraft, Error> {
     }
     // A member cannot be a preset of another member.
     let choice = AgentChoice { member: None, ..draft.choice }.checked()?;
-    Ok(MemberDraft { name, use_for, choice, guideline })
+    if draft.reserve.member.is_some() {
+        return Err(Error::Invalid("the reserve agent cannot be a member of the team".into()));
+    }
+    let mut reserve = draft.reserve.cleaned()?;
+    // A model without an agent has no use.
+    if reserve.agent.is_empty() {
+        reserve = AgentChoice::default();
+    }
+    Ok(MemberDraft { name, use_for, choice, reserve, guideline })
 }
 
 /// Refuses a name that another active member of the project has. The case of the letters does not count.
@@ -332,14 +356,14 @@ impl Service {
     /// Adds a member to the team of a project. Returns its ID.
     pub fn create_member(&mut self, actor: &Actor, key: &str, draft: MemberDraft) -> Result<i64, Error> {
         need_human(actor)?;
-        let MemberDraft { name, use_for, choice, guideline } = clean(draft)?;
+        let MemberDraft { name, use_for, choice, reserve, guideline } = clean(draft)?;
         let tx = self.write()?;
         let project = find_project(&tx, key)?.id;
         check_name(&tx, project, None, &name)?;
         tx.execute(
             "INSERT INTO team_members \
-             (project_id, name, use_for, agent, model, effort, profile, guideline, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+             (project_id, name, use_for, agent, model, effort, profile, guideline, created_at, updated_at, reserve) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)",
             params![
                 project,
                 name,
@@ -349,7 +373,8 @@ impl Service {
                 choice.effort,
                 choice.profile,
                 guideline,
-                now()
+                now(),
+                reserve_json(&reserve)?
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -361,7 +386,7 @@ impl Service {
     /// Changes all the texts of a member.
     pub fn update_member(&mut self, actor: &Actor, id: i64, draft: MemberDraft) -> Result<(), Error> {
         need_human(actor)?;
-        let MemberDraft { name, use_for, choice, guideline } = clean(draft)?;
+        let MemberDraft { name, use_for, choice, reserve, guideline } = clean(draft)?;
         let tx = self.write()?;
         let (member, project) = find_member(&tx, id)?;
         // The name of an archived member is free for the active members.
@@ -370,8 +395,19 @@ impl Service {
         }
         tx.execute(
             "UPDATE team_members SET name = ?1, use_for = ?2, agent = ?3, model = ?4, effort = ?5, profile = ?6, \
-             guideline = ?7, updated_at = ?8 WHERE id = ?9",
-            params![name, use_for, choice.agent, choice.model, choice.effort, choice.profile, guideline, now(), id],
+             guideline = ?7, updated_at = ?8, reserve = ?10 WHERE id = ?9",
+            params![
+                name,
+                use_for,
+                choice.agent,
+                choice.model,
+                choice.effort,
+                choice.profile,
+                guideline,
+                now(),
+                id,
+                reserve_json(&reserve)?
+            ],
         )?;
         record(&tx, "project.team", project, None)?;
         tx.commit()?;

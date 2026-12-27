@@ -29,8 +29,13 @@ fn the_human_creates_and_changes_a_member() {
         profile: "rev".into(),
         ..Default::default()
     };
-    let new =
-        MemberDraft { name: " Ana ".into(), use_for: " Backend ".into(), choice, guideline: " Write tests. ".into() };
+    let new = MemberDraft {
+        name: " Ana ".into(),
+        use_for: " Backend ".into(),
+        choice,
+        guideline: " Write tests. ".into(),
+        ..Default::default()
+    };
     let id = s.create_member(&Actor::Human, "api", new).unwrap();
     let ana = s.member(id).unwrap();
     assert_eq!((ana.project.as_str(), ana.name.as_str()), ("api", "Ana"));
@@ -733,6 +738,56 @@ fn the_reserve_agent_keeps_the_member() {
     s.run_schedule_now(&Actor::Human, schedule.id).unwrap();
     let run = s.claim_schedule_run("api", &config::Config::default()).unwrap().unwrap();
     assert_eq!(run.choice, reserve);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_reserve_agent_of_a_member_comes_before_the_one_of_the_project() {
+    let (mut s, dir) = limited_board("member-reserve");
+    let ana = coder(&mut s, "api", "Ana", "m1");
+    let own = AgentChoice { model: "m2".into(), ..AgentChoice::of("gemini") };
+    let with = |reserve: AgentChoice| MemberDraft {
+        choice: AgentChoice { model: "m1".into(), ..AgentChoice::of("codex") },
+        reserve,
+        ..draft("Ana")
+    };
+    s.update_member(&Actor::Human, ana, with(AgentChoice { model: " m2 ".into(), ..own.clone() })).unwrap();
+    assert_eq!(s.member(ana).unwrap().reserve, own);
+    let first = AgentChoice { member: Some(ana), ..own };
+    let second = AgentChoice { member: Some(ana), ..AgentChoice::of("claude") };
+
+    // A new card uses the agent of the member.
+    let config = config::Config::default();
+    let reference = card(&mut s, &[], Some(ana));
+    let run = s.claim_run(&candidate(&s, &reference), &config).unwrap().unwrap();
+    assert_eq!(run.choice, first);
+
+    // The agent of the member is at its limit too: the same run continues with the one of the project.
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    let until = kartaro_core::now() + 3600;
+    let limit = "INSERT INTO agent_limits (agent, until) VALUES ('gemini m2', ?1)";
+    conn.execute(limit, [until]).unwrap();
+    conn.execute("UPDATE runs SET state = 'queued', resume_at = ?1 WHERE id = ?2", [until, run.id]).unwrap();
+    let next = s.claim_run(&candidate(&s, &reference), &config).unwrap().unwrap();
+    assert_eq!((next.id, next.choice), (run.id, second.clone()));
+    s.end_run(run.id, "").unwrap();
+
+    // The schedules have the same order.
+    let schedule = schedule(&mut s, agent_action(ana));
+    s.run_schedule_now(&Actor::Human, schedule.id).unwrap();
+    let planned = s.claim_schedule_run("api", &config).unwrap().unwrap();
+    assert_eq!(planned.choice, second);
+    s.end_schedule_run(planned.id, None).unwrap();
+    conn.execute("DELETE FROM agent_limits WHERE agent = 'gemini m2'", []).unwrap();
+    s.run_schedule_now(&Actor::Human, schedule.id).unwrap();
+    let planned = s.claim_schedule_run("api", &config).unwrap().unwrap();
+    assert_eq!(planned.choice, first);
+
+    // A member is not a reserve agent, and a model alone is no agent.
+    let error = s.update_member(&Actor::Human, ana, with(of_member(ana))).unwrap_err().to_string();
+    assert!(error.contains("reserve agent cannot be a member"), "{error}");
+    s.update_member(&Actor::Human, ana, with(AgentChoice { model: "m2".into(), ..Default::default() })).unwrap();
+    assert_eq!(s.member(ana).unwrap().reserve, AgentChoice::default());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

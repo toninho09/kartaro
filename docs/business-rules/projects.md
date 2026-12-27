@@ -63,7 +63,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 
 **Agents**: an agent of a schedule uses a slot of the workflow (rule 19, "Concurrency"), and starts before the cards. It does not need a rule of the workflow. The exit code 0 is `done`, and another end is `failed`. A failed agent does not start again alone. When the human stops an agent, its slot is free after the end of its process (P-101).
 
-**Usage limit** (P-56, P-95): a start waits in the queue while its agent is at its usage limit. With a reserve agent in the workflow of the project, the reserve agent does the work. An agent that reaches its limit during its work fails. When the reserve agent can start, the same run goes back to the queue and the reserve agent continues it in the same folder, with a new conversation. Its prompt tells it to look at the work that is done. The history shows the agent that did the end of the work. The mode is the mode of the schedule. In place of a conversation, the reserve agent uses its own default: a conversation or headless.
+**Usage limit** (P-56, P-95): a start waits in the queue while its agent is at its usage limit. With a reserve agent of the member (P-145) or in the workflow of the project, the reserve agent does the work. An agent that reaches its limit during its work fails. When the reserve agent can start, the same run goes back to the queue and the reserve agent continues it in the same folder, with a new conversation. Its prompt tells it to look at the work that is done. The history shows the agent that did the end of the work. The mode is the mode of the schedule. In place of a conversation, the reserve agent uses its own default: a conversation or headless.
 
 **History**: each schedule keeps its last 50 starts, and the starts whose card is open. A deleted schedule loses its history. Its cards stay. A schedule with an agent at work cannot be deleted.
 
@@ -203,7 +203,7 @@ The send (P-110):
 
 The team is a list of members. A member is a preset of an agent of one project (P-130). A saved choice of an agent can name a member ("A member as the choice" in [workflow.md](workflow.md), P-132). `crates/core/src/service_team.rs` and `service_team_memory.rs` have the rules.
 
-- A member has a name, the text "when to use", an agent, a model, an effort, a profile and a guideline. The core removes the spaces at the ends of the texts.
+- A member has a name, the text "when to use", an agent, a model, an effort, a profile and a guideline. It can also have a reserve agent with its own model, effort and profile (P-145, [workflow.md](workflow.md)). The core removes the spaces at the ends of the texts.
 - Only the human creates, changes, archives and restores a member. All can read the team.
 - An archived member stays in the database. It shows only in the list of the archived members. The human can restore it.
 - The name of an archived member is free: an active member can use it. Then the restore fails.

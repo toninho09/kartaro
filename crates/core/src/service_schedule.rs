@@ -273,7 +273,7 @@ fn free_slot(tx: &Transaction, run: &ScheduleRun) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// The reserve agent of the project for a run whose agent has the usage limit `limited` (P-95). `None`:
+/// The reserve agent of the member or of the project for a run whose agent has the usage limit `limited` (P-95, P-145). `None`:
 /// it cannot start now.
 fn reserve_for(
     conn: &Connection,
@@ -283,11 +283,9 @@ fn reserve_for(
 ) -> Result<Option<(AgentChoice, RunMode)>, Error> {
     let wf = service_workflow::load_workflow(conn, find_project(conn, &run.project)?.id)?;
     // The reserve agent can have no conversation, so it uses its own default in place of `Acp`.
-    let mode = config.schedule_mode(&wf.reserve, run.mode.filter(|m| *m != RunMode::Acp));
-    let free = service_workflow::can_replace(conn, config, &wf, mode, limited)?;
-    // The run keeps its member (P-134).
-    let reserve = AgentChoice { member: run.choice.member, ..wf.reserve };
-    Ok(free.then(|| (config.resolve(reserve, mode), mode)))
+    let mode_of = |c: &AgentChoice| config.schedule_mode(c, run.mode.filter(|m| *m != RunMode::Acp));
+    let found = service_workflow::find_reserve(conn, config, &wf, run.choice.member, limited, mode_of)?;
+    Ok(found.map(|(reserve, mode)| (config.resolve(reserve, mode), mode)))
 }
 
 impl Service {
@@ -481,7 +479,7 @@ impl Service {
             return Ok(None);
         }
         // An agent at its usage limit waits, and another agent can start (P-56). The reserve agent of
-        // the project does the work now (P-95).
+        // the member or of the project does the work now (P-95, P-145).
         let mut next = None;
         for run in load_runs(&tx, NEXT, project.id)? {
             let stored = expand(&tx, run.choice.clone())?;

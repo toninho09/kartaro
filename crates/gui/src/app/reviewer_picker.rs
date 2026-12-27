@@ -245,6 +245,7 @@ mod tests {
             name: name.into(),
             use_for: String::new(),
             choice: AgentChoice::default(),
+            reserve: AgentChoice::default(),
             guideline: String::new(),
             created_at: 0,
             updated_at: 0,

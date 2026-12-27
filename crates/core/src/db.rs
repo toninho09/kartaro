@@ -802,6 +802,8 @@ CREATE TRIGGER tasks_round_reviewers AFTER UPDATE OF status ON tasks
 WHEN NEW.status = 'review' AND OLD.status <> 'review'
 BEGIN UPDATE tasks SET round_reviewers = reviewers WHERE id = NEW.id; END;
 "#,
+    // The reserve agent of a member, as JSON. NULL: the member has none (P-145).
+    "ALTER TABLE team_members ADD COLUMN reserve TEXT;",
 ];
 
 /// The version of the schema that this program writes.

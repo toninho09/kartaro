@@ -951,3 +951,9 @@
 - **Decision** (2026-12-27): A draft card can have a choice of reviewers (P-142). The agent sends an exact list of names, and the human can change the choice. The approval saves it on the card.
 - **Reason**: Decision of the human (plan of kartaro#115): choose the reviewers already in the plan.
 - **Consequence**: A list with all the reviewers of the project becomes "all of the project". The prompt "Plan" says nothing about reviewers when there is nothing to choose. See [business-rules/code.md](../business-rules/code.md).
+
+## P-145 — A member can have its own reserve agent
+
+- **Decision** (2026-12-27): A member has an agent and, if the human wants, a reserve agent. During a usage limit the order is: the agent of the member, its reserve agent, the reserve agent of the project (P-95). A run waits for the reset only when none of them can start. All the other rules of P-95 and P-134 apply.
+- **Reason**: Decision of the human (2026-12-27). The members have different work, so one reserve agent for the project is not correct for all of them.
+- **Consequence**: `team_members.reserve` has the choice. `find_reserve` in `crates/core/src/service_workflow.rs` selects the agent, for the cards and the schedules. See [business-rules/workflow.md](../business-rules/workflow.md).

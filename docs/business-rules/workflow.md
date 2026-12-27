@@ -141,12 +141,13 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Reserve agent** (P-95). `reserve` of the workflow, empty by default. When the agent of a card is at its usage limit, the reserve agent does the work, in all the stages. This applies to a run that waits and to a new card.
 
+- A member of the team can have its own reserve agent (P-145). The order is: the agent of the member, the reserve agent of the member, the reserve agent of the project. The next one works when the one before is at its limit, is not installed or is hidden. A member with no reserve agent uses the one of the project.
 - The same run continues. It keeps its folder, its branch and its log, and it does not count again for the run limit. The other causes in the table still stop it.
 - The run keeps the member of the team (P-134). It has the agent, the model and the effort of the reserve agent. The new conversation gets the guideline and the memory of the member, and writes in the same list. This applies to runs and to schedules.
 - The reserve agent always starts a new conversation, with the prompt of the rule and `resume` for a run that worked before. So one conversation never writes code and reviews it. The same CLI can do the two, in two conversations.
 - The run of an author clears the owner of the card, so the reserve agent can take the card. The work log tells the change.
 - The mode is the mode of the rule.
-- The run waits for the reset when the reserve agent is at its limit too, is not installed or is hidden. A card also waits while the terminal of its author is open. A run of the reserve agent waits for the reset of the reserve agent.
+- The run waits for the reset when no reserve agent can start: it is at its limit too, is not installed or is hidden. A card also waits while the terminal of its author is open. A run of a reserve agent at its limit goes to the other reserve agent, else it waits for the reset of its own agent.
 - The `changes` of the card continue the conversation of the reserve agent (P-61). A new card uses the first agent again after the reset.
 - In a plan with one agent (P-72), the agent of the first run of the plan does the next cards with no member. This is the reserve agent when it took that run. A card with a member uses the preset of the member again after the reset. It continues only a conversation that its CLI can open.
 - The agents of the schedules use it too (rule 23). A run of a schedule that reaches the limit goes back to the queue only when the reserve agent can start.
