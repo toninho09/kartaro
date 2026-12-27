@@ -204,6 +204,8 @@ impl KartaroApp {
                 self.set_rule_prompt(kind, own, window, cx);
             }
         }
+        // Also for the fields that did not change. "Save" and "Restore default" can put the new default in them.
+        self.workflow_form.defaults = RuleKind::ALL.map(|kind| self.config.prompt(kind.prompt_kind()).to_string());
         self.reviewer_fields(window, cx);
     }
 
