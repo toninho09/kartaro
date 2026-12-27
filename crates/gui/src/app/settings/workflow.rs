@@ -33,6 +33,8 @@ pub(in crate::app) struct WorkflowForm {
     pub saved: Workflow,
     /// The prompt of each rule, in the order of `RuleKind::ALL`.
     prompts: [Entity<TextareaState>; 3],
+    /// The default prompt of each rule when its field got its text.
+    defaults: [String; 3],
     /// The stage of the diagram that shows its options.
     pub selected: RuleKind,
     pub(super) prompt_open: bool,
@@ -75,6 +77,7 @@ impl WorkflowForm {
         Self {
             saved: Workflow::default(),
             prompts: RuleKind::ALL.map(|_| cx.new(|cx| TextareaState::new(window, cx))),
+            defaults: Default::default(),
             selected: RuleKind::Work,
             prompt_open: false,
             reviewers: ReviewerForm::default(),
@@ -105,6 +108,21 @@ fn index(kind: RuleKind) -> usize {
     RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
 }
 
+/// The text of a prompt field: the text of the project, or the default.
+pub(super) fn field_prompt<'a>(saved: &'a str, default: &'a str) -> &'a str {
+    if saved.trim().is_empty() { default } else { saved }
+}
+
+/// The text to save. The default saves as empty, thus the project follows a later change of the default.
+fn stored_prompt(text: &str, default: &str) -> String {
+    if text.trim() == default.trim() { String::new() } else { text.trim().to_string() }
+}
+
+/// `true` when a field must show a new default: no text of the project and no edit.
+fn follows_default(saved: &str, field: &str, old_default: &str) -> bool {
+    saved.trim().is_empty() && field.trim() == old_default.trim()
+}
+
 /// The name of the mode of a stage. `None`: the default of the agent.
 pub(super) fn mode_name(mode: Option<RunMode>) -> &'static str {
     match mode {
@@ -129,8 +147,12 @@ impl KartaroApp {
     pub(super) fn workflow_has_changes(&self, cx: &gpui::App) -> bool {
         let form = &self.workflow_form;
         let prompt = |kind: RuleKind| form.prompts[index(kind)].read(cx).value();
-        RuleKind::ALL.iter().any(|kind| prompt(*kind).trim() != form.saved.rule(*kind).prompt.trim())
-            || form.reviewers.has_changes(&form.saved, cx)
+        let unsaved = |kind: RuleKind| {
+            let shown = field_prompt(&form.saved.rule(kind).prompt, self.config.prompt(kind.prompt_kind()));
+            prompt(kind).trim() != shown.trim()
+        };
+        RuleKind::ALL.iter().any(|kind| unsaved(*kind))
+            || form.reviewers.has_changes(&form.saved, self.config.prompt(RuleKind::Review.prompt_kind()), cx)
             || !form.route_tag.read(cx).value().trim().is_empty()
     }
 
@@ -156,21 +178,32 @@ impl KartaroApp {
         self.select_stage(RuleKind::Work, cx);
     }
 
-    /// Makes the prompt field of a rule. An empty field shows the default prompt.
+    /// Makes the prompt field of a rule, with the text of the project or the default.
     fn set_rule_prompt(&mut self, kind: RuleKind, value: String, window: &mut Window, cx: &mut Context<Self>) {
         let default = self.config.prompt(kind.prompt_kind()).to_string();
+        let text = field_prompt(&value, &default).to_string();
         self.workflow_form.prompts[index(kind)] =
-            cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12).placeholder(default).default_value(value));
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12).default_value(text));
+        self.workflow_form.defaults[index(kind)] = default;
     }
 
-    /// Shows a changed default prompt in the empty prompt fields of the rules.
+    /// Shows a changed default prompt in the fields that have no text of the project and no edit.
     pub(super) fn refresh_rule_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let old = self.workflow_form.defaults.clone();
+        let form = &mut self.workflow_form;
+        let review = &old[index(RuleKind::Review)];
+        let saved = &form.saved;
+        form.reviewers.prompts.retain(|id, field| {
+            let own = saved.extra_reviewers.iter().find(|r| r.id == *id).map_or("", |r| r.prompt.as_str());
+            !follows_default(own, &field.read(cx).value(), review)
+        });
         for kind in RuleKind::ALL {
-            if self.workflow_form.prompts[index(kind)].read(cx).value().is_empty() {
-                self.set_rule_prompt(kind, String::new(), window, cx);
+            let own = self.workflow_form.saved.rule(kind).prompt.clone();
+            let field = self.workflow_form.prompts[index(kind)].read(cx).value();
+            if follows_default(&own, &field, &old[index(kind)]) {
+                self.set_rule_prompt(kind, own, window, cx);
             }
         }
-        self.workflow_form.reviewers.prompts.retain(|_, p| !p.read(cx).value().is_empty());
         self.reviewer_fields(window, cx);
     }
 
@@ -608,21 +641,53 @@ impl KartaroApp {
         if open {
             let field = prompt_field.clone();
             let save = Button::new("rule-prompt").label("Save").outline().small().on_click(cx.listener(
-                move |this, _, _, cx| {
-                    let text = field.read(cx).value().to_string();
-                    if this.change_workflow(|wf| *stage_fields(wf, kind, reviewer).2 = text, cx) {
+                move |this, _, window, cx| {
+                    let default = this.config.prompt(kind.prompt_kind()).to_string();
+                    let text = stored_prompt(&field.read(cx).value(), &default);
+                    if this.change_workflow(|wf| *stage_fields(wf, kind, reviewer).2 = text.clone(), cx) {
+                        let shown = field_prompt(&text, &default).to_string();
+                        field.update(cx, |s, cx| s.set_value(shown, window, cx));
                         this.notice("Saved the prompt", cx);
                     }
                 },
             ));
+            let default = self.config.prompt(kind.prompt_kind());
+            let changed = !rule.prompt.is_empty() || prompt_field.read(cx).value().trim() != default.trim();
+            let restore = changed.then(|| {
+                let field = prompt_field.clone();
+                let own = !rule.prompt.is_empty();
+                Button::new("rule-prompt-reset").label("Restore default").ghost().small().on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        let field = field.clone();
+                        let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                            if own {
+                                let empty = |wf: &mut Workflow| stage_fields(wf, kind, reviewer).2.clear();
+                                if !this.change_workflow(empty, cx) {
+                                    return;
+                                }
+                                this.notice("Restored the default prompt", cx);
+                            }
+                            let default = this.config.prompt(kind.prompt_kind()).to_string();
+                            field.update(cx, |s, cx| s.set_value(default, window, cx));
+                            cx.notify();
+                        };
+                        if !own {
+                            return run(this, window, cx);
+                        }
+                        let note = "The text of the project goes away. You cannot undo this.";
+                        this.ask_delete("Restore the default prompt?", note, "Restore", run, window, cx);
+                    },
+                ))
+            });
             prompt = prompt.child(Textarea::new(&prompt_field)).child(
                 h_flex()
                     .gap_2()
                     .child(div().flex_1().min_w_0().text_xs().text_color(cx.theme().muted_foreground).child(
                         "{ref} is the card. {project_instructions} is the instructions from the Project \
                                  page; it disappears when they are empty. {moves} is the moves that the agent can do with the \
-                                 settings of the project. Empty = the text of Settings → Prompts.",
+                                 settings of the project. The default text is the one of Settings → Prompts.",
                     ))
+                    .children(restore)
                     .child(save),
             );
         }
@@ -922,4 +987,29 @@ fn banner(icon: Icon, text: String, action: impl IntoElement, color: Hsla) -> An
         .child(div().flex_1().min_w_0().text_sm().child(text))
         .child(div().flex_none().child(action))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_field_with_no_text_of_the_project_shows_the_default() {
+        assert_eq!(field_prompt("", "Default"), "Default");
+        assert_eq!(field_prompt("Own", "Default"), "Own");
+    }
+
+    #[test]
+    fn the_default_saves_as_empty() {
+        assert_eq!(stored_prompt("Default\n", "Default"), "");
+        assert_eq!(stored_prompt("  ", "Default"), "");
+        assert_eq!(stored_prompt("Own\n", "Default"), "Own");
+    }
+
+    #[test]
+    fn only_a_field_with_no_text_and_no_edit_follows_a_new_default() {
+        assert!(follows_default("", "Old", "Old"));
+        assert!(!follows_default("", "Old and an edit", "Old"));
+        assert!(!follows_default("Own", "Own", "Old"));
+    }
 }

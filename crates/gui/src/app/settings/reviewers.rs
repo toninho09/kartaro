@@ -11,6 +11,7 @@ use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex
 use kartaro_core::config::RunMode;
 use kartaro_core::{AgentChoice, ReviewOrder, Reviewer, RuleKind, Workflow};
 
+use super::workflow::field_prompt;
 use super::{choice, setting_block};
 use crate::app::KartaroApp;
 use crate::app::members::warning_line;
@@ -28,10 +29,13 @@ pub(super) struct ReviewerForm {
 
 impl ReviewerForm {
     /// `true` when a name or a prompt of a reviewer is not saved.
-    pub fn has_changes(&self, saved: &Workflow, cx: &gpui::App) -> bool {
+    pub fn has_changes(&self, saved: &Workflow, default: &str, cx: &gpui::App) -> bool {
         saved.reviewers().iter().any(|r| {
             self.names.get(&r.id).is_some_and(|name| name.read(cx).value().trim() != r.name)
-                || self.prompts.get(&r.id).is_some_and(|p| p.read(cx).value().trim() != r.prompt.trim())
+                || self
+                    .prompts
+                    .get(&r.id)
+                    .is_some_and(|p| p.read(cx).value().trim() != field_prompt(&r.prompt, default).trim())
         })
     }
 }
@@ -91,9 +95,8 @@ impl KartaroApp {
                 && let Entry::Vacant(slot) = self.workflow_form.reviewers.prompts.entry(id)
             {
                 let default = self.config.prompt(RuleKind::Review.prompt_kind()).to_string();
-                let input = cx.new(|cx| {
-                    TextareaState::new(window, cx).auto_grow(4, 12).placeholder(default).default_value(r.prompt)
-                });
+                let text = field_prompt(&r.prompt, &default).to_string();
+                let input = cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 12).default_value(text));
                 slot.insert(input);
             }
         }

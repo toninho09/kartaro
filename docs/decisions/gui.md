@@ -1288,3 +1288,11 @@
 - **Decision**: The dialog "New card" has the field "Reviewers" below "Priority", with the picker of G-191. As "Priority" and "Tags", a choice alone does not make the dialog ask before it closes.
 - **Reason**: A new card starts with the correct reviewers. All the properties of the dialog behave the same way.
 - **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md).
+
+## G-194 — The prompt fields of a project show the default
+
+- **Date**: 2026-12-27
+- **Status**: Accepted
+- **Decision**: On the Workflow page, a prompt field has the effective text. A default text saves as empty. "Restore default" asks only when the project has a saved text.
+- **Reason**: The human can read, copy and edit the default. A placeholder does not permit that.
+- **Consequence**: See [gui/agents.md](../gui/agents.md).
