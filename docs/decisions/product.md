@@ -924,3 +924,8 @@
 - **Decision** (2026-12-26): The plan dialog offers the members as the planner. A draft card shows its member, and its fields have a selector with the active members and "No member". A card with an archived member shows "No member" and the name in a note. A project with no team shows nothing new.
 - **Reason**: The human must see and change who does each card before the approval.
 - **Consequence**: See [gui/agents.md](../gui/agents.md). The draft keeps the ID of an archived member, and the approval drops it (P-135).
+
+## P-140 — The filter `member:` finds the cards of a member
+- **Decision** (2026-12-26): `member:<name>` matches a card that the member is assigned to, or that has a run of the member (each state, also as the reviewer) or a "Run agent" conversation of the member. The rules of the workflow do not count while they make no run on the card.
+- **Reason**: Decision of the human (plan of kartaro#112): see all that a member did or will do. The rules of the workflow apply to many cards, so with them the filter would not separate the cards.
+- **Consequence**: A card in the result can show the label of another member. No `has:member` and no `no:member`. See [search.md](../search.md).

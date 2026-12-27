@@ -735,3 +735,92 @@ fn the_reserve_agent_keeps_the_member() {
     assert_eq!(run.choice, reserve);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The references of the cards of `query` in all the columns.
+fn found(s: &Service, query: &str) -> Vec<String> {
+    let mut refs: Vec<_> = s.list_tasks(None, query, None).unwrap().into_iter().map(|t| t.reference).collect();
+    refs.sort();
+    refs
+}
+
+/// The conversation of "Run agent" of a member on a card.
+fn run_agent(s: &mut Service, reference: &str, member: i64) {
+    let owner = SessionOwner::Task(s.task(reference).unwrap().id);
+    let (mode, folder) = (config::RunMode::Kartaro, std::path::Path::new("/"));
+    session::prepare(s, owner, "claude", "claude {prompt}", mode, folder, false, Some(member)).unwrap();
+}
+
+#[test]
+fn the_filter_member_finds_the_assigned_cards_and_the_conversations() {
+    let mut s = setup();
+    let (ana, bo) = (claude(&mut s, "Ana"), claude(&mut s, "Bo"));
+    let assigned = card(&mut s, &[], Some(ana));
+    let talked = card(&mut s, &[], None);
+    run_agent(&mut s, &talked, ana);
+    let both = card(&mut s, &[], Some(ana));
+    run_agent(&mut s, &both, bo);
+    let done = card(&mut s, &[], Some(bo));
+    move_to(&mut s, &done, Status::Done);
+    let free = card(&mut s, &[], None);
+
+    assert_eq!(found(&s, "member:Ana"), [assigned.clone(), talked.clone(), both.clone()]);
+    assert_eq!(found(&s, "member:Bo"), [both.clone(), done.clone()]);
+    assert_eq!(found(&s, "-member:Ana"), [done.clone(), free]);
+    assert_eq!(found(&s, "member:Ana OR member:Bo"), [assigned, talked, both, done]);
+    assert!(found(&s, "member:Nobody").is_empty());
+    assert_eq!(found(&s, "-member:Nobody").len(), 5);
+    // The name is exact, as with `owner:`.
+    assert!(found(&s, "member:ana").is_empty());
+}
+
+#[test]
+fn the_filter_member_finds_the_finished_and_queued_runs_but_not_the_workflow_alone() {
+    let mut s = board(|_| ());
+    let ana = coder(&mut s, "api", "Ana Maria", "m1");
+    let wf = workflow(|wf| {
+        wf.concurrency = Concurrency::Worktree;
+        wf.max_parallel = 8;
+        wf.work.choice = of_member(ana);
+    });
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let query = r#"member:"Ana Maria""#;
+    let finished = card(&mut s, &[], None);
+    let queued = card(&mut s, &[], None);
+    assert!(found(&s, query).is_empty());
+
+    let run = claim(&mut s, &finished);
+    s.end_run(run.id, "exit 0").unwrap();
+    let run = claim(&mut s, &queued);
+    move_to(&mut s, &queued, Status::AwaitingHuman);
+    s.end_run(run.id, "exit 0").unwrap();
+    move_to(&mut s, &queued, Status::Doing);
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(s.run(run.id).unwrap().state, RunState::Queued);
+    // The member is on the runs only, not on the cards.
+    assert_eq!(s.task(&queued).unwrap().agent, None);
+    assert_eq!(found(&s, query), [finished.clone(), queued.clone()]);
+
+    s.archive_member(&Actor::Human, ana).unwrap();
+    assert_eq!(found(&s, query), [finished, queued]);
+}
+
+#[test]
+fn the_filter_member_finds_the_reviewer_one_time_for_many_runs() {
+    let mut s = board(|_| ());
+    let ana = coder(&mut s, "api", "Ana", "m1");
+    let wf = workflow(|wf| {
+        wf.concurrency = Concurrency::Worktree;
+        wf.max_parallel = 8;
+        wf.review.choice = of_member(ana);
+    });
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let reviewed = card(&mut s, &[], None);
+    for _ in 0..2 {
+        move_to(&mut s, &reviewed, Status::Review);
+        let run = claim(&mut s, &reviewed);
+        assert_eq!(run.choice.member, Some(ana));
+        s.end_run(run.id, "exit 0").unwrap();
+        move_to(&mut s, &reviewed, Status::Backlog);
+    }
+    assert_eq!(found(&s, "member:Ana"), [reviewed]);
+}

@@ -390,6 +390,16 @@ fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, E
             let p = push(params, Value::Text(value.to_string()));
             format!("t.owner = {p}")
         }
+        "member" => {
+            // The cards of a member (P-140): assigned, with a run of the member or with its "Run agent". No
+            // state of a run and no project of the member counts, so archived members match too.
+            let p = push(params, Value::Text(value.to_string()));
+            format!(
+                "EXISTS (SELECT 1 FROM team_members m WHERE m.name = {p} AND (m.id = t.member_id \
+                 OR m.id IN (SELECT r.member_id FROM runs r WHERE r.task_id = t.id) \
+                 OR m.id IN (SELECT s.member_id FROM agent_sessions s WHERE s.task_id = t.id)))"
+            )
+        }
         "parent" => {
             // The subtasks of one task (P-30), for example parent:api#3.
             let (key, num) = parse_reference(value).map_err(|_| bad("use parent:api#3"))?;

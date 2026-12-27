@@ -111,7 +111,7 @@ pub struct NextArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListArgs {
-    /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `is:mine`, `owner:claude`, `tag:a OR tag:b`, `updated:<7d`, free text. Default: open tasks.
+    /// Search. Examples: `tag:auth`, `status:todo,doing`, `priority:<=P1`, `is:waiting`, `-is:human`, `is:mine`, `owner:claude`, `member:Ana` (a member of the team), `tag:a OR tag:b`, `updated:<7d`, free text. Default: open tasks.
     pub query: Option<String>,
     /// Default: the current repo. `*`: all projects.
     pub project: Option<String>,
