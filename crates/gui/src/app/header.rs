@@ -11,6 +11,7 @@ use gpui_component::kbd::Kbd;
 use gpui_component::menu::PopupMenuItem;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::text::format_number;
 use kartaro_core::{Actor, Status};
 
 use crate::theme;
@@ -377,32 +378,5 @@ impl KartaroApp {
                     },
                 ))),
         )
-    }
-}
-
-/// Formats a count with `,` between thousands: `1234` → `1,234` (G-36).
-pub(super) fn format_number(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formats_counts_with_commas() {
-        assert_eq!(format_number(0), "0");
-        assert_eq!(format_number(999), "999");
-        assert_eq!(format_number(1234), "1,234");
-        assert_eq!(format_number(6009), "6,009");
-        assert_eq!(format_number(1234567), "1,234,567");
     }
 }

@@ -11,8 +11,8 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 |---|---|
 | All checks (run before you finish) | `make check` |
 | Format | `make fmt` |
-| Fast tests while you work on core, MCP or the CLI | `make test-core`, `make test-mcp`, `make test-cli` |
-| Line coverage (core, MCP, CLI ≥ 90% for each file) | `make coverage` |
+| Fast tests while you work on core, the shared code, MCP or the CLI | `make test-core`, `make test-app`, `make test-mcp`, `make test-cli` |
+| Line coverage (all the crates but the GUI, ≥ 90% for each file) | `make coverage` |
 | Check the dependencies (run after you change one) | `make deny` |
 | Build the binary | `make build` |
 | Open the GUI with test data | `make seed run` |
@@ -22,7 +22,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Make a release (only when the user asks) | `docs/development.md`, "Make a release" |
 | List all targets | `make` |
 
-`make test-core` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
+`make test-core`, `make test-app` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
 
 ## Context budget
 
@@ -48,6 +48,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/service_workflow.rs` | Rules of the workflow. `dispatch.rs` starts the agents (`dispatch/exec.rs` is the process of one run), `worktree.rs` makes the worktrees. |
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
 | `crates/mcp/src/lib.rs` | MCP tools. `args.rs` has their arguments, `format.rs` makes the text replies, `output.rs` the structured content, `schema.rs` the small tool schemas. |
+| `crates/app/src/` | What each interface for a human needs, with no user interface (A-45): `board.rs`, `conversation.rs`, `notices.rs`, `filter.rs`, `reviewers.rs`, `projects.rs`, `costs.rs`, `guide.rs`, `copy.rs`, `text.rs`. |
 | `crates/gui/src/app.rs` | GUI state and the main render. `app/start.rs` makes the state, `navigation.rs` moves between the views, `keys.rs` has the shortcuts, `widgets.rs` the small shared elements. |
 | `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
 | `crates/gui/src/app/windows.rs` | The extra board windows, and what they share with the main window. |
@@ -102,6 +103,7 @@ Read the doc for the area before you change it. Start at `docs/business-rules.md
 12. Put code for one operating system only in a `platform` folder (A-27). `make platform-check` finds the errors.
 13. When you find an improvement that the task does not ask for, do not implement it. Suggest it as a next step in your final message.
 14. Windows is not a priority. Test on Windows (`docs/windows-vm.md`) only when the `windows` job on GitHub fails or the user asks for it.
+15. Put code that a web interface needs too in `crates/app`, with no GPUI (A-45). Do not write a function there for one call of `Service`.
 
 ## Traps
 

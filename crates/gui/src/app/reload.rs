@@ -12,7 +12,7 @@ use kartaro_core::{Status, Task, TaskDetail, TaskState, now};
 use crate::{notify, sound};
 
 use super::bench::{lap, ms, unix_us};
-use super::{ARCHIVED_SHOWN, KartaroApp, Scope, navigation};
+use super::{ARCHIVED_SHOWN, KartaroApp, Scope};
 
 impl KartaroApp {
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
@@ -227,7 +227,8 @@ impl KartaroApp {
         }
         lap("projects", &mut t, on);
         let ids: Vec<i64> = self.projects.iter().map(|p| p.id).collect();
-        let (scope, current) = navigation::valid_view(self.scope, self.current, &ids, self.config.gui.views.len());
+        let (scope, current) =
+            kartaro_app::board::valid_view(self.scope, self.current, &ids, self.config.gui.views.len());
         (self.scope, self.current) = (scope, current);
         self.last_project = current.or(self.last_project);
         self.reload_agents();

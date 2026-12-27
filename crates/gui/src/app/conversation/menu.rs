@@ -7,9 +7,9 @@ use gpui_component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 
 use super::Conversation;
-use super::events::Command;
 use super::mentions::insert;
 use crate::theme::px;
+use kartaro_app::conversation::Command;
 
 /// One row of the menu.
 pub(super) struct MenuItem {

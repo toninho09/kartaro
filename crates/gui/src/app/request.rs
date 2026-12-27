@@ -21,10 +21,11 @@ use kartaro_core::request::{self, OpenRequest, Opened};
 use kartaro_core::{Actor, CardRequest, RequestOf, RequestStart, db, dispatch, merge_check};
 
 use super::dialogs::DialogSpec;
-use super::merge::{count, option_menu};
+use super::merge::option_menu;
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::text::count;
 
 const REQUEST_W: f32 = 600.;
 

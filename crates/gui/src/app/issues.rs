@@ -15,8 +15,8 @@ use kartaro_core::journal::OrLog;
 
 use super::KartaroApp;
 use super::dialogs::{DialogSpec, PendingDiscard};
-use super::merge::count;
 use crate::theme::px;
+use kartaro_app::text::count;
 
 const ISSUES_W: f32 = 760.;
 const LIST_H: f32 = 300.;

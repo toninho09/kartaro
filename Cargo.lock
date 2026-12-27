@@ -3642,6 +3642,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kartaro-app"
+version = "0.7.0"
+dependencies = [
+ "kartaro-core",
+ "serde_json",
+]
+
+[[package]]
 name = "kartaro-core"
 version = "0.7.0"
 dependencies = [
@@ -3673,6 +3681,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui_platform",
  "image",
+ "kartaro-app",
  "kartaro-core",
  "ksni",
  "mac-notification-sys",

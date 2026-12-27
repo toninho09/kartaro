@@ -3,7 +3,7 @@
 use kartaro_core::{Comment, CommentKind, TaskDetail, civil_time};
 
 /// The task as Markdown for a chat with an agent. Empty fields do not appear.
-pub(super) fn task_markdown(d: &TaskDetail) -> String {
+pub fn task_markdown(d: &TaskDetail) -> String {
     let t = &d.task;
     let mut out = format!("# {}\n\n", t.title.trim());
     let mut meta = vec![t.reference.clone(), t.status.label().to_string()];
@@ -110,7 +110,7 @@ pub(super) fn task_markdown(d: &TaskDetail) -> String {
 
 /// The text of a comment for a list: the body, then each question with its options, or the answer.
 /// A question or an answer comment can have an empty body.
-pub(super) fn comment_text(c: &Comment) -> String {
+pub fn comment_text(c: &Comment) -> String {
     let mut text = c.body.trim().to_string();
     for q in &c.questions {
         if !text.is_empty() {

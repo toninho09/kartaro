@@ -10,8 +10,8 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{Run, RunState, now};
 
 use super::KartaroApp;
-use super::merge::count;
 use crate::notify;
+use kartaro_app::text::count;
 
 /// The seconds with no work before the notification. The dispatcher needs some time between two cards.
 const IDLE_SECS: i64 = 30;

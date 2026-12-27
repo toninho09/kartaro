@@ -14,7 +14,6 @@ use kartaro_core::schedule::local_zone;
 use kartaro_core::{AcpRequest, AcpRequestKind, TalkQuestion, now};
 
 use super::Conversation;
-use super::events::{Item, Part, Tool, summary};
 use crate::app::KartaroApp;
 use crate::app::chats::chat_icon;
 use crate::app::detail::markdown;
@@ -23,6 +22,7 @@ use crate::app::terminals::{TerminalState, state_icon};
 use crate::app::widgets::tooltip_text;
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::conversation::{Item, Part, Tool, summary};
 
 /// The longest line of text, so that a wide window stays easy to read.
 const TEXT_W: f32 = 820.;

@@ -185,7 +185,7 @@ impl KartaroApp {
                             div()
                                 .line_through()
                                 .line_clamp(2)
-                                .child(crate::app::widgets::plain_title(&p.plan.items[*i].title)),
+                                .child(kartaro_app::text::plain_title(&p.plan.items[*i].title)),
                         )
                         .child(div().text_xs().child("Deleted"))
                         .into_any_element(),
@@ -295,7 +295,7 @@ impl KartaroApp {
         }));
         ChartRow {
             header: false,
-            label: format!("{} {}", t.reference, crate::app::widgets::plain_title(&t.title)),
+            label: format!("{} {}", t.reference, kartaro_app::text::plain_title(&t.title)),
             icon: Some(t.status),
             note: (spans.is_empty() && !delivered).then(|| t.status.label().to_string()),
             check: line.filter(|l| l.delivered).and_then(|l| l.end),
@@ -351,7 +351,7 @@ impl KartaroApp {
                     .font_weight(FontWeight::MEDIUM)
                     .line_clamp(2)
                     .text_ellipsis()
-                    .child(crate::app::widgets::plain_title(&t.title)),
+                    .child(kartaro_app::text::plain_title(&t.title)),
             )
             .child(
                 h_flex()

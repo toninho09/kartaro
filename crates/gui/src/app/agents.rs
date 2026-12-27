@@ -366,7 +366,7 @@ impl KartaroApp {
                 mark: None,
                 detail: match expired {
                     Some(lease) => Some(format!("No signal for {}", age(lease, now))),
-                    None => super::board::progress_text(t),
+                    None => kartaro_app::text::progress_text(t),
                 },
                 danger: false,
                 actions: Vec::new(),
@@ -595,7 +595,7 @@ impl KartaroApp {
 pub(super) fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let (muted, mono) = (theme.muted_foreground, theme.mono_font_family.clone());
-    let name = if row.title.is_empty() { row.project.clone() } else { crate::app::widgets::plain_title(&row.title) };
+    let name = if row.title.is_empty() { row.project.clone() } else { kartaro_app::text::plain_title(&row.title) };
     let mut title = div()
         .id(SharedString::from(format!("{}-title", row.id)))
         .min_w_0()

@@ -54,7 +54,7 @@ The sidebar section TERMINALS has one item for each open terminal of the project
 
 ## Conversations (ACP, P-80)
 
-`crates/gui/src/app/conversation/`: `mod.rs` has the state, `view.rs` the elements, `events.rs` reads the file of events. The rules are in [workflow.md](../business-rules/workflow.md#conversations-acp).
+`crates/gui/src/app/conversation/`: `mod.rs` has the state, `view.rs` the elements. `crates/app/src/conversation.rs` reads the file of events. The rules are in [workflow.md](../business-rules/workflow.md#conversations-acp).
 
 - A conversation has an item in TERMINALS and a tab in the task dialog, as a terminal has. On the page of a plan it takes the place of the terminal. A conversation of a project is only on its page (G-160).
 - It shows your messages, the text of the agent, its work, its steps and its errors. `[gui] talk_detail` in Settings → Appearance selects how the work shows (G-161):

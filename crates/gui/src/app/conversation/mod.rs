@@ -2,7 +2,6 @@
 //! agent. This view reads their event file and writes the messages and the answers with `Service`.
 //! A conversation has an ID of the terminals, so the sidebar, the tabs and the menus show it in the same way.
 
-mod events;
 mod mentions;
 mod menu;
 mod view;
@@ -26,7 +25,7 @@ use super::plan::PlanTab;
 use super::question::AnswerForm;
 use super::terminals::TerminalState;
 use crate::theme::px;
-use events::Log;
+use kartaro_app::conversation::{self as events, Log};
 
 /// The time between two reads of the event file of a conversation that shows.
 const READ: Duration = Duration::from_millis(150);

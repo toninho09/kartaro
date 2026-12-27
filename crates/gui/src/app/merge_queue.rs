@@ -171,7 +171,7 @@ impl KartaroApp {
             }
         }
         if added == orders.len() {
-            self.notice(format!("Added {} to the merge queue", super::merge::count(added, "card")), cx);
+            self.notice(format!("Added {} to the merge queue", kartaro_app::text::count(added, "card")), cx);
             window.close_dialog(cx);
             self.clear_selection(cx);
         }
@@ -220,7 +220,7 @@ impl KartaroApp {
                 .gap_2()
                 .text_sm()
                 .child(div().flex_none().text_color(muted).child(c.reference.clone()))
-                .child(div().flex_1().min_w_0().truncate().child(crate::app::widgets::plain_title(&c.title)))
+                .child(div().flex_1().min_w_0().truncate().child(kartaro_app::text::plain_title(&c.title)))
                 .when(!form.targets.is_empty() && c.commit.is_none(), |d| {
                     d.child(
                         div()
@@ -233,7 +233,7 @@ impl KartaroApp {
         });
         let count = form.cards.iter().filter(|c| c.commit.is_some()).count();
         let left_out = (form.left_out > 0).then(|| {
-            small(format!("{} not in Review with a branch: left out", super::merge::count(form.left_out, "card")))
+            small(format!("{} not in Review with a branch: left out", kartaro_app::text::count(form.left_out, "card")))
         });
         let text = "The cards merge one after the other, in this order. A card with a conflict or a failed check goes back to Todo, and the queue continues.";
         v_flex()
@@ -272,7 +272,7 @@ impl KartaroApp {
                         Button::new("queue-add")
                             .label(SharedString::from(format!(
                                 "Approve and merge {}",
-                                super::merge::count(count, "card")
+                                kartaro_app::text::count(count, "card")
                             )))
                             .icon(Lucide::GitMerge)
                             .primary()

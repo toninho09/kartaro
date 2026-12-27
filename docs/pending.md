@@ -31,7 +31,7 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 - Members of a team (P-133): "Continue" of a conversation of "Run agent" in a terminal uses the present defaults of the CLI, not the model and the effort of the member. **Decision**.
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
 - Verify global shortcut registration and layout changes on a non-US keyboard.
-- The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
+- The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/app/src/copy.rs`). A local time is easier to read. Decide the format before the change.
 - `is:mine` and `owner:me` work in the MCP tools only (`replace_mine` in `crates/mcp/src/lib.rs`). The GUI and the CLI do not replace them. This needs a rule: the GUI is the human, and the CLI has no agent name.
 
 ## Dependencies

@@ -24,8 +24,9 @@ use kartaro_core::{config, connect, run, session};
 
 use super::dialogs::{PendingDiscard, TASK_W};
 use super::members::warning_line;
-use super::reviewer_picker::warning_text;
 use crate::theme::px;
+use kartaro_app::copy;
+use kartaro_app::reviewers::warning_text;
 
 mod agent;
 mod attachments;
@@ -51,7 +52,7 @@ const TASK_MAX_W: f32 = 900.;
 const TASK_PART: f32 = 0.35;
 /// The smallest width of the code and terminal side of the split task dialog.
 const PANEL_MIN_W: f32 = 360.;
-use super::{KartaroApp, avatar, copy, owner_chip, priority_bars, question, section_label, tooltip_text};
+use super::{KartaroApp, avatar, owner_chip, priority_bars, question, section_label, tooltip_text};
 use crate::theme;
 use gpui_kit_assets::IconName as Lucide;
 

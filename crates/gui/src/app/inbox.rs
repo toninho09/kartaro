@@ -143,7 +143,7 @@ impl KartaroApp {
             .on_click(cx.listener(move |this, _, window, cx| {
                 let _ = this.open_reference(&reference, window, cx);
             }))
-            .child(crate::app::widgets::plain_title(&task.title));
+            .child(kartaro_app::text::plain_title(&task.title));
         h_flex()
             .flex_none()
             .w_full()

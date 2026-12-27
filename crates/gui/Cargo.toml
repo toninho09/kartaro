@@ -8,6 +8,7 @@ license.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 kartaro-core.workspace = true
+kartaro-app.workspace = true
 gpui = "=0.3.0"
 # font-kit: the macOS text system. Without it GPUI uses NoopTextSystem and draws no text.
 # runtime_shaders: no Xcode `metal` tool needed at build time.

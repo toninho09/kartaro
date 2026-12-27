@@ -12,9 +12,9 @@ use kartaro_core::{Actor, Status};
 
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::KartaroApp;
-use crate::app::projects::Section;
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::projects::Section;
 
 impl KartaroApp {
     pub(super) fn render_project_page(&self, cx: &mut Context<Self>) -> AnyElement {

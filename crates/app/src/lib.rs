@@ -1,0 +1,55 @@
+//! What each interface for a human needs: the content of the views, the flows and the notices (A-45).
+//! It has no user interface. The business rules stay in `kartaro_core::Service`.
+
+pub mod board;
+pub mod conversation;
+pub mod copy;
+pub mod costs;
+pub mod filter;
+pub mod guide;
+pub mod notices;
+pub mod projects;
+pub mod reviewers;
+pub mod text;
+
+#[cfg(test)]
+mod tests {
+    use kartaro_core::{Status, Task};
+
+    /// A card in To do of the project `api`.
+    pub(crate) fn task(id: i64, priority: Option<u8>, owner: Option<&str>, tags: &[&str]) -> Task {
+        Task {
+            id,
+            reference: format!("api#{id}"),
+            project: "api".into(),
+            project_id: 1,
+            number: id,
+            title: format!("task {id}"),
+            description: String::new(),
+            status: Status::Todo,
+            position: id as f64,
+            priority,
+            human: false,
+            owner: owner.map(str::to_string),
+            created_by: "human".into(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+            waits_on: Vec::new(),
+            waits_on_plans: Vec::new(),
+            plan: None,
+            steps: Vec::new(),
+            parent: None,
+            children: (0, 0),
+            last_log: None,
+            waiting: false,
+            comments: 0,
+            created_at: 0,
+            updated_at: 0,
+            status_at: 0,
+            lease_at: None,
+            code_stat: None,
+            checked: false,
+            agent: None,
+            reviewers: None,
+        }
+    }
+}

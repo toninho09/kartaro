@@ -9,10 +9,10 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::config::ThemeChoice;
 use kartaro_core::{Actor, Status, TaskUpdate};
 
-use super::widgets::plain_title;
 use super::{KartaroApp, Scope};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::text::plain_title;
 
 #[derive(Clone)]
 pub(crate) enum Cmd {

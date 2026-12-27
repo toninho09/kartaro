@@ -16,6 +16,8 @@ use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuIte
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_app::board::lanes_for;
+use kartaro_app::text::progress_text;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{HUMAN, Status, Task, age, lease_expired, now};
 
@@ -34,7 +36,7 @@ mod column;
 mod lanes;
 
 use card::{CARD_GAP, CARD_INSET, CardMarks, card, card_height, hero_icon};
-pub(super) use card::{attention_bar, pill, progress_text};
+pub(super) use card::{attention_bar, pill};
 
 const COLUMN_MIN_W: f32 = 235.;
 
@@ -313,91 +315,5 @@ struct EmptyTooltip;
 impl Render for EmptyTooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::lanes::lanes_for;
-    use super::*;
-    use kartaro_core::Status;
-
-    fn task(id: i64, priority: Option<u8>, owner: Option<&str>, tags: &[&str]) -> Task {
-        Task {
-            id,
-            reference: format!("api#{id}"),
-            project: "api".into(),
-            project_id: 1,
-            number: id,
-            title: format!("task {id}"),
-            description: String::new(),
-            status: Status::Todo,
-            position: id as f64,
-            priority,
-            human: false,
-            owner: owner.map(str::to_string),
-            created_by: "human".into(),
-            tags: tags.iter().map(|t| t.to_string()).collect(),
-            waits_on: Vec::new(),
-            waits_on_plans: Vec::new(),
-            plan: None,
-            steps: Vec::new(),
-            parent: None,
-            children: (0, 0),
-            last_log: None,
-            waiting: false,
-            comments: 0,
-            created_at: 0,
-            updated_at: 0,
-            status_at: 0,
-            lease_at: None,
-            code_stat: None,
-            checked: false,
-            agent: None,
-            reviewers: None,
-        }
-    }
-
-    #[test]
-    fn progress_text_uses_the_steps_then_the_log() {
-        let mut t = task(1, None, None, &[]);
-        assert_eq!(progress_text(&t), None);
-        t.last_log = Some("\n  make test: ok \nmore".into());
-        assert_eq!(progress_text(&t).as_deref(), Some("make test: ok"));
-        let step = |text: &str, done| kartaro_core::Step { text: text.into(), done };
-        t.steps = vec![step("Read", true), step("Write tests", false), step("Fix", false)];
-        assert_eq!(progress_text(&t).as_deref(), Some("1/3 · Write tests"));
-        t.steps.iter_mut().for_each(|s| s.done = true);
-        assert_eq!(progress_text(&t).as_deref(), Some("3/3"));
-    }
-
-    #[test]
-    fn lanes_by_priority_owner_and_tag() {
-        let tasks = vec![
-            task(1, Some(1), Some("claude"), &["ui", "bug"]),
-            task(2, None, None, &[]),
-            task(3, Some(0), Some("human"), &["ui"]),
-            task(4, Some(1), Some("codex"), &["api"]),
-        ];
-
-        let lanes = lanes_for(&tasks, GroupBy::Priority);
-        let names: Vec<&str> = lanes.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["P0", "P1", "No priority"]);
-        assert_eq!(lanes[1].1, [0, 3]);
-        assert_eq!(lanes[2].1, [1]);
-
-        let lanes = lanes_for(&tasks, GroupBy::Owner);
-        let names: Vec<&str> = lanes.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["You", "claude", "codex", "Unassigned"]);
-        assert_eq!(lanes[1].1, [0]);
-
-        let lanes = lanes_for(&tasks, GroupBy::Tag);
-        let names: Vec<&str> = lanes.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["api", "bug", "ui", "No tag"]);
-        // Task 1 is in two lanes: `ui` and `bug`.
-        assert_eq!(lanes[1].1, [0]);
-        assert_eq!(lanes[2].1, [0, 2]);
-        assert_eq!(lanes[3].1, [1]);
-        assert!(lanes_for(&tasks, GroupBy::None).is_empty());
     }
 }

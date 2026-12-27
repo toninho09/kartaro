@@ -15,7 +15,6 @@ mod board;
 mod chats;
 mod code;
 mod conversation;
-mod copy;
 mod costs;
 mod detail;
 mod dialogs;
@@ -74,6 +73,9 @@ use kartaro_core::{
     TaskDetail, TaskState, TaskUpdate, Workflow, db, now,
 };
 
+use kartaro_app::board::{GroupBy, Scope};
+use kartaro_app::text::split_list;
+
 use crate::platform::primary_key;
 use crate::theme::px;
 use crate::{RunOptions, notify, theme};
@@ -93,7 +95,7 @@ mod widgets;
 pub use keys::bindings;
 use start::screenshot_to_folder;
 pub(super) use widgets::{avatar, count_pill, owner_chip, owner_mark, priority_bars, tooltip_text};
-use widgets::{list_value, section_label, split_list};
+use widgets::{list_value, section_label};
 
 actions!(
     kartaro,
@@ -196,46 +198,6 @@ impl NewCardForm {
         if self.project != key {
             self.project = key.to_string();
             self.reviewers = None;
-        }
-    }
-}
-
-/// The view of the main area. `KartaroApp::current` gives its project, or all the projects (G-159).
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Scope {
-    Project(i64),
-    /// "Waiting for me": the open questions of the agents (G-64).
-    Inbox,
-    /// "To review": the cards in Review (G-135).
-    Review,
-    /// "My tasks": the tasks that match `[gui] my_tasks_query`.
-    MyTasks,
-    /// The agents (G-110).
-    Agents,
-    /// "Getting started" (G-155).
-    Guide,
-    /// A saved filter (G-85): the tasks that match `[[gui.views]]` item `n`.
-    View(usize),
-}
-
-/// How the cards of a column are grouped into lanes (G-29). The choice is not saved.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum GroupBy {
-    #[default]
-    None,
-    Priority,
-    Owner,
-    Tag,
-}
-
-impl GroupBy {
-    /// The label of the menu item and of the header button.
-    pub(super) fn label(self) -> &'static str {
-        match self {
-            GroupBy::None => "None",
-            GroupBy::Priority => "Priority",
-            GroupBy::Owner => "Owner",
-            GroupBy::Tag => "Tag",
         }
     }
 }

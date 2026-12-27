@@ -529,8 +529,9 @@ impl KartaroApp {
         // The last project opens. `--project` and `--open` win over it (G-39, G-159).
         if opts.project.is_none()
             && opts.open.is_none()
-            && let Some(id) =
-                projects.as_deref().and_then(|p| navigation::last_project(app.config.gui.last_view.as_deref(), p))
+            && let Some(id) = projects
+                .as_deref()
+                .and_then(|p| kartaro_app::board::last_project(app.config.gui.last_view.as_deref(), p))
         {
             app.set_scope(Scope::Project(id));
         }
@@ -538,7 +539,7 @@ impl KartaroApp {
         let archived = app.svc.list_archived_projects().or_log("read.archived_projects").map(|p| p.len());
         if let (Some(projects), Some(archived)) = (projects, archived)
             && !app.is_extra()
-            && guide::opens_by_itself(projects + archived)
+            && kartaro_app::guide::opens_by_itself(projects + archived)
         {
             app.config.gui.guide_open = Some(true);
             app.save_config(cx);

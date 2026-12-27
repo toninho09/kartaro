@@ -304,3 +304,13 @@
 - **Decision**: The sandbox choice of a project has the list `blocked`: names or paths of programs. Each start finds the files of a name in `PATH` and adds them to the hidden paths of the policy. On macOS a hidden path also denies `process-exec*`.
 - **Reason**: Request of the human. A hidden file already does not run on Linux, where `/dev/null` covers it. On macOS the profile permitted the run, because it is not a read.
 - **Consequence**: The list prevents a mistake, not a hostile agent: a copy of the program in another folder runs. The sandbox does not see the arguments, so it cannot block only `docker push`.
+
+## A-45: The code that the interfaces share is in `kartaro-app`
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: The crate `crates/app` (`kartaro-app`) has what each interface for a human needs: the content of the views, the flows of more than one step and the notices. It depends on `kartaro-core`. It does not depend on `gpui`, a web framework or an async runtime.
+  - A business rule stays in `Service`. A read or a write of one call goes directly to `Service`, with no function in `kartaro-app`.
+  - The functions are synchronous and take `&Service` or `&mut Service`. The interface selects the thread.
+  - The interface keeps the drawing, the text fields, the focus, the cursor, the scroll, the dialogs and the windows.
+- **Reason**: Request of the human: a web interface comes next to the GUI. The code was in `crates/gui`, which needs GPUI, so a web interface had to copy it. The compiler now shows an error when the shared code uses GPUI.
+- **Consequence**: The shared code has tests without GPUI (`make test-app`) and is in the 90% of `make coverage`.

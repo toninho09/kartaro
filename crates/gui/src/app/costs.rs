@@ -5,8 +5,9 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div, relative};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::costs::{bars, facts};
 use kartaro_core::journal::OrLog;
-use kartaro_core::schedule::{Date, add_days, add_months, local_date, local_zone};
+use kartaro_core::schedule::{local_date, local_zone};
 use kartaro_core::{AgentQuality, PlanState, ProjectCosts, Spent, now, usage};
 
 use super::plan::PlanTab;
@@ -48,31 +49,6 @@ impl Default for CostsView {
 
 /// The height of the cost chart.
 const CHART_H: f32 = 110.;
-
-/// One column for each day of the last `days` days, or for each month from the first use.
-fn bars(used: &[(Date, Spent)], days: Option<i64>, today: Date) -> Vec<(String, Spent)> {
-    let sum = |same: &dyn Fn(Date) -> bool| {
-        used.iter().filter(|(d, _)| same(*d)).fold(Spent::default(), |mut all, (_, s)| {
-            all.add(s);
-            all
-        })
-    };
-    let Some((first, _)) = used.first() else { return Vec::new() };
-    match days {
-        Some(days) => (1 - days..=0)
-            .map(|n| add_days(today, n))
-            .map(|day| (day.strftime("%b %-d").to_string(), sum(&|d| d == day)))
-            .collect(),
-        None => (0..)
-            .map(|n| add_months(*first, n))
-            .take_while(|month| *month <= today)
-            .map(|month| {
-                let same = |d: Date| d.first_of_month() == month;
-                (month.strftime("%b %Y").to_string(), sum(&same))
-            })
-            .collect(),
-    }
-}
 
 impl KartaroApp {
     pub(super) fn costs_open(&self) -> bool {
@@ -404,13 +380,6 @@ impl KartaroApp {
     }
 }
 
-/// The time, the tokens and the number of conversations.
-fn facts(spent: &Spent) -> String {
-    let count = format!("{} conversation{}", spent.sessions, if spent.sessions == 1 { "" } else { "s" });
-    let facts = [spent.time_text(), Some(spent.tokens_text()), Some(count)];
-    facts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
-}
-
 fn cost_row(label: String, spent: &Spent, cx: &gpui::App) -> gpui::Div {
     h_flex()
         .gap_3()
@@ -446,23 +415,4 @@ pub(super) fn group(rows: Vec<AnyElement>, cx: &gpui::App) -> AnyElement {
         .overflow_hidden()
         .children(rows.map(|(i, row)| div().when(i > 0, |d| d.border_t_1().border_color(border)).child(row)))
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_chart_has_the_empty_days_and_months() {
-        let date = |y, m, d| Date::new(y, m, d).unwrap();
-        let one = Spent { cost: Some(1.), sessions: 1, ..Default::default() };
-        let used = [(date(2026, 10, 31), one), (date(2026, 12, 1), one), (date(2026, 12, 2), one)];
-        let days = bars(&used[1..], Some(3), date(2026, 12, 3));
-        let text: Vec<_> = days.iter().map(|(l, s)| (l.as_str(), s.sessions)).collect();
-        assert_eq!(text, [("Dec 1", 1), ("Dec 2", 1), ("Dec 3", 0)]);
-        let months = bars(&used, None, date(2026, 12, 3));
-        let text: Vec<_> = months.iter().map(|(l, s)| (l.as_str(), s.sessions)).collect();
-        assert_eq!(text, [("Oct 2026", 1), ("Nov 2026", 0), ("Dec 2026", 2)]);
-        assert!(bars(&[], None, date(2026, 12, 3)).is_empty());
-    }
 }

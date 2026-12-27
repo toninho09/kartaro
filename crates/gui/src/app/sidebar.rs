@@ -101,7 +101,7 @@ impl KartaroApp {
             return None;
         }
         let muted = cx.theme().muted_foreground;
-        let count = format!("{}/{}", self.guide_done(), super::guide::STEPS);
+        let count = format!("{}/{}", self.guide_done(), kartaro_app::guide::STEPS);
         let item =
             nav_item("guide".into(), mark(Lucide::Rocket, cx), "Getting started".into(), None, open, Cmd::Guide, cx)
                 .child(div().flex_none().text_xs().text_color(muted).child(count));

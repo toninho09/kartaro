@@ -13,9 +13,10 @@ use kartaro_core::revert::{self, Preview, Reverted};
 use kartaro_core::{Actor, CardRevert, PlanRevert, Service};
 
 use super::dialogs::{DialogSpec, PendingDiscard};
-use super::merge::{PLAN_TITLE_CHARS, count};
+use super::merge::PLAN_TITLE_CHARS;
 use super::{KartaroApp, section_label};
 use crate::theme;
+use kartaro_app::text::count;
 
 const REVERT_W: f32 = 520.;
 /// The conflict files that the dialog shows.

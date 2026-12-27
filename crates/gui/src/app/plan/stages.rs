@@ -144,7 +144,7 @@ impl KartaroApp {
         let title = if d.item.title.trim().is_empty() {
             "No title".to_string()
         } else {
-            crate::app::widgets::plain_title(&d.item.title)
+            kartaro_app::text::plain_title(&d.item.title)
         };
         let steps = d.item.steps.len();
         let tags = d.item.tags.iter().take(TAGS).map(|t| pill(t.clone().into(), theme::tag_color(t), cx));

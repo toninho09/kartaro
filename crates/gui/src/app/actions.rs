@@ -8,8 +8,9 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{Actor, HUMAN, NewTask, Service, Status, Task, TaskUpdate, repo};
 
 use super::undo::UndoEntry;
-use super::widgets::one_line;
 use super::{KartaroApp, Scope, list_value, split_list};
+use kartaro_app::board::{SameCard, anchor_before};
+use kartaro_app::text::one_line;
 
 impl KartaroApp {
     /// Runs a human write, then skips its own events in the notification feed.
@@ -313,7 +314,7 @@ impl KartaroApp {
             Some(row) => match journal::found("read.task", self.svc.task(reference)).map(|t| t.project_id) {
                 Some(project) => match anchor_before(&self.columns[status.index()], reference, project, row) {
                     Ok(anchor) => anchor,
-                    Err(()) => return,
+                    Err(SameCard) => return,
                 },
                 None => None,
             },
@@ -435,44 +436,5 @@ impl KartaroApp {
         if self.write(cx, |svc| svc.update_task(&Actor::Human, &reference, up)) {
             self.reply.update(cx, |s, cx| s.set_value("", window, cx));
         }
-    }
-}
-
-/// The reference of the card before which `reference` goes in `column`. `Err(())` when the
-/// drop target is the card itself.
-pub(super) fn anchor_before(
-    column: &[Task],
-    reference: &str,
-    project_id: i64,
-    row: usize,
-) -> Result<Option<String>, ()> {
-    if column.get(row).is_some_and(|t| t.reference == reference) {
-        return Err(());
-    }
-    Ok(column
-        .iter()
-        .skip(row)
-        .find(|t| t.reference != reference && t.project_id == project_id)
-        .map(|t| t.reference.clone()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::undo::tests::task;
-    use super::*;
-
-    #[test]
-    fn drop_anchor_in_same_column_keeps_the_target_before() {
-        let mut a = task();
-        a.reference = "api#1".into();
-        let mut b = task();
-        b.reference = "api#2".into();
-        let mut c = task();
-        c.reference = "api#3".into();
-        let column = vec![a, b, c];
-        assert_eq!(anchor_before(&column, "api#1", 1, 2), Ok(Some("api#3".into())));
-        assert_eq!(anchor_before(&column, "api#1", 1, 1), Ok(Some("api#2".into())));
-        assert_eq!(anchor_before(&column, "api#3", 1, 0), Ok(Some("api#1".into())));
-        assert_eq!(anchor_before(&column, "api#1", 1, 0), Err(()));
     }
 }

@@ -15,7 +15,7 @@ CARGO_SHORT := --quiet --message-format short
 # macOS (3.81) ignores `.SHELLFLAGS`.
 TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
 
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli build release run timing seed perf shot docs-shots landing-images coverage clean
+.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-app test-mcp test-cli build release run timing seed perf shot docs-shots landing-images coverage clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -44,13 +44,16 @@ test: ## All tests
 test-core: ## Core tests only (no GPUI build, fast)
 	@set -o pipefail; cargo test --quiet -p kartaro-core 2>&1 | $(TEST_FILTER)
 
+test-app: ## Tests of the code that the interfaces share (no GPUI build)
+	@set -o pipefail; cargo test --quiet -p kartaro-app 2>&1 | $(TEST_FILTER)
+
 test-mcp: ## MCP tests only (no GPUI build)
 	@set -o pipefail; cargo test --quiet -p kartaro-mcp 2>&1 | $(TEST_FILTER)
 
 test-cli: ## CLI tests only (builds the binary, thus the GUI)
 	@set -o pipefail; cargo test --quiet -p kartaro 2>&1 | $(TEST_FILTER)
 
-coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails when a file is under 90%
+coverage: ## Line coverage of all the crates but the GUI (needs cargo-llvm-cov). Fails when a file is under 90%
 	@# Without llvm-tools, cargo-llvm-cov waits for an answer that `2>/dev/null` hides.
 	@rustup component list --installed | grep -q '^llvm-tools' || { echo "coverage: run 'rustup component add llvm-tools-preview'"; exit 1; }
 	@set -o pipefail; cargo llvm-cov --quiet --workspace --summary-only --ignore-filename-regex 'crates/gui/' 2>/dev/null \

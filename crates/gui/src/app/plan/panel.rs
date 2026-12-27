@@ -14,11 +14,11 @@ use kartaro_core::{CardReviewers, Plan, PlanItem};
 
 use super::super::board::pill;
 use super::super::members::warning_line;
-use super::super::reviewer_picker::{choice_line, missing_reviewers, summary, warning_text};
 use super::super::{KartaroApp, priority_bars, section_label};
 use super::page::{ItemInputs, PlanTab};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::reviewers::{choice_line, missing_reviewers, summary, warning_text};
 
 const TABS: [(PlanTab, &str); 3] = [(PlanTab::Card, "Card"), (PlanTab::Plan, "Plan"), (PlanTab::Agent, "Agent")];
 
@@ -205,7 +205,7 @@ impl KartaroApp {
                     .gap_2()
                     .child(
                         div().text_lg().font_weight(FontWeight::SEMIBOLD).when(empty, |d| d.text_color(muted)).child(
-                            if empty { "No title".to_string() } else { crate::app::widgets::plain_title(&item.title) },
+                            if empty { "No title".to_string() } else { kartaro_app::text::plain_title(&item.title) },
                         ),
                     )
                     .when(item.priority.is_some() || !item.tags.is_empty(), |d| {
