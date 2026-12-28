@@ -118,23 +118,35 @@ pub(super) fn load_attachments(conn: &Connection, task_id: i64, files: &Path) ->
     let mut stmt = conn.prepare_cached(
         "SELECT id, file, name, mime, size, created_at FROM attachments WHERE task_id = ?1 ORDER BY id",
     )?;
-    let rows = stmt.query_map([task_id], |r| {
-        Ok(Attachment {
-            id: r.get(0)?,
-            file: files.join(r.get::<_, String>(1)?).to_string_lossy().into_owned(),
-            name: r.get(2)?,
-            mime: r.get(3)?,
-            size: r.get(4)?,
-            created_at: r.get(5)?,
-        })
-    })?;
+    let rows = stmt.query_map([task_id], |r| read_attachment_row(r, files))?;
     Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// An attachment from the columns `id, file, name, mime, size, created_at`, with the full path of its file.
+fn read_attachment_row(r: &rusqlite::Row, files: &Path) -> rusqlite::Result<Attachment> {
+    Ok(Attachment {
+        id: r.get(0)?,
+        file: files.join(r.get::<_, String>(1)?).to_string_lossy().into_owned(),
+        name: r.get(2)?,
+        mime: r.get(3)?,
+        size: r.get(4)?,
+        created_at: r.get(5)?,
+    })
 }
 
 impl Service {
     /// The `files/` directory of the attachments.
     pub fn files_dir(&self) -> &Path {
         &self.files
+    }
+
+    /// The attachment `id` of a task that this connection can see.
+    pub fn attachment(&self, id: i64) -> Result<Attachment, Error> {
+        let sql = "SELECT a.id, a.file, a.name, a.mime, a.size, a.created_at FROM attachments a
+             JOIN tasks t ON t.id = a.task_id JOIN projects p ON p.id = t.project_id
+             WHERE a.id = ?1 AND (?2 IS NULL OR p.key = ?2)";
+        let row = self.conn.query_row(sql, params![id, scope(&self.conn)?], |r| read_attachment_row(r, &self.files));
+        row.optional()?.ok_or_else(|| Error::NotFound(format!("no attachment {id}")))
     }
 
     /// `true` when `file` is an attachment of a task that this connection can see (M-42).

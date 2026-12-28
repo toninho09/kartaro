@@ -55,6 +55,15 @@ pub(crate) struct Reply {
     /// The address of the next page.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub open: Option<String>,
+    /// The menu or the dialog that the human must use now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    /// The card whose dialog closes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub close: Option<String>,
+    /// The text that goes in the field that sent a file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub insert: Option<String>,
     /// The human finished the last card in Review.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub celebrate: bool,
@@ -78,7 +87,7 @@ pub(crate) struct Human<'a> {
 
 impl Human<'_> {
     /// One change that Undo reverts.
-    fn edit(&mut self) -> Edit<'_> {
+    pub(crate) fn edit(&mut self) -> Edit<'_> {
         Edit { svc: self.svc, undo: self.undo, batch: None }
     }
 
@@ -103,7 +112,7 @@ impl Human<'_> {
         }
     }
 
-    fn config(&self) -> Result<Config, Error> {
+    pub(crate) fn config(&self) -> Result<Config, Error> {
         config::read(self.home).map_err(Error::Invalid)
     }
 
@@ -117,7 +126,7 @@ impl Human<'_> {
 }
 
 /// Runs a write on a thread that can block.
-async fn write(
+pub(crate) async fn write(
     app: Arc<App>,
     browser: Browser,
     f: impl FnOnce(&mut Human) -> Result<Reply, Error> + Send + 'static,
@@ -180,10 +189,7 @@ async fn move_cards(State(app): Shared, Extension(who): Who, Form(form): Form<Mo
                 e.place(card, status, anchors.get(project).copied()).map(|_| ())
             })?,
         };
-        reply.celebrate = match reviewed {
-            Some(project) if h.svc.count_tasks(Some(project), "status:review")? == 0 => h.config()?.gui.celebrations,
-            _ => false,
-        };
+        reply.celebrate = celebrates(h, reviewed)?;
         reply.card = cards.into_iter().next();
         Ok(reply)
     })
@@ -191,9 +197,17 @@ async fn move_cards(State(app): Shared, Extension(who): Who, Form(form): Form<Mo
 }
 
 /// The project of a card that leaves Review with the move to `status`.
-fn reviewed(svc: &Service, cards: &[String], status: Status) -> Option<i64> {
+pub(crate) fn reviewed(svc: &Service, cards: &[String], status: Status) -> Option<i64> {
     let mut tasks = cards.iter().filter_map(|card| svc.task(card).ok());
     tasks.find(|t| t.status == Status::Review && status != Status::Review).map(|t| t.project_id)
+}
+
+/// `true` when no card of the project stays in Review after the move of the card of `reviewed`.
+pub(crate) fn celebrates(h: &Human, reviewed: Option<i64>) -> Result<bool, Error> {
+    match reviewed {
+        Some(project) if h.svc.count_tasks(Some(project), "status:review")? == 0 => Ok(h.config()?.gui.celebrations),
+        _ => Ok(false),
+    }
 }
 
 #[derive(Deserialize)]
@@ -249,7 +263,10 @@ async fn human(State(app): Shared, Extension(who): Who, Form(form): Form<HumanOn
 
 async fn delete(State(app): Shared, Extension(who): Who, Form(form): Form<Cards>) -> Response {
     write(app, who, move |h| {
-        h.each(&split_list(&form.cards), |e, card| e.svc.delete_task(&Actor::Human, card).map(|_| ()))
+        let cards = split_list(&form.cards);
+        let mut reply = h.each(&cards, |e, card| e.svc.delete_task(&Actor::Human, card).map(|_| ()))?;
+        reply.close = cards.into_iter().next();
+        Ok(reply)
     })
     .await
 }

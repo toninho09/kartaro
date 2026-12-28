@@ -231,6 +231,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-46 | 2026-12-27 | Accepted | A save of `config.toml` writes only the changed values. |
 | A-47 | 2026-12-28 | Accepted | One source for the look of the two interfaces. |
 | A-48 | 2026-12-28 | Accepted | The browser sends each write to one address and reads the page again. |
+| A-49 | 2026-12-28 | Accepted | The browser saves a property at once and keeps the texts that are not saved. |
+| A-50 | 2026-12-28 | Accepted | Markdown becomes HTML from its tree, with a limit. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

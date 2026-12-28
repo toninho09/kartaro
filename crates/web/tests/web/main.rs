@@ -17,6 +17,7 @@ use tokio_stream::StreamExt;
 use tower::ServiceExt;
 
 mod board;
+mod card;
 mod writes;
 
 const TOKEN: &str = "the-token";
@@ -86,7 +87,7 @@ impl Bench {
         let response = self.router.clone().oneshot(request).await.unwrap();
         let (status, headers) = (response.status(), response.headers().clone());
         let text = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        Reply { status, headers, text: String::from_utf8(text.to_vec()).unwrap() }
+        Reply { status, headers, text: String::from_utf8_lossy(&text).into_owned() }
     }
 
     fn request(&self, path: &str) -> Request<Body> {
@@ -231,12 +232,12 @@ async fn the_pages_show_the_board_and_write_nothing() {
     assert!(board.contains("Changed by an agent") && !board.contains("<dialog"), "{board}");
     let card = b.get("/p/api/1").await.text;
     // The board is behind the dialog of the card.
-    for text in ["Login", "Text", "First", "Note", "Which color?", "Work log", "claude", "<dialog", "Second"] {
+    for text in ["Login", "Text", "First", "Note", "Which color?", "logged", "claude", "<dialog", "Second"] {
         assert!(card.contains(text), "{text}: {card}");
     }
-    // The title of the page, the title on the board and in the dialog, the description, the step, the comment
-    // and the log line.
-    assert_eq!(card.matches("&lt;script&gt;alert(1)&lt;/script&gt;").count(), 7, "{card}");
+    // The title of the page, the title on the board, the name and the title of the dialog, the description in its
+    // field and as Markdown, the step with the values of its two buttons, the comment and the log line.
+    assert_eq!(card.matches("&lt;script&gt;alert(1)&lt;/script&gt;").count(), 12, "{card}");
     assert!(!card.contains(SCRIPT) && !board.contains(SCRIPT));
 
     assert_eq!(b.get("/p/none").await.status, StatusCode::NOT_FOUND);

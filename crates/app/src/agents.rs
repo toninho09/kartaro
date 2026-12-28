@@ -66,6 +66,17 @@ pub enum RunTarget<'a> {
     Project(&'a str),
 }
 
+/// The agents of a field: the name and the CLI. The agent `current` stays, also when the menus do not show it.
+pub fn options(config: &Config, current: &str) -> Vec<(String, String)> {
+    let shown = config.run_agents();
+    let mut agents = config.all_agents();
+    agents.retain(|agent| agent.0 == current || shown.contains(agent));
+    if !current.is_empty() && !agents.iter().any(|(bin, _)| bin == current) {
+        agents.push((current.to_string(), current.to_string()));
+    }
+    agents.into_iter().map(|(bin, name)| (name, bin)).collect()
+}
+
 /// How the agent works now.
 #[derive(Debug)]
 pub enum Started {

@@ -6,7 +6,7 @@ use maud::{Html, html};
 use serde_json::{Value, json};
 
 use crate::actions::card_address;
-use crate::address::{self, Params};
+use crate::address::{self, INBOX, MY_TASKS, Params, REVIEW};
 
 /// The action of a control.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,7 +53,9 @@ pub(crate) fn of(cmd: &Cmd, context: &Context) -> Option<Run> {
         Cmd::Project(id) => Run::Go(address::project(&context.projects.iter().find(|p| p.id == *id)?.key)),
         Cmd::AllProjects => Run::Go("/".into()),
         Cmd::Switcher => Run::Script("switcher", String::new()),
-        Cmd::MyTasks => Run::Go(Params::my_tasks().href(&home)),
+        Cmd::Inbox => Run::Go(Params::view(INBOX).href(&home)),
+        Cmd::Review => Run::Go(Params::view(REVIEW).href(&home)),
+        Cmd::MyTasks => Run::Go(Params::view(MY_TASKS).href(&home)),
         Cmd::View(i) => Run::Go(Params::filter(&context.config.gui.views.get(*i)?.name).href(&home)),
         Cmd::ApplyFilter(i) => {
             let q = context.config.gui.views.get(*i)?.query.clone();
@@ -72,8 +74,6 @@ pub(crate) fn of(cmd: &Cmd, context: &Context) -> Option<Run> {
         Cmd::Help => Run::Layer("/layer/help".into()),
         Cmd::Undo => Run::Post("/do/undo", json!({})),
         Cmd::ProjectSettings
-        | Cmd::Inbox
-        | Cmd::Review
         | Cmd::Agents
         | Cmd::Guide
         | Cmd::RunAgent(..)
@@ -90,4 +90,67 @@ pub(crate) fn of(cmd: &Cmd, context: &Context) -> Option<Run> {
         | Cmd::Floating
         | Cmd::NewWindow => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use kartaro_core::config::{Config, ThemeChoice};
+    use kartaro_core::{Actor, NewTask, Service};
+
+    use super::*;
+
+    /// The commands that need a project or a card do nothing without it, and the ones of the native window never do.
+    #[test]
+    fn a_command_needs_its_project_and_its_card() {
+        let dir = std::env::temp_dir().join(format!("kartaro-web-command-{}", std::process::id()));
+        let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+        svc.create_project("api", "The API").unwrap();
+        svc.create_task(&Actor::Human, "api", NewTask { title: "One".into(), ..Default::default() }).unwrap();
+        let (projects, card, config) = (svc.list_projects().unwrap(), svc.task("api#1").unwrap(), Config::default());
+        let context = |full: bool| Context {
+            config: &config,
+            projects: &projects,
+            project: full.then(|| &projects[0]),
+            card: full.then_some(&card),
+            issues: false,
+            native: false,
+            terminals: Vec::new(),
+            talks: Vec::new(),
+        };
+        let go = |address: &str| Some(Run::Go(address.into()));
+        let (with, without) = (context(true), context(false));
+        for (cmd, one, all) in [
+            (Cmd::Inbox, "/p/api?view=inbox", "/?view=inbox"),
+            (Cmd::Review, "/p/api?view=review", "/?view=review"),
+            (Cmd::MyTasks, "/p/api?view=my-tasks", "/?view=my-tasks"),
+            (Cmd::AllProjects, "/", "/"),
+            (Cmd::Project(projects[0].id), "/p/api", "/p/api"),
+            (Cmd::Card("api#1".into()), "/p/api/1", "/p/api/1"),
+        ] {
+            assert_eq!((of(&cmd, &with), of(&cmd, &without)), (go(one), go(all)));
+        }
+        for (cmd, path) in [
+            (Cmd::Move(Status::Doing), "/do/move"),
+            (Cmd::Release, "/do/move"),
+            (Cmd::ToggleHuman, "/do/human"),
+            (Cmd::Priority(None), "/do/priority"),
+            (Cmd::ToggleAgentsFinish, "/do/finish"),
+            (Cmd::SetPaused(true), "/do/pause"),
+            (Cmd::ProjectUp, "/do/order"),
+            (Cmd::ProjectDown, "/do/order"),
+        ] {
+            assert!(matches!(of(&cmd, &with), Some(Run::Post(own, _)) if own == path), "{path}");
+            assert_eq!(of(&cmd, &without), None, "{path}");
+        }
+        assert!(matches!(of(&Cmd::NewCard, &with), Some(Run::Layer(_))));
+        for cmd in [Cmd::NewCard, Cmd::ApplyFilter(0), Cmd::View(9), Cmd::Project(99)] {
+            assert_eq!(of(&cmd, &without), None);
+        }
+        for cmd in [Cmd::Theme(ThemeChoice::Dark), Cmd::Undo, Cmd::Help, Cmd::Switcher] {
+            assert!(of(&cmd, &without).is_some());
+        }
+        for cmd in [Cmd::Terminal(1), Cmd::NewTerminal, Cmd::Floating, Cmd::NewWindow] {
+            assert_eq!(of(&cmd, &with), None);
+        }
+    }
 }

@@ -335,3 +335,17 @@
 - **Decision**: A write is `POST /do/<action>` with the fields of a form. The reply is JSON: a toast, an error, or the next address. Then the page reads its address again, as for a change of another process. The menus and the short dialogs come from `GET /layer/<name>` and stay outside of the part that changes. The Undo stack belongs to one login.
 - **Reason**: One path for all the changes: the page cannot show a state that the database does not have. A new page during a menu or a form must not close it. Two browsers must not revert the changes of each other.
 - **Consequence**: Each write costs one more read of the page. A drag moves the card at once, and the next page corrects its place.
+
+## A-49: The browser saves a property at once and keeps the texts that are not saved
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: In the dialog of a card, a property, a reviewer or a step is one write. A write of a step has the text that the human saw, and the server refuses it when the step is different. "Save" sends only the changed texts. The browser keeps a text that is not saved for its tab, so a closed card asks nothing. A `GET` writes nothing: the script sends the write that marks a card as seen.
+- **Reason**: An agent marks the steps while the human reads the card. A list of all the steps from an old page removes its marks. A browser can load a page again, or before the human opens it.
+- **Consequence**: The steps are different from the GUI, which saves them with "Save". A text that is not saved is only in one tab.
+
+## A-50: Markdown becomes HTML from its tree, with a limit
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: The web interface reads a text with the crate `markdown` (it was in `Cargo.lock` through GPUI Component) and writes the HTML of each known node. It does not use the HTML of the crate. HTML in a text shows as text. A text with a line of more than 100 marks of quotes and lists, or with a longer row of `*`, `_` or `~`, shows as plain text.
+- **Reason**: The text comes from agents and from issues. The time of the parser grows with the square of the levels: 16 KB of `>` took 0.9 s, and the drop of its tree used all the stack and stopped the server.
+- **Consequence**: One text cannot stop the server. A normal text never has 100 levels.

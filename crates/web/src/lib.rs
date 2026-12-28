@@ -1,8 +1,9 @@
 //! The web interface (P-146). The HTML comes from the server, and htmx puts the new parts in the page.
 
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 use axum::extract::{Path as UrlPath, Query, Request, State};
@@ -20,14 +21,19 @@ use tokio_stream::StreamExt;
 use tokio_stream::wrappers::WatchStream;
 
 mod actions;
+mod activity;
 mod address;
 mod board;
 mod card;
+mod card_actions;
 mod command;
+mod feed;
 mod layer;
 mod login;
+mod markdown;
 mod pool;
 mod projects;
+mod question;
 mod shell;
 mod theme;
 mod ui;
@@ -47,6 +53,8 @@ struct App {
     login: login::Login,
     /// The number of the last event of the board.
     changes: watch::Receiver<i64>,
+    /// The profiles and the models that a CLI knows, by the kind of the list, the CLI and the project.
+    lists: Mutex<HashMap<(String, String, String), Vec<String>>>,
 }
 
 type Shared = State<Arc<App>>;
@@ -83,6 +91,7 @@ pub fn router(db: &Path, home: &Path, token: String) -> Result<Router, Error> {
         home: home.to_path_buf(),
         login: login::Login::new(token),
         changes: watch_events(db)?,
+        lists: Mutex::default(),
     };
     let app = Arc::new(app);
     Ok(Router::new()
@@ -93,6 +102,7 @@ pub fn router(db: &Path, home: &Path, token: String) -> Result<Router, Error> {
         .route("/login", post(login::login))
         .route("/assets/{file}", get(asset))
         .merge(actions::routes())
+        .merge(card_actions::routes())
         .merge(layer::routes())
         .fallback(async || problem(StatusCode::NOT_FOUND, "This page does not exist."))
         .layer(middleware::from_fn_with_state(app.clone(), guard))

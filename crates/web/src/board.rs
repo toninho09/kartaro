@@ -19,6 +19,7 @@ use serde_json::json;
 
 use crate::address::{self, CARDS, GROUPS, Params};
 use crate::command::Run;
+use crate::feed;
 use crate::projects;
 use crate::shell::{Page, Parts};
 use crate::theme;
@@ -75,6 +76,8 @@ pub(crate) fn page(
         None => Status::ALL.to_vec(),
     };
     let heading = match page.scope {
+        Some(Scope::Inbox) => (Cmd::Inbox.icon(), "Waiting for me".to_string()),
+        Some(Scope::Review) => (Cmd::Review.icon(), "To review".to_string()),
         Some(Scope::MyTasks) => (Cmd::MyTasks.icon(), "My tasks".to_string()),
         Some(Scope::View(i)) => {
             (Cmd::View(i).icon(), config.gui.views.get(i).map(|v| v.name.clone()).unwrap_or_default())
@@ -83,9 +86,15 @@ pub(crate) fn page(
     };
     let name = page.project.as_ref().map_or(heading.1.clone(), |p| p.name.clone());
     let hidden = Status::ALL.into_iter().filter(|s| !columns.contains(s));
+    let feed = match page.scope {
+        Some(Scope::Inbox) => Some(feed::inbox(&page)?),
+        Some(Scope::Review) => Some(feed::review(&page, &board, &marks.runs)),
+        _ => None,
+    };
     let content = html! {
         @if let Some(e) = &error { p.error.bar role="alert" { (e) } }
         (chips(&page))
+        @if let Some(feed) = &feed { (feed) } @else {
         (tabs(&page, &columns, &board))
         div.board id={ "board-" (key.unwrap_or("all")) } {
             @for status in &columns { (column(&page, *status, &board, &marks)) }
@@ -95,6 +104,7 @@ pub(crate) fn page(
                     (status_icon(status)) span.name { (status.label()) }
                 }
             }
+        }
         }
     };
     let tools = tools(&page, columns_count(&board), &marks.members);
@@ -154,13 +164,16 @@ fn tools(page: &Page, shown: usize, members: &[Member]) -> Html {
             }
         }
         @if let Some(p) = page.board_project() { (member_menu(page, members, &p.key)) }
-        button.button.wide type="button" popovertarget="group" title="Group the cards of each column" {
-            "Group: " (group.label()) (icon("chevron-down"))
-        }
-        div #group.menu.under popover {
-            @for (name, value) in GROUPS {
-                @let params = Params { group: name.into(), ..page.params.clone() };
-                (menu_row(if value == group { "check" } else { "layers" }, value.label(), &Run::Go(page.href(&params))))
+        // The lists "Waiting for me" and "To review" have no columns.
+        @if !matches!(page.scope, Some(Scope::Inbox | Scope::Review)) {
+            button.button.wide type="button" popovertarget="group" title="Group the cards of each column" {
+                "Group: " (group.label()) (icon("chevron-down"))
+            }
+            div #group.menu.under popover {
+                @for (name, value) in GROUPS {
+                    @let params = Params { group: name.into(), ..page.params.clone() };
+                    (menu_row(if value == group { "check" } else { "layers" }, value.label(), &Run::Go(page.href(&params))))
+                }
             }
         }
         @if let Some(p) = page.board_project() {

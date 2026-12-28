@@ -9,13 +9,17 @@ use serde::{Deserialize, Serialize};
 pub(crate) const CARDS: usize = 50;
 /// The value of `view` for "My tasks".
 pub(crate) const MY_TASKS: &str = "my-tasks";
+/// The value of `view` for "Waiting for me".
+pub(crate) const INBOX: &str = "inbox";
+/// The value of `view` for "To review".
+pub(crate) const REVIEW: &str = "review";
 /// The start of the value of `view` for a saved filter. Its name follows.
 const FILTER: &str = "filter:";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Params {
-    /// "My tasks" or a saved filter. Empty = the board.
+    /// "Waiting for me", "To review", "My tasks" or a saved filter. Empty = the board.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub view: String,
     /// The view under the dialog of a card is of all the projects.
@@ -62,9 +66,9 @@ impl Params {
         Self { view: format!("{FILTER}{name}"), ..Self::default() }
     }
 
-    /// The page "My tasks".
-    pub(crate) fn my_tasks() -> Self {
-        Self { view: MY_TASKS.into(), ..Self::default() }
+    /// The page of a view: `INBOX`, `REVIEW` or `MY_TASKS`.
+    pub(crate) fn view(name: &str) -> Self {
+        Self { view: name.into(), ..Self::default() }
     }
 
     /// The name of the saved filter of the page.
@@ -134,7 +138,7 @@ mod tests {
         assert_eq!(p.href("/p/api/1"), "/p/api/1?view=filter%3AMy+bugs&all=true");
         assert_eq!(serde_urlencoded::from_str::<Params>("view=filter%3AMy+bugs&all=true").unwrap(), p);
         assert_eq!(p.others("all"), [("view".to_string(), "filter:My bugs".to_string())]);
-        assert_eq!((p.filter_name(), Params::my_tasks().filter_name()), (Some("My bugs"), None));
+        assert_eq!((p.filter_name(), Params::view(MY_TASKS).filter_name()), (Some("My bugs"), None));
     }
 
     #[test]

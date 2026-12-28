@@ -22,14 +22,15 @@ The server starts no agent. To run the agents of the workflows, keep the board o
 |---|---|
 | `/` | The projects in the sections of the switcher: open cards, questions, cards to review. |
 | `/p/<key>` | The board of a project, with its visible columns (G-30). |
-| `/p/<key>/<number>` | The same board with the dialog of a card. The dialog only reads. |
+| `/p/<key>/<number>` | The same board with the dialog of a card. |
+| `/files/<id>` | A file of a card. |
 
 The address has all that the page shows, so "Back", a reload and a link on another device show the same:
 
 | Value | Content |
 |---|---|
 | `q` | The filter, with the [search syntax](search.md). |
-| `view` | Another view in place of the board: `my-tasks`, or `filter:<name>` for a saved filter. On `/` it shows the cards of all the projects. |
+| `view` | Another view in place of the board: `inbox` ("Waiting for me"), `review` ("To review"), `my-tasks`, or `filter:<name>` for a saved filter. On `/` it shows the cards of all the projects. |
 | `group` | The lanes of the columns: `priority`, `owner` or `tag` (G-29). |
 | `columns` | The columns that you opened or collapsed (G-50, G-134), for example `done,archived`. |
 | `archive` | The search of the column Archived (G-92). |
@@ -38,10 +39,9 @@ The address has all that the page shows, so "Back", a reload and a link on anoth
 The pages have the look of the GUI: the colors, the icons and the texts of the marks come from the same code (A-47). On a screen of 760 px or less, the board shows one column at a time with tabs, and the sidebar opens from the menu button.
 
 - A change of the board shows at once. The scroll, the open menus and the text in a field stay.
-- The page shows Markdown as plain text.
 - The theme of the palette command is for one browser. The other options come from `config.toml`.
 - Each open page keeps one connection. Without `https`, a browser opens six connections at most to one address, so keep five pages open at most.
-- A page that only shows the board writes nothing in the database, and no card becomes seen (G-43). The first start writes the token in `secrets.toml`.
+- A read of a page writes nothing in the database. When you open a card with new changes of the agents, the browser sends a write that marks the card as seen (G-43). The first start writes the token in `secrets.toml`.
 
 ## Work on the board
 
@@ -61,6 +61,23 @@ The controls, the keys and the texts are those of the [GUI](gui.md). `?` shows t
 - "Archive", "Delete" and "Delete all archived cards" of a column change only the cards that the question counted. A card that left the column before your answer stays.
 - The palette shows only the commands that the web interface has.
 
+## The dialog of a card
+
+It has the parts of the [task dialog](gui/task-dialog.md): the question of the agent, the title, the description, the files, the properties, the activity and the reply. These parts are different (A-49):
+
+| Part | In the browser |
+|---|---|
+| A property, a step, a reviewer | It saves at once and has Undo. The GUI saves the steps with "Save". |
+| Title, description, tags, "Waits on", parent | "Save" writes only the fields that you changed. "Discard" removes your changes. A closed card keeps them in the tab. |
+| Files | A paste or a drop on the description or the reply, or "Attach". "Open" opens an image in a new tab. The browser downloads each other type. |
+| "Approve" of a card with a branch | A question tells the branch. "Approve without merge" moves the card to Done. Merge the branch in the GUI. |
+
+- "Waiting for me" has the open questions with their form, and the notes that the agents suggest for the memory. "To review" has "Request changes" and "Approve" for each card.
+- An answer is only for the question that you read. When the agent asks a new one, the old form gives an error.
+- Markdown shows its HTML as text. A link opens only `http`, `https` and `mailto`. An image of another server is only a link, because the server would know that you read the card.
+- A text with more than 100 levels of quotes or lists, or a longer row of the marks of emphasis, shows as plain text (A-50).
+- The runs of the workflow, the code and the conversation of a card are not in the browser yet ([pending.md](pending.md)).
+
 ## Access from another computer
 
 The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tunnel that encrypts the data:
@@ -75,6 +92,8 @@ The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tu
 - A browser sends a cookie to all the ports of a host name. Use `kartaro.localhost` and not `localhost`, so that the server of a project does not get the cookie.
 - A write needs an `Origin` header with the address of the server. `SameSite=Strict` is not sufficient: another port of `localhost` is the same site, and an agent can open a server there.
 - The text of a card comes from agents and from issues. The server escapes it, and the content security policy permits only the files of the server.
+- A file of a card opens in the page only when it is a PNG, a JPEG, a GIF, a WebP, an AVIF or a BMP. An SVG or an HTML file with a script would have the address of the board, so the browser only downloads it.
+- The agent of a card must be one of the agents of the config, and an option is one plain word: Kartaro runs these values as a command.
 - An agent without the sandbox has your access: it can read the token.
 - To change the token, stop the server, remove `web_token` from `secrets.toml` and start again.
 
@@ -89,8 +108,10 @@ The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tu
 | `crates/web/src/shell.rs` | The frame of a page: the document, the sidebar, the header (`maud`). |
 | `crates/web/src/theme.rs` | `theme.css`: the colors of `kartaro-app`, light and dark. |
 | `crates/web/src/ui.rs` | The small elements: icons, marks, pills. |
-| `crates/web/src/{projects,board,card}.rs` | The pages. |
-| `crates/web/src/actions.rs` | The writes, `POST /do/<action>`. |
+| `crates/web/src/{projects,board,feed}.rs` | The pages. `feed.rs` has "Waiting for me" and "To review". |
+| `crates/web/src/{card,question,activity}.rs` | The dialog of a card, the form of a question, the activity and the files. |
+| `crates/web/src/markdown.rs` | Markdown to HTML. |
+| `crates/web/src/{actions,card_actions}.rs` | The writes, `POST /do/<action>`. `card_actions.rs` has the ones of the dialog of a card, and the files. |
 | `crates/web/src/layer.rs` | The menus and the dialogs that have no address, `GET /layer/<name>`. |
 | `crates/web/src/command.rs` | What a command of the palette does in the browser. |
 | `crates/web/assets/app.js` | The code for the browser: dialogs, menus, keys, drag, selection, toasts, tabs. It has no build step. |
@@ -100,5 +121,6 @@ The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tu
 - A write goes through `Edit` of `kartaro-app`, which also records Undo. The reply is JSON with the toast or the error (A-48). The browser sends one write after the other, then the page reads its address again.
 - The cursor and the selection are only in the browser. `app.js` marks them again at each new page.
 - `/events` sends one `change` for each new event of the board (server-sent events). The page then reads its address again, and idiomorph changes only the parts of `#app` that are different.
+- Idiomorph also changes the content of the element with the focus. `app.js` tells it which fields have a text of the human. Do not use its option `ignoreActiveValue`: it stops the change of all that is in the element with the focus, for example of a dialog.
 - An element gets its color from a class of `theme.css`, because the content security policy forbids `style=`.
 - A read runs in `spawn_blocking` with a connection of its own, because `Service` blocks. `watch_database` waits for the changes on its own thread.

@@ -18,6 +18,7 @@ pub mod palette;
 pub mod projects;
 pub mod request;
 pub mod revert;
+pub mod review;
 pub mod reviewers;
 pub mod runs;
 pub mod shortcuts;

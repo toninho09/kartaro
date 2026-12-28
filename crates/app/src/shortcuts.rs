@@ -89,3 +89,21 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_key_is_one_time_in_its_section() {
+        assert_eq!(row(&["x"], "Select").web, Web::Same);
+        for section in SECTIONS {
+            let mut keys: Vec<&str> = section.rows.iter().flat_map(|r| r.keys).copied().collect();
+            let all = keys.len();
+            keys.sort_unstable();
+            keys.dedup();
+            assert_eq!(keys.len(), all, "{}", section.title);
+            assert!(section.rows.iter().all(|r| !r.keys.is_empty() && !r.text.is_empty()), "{}", section.title);
+        }
+    }
+}

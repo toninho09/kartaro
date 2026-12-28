@@ -6,11 +6,12 @@ use gpui::{Context, PathPromptOptions, Window};
 use gpui_component::WindowExt;
 use kartaro_core::journal;
 use kartaro_core::now;
-use kartaro_core::{Actor, HUMAN, NewTask, Service, Status, Task, TaskUpdate, repo};
+use kartaro_core::{Actor, NewTask, Service, Status, Task, TaskUpdate, repo};
 
 use super::{KartaroApp, Scope, list_value, split_list};
 use kartaro_app::board::{SameCard, anchor_before};
 use kartaro_app::edit::{Edit, still_in};
+use kartaro_app::review;
 use kartaro_app::text::one_line;
 
 impl KartaroApp {
@@ -313,7 +314,7 @@ impl KartaroApp {
     pub(super) fn request_changes(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let comment = self.reply.read(cx).value().trim().to_string();
         if comment.is_empty() && !self.has_review_note() {
-            self.error("Enter a comment or add a line note, then select Request changes.", cx);
+            self.error(review::NO_REASON, cx);
             self.reply.update(cx, |s, cx| s.focus(window, cx));
             return;
         }
@@ -327,11 +328,7 @@ impl KartaroApp {
 
     /// `true` when the open task has a line note of the human since it entered its status.
     pub(super) fn has_review_note(&self) -> bool {
-        self.detail.as_ref().is_some_and(|d| {
-            d.comment_list
-                .iter()
-                .any(|c| c.note.is_some() && c.author_kind == HUMAN && c.created_at >= d.task.status_at)
-        })
+        self.detail.as_ref().is_some_and(|d| review::has_note(d))
     }
 
     /// Opens the review dialog and puts the focus in the comment box.

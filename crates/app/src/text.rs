@@ -1,6 +1,6 @@
 //! Short texts that each interface shows.
 
-use kartaro_core::Task;
+use kartaro_core::{Attachment, Task};
 
 /// Splits a comma separated list. Empty items are removed.
 pub fn split_list(text: &str) -> Vec<String> {
@@ -54,6 +54,70 @@ pub fn progress_text(t: &Task) -> Option<String> {
     })
 }
 
+/// One part of a text: Markdown text, or a task reference `key#number`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Segment {
+    Text(String),
+    Reference(String),
+}
+
+/// Splits `text` at task references. The pattern is `[a-z][a-z0-9_-]*#[0-9]+`.
+/// `#12` alone and `api#` stay text. Punctuation after a reference stays text.
+pub fn segments(text: &str) -> Vec<Segment> {
+    let bytes = text.as_bytes();
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_lowercase() {
+            let mut j = i + 1;
+            while j < bytes.len() {
+                let b = bytes[j];
+                if !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') {
+                    break;
+                }
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'#' {
+                let mut k = j + 1;
+                while k < bytes.len() && bytes[k].is_ascii_digit() {
+                    k += 1;
+                }
+                if k > j + 1 {
+                    if start < i {
+                        parts.push(Segment::Text(text[start..i].to_string()));
+                    }
+                    parts.push(Segment::Reference(text[i..k].to_string()));
+                    start = k;
+                    i = k;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    if start < bytes.len() {
+        parts.push(Segment::Text(text[start..].to_string()));
+    }
+    parts
+}
+
+/// `true` for a link to the web or to an email address. Other links can start a local file or an app.
+pub fn safe_link(url: &str) -> bool {
+    url.split_once(':').is_some_and(|(scheme, _)| {
+        ["http", "https", "mailto"].iter().any(|allowed| scheme.eq_ignore_ascii_case(allowed))
+    })
+}
+
+/// The Markdown reference of an attachment: an image or a link.
+pub fn attachment_markdown(a: &Attachment) -> String {
+    if a.mime.starts_with("image/") {
+        format!("![{}]({})", a.name, a.file)
+    } else {
+        format!("[{}]({})", a.name, a.file)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,5 +160,34 @@ mod tests {
         assert_eq!(progress_text(&t).as_deref(), Some("1/3 · Write tests"));
         t.steps.iter_mut().for_each(|s| s.done = true);
         assert_eq!(progress_text(&t).as_deref(), Some("3/3"));
+    }
+
+    #[test]
+    fn only_web_and_email_links_open() {
+        for url in ["https://example.com", "HTTP://example.com", "mailto:a@example.com"] {
+            assert!(safe_link(url), "{url}");
+        }
+        for url in ["file:///tmp/x.command", "ssh://host", "vscode://file/x", "/tmp/x", "docs/a.md", ""] {
+            assert!(!safe_link(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn splits_task_references() {
+        assert_eq!(segments("api#12"), [Segment::Reference("api#12".into())]);
+        assert_eq!(segments("#12"), [Segment::Text("#12".into())]);
+        assert_eq!(segments("api#"), [Segment::Text("api#".into())]);
+        assert_eq!(segments("x_y-1#7"), [Segment::Reference("x_y-1#7".into())]);
+        assert_eq!(segments("api#12,"), [Segment::Reference("api#12".into()), Segment::Text(",".into())]);
+        assert_eq!(
+            segments("See api#3 and web#4."),
+            [
+                Segment::Text("See ".into()),
+                Segment::Reference("api#3".into()),
+                Segment::Text(" and ".into()),
+                Segment::Reference("web#4".into()),
+                Segment::Text(".".into()),
+            ]
+        );
     }
 }

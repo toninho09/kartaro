@@ -1,6 +1,7 @@
 //! The attachments of a card: paste, drop, and the list.
 
 use super::*;
+use kartaro_app::text::attachment_markdown;
 
 impl KartaroApp {
     /// Adds the files of `paths` as attachments and inserts their Markdown reference (P-19).
@@ -216,15 +217,6 @@ fn opens_safely(path: &std::path::Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| OPEN_TYPES.iter().any(|allowed| e.eq_ignore_ascii_case(allowed)))
-}
-
-/// The Markdown reference of an attachment: an image or a link.
-fn attachment_markdown(a: &Attachment) -> String {
-    if a.mime.starts_with("image/") {
-        format!("![{}]({})", a.name, a.file)
-    } else {
-        format!("[{}]({})", a.name, a.file)
-    }
 }
 
 #[cfg(test)]

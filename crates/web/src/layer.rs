@@ -5,27 +5,34 @@ use std::sync::Arc;
 
 use axum::extract::{Query, State};
 use axum::response::Response;
-use axum::routing::get;
-use axum::{Extension, Router};
+use axum::routing::{get, post};
+use axum::{Extension, Form, Router};
+use kartaro_app::agents;
 use kartaro_app::board::Board;
 use kartaro_app::commands::{self, Cmd, Context};
 use kartaro_app::copy::task_markdown;
 use kartaro_app::edit::ColumnAction;
 use kartaro_app::filter::Source;
+use kartaro_app::marks::Names;
 use kartaro_app::shortcuts::{self, Web};
 use kartaro_app::text::{count, split_list};
+use kartaro_core::config::AgentOption;
 use kartaro_core::config::Config;
-use kartaro_core::{Error, Project, Service, Status};
+use kartaro_core::models;
+use kartaro_core::session;
+use kartaro_core::{AgentChoice, Error, Project, Service, Status};
 use maud::{Html, html};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::actions::{card_address, column_action, column_action_name};
 use crate::address::{self, Params};
+use crate::card_actions::MEMBER;
 use crate::command::{self, Run};
+use crate::markdown::{Links, render};
 use crate::shell::Page;
 use crate::ui::{icon, key, menu_row};
-use crate::{App, Browser, Shared, page};
+use crate::{App, Browser, Shared, page, pool};
 
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -43,6 +50,14 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/layer/palette-list", get(palette_list))
         .route("/layer/suggestions", get(suggestions))
         .route("/layer/help", get(help))
+        .route("/layer/comment", get(comment))
+        .route("/layer/comment-delete", get(comment_delete))
+        .route("/layer/file-delete", get(file_delete))
+        .route("/layer/note", get(note))
+        .route("/layer/approve", get(approve))
+        .route("/layer/agent", get(agent))
+        .route("/layer/agent-list", get(agent_list))
+        .route("/layer/preview", post(preview))
 }
 
 type Who = Extension<Browser>;
@@ -60,6 +75,10 @@ struct Values {
     action: String,
     name: String,
     query: String,
+    /// A comment, a file or a note.
+    id: i64,
+    /// The agent of the field "Agent" now. `None` = the agent of the card.
+    agent: Option<String>,
     text: String,
     /// The text of the filter after the caret. `text` has the part before it.
     after: String,
@@ -420,7 +439,7 @@ async fn suggestions(
 }
 
 /// The keys of the views that the web interface does not have yet.
-const LATER: [&str; 5] = ["i", "r", "a", "shift-a", "shift-r"];
+const LATER: [&str; 1] = ["a"];
 
 async fn help(State(app): Shared, Extension(who): Who) -> Response {
     page(app, who, |_, _| {
@@ -446,6 +465,167 @@ async fn help(State(app): Shared, Extension(who): Who) -> Response {
                 }
             }
         })
+    })
+    .await
+}
+
+/// A dialog with one long text.
+fn text_dialog(title: &str, path: &str, card: &str, id: i64, text: &str) -> Html {
+    let body = html! {
+        @if !card.is_empty() { input type="hidden" name="card" value=(card); }
+        input type="hidden" name="id" value=(id);
+        textarea name="text" rows="8" aria-label=(title) required autofocus { (text) }
+    };
+    form_dialog(title, path, &body, &html! { button.button.primary { "Save" } })
+}
+
+const NO_UNDO: &str = "You cannot undo this.";
+
+async fn comment(State(app): Shared, Extension(who): Who, Query(q): Query<Values>) -> Response {
+    page(app, who, move |svc, _| {
+        let d = svc.task_detail(&q.card)?;
+        let own = d.comment_list.iter().find(|c| c.id == q.id);
+        let own = own.ok_or_else(|| Error::NotFound("The comment does not exist.".into()))?;
+        Ok(text_dialog("Edit comment", "/do/comment-edit", &q.card, own.id, &own.body))
+    })
+    .await
+}
+
+async fn comment_delete(State(app): Shared, Extension(who): Who, Query(q): Query<Values>) -> Response {
+    page(app, who, move |_, _| {
+        let values = json!({ "card": q.card, "id": q.id });
+        Ok(confirm("Delete the comment?", NO_UNDO, "Delete", true, ("/do/comment-delete", &values)))
+    })
+    .await
+}
+
+async fn file_delete(State(app): Shared, Extension(who): Who, Query(q): Query<Values>) -> Response {
+    page(app, who, move |_, _| {
+        let values = json!({ "card": q.card, "id": q.id });
+        Ok(confirm(&format!("Delete “{}”?", q.name), NO_UNDO, "Delete", true, ("/do/file-delete", &values)))
+    })
+    .await
+}
+
+/// The text of a note that an agent suggests. "Save" also accepts it.
+async fn note(State(app): Shared, Extension(who): Who, Query(q): Query<Values>) -> Response {
+    page(app, who, move |svc, _| {
+        let own = svc.pending_notes()?.into_iter().find(|n| n.id == q.id);
+        let own = own.ok_or_else(|| Error::NotFound("The note does not wait for you now.".into()))?;
+        Ok(text_dialog("Edit and accept the note", "/do/note-accept", "", own.id, &own.body))
+    })
+    .await
+}
+
+/// The question for a card with a branch. The web interface cannot merge yet.
+async fn approve(State(app): Shared, Extension(who): Who, Query(q): Query<Values>) -> Response {
+    page(app, who, move |svc, _| {
+        let id = svc.task(&q.card)?.id;
+        let branch = svc.review_branches()?.remove(&id).map(|b| b.branch).unwrap_or_default();
+        let note = format!("Kartaro does not merge the branch {branch} from the browser. Merge it in the app, or approve the card without a merge.");
+        let values = json!({ "card": q.card, "no_merge": true });
+        Ok(confirm(&format!("Approve {}?", q.card), &note, "Approve without merge", false, ("/do/approve", &values)))
+    })
+    .await
+}
+
+/// The Markdown of a text that the human did not save.
+async fn preview(State(app): Shared, Extension(who): Who, Form(q): Form<Values>) -> Response {
+    page(app, who, move |svc, _| {
+        let files = svc.task_detail(&q.card)?.attachments;
+        let address = |card: &str| card_address(card, &Params::default());
+        Ok(render(&q.text, &Links { card: &address, files: &files }))
+    })
+    .await
+}
+
+/// The agent of a card (P-41, P-44). A new agent loads the dialog again, because each one has its own options.
+async fn agent(State(app): Shared, Extension(who): Who, Query(q): Query<Values>) -> Response {
+    page(app, who, move |svc, config| {
+        let t = svc.task(&q.card)?;
+        let saved = t.agent.unwrap_or_default();
+        let choice = match &q.agent {
+            None => saved,
+            Some(value) => match value.strip_prefix(MEMBER) {
+                Some(id) => AgentChoice { member: id.parse().ok(), ..Default::default() },
+                None if *value == saved.agent && saved.member.is_none() => saved,
+                None => AgentChoice::of(value.as_str()),
+            },
+        };
+        let (team, members) = (svc.team(&t.project)?, svc.all_members()?);
+        let names = Names { config, members: &members };
+        let takes = |option| !choice.agent.is_empty() && config.takes(&choice.agent, option, None);
+        let list = |what: &str| address::with("/layer/agent-list", &[("name", what), ("project", &t.project), ("agent", &choice.agent)]);
+        let field = |what: &str, label: &str, value: &str, hint: &str| {
+            html! {
+                label for={ "agent-" (what) } { (label) }
+                input id={ "agent-" (what) } name=(what) value=(value) placeholder=(hint) list={ (what) "-names" } autocomplete="off";
+                datalist id={ (what) "-names" } data-fill=(list(what)) {}
+            }
+        };
+        let body = html! {
+            input type="hidden" name="card" value=(t.reference);
+            label for="agent" { "Agent" }
+            select #agent name="agent" data-reload=(address::with("/layer/agent", &[("card", &t.reference)])) {
+                option value="" { "By the workflow" }
+                @if !team.is_empty() {
+                    optgroup label="Team" {
+                        @for m in &team {
+                            option value={ (MEMBER) (m.id) } selected[choice.member == Some(m.id)] { (names.agent("", Some(m.id))) }
+                        }
+                    }
+                }
+                optgroup label="Agents" {
+                    @for (label, bin) in agents::options(config, &choice.agent) {
+                        option value=(bin) selected[choice.member.is_none() && bin == choice.agent] { (label) }
+                    }
+                }
+            }
+            @if takes(AgentOption::Profile) { (field("profile", "Profile", &choice.profile, "No profile")) }
+            @if takes(AgentOption::Model) { (field("model", "Model", &choice.model, "Default")) }
+            @if takes(AgentOption::Effort) {
+                label for="agent-effort" { "Effort" }
+                select #agent-effort name="effort" {
+                    option value="" { "Default" }
+                    @for effort in session::efforts(&choice.agent) {
+                        option value=(effort) selected[*effort == choice.effort] { (effort) }
+                    }
+                }
+            }
+            @if let Some(m) = team.iter().find(|m| choice.member == Some(m.id)) {
+                p.muted { (names.cli(&m.choice.agent)) " " (m.choice.options()) }
+            }
+        };
+        Ok(form_dialog(&format!("Agent of {}", t.reference), "/do/agent", &body, &html! { button.button.primary { "Save" } }))
+    })
+    .await
+}
+
+/// The names that the CLI of an agent knows. The read starts the CLI, so the server keeps the names.
+async fn agent_list(State(app): Shared, Extension(who): Who, Query(q): Query<Values>) -> Response {
+    let lists = app.clone();
+    page(app, who, move |svc, config| {
+        let bin = q.agent.unwrap_or_default();
+        // Kartaro runs the name as a program.
+        if !config.all_agents().iter().any(|(own, _)| *own == bin) {
+            return Err(Error::Invalid(format!("unknown agent '{bin}'")));
+        }
+        let key = (q.name.clone(), bin.clone(), q.project.clone());
+        let known = pool::lock(&lists.lists).get(&key).cloned();
+        let names = match known {
+            Some(names) => names,
+            None => {
+                let names = if q.name == "profile" {
+                    let folder = svc.repo_path(&q.project)?.or_else(|| std::env::var_os("HOME").map(Into::into));
+                    models::profiles(&bin, &folder.unwrap_or_default())?
+                } else {
+                    models::models(config, &bin)?
+                };
+                pool::lock(&lists.lists).insert(key, names.clone());
+                names
+            }
+        };
+        Ok(html! { @for name in &names { option value=(name) {} } })
     })
     .await
 }

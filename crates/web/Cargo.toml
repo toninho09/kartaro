@@ -9,6 +9,7 @@ kartaro-core.workspace = true
 kartaro-app.workspace = true
 anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["form", "http1", "query", "tokio"] }
+markdown = "1.0.0"
 maud = "0.28"
 serde.workspace = true
 serde_json.workspace = true

@@ -105,7 +105,7 @@ async function openTab() {
     writeFileSync(join(out, `${name}.png`), Buffer.from(reply.result.data, "base64"));
   };
   const key = async (name, code, modifiers = 0) => {
-    const text = name.length === 1 && !(modifiers & 2) ? name : undefined;
+    const text = name === "Enter" ? "\r" : name.length === 1 && !(modifiers & 2) ? name : undefined;
     for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code, modifiers, text: type === "keyDown" ? text : undefined });
   };
   /** The middle of an element, or a place in it from the top. */
@@ -263,6 +263,164 @@ async function writes({ js, go, size, shot, key, click, drag, type }, url) {
   await go(`${url}/p/api`);
 }
 
+/** An agent with its own MCP server. `call` gives the text of the reply. */
+function openAgent() {
+  const child = spawn(bin, ["mcp"], { env, cwd: repo, stdio: ["pipe", "pipe", "ignore"] });
+  children.push(child);
+  const waiting = new Map();
+  let last = 0;
+  let rest = "";
+  child.stdout.on("data", data => {
+    const lines = (rest + data).split("\n");
+    rest = lines.pop();
+    for (const line of lines.filter(Boolean)) {
+      const reply = JSON.parse(line);
+      waiting.get(reply.id)?.(reply.result?.content?.[0]?.text ?? JSON.stringify(reply.error ?? {}));
+    }
+  });
+  const write = message => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+  const ask = (method, params) => new Promise(done => {
+    waiting.set(++last, done);
+    write({ id: last, method, params });
+  });
+  const ready = ask("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "claude-code", version: "1.0" } })
+    .then(() => write({ method: "notifications/initialized" }));
+  return async (name, args) => ready.then(() => ask("tools/call", { name, arguments: args }));
+}
+
+/** The dialog of a card, the question of an agent and the review. */
+async function dialogs({ js, go, size, shot, key, click, type }, url) {
+  const agent = openAgent();
+  const shows = part => until(async () => (await js('document.querySelector(".card-dialog")?.innerText ?? ""')).includes(part));
+  const open = async (card, status) => {
+    await go(`${url}/p/api/${card}`);
+    await until(() => js(`document.querySelector(".card-dialog[open]")?.dataset.status === "${status}"`));
+    await sleep(400); // The first change of the server.
+  };
+  const focus = query => js(`{ const f = document.querySelector('${query}'); f.focus(); f.setSelectionRange?.(f.value.length, f.value.length); }`);
+  const dirty = () => js('document.querySelector(".card-dialog").hasAttribute("data-dirty")');
+  const title = '.card-dialog [name=title]';
+  await size(1400, 860);
+
+  // A text that is not saved.
+  await open(9, "todo");
+  check("a card has no change at first", !(await dirty()));
+  await focus(title);
+  await type(" and more");
+  check("a changed title can be saved", await until(dirty));
+  cli("comment", "api#9", "A comment during the edit");
+  check("the comment shows", await shows("A comment during the edit"));
+  const typed = `document.querySelector('${title}').value.endsWith(" and more")`;
+  check("the text and its focus stay", (await js(typed)) && (await js('document.activeElement.name === "title"')));
+  await key("Escape", 27);
+  await until(() => js('!document.querySelector(".card-dialog")'));
+  await open(9, "todo");
+  check("the text is there when the card opens again", (await js(typed)) && (await dirty()));
+  await key("Escape", 27);
+  await until(() => js('!document.querySelector(".card-dialog")'));
+  await open(10, "todo");
+  check("another card does not get the text", !(await js(typed)) && !(await dirty()));
+  await open(9, "todo");
+  await focus(title);
+  await key("Enter", 13);
+  check("Enter saves the title", await until(() => cli("list", "-p", "api").includes("and more")));
+  check("the saved card has no change", await until(async () => !(await dirty())));
+
+  // The Markdown, the steps and the properties.
+  await click('[data-run="write"]');
+  await focus('.card-dialog [name=description]');
+  await type("A **bold** text");
+  await click('[data-run="preview"]');
+  check("the preview shows the text that is not saved", await until(() => js('document.querySelector(".unsaved-preview strong")?.innerText === "bold"')));
+  await click('[data-run="discard"]');
+  check("Discard removes the change", await until(async () => !(await dirty())));
+  await focus('.card-dialog [name=text]');
+  await type("Write a test");
+  await key("Enter", 13);
+  check("Enter adds a step", await until(() => js('document.querySelectorAll(".card-dialog ul.steps li").length === 1')));
+  check("the field of the steps is empty", await until(() => js('document.querySelector(".card-dialog [name=text]").value === ""')));
+  await click('.card-dialog ul.steps [role=checkbox]');
+  check("a click finishes the step", await until(() => js('!!document.querySelector(".card-dialog ul.steps li.done")')));
+  check("the control with the focus is new too", await until(() => js('document.querySelector(".card-dialog ul.steps [role=checkbox] use").href.baseVal.endsWith("#square-check")')));
+  await click('[popovertarget="card-priority"]');
+  check("the menu of the priority opens", await until(() => js('document.querySelector("#card-priority").matches(":popover-open")')));
+  await shot("card-priority");
+  await click("#card-priority button:nth-of-type(2)");
+  check("the card gets the priority", await until(() => js('document.querySelector("[popovertarget=card-priority]").innerText.includes("P0")')));
+
+  // A file.
+  await js(`(async () => {
+    const canvas = new OffscreenCanvas(40, 30);
+    canvas.getContext("2d").fillRect(0, 0, 40, 30);
+    const data = new DataTransfer();
+    data.items.add(new File([await canvas.convertToBlob()], "shot one.png", { type: "image/png" }));
+    const reply = document.querySelector("#reply");
+    reply.focus();
+    reply.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  })()`);
+  check("a paste attaches the image", await until(() => js('document.querySelector("#reply").value.startsWith("![shot one.png](")')), await js('document.querySelector("#reply").value'));
+  await js('document.querySelector("#reply-form").requestSubmit()');
+  check("the comment shows the image", await until(() => js('document.querySelector(".activity img")?.naturalWidth === 40')));
+  check("the reply is empty", await until(() => js('document.querySelector("#reply").value === ""')));
+  await shot("card-edit");
+
+  // The review.
+  cli("move", "api#9", "review");
+  await until(() => js('document.querySelector(".card-dialog").dataset.status === "review"'));
+  await js("document.activeElement.blur()");
+  await key("R", 82, 8);
+  check("Shift+R asks for the reason first", (await js('document.activeElement.id === "reply"')) && isIn(9, "review"));
+  await type("Add a test");
+  await js("document.activeElement.blur()");
+  await key("R", 82, 8);
+  check("Shift+R sends the card back", await until(() => isIn(9, "todo")));
+  check("the agent reads the reason", (await agent("get_task", { id: "api#9" })).includes("Add a test"));
+  cli("move", "api#9", "review");
+  await go(`${url}/p/api?view=review`);
+  await until(() => js(`document.querySelector(".reviews")?.innerText.includes("api#9")`));
+  await shot("review");
+  await js(`document.querySelector('.reviews li[data-card="api#9"] .cover').click()`);
+  await until(() => js('document.querySelector(".card-dialog[open]")?.dataset.status === "review"'));
+  await js("document.activeElement.blur()");
+  await key("A", 65, 8);
+  check("Shift+A approves the card", await until(() => isIn(9, "done")));
+  check("the card closes and its list stays", await until(() => js('!document.querySelector(".card-dialog") && location.search === "?view=review"')), await js("location.href"));
+
+  // A question. The agent waits until the human answers in the browser.
+  await agent("update_task", { id: "api#10", status: "doing" });
+  await go(`${url}/p/api?view=inbox`);
+  await sleep(400);
+  const answer = agent("ask_human", { id: "api#10", timeout_s: 60, questions: [
+    { header: "Color", question: "Which color?", options: [{ label: "Red", description: "Warm" }, { label: "Blue", description: "Cold" }] },
+    { question: "Why?" },
+  ] });
+  check("the question shows at once", await until(() => js('document.querySelector(".ask")?.innerText.includes("Which color?")')));
+  await click('.ask input[type=radio][value="1"]');
+  await focus('.ask [name="other-1"]');
+  await type("It is calm");
+  cli("comment", "api#10", "A comment before the answer");
+  await sleep(400);
+  check("a change keeps the answer", await js(`document.querySelector('.ask input[value="1"]').checked && document.querySelector('.ask [name="other-1"]').value === "It is calm"`));
+  await shot("inbox");
+  await size(390, 780);
+  check("the question fits on a phone", await js("document.documentElement.scrollWidth === 390"), await js("document.documentElement.scrollWidth"));
+  await shot("inbox-phone");
+  await js('document.querySelector(".ask form").requestSubmit()');
+  const got = await Promise.race([answer, sleep(8000).then(() => "no answer")]);
+  check("the agent gets the answer", got.includes("Blue") && got.includes("It is calm"), got);
+  check("the list is empty", await until(async () => (await js(text)).includes("All clear")));
+
+  // The changes of an agent are new until the human opens the card.
+  await agent("update_task", { id: "api#10", comment: "I use blue" });
+  await size(1400, 860);
+  await go(`${url}/p/api`);
+  const dot = `!!document.querySelector('li[data-card="api#10"] .unread')`;
+  check("a change of an agent has a mark", await until(() => js(dot)));
+  await js(`document.querySelector('li[data-card="api#10"] .cover').click()`);
+  check("the open card is seen", await until(() => js(`!!document.querySelector(".card-dialog[open]") && !(${dot})`)));
+  await go(`${url}/p/api/1`);
+}
+
 async function run() {
   execFileSync("git", ["init", "-q"], { cwd: repo });
   cli("project", "add", "api", "--name", "The API");
@@ -322,6 +480,14 @@ async function run() {
   for (let i = 0; i < 4; i++) cli("move", "api#4", i % 2 ? "todo" : "doing");
   cli("move", "api#4", "review");
   check("the last of many changes shows", await until(() => js(inColumn(4, "review"))));
+  const query = value => js(`{ const i = document.querySelector("#filter"); i.focus(); i.value = ${JSON.stringify(value)}; i.dispatchEvent(new Event("input", { bubbles: true })); }`);
+  await query("number 2");
+  await until(() => js('new URLSearchParams(location.search).get("q") === "number 2"'));
+  await sleep(200);
+  await js("document.activeElement.blur(); history.back()");
+  check("Back also changes the text of the filter", await until(() => js('document.querySelector("#filter").value === "number 1" && new URLSearchParams(location.search).get("q") === "number 1"')), await js('[document.querySelector("#filter").value, location.search].join()'));
+  await query("number 1");
+  await until(async () => (await js(cards)) === 13 && (await js("location.search")).includes("1"));
 
   // The dialog of a card.
   await js("document.querySelector(\"a.cover[href^='/p/api/4']\").click()");
@@ -334,7 +500,7 @@ async function run() {
   check("Escape closes the card", await until(() => js('!document.querySelector("dialog") && location.pathname === "/p/api"')));
   // The dialog has the keys of the column.
   const paths = await js('[...document.querySelectorAll("#col-todo .cover")].slice(1, 3).map(cover => cover.pathname)');
-  const shown = path => js(`location.pathname === "${path}" && !!document.querySelector("#card[open]")?.innerText.includes("api#${path.split("/").at(-1)}")`);
+  const shown = path => js(`location.pathname === "${path}" && !!document.querySelector(".card-dialog[open]")?.innerText.includes("api#${path.split("/").at(-1)}")`);
   await js('document.querySelectorAll("#col-todo .cover")[1].click()');
   await until(() => shown(paths[0]));
   await key("j", 74);
@@ -358,6 +524,7 @@ async function run() {
   await shot("card");
 
   await writes(tab, url);
+  await dialogs(tab, url);
 
   // A phone.
   await size(390, 780);

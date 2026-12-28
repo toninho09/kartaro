@@ -6,12 +6,13 @@ use kartaro_app::overview::Overview;
 use kartaro_app::palette;
 use kartaro_app::projects::{Section, sections};
 use kartaro_core::config::{Config, ThemeChoice};
-use kartaro_core::{Error, Project, Service, Status, now};
+use kartaro_core::journal::OrLog;
+use kartaro_core::{Error, Note, Project, Service, Status, now};
 use maud::{DOCTYPE, Html, html};
 use serde_json::json;
 
 use crate::actions::card_address;
-use crate::address::{self, MY_TASKS, Params};
+use crate::address::{self, INBOX, MY_TASKS, Params, REVIEW};
 use crate::command::Run;
 use crate::ui::{all_mark, asset, count_pill, icon, menu_row, project_mark};
 
@@ -29,6 +30,8 @@ pub(crate) struct Page<'a> {
     /// `None` = the list of the projects.
     pub scope: Option<Scope>,
     pub overview: Overview,
+    /// The notes that wait for the human, of all the projects.
+    pub notes: Vec<Note>,
     pub now: i64,
 }
 
@@ -59,8 +62,12 @@ impl<'a> Page<'a> {
         let scope = match params.filter_name() {
             // The human can delete a filter that another page shows.
             Some(name) => config.gui.views.iter().position(|v| v.name == name).map(Scope::View).or(board),
-            None if params.view == MY_TASKS => Some(Scope::MyTasks),
-            None => board,
+            None => match params.view.as_str() {
+                INBOX => Some(Scope::Inbox),
+                REVIEW => Some(Scope::Review),
+                MY_TASKS => Some(Scope::MyTasks),
+                _ => board,
+            },
         };
         // Only the address of a card needs it, and `key` has it now.
         params.all = false;
@@ -72,10 +79,15 @@ impl<'a> Page<'a> {
             project,
             scope,
             overview: Overview::default(),
+            notes: svc.pending_notes().or_log("read.pending_notes").unwrap_or_default(),
             now: now(),
         };
         let mut overview = Overview::default();
-        overview.read(svc, &page.view(), &page.projects)?;
+        // The read of the board gives the error of a filter. The other parts of `overview` are correct.
+        match overview.read(svc, &page.view(), &page.projects) {
+            Ok(()) | Err(Error::Invalid(_)) => {}
+            Err(e) => return Err(e),
+        }
         page.overview = overview;
         Ok(page)
     }
@@ -160,7 +172,7 @@ impl<'a> Page<'a> {
 
     fn sidebar(&self) -> Html {
         let project = self.project.as_ref();
-        let waiting = |p: &Project| self.overview.attention.get(&p.id).map_or(0, |a| a.questions);
+        let waiting = |p: &Project| self.waiting(p).0;
         let others: usize = project.map_or(0, |own| self.projects.iter().filter(|p| p.id != own.id).map(waiting).sum());
         html! {
             // On a phone, the menu button opens it.
@@ -181,9 +193,18 @@ impl<'a> Page<'a> {
                     (nav_item(&self.path(), icon("kanban"), "Board", p.open_tasks.max(0) as usize, None, board))
                     hr;
                 }
-                div data-key="u" {
-                    (nav_item(&self.href(&Params::my_tasks()), icon(Cmd::MyTasks.icon()), "My tasks",
-                        self.overview.my_tasks_count, None, self.scope == Some(Scope::MyTasks)))
+                @let own = |p: &&Project| project.is_none_or(|own| own.id == p.id);
+                @let waits: usize = self.projects.iter().filter(own).map(waiting).sum();
+                @let review = palette::status_color(Status::Review);
+                @for (key, view, cmd, label, count, color, scope) in [
+                    ("i", INBOX, Cmd::Inbox, "Waiting for me", waits, Some(palette::ORANGE), Scope::Inbox),
+                    ("r", REVIEW, Cmd::Review, "To review", self.overview.review_total, review, Scope::Review),
+                    ("u", MY_TASKS, Cmd::MyTasks, "My tasks", self.overview.my_tasks_count, None, Scope::MyTasks),
+                ] {
+                    div data-key=(key) {
+                        (nav_item(&self.href(&Params::view(view)), icon(cmd.icon()), label, count, color,
+                            self.scope == Some(scope)))
+                    }
                 }
                 @if !self.config.gui.views.is_empty() {
                     h2.section { "Filters" }
@@ -266,9 +287,15 @@ impl<'a> Page<'a> {
         }
     }
 
+    /// The questions and the suggested notes of a project, and its cards in Review.
+    fn waiting(&self, p: &Project) -> (usize, usize) {
+        let (questions, reviews) = self.overview.attention.get(&p.id).map_or((0, 0), |a| (a.questions, a.reviews));
+        (questions + self.notes.iter().filter(|n| n.project == p.key).count(), reviews)
+    }
+
     /// What waits for the human in a project (G-159).
     pub(crate) fn attention(&self, p: &Project) -> Html {
-        let (questions, reviews) = self.overview.attention.get(&p.id).map_or((0, 0), |a| (a.questions, a.reviews));
+        let (questions, reviews) = self.waiting(p);
         let review = palette::status_color(Status::Review);
         html! {
             @if questions > 0 { span title="Waiting for me" { (count_pill(questions, Some(palette::ORANGE))) } }

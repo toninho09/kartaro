@@ -391,13 +391,7 @@ impl KartaroApp {
     /// The labels and the values of a menu of agents. `current` stays in the list when it is hidden
     /// or not installed.
     pub(in crate::app) fn agent_options(&self, current: &str) -> Vec<(String, String)> {
-        let shown = self.config.run_agents();
-        let mut agents = self.config.all_agents();
-        agents.retain(|agent| agent.0 == current || shown.contains(agent));
-        if !current.is_empty() && !agents.iter().any(|(bin, _)| bin == current) {
-            agents.push((current.to_string(), current.to_string()));
-        }
-        agents.into_iter().map(|(bin, name)| (name, bin)).collect()
+        kartaro_app::agents::options(&self.config, current)
     }
 
     /// "Agents by card" (P-41): the saved routes in their order, then the fields of a new one.

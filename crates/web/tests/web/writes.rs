@@ -3,7 +3,7 @@
 use super::*;
 
 /// Each write, with values that work for the first card.
-const WRITES: [(&str, &[(&str, &str)]); 15] = [
+const WRITES: [(&str, &[(&str, &str)]); 30] = [
     ("/do/move", &[("cards", "api#1"), ("status", "doing")]),
     ("/do/priority", &[("cards", "api#1"), ("priority", "0")]),
     ("/do/tag", &[("cards", "api#1"), ("tag", "new"), ("on", "true")]),
@@ -19,6 +19,21 @@ const WRITES: [(&str, &[(&str, &str)]); 15] = [
     ("/do/view-delete", &[("name", "x")]),
     ("/do/view-order", &[("name", "x"), ("delta", "1")]),
     ("/do/theme", &[("theme", "dark")]),
+    ("/do/card", &[("card", "api#1"), ("title", "x")]),
+    ("/do/step", &[("card", "api#1"), ("action", "add"), ("text", "x")]),
+    ("/do/reviewers", &[("card", "api#1"), ("id", "1"), ("on", "true")]),
+    ("/do/agent", &[("card", "api#1"), ("agent", "claude")]),
+    ("/do/seen", &[("card", "api#1")]),
+    ("/do/comment", &[("card", "api#1"), ("comment", "x")]),
+    ("/do/comment-edit", &[("card", "api#1"), ("id", "1"), ("text", "x")]),
+    ("/do/comment-delete", &[("card", "api#1"), ("id", "1")]),
+    ("/do/answer", &[("card", "api#1"), ("question", "1"), ("other-0", "x")]),
+    ("/do/approve", &[("card", "api#1")]),
+    ("/do/note", &[("project", "api"), ("text", "x")]),
+    ("/do/note-accept", &[("id", "1"), ("text", "x")]),
+    ("/do/note-delete", &[("id", "1")]),
+    ("/do/attach?card=api%231&name=x.txt", &[]),
+    ("/do/file-delete", &[("card", "api#1"), ("id", "1")]),
 ];
 
 #[tokio::test]
