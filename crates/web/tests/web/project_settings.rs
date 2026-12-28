@@ -33,6 +33,14 @@ fn kartaro_web_query(values: &[(&str, &str)]) -> String {
     serde_urlencoded::to_string(values).unwrap()
 }
 
+/// The browser shows only the agent CLIs that the computer has and that are connected. This config shows two of them
+/// on each computer.
+fn has_agents(b: &Bench) {
+    let command = |bin: &str| format!("[agent_commands.{bin}]\nheadless = \"{bin} {{prompt}}\"\n");
+    let config = format!("shown_agents = [\"claude\", \"codex\"]\n{}{}", command("claude"), command("codex"));
+    std::fs::write(b.dir.join("config.toml"), config).unwrap();
+}
+
 #[tokio::test]
 async fn each_page_of_a_project_opens_and_escapes_its_texts() {
     let mut b = Bench::login("project-pages").await;
@@ -176,6 +184,7 @@ async fn a_stage_with_ready_cards_asks_before_it_starts_agents() {
 #[tokio::test]
 async fn the_page_of_the_workflow_changes_each_stage() {
     let b = Bench::login("project-workflow").await;
+    has_agents(&b);
     let wf = |b: &Bench| b.s.workflow("api").unwrap();
     for (field, item, text) in [
         ("plan-same-agent", "", "on"),
@@ -250,6 +259,7 @@ async fn the_page_of_the_workflow_changes_each_stage() {
 #[tokio::test]
 async fn a_member_and_its_notes_change_in_the_browser() {
     let mut b = Bench::login("project-team").await;
+    has_agents(&b);
     assert!(b.get("/layer/member?project=api&id=0&of=member").await.text.contains("New member"));
     let ana = [
         ("project", "api"),

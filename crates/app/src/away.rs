@@ -197,6 +197,8 @@ mod tests {
         browser.dismiss();
         window.reload(&svc);
         assert!(window.digest().is_none() && browser.digest().is_none());
+        // Windows does not delete a file that is open.
+        drop(svc);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

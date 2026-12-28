@@ -377,7 +377,8 @@ fn the_server_makes_its_token_one_time() {
     assert!(reply.starts_with("HTTP/1.1 401"), "{reply}");
     let error = kartaro_web::serve(&dir.join("kartaro.db"), &dir, at.port(), |_| ()).unwrap_err().to_string();
     assert!(error.contains(&at.port().to_string()), "{error}");
-    std::fs::remove_dir_all(&dir).unwrap();
+    // The server still has the database open, and Windows does not delete such a file.
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test]

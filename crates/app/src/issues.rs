@@ -75,6 +75,8 @@ mod tests {
         svc.create_project("api", "API").unwrap();
         assert!(!has_server(&svc, "api"));
         assert!(server(&svc, "api").unwrap_err().to_string().contains("Git server"));
+        // Windows does not delete a file that is open.
+        drop(svc);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

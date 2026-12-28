@@ -71,6 +71,8 @@ mod tests {
         assert_eq!(pool.free().len(), 2);
         pool.write(|svc| svc.create_project("api", "API")).unwrap();
         assert_eq!(pool.read(|svc| svc.list_projects()).unwrap().len(), 1);
+        // Windows does not delete a file that is open.
+        drop(pool);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
