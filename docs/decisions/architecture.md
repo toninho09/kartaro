@@ -383,5 +383,5 @@
 
 - **Date**: 2026-12-28 · **Status**: Accepted
 - **Decision**: The GUI looks at the time and the size of `config.toml` at each change of the database, and each 5 s. When the file has other values than the last read or write, the GUI takes them (`config::Follower`). A value that this GUI changed and did not save stays. The open pages of the browser read their address again for such a change. This changes A-46, where the GUI used the change at its next start.
-- **Reason**: The browser now changes the settings (P-148). A window with the old columns, prompts or agents shows and starts something else than the human set.
+- **Reason**: The browser now changes the settings (P-153). A window with the old columns, prompts or agents shows and starts something else than the human set.
 - **Consequence**: An edit with a text editor also applies at once, and so do the commands of the agents in the file. A file with an error changes nothing, and the GUI tells it one time. A text field of the Settings that is open keeps its text: a save there writes this text.

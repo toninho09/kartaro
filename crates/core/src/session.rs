@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::{Connection, OpenFlags};
 
 use crate::config::{AgentOption, RunMode};
+use crate::cursor;
 use crate::journal::OrLog;
 use crate::workflow::AgentChoice;
 use crate::{Error, Service, models, platform};
@@ -81,6 +82,7 @@ fn selects_session(agent: &str, words: &[&str]) -> bool {
         "commandcode" => &["--session", "--resume", "-r", "--continue", "-c", "--no-session", "--fork-session"],
         "copilot" => &["--session-id", "--resume", "-r", "--continue", "--connect"],
         "junie" => &["--session-id", "--resume", "--fork-session"],
+        "grok" => &["--session-id", "-s", "--resume", "-r", "--continue", "-c", "--fork-session"],
         _ => return true,
     };
     words.iter().any(|w| flags.contains(&w.split('=').next().unwrap_or(w)))
@@ -93,16 +95,16 @@ pub(crate) fn argument(agent: &str, command: &str, option: AgentOption) -> Optio
         (
             AgentOption::Model,
             "claude" | "codex" | "agy" | "gemini" | "opencode" | "pi" | "cursor-agent" | "commandcode" | "copilot"
-            | "junie",
+            | "junie" | "grok",
         ) => Some("--model"),
         // Cursor CLI has no such argument: `cursor_effort` moves the value into the model.
-        (AgentOption::Effort, "claude" | "agy" | "cursor-agent" | "commandcode" | "junie") => Some("--effort"),
+        (AgentOption::Effort, "claude" | "agy" | "cursor-agent" | "commandcode" | "junie" | "grok") => Some("--effort"),
         (AgentOption::Effort, "copilot") => Some("--reasoning-effort"),
         (AgentOption::Effort, "pi") => Some("--thinking"),
         // The terminal of OpenCode has no option for the effort.
         (AgentOption::Effort, "opencode") if runs => Some("--variant"),
         (AgentOption::Effort, "codex") => Some(CODEX_EFFORT),
-        (AgentOption::Profile, "claude" | "agy" | "opencode" | "copilot" | "junie") => Some("--agent"),
+        (AgentOption::Profile, "claude" | "agy" | "opencode" | "copilot" | "junie" | "grok") => Some("--agent"),
         _ => None,
     }
 }
@@ -113,8 +115,7 @@ const CODEX_EFFORT: &str = "model_reasoning_effort";
 /// The efforts that the lists show for the CLI. OpenCode accepts the ones of the model.
 pub fn efforts(agent: &str) -> &'static [&'static str] {
     match agent {
-        // Cursor CLI accepts the ones of the model.
-        "claude" | "cursor-agent" => &["low", "medium", "high", "xhigh", "max"],
+        "claude" => &["low", "medium", "high", "xhigh", "max"],
         "agy" => &["none", "low", "medium", "high", "xhigh", "max"],
         "pi" => &["off", "minimal", "low", "medium", "high", "xhigh", "max"],
         "codex" => &["low", "medium", "high", "xhigh", "max"],
@@ -122,7 +123,7 @@ pub fn efforts(agent: &str) -> &'static [&'static str] {
         // Each model of Command Code accepts some of them.
         "commandcode" => &["off", "low", "medium", "high", "xhigh", "max"],
         // Each model accepts some of them.
-        "copilot" | "junie" => &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+        "copilot" | "junie" | "cursor-agent" => &["none", "minimal", "low", "medium", "high", "xhigh", "max"],
         "gemini" => &[],
         _ => &["low", "medium", "high"],
     }
@@ -137,7 +138,7 @@ pub fn with_choice(template: &str, choice: &AgentChoice) -> Result<String, Error
         return opencode_2(&command);
     }
     if choice.agent == "cursor-agent" && !choice.effort.is_empty() {
-        return cursor_effort(&command);
+        return cursor_effort(&command, models::cursor_names);
     }
     Ok(command)
 }
@@ -195,8 +196,9 @@ pub(crate) fn opencode_2(command: &str) -> Result<String, Error> {
     Ok(words.join(" "))
 }
 
-/// The command for Cursor CLI: the effort is a parameter of the model, for example `'gpt-5[effort=high]'`.
-fn cursor_effort(command: &str) -> Result<String, Error> {
+/// The command for Cursor CLI: the effort is a part of the name of the model, for example `gpt-5.5-high` (P-147).
+/// `names` gives the list of the CLI. In a name with `[...]`, the effort is a parameter.
+fn cursor_effort(command: &str, names: impl Fn() -> Result<Vec<String>, Error>) -> Result<String, Error> {
     let mut words: Vec<String> = command.split(' ').map(String::from).collect();
     // The command has a field for the effort.
     let Some(i) = words.iter().position(|w| w == "--effort") else { return Ok(command.to_string()) };
@@ -209,7 +211,13 @@ fn cursor_effort(command: &str) -> Result<String, Error> {
         return Err(Error::Invalid(format!("Cursor CLI needs a model for the effort {effort}")));
     };
     let model = word[start.len()..].trim_matches('\'');
-    let (name, old) = model.trim_end_matches(']').split_once('[').unwrap_or((model, ""));
+    let Some((name, old)) = model.trim_end_matches(']').split_once('[') else {
+        let names = names()?;
+        let full = cursor::with_effort(&names, model, &effort)
+            .ok_or_else(|| Error::Invalid(format!("Cursor CLI has no model {model} with the effort {effort}")))?;
+        *word = format!("{start}{}", platform::quote(full));
+        return Ok(words.join(" "));
+    };
     let mut options: Vec<&str> = old.split(',').filter(|o| !o.is_empty() && !o.starts_with("effort=")).collect();
     let new = format!("effort={effort}");
     options.push(&new);
@@ -229,6 +237,7 @@ fn skip_arguments(agent: &str) -> &'static [&'static str] {
         "commandcode" => &["--yolo", "--dangerously-skip-permissions"],
         "copilot" => &["--yolo", "--allow-all"],
         "junie" => &["--brave"],
+        "grok" => &["--always-approve"],
         _ => &[],
     }
 }
@@ -256,6 +265,7 @@ pub(crate) fn with_skip(agent: &str, command: &str) -> Option<String> {
         "opencode" => &["mini"],
         // Junie has the option only in a terminal.
         "junie" => &["--task"],
+        "grok" => &["--permission-mode"],
         _ => &[],
     };
     if words.iter().any(|w| conflicts.contains(&w.split('=').next().unwrap_or(w))) {
@@ -300,7 +310,7 @@ fn plain_words<'a>(agent: &str, template: &'a str) -> Option<Vec<&'a str>> {
 fn start_command(agent: &str, template: &str, id: &str) -> Option<String> {
     let argument = match agent {
         // Gemini CLI has this argument since April 2026.
-        "claude" | "pi" | "gemini" | "copilot" => "--session-id",
+        "claude" | "pi" | "gemini" | "copilot" | "grok" => "--session-id",
         // The help of Cursor CLI does not show this argument.
         "cursor-agent" => "--new-session-id",
         _ => return None,
@@ -315,7 +325,7 @@ fn resume_command(agent: &str, template: &str, mode: RunMode, id: &str) -> Optio
     let mut words = plain_words(agent, template)?;
     let prompt = words.iter().position(|w| *w == "{prompt}")?;
     match agent {
-        "claude" | "cursor-agent" | "gemini" | "commandcode" => drop(words.splice(1..1, ["--resume", id])),
+        "claude" | "cursor-agent" | "gemini" | "commandcode" | "grok" => drop(words.splice(1..1, ["--resume", id])),
         "pi" => drop(words.splice(1..1, ["--session-id", id])),
         "agy" => drop(words.splice(1..1, ["--conversation", id])),
         // The value of `--resume` is optional, so it must be in the same word.
@@ -488,6 +498,7 @@ pub struct Stores {
     pub commandcode: PathBuf,
     pub copilot: PathBuf,
     pub junie: PathBuf,
+    pub grok: PathBuf,
 }
 
 impl Stores {
@@ -512,6 +523,7 @@ impl Stores {
             commandcode: home.join(".commandcode/projects"),
             copilot: dir("COPILOT_HOME", ".copilot").join("session-state"),
             junie: dir("JUNIE_HOME", ".junie").join("sessions"),
+            grok: dir("GROK_HOME", ".grok"),
         }
     }
 
@@ -530,6 +542,13 @@ impl Stores {
             }
             "copilot" => return Some(self.copilot.join(id).join("events.jsonl")).filter(|f| f.is_file()),
             "junie" => return Some(self.junie.join(id).join("events.jsonl")).filter(|f| f.is_file()),
+            // The version of Grok selects one of two places.
+            "grok" => {
+                let host = self.grok.join("agent-host/sessions").join(id).join("session.sqlite");
+                let folders = entries(&self.grok.join("sessions")).into_iter();
+                let all = std::iter::once(host).chain(folders.map(|d| d.join(id).join("updates.jsonl")));
+                return all.into_iter().find(|f| f.is_file());
+            }
             "agy" => return Some(self.agy.join("conversations").join(format!("{id}.db"))).filter(|f| f.is_file()),
             "gemini" => {
                 // The name has only the start of the ID. The first line has all of it.
@@ -573,7 +592,8 @@ impl Stores {
 
     /// The CLIs whose ID comes from `find` have the conversation already.
     fn exists(&self, agent: &str, id: &str) -> bool {
-        !matches!(agent, "claude" | "pi" | "cursor-agent" | "gemini" | "copilot") || self.file(agent, id).is_some()
+        !matches!(agent, "claude" | "pi" | "cursor-agent" | "gemini" | "copilot" | "grok")
+            || self.file(agent, id).is_some()
     }
 
     /// The conversation that the CLI started in `folder` at `since` or a short time after it.

@@ -2,13 +2,17 @@
 //! of an answer can change with a new version of the CLI: then the list is empty and the user writes the name.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::time::Duration;
+
+use serde_json::Value;
 
 use crate::Error;
 use crate::config::Config;
 use crate::connect;
+use crate::cursor;
 use crate::platform;
+use crate::session;
 use crate::workflow::AgentChoice;
 
 const LIMIT: Duration = Duration::from_secs(10);
@@ -24,14 +28,16 @@ type Parse = fn(&str) -> Vec<String>;
 /// The arguments that list the models of a CLI, and the reader of the answer.
 fn model_command(bin: &str) -> Option<(&'static [&'static str], Parse)> {
     match bin {
-        "opencode" | "agy" => Some((&["models"], first_words)),
+        "opencode" => Some((&["models"], first_words)),
+        "agy" => Some((&["models"], agy_models)),
         "pi" => Some((&["--list-models"], pi_models)),
         "codex" => Some((&["debug", "models"], codex_models)),
-        "cursor-agent" => Some((&["models"], cursor_models)),
+        "cursor-agent" => Some((&["models"], |text| cursor::short_names(&cursor_models(text)))),
         "commandcode" => Some((&["--list-models"], commandcode_models)),
         // Copilot CLI has no command that lists the models.
         "copilot" => Some((&["help", "config"], copilot_models)),
         "junie" => Some((&["list-models"], junie_models)),
+        "grok" => Some((&["models"], grok_models)),
         _ => None,
     }
 }
@@ -90,6 +96,11 @@ fn unique(mut names: Vec<String>) -> Vec<String> {
     names
 }
 
+/// All the names of Cursor CLI, with the effort (P-147). `models` gives the short names.
+pub(crate) fn cursor_names() -> Result<Vec<String>, Error> {
+    ask("cursor-agent", &["models"], &platform::root_dir()).map(|text| cursor_models(&text))
+}
+
 /// The major version of OpenCode. It updates itself, so each call asks (0.05 s). 0 = not known.
 pub(crate) fn opencode_major() -> u32 {
     ask("opencode", &["--version"], &platform::root_dir()).map_or(0, |text| major(&text))
@@ -119,16 +130,64 @@ fn known_profile(profile: &str, names: &[String]) -> Result<(), String> {
     Err(format!("OpenCode has no agent '{profile}' with the mode primary or all; it has {names}"))
 }
 
+/// The efforts that the lists show for a model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Efforts {
+    pub names: Vec<String>,
+    /// `false`: the CLI does not tell the efforts of the model, so `names` are all the efforts of the CLI.
+    pub exact: bool,
+}
+
+/// The efforts of `model` (P-148). An empty model is the one that the CLI selects. This can start the CLI,
+/// but it sends no prompt to a model.
+pub fn efforts(bin: &str, model: &str) -> Efforts {
+    match model_efforts(bin, model) {
+        Some(names) => Efforts { names, exact: true },
+        None => Efforts { names: session::efforts(bin).iter().map(|e| e.to_string()).collect(), exact: false },
+    }
+}
+
+fn model_efforts(bin: &str, model: &str) -> Option<Vec<String>> {
+    let list = |args: &[&str]| ask(bin, args, &platform::root_dir()).ok();
+    match bin {
+        "claude" if model.is_empty() || CLAUDE_MODELS.contains(&model) => {
+            Some(session::efforts(bin).iter().map(|e| e.to_string()).collect())
+        }
+        // Cursor CLI takes an effort only with a model.
+        "cursor-agent" if model.is_empty() => Some(Vec::new()),
+        "cursor-agent" => cursor::efforts(&cursor_names().ok()?, model),
+        "codex" => codex_efforts(&list(&["debug", "models"])?, model),
+        "junie" => junie_efforts(&list(&["list-models"])?, model),
+        "opencode" if !model.is_empty() => opencode_efforts(&list(&["models", "--verbose"])?, model),
+        "agy" => agy_efforts(&list(&["models"])?, model),
+        "pi" => pi_efforts(&list(&["--list-models"])?, model),
+        "grok" if model.is_empty() => grok_efforts(grok_default(&list(&["models"])?)?),
+        "grok" => grok_efforts(model),
+        "commandcode" => {
+            // An effort that does not exist: the CLI gives the list and stops before it calls the model.
+            let model = if model.is_empty() { vec![] } else { vec!["--model", model] };
+            let args = [model, vec!["--effort", "kartaro", "-p", "x"]].concat();
+            commandcode_efforts(&String::from_utf8_lossy(&output(bin, &args, &platform::root_dir()).ok()??.stderr))
+        }
+        _ => None,
+    }
+}
+
 fn ask(bin: &str, args: &[&str], folder: &Path) -> Result<String, Error> {
+    match output(bin, args, folder)? {
+        Some(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
+        _ => Err(Error::Invalid(format!("{bin} {} gave no list", args.join(" ")))),
+    }
+}
+
+/// `None` when the CLI does not stop in time.
+fn output(bin: &str, args: &[&str], folder: &Path) -> Result<Option<Output>, Error> {
     let path = platform::login_shell_path();
     let program =
         connect::find_on_path(bin, path).ok_or_else(|| Error::Invalid(format!("{bin} is not on the PATH")))?;
     let mut command = Command::new(program);
     command.args(args).env("PATH", path).current_dir(folder);
-    match connect::output_with_limit(command, LIMIT) {
-        Some(out) if out.status.success() => Ok(String::from_utf8_lossy(&out.stdout).into_owned()),
-        _ => Err(Error::Invalid(format!("{bin} {} gave no list", args.join(" ")))),
-    }
+    Ok(connect::output_with_limit(command, LIMIT))
 }
 
 /// The first word of each line.
@@ -144,10 +203,100 @@ fn pi_models(text: &str) -> Vec<String> {
     rows.filter(|r| r.len() > 2).map(|r| format!("{}/{}", r[0], r[1])).collect()
 }
 
+/// The texts of a JSON list, in the order of the efforts.
+fn sorted(names: impl Iterator<Item = String>) -> Vec<String> {
+    let mut names: Vec<String> = names.collect();
+    names.sort_by_key(|n| cursor::EFFORTS.iter().position(|e| e == n).unwrap_or(usize::MAX));
+    names
+}
+
+/// `{"slug": "…", "supported_reasoning_levels": [{"effort": "low"}]}` for each model.
+fn codex_efforts(text: &str, model: &str) -> Option<Vec<String>> {
+    let json: Value = serde_json::from_str(text).ok()?;
+    let found = json["models"].as_array()?.iter().find(|m| m["slug"] == model)?;
+    let levels = found["supported_reasoning_levels"].as_array()?.iter();
+    Some(sorted(levels.filter_map(|l| l["effort"].as_str()).map(String::from)))
+}
+
+/// `{"id": "…", "efforts": ["low"]}` for each model.
+fn junie_efforts(text: &str, model: &str) -> Option<Vec<String>> {
+    let json: Value = serde_json::from_str(text).ok()?;
+    let found = json["models"].as_array()?.iter().find(|m| m["id"] == model)?;
+    Some(sorted(found["efforts"].as_array()?.iter().filter_map(|e| e.as_str()).map(String::from)))
+}
+
+/// The line `provider/model`, then JSON with `{"variants": {"low": {}}}`.
+fn opencode_efforts(text: &str, model: &str) -> Option<Vec<String>> {
+    let start = text.split_inclusive('\n').scan(0, |at, l| {
+        *at += l.len();
+        Some((*at, l.trim_end()))
+    });
+    let (start, _) = start.into_iter().find(|(_, l)| *l == model)?;
+    let json: Value = serde_json::Deserializer::from_str(&text[start..]).into_iter().next()?.ok()?;
+    Some(sorted(json["variants"].as_object()?.keys().cloned()))
+}
+
+/// Names such as `gemini-helium-high`: the lists show the model and the effort apart.
+fn agy_models(text: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in first_words(text) {
+        let short = cursor::split_effort(&name).0;
+        if !names.iter().any(|n| n == short) {
+            names.push(short.into());
+        }
+    }
+    names
+}
+
+/// A name that has an effort takes no other effort.
+fn agy_efforts(text: &str, model: &str) -> Option<Vec<String>> {
+    let list = first_words(text);
+    if list.iter().any(|n| n == model) {
+        return Some(Vec::new());
+    }
+    let names = list.iter().map(|n| cursor::split_effort(n)).filter(|(m, _)| *m == model);
+    let names = sorted(names.map(|(_, e)| e.to_string()));
+    (!names.is_empty()).then_some(names)
+}
+
+/// The column `thinking` is `yes` or `no`. The list does not have the levels.
+fn pi_efforts(text: &str, model: &str) -> Option<Vec<String>> {
+    let rows = text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>());
+    let mut rows = rows.skip_while(|r| !r.starts_with(&["provider", "model"]));
+    let column = rows.next()?.iter().position(|c| *c == "thinking")?;
+    let row = rows.find(|r| r.len() > column && format!("{}/{}", r[0], r[1]) == model)?;
+    (row[column] == "no").then(Vec::new)
+}
+
+fn grok_default(text: &str) -> Option<&str> {
+    text.lines().find_map(|l| l.trim().strip_prefix("Default model:")).map(str::trim)
+}
+
+/// Grok gives no list. It ignores the effort of Grok 4.7 with a warning.
+fn grok_efforts(model: &str) -> Option<Vec<String>> {
+    (model == "grok-4.7").then(Vec::new)
+}
+
+/// `Unknown effort "x". Supported: low, high.` or `Kimi K2.5 has no adjustable reasoning effort.`
+fn commandcode_efforts(text: &str) -> Option<Vec<String>> {
+    if text.contains("has no adjustable reasoning effort") {
+        return Some(Vec::new());
+    }
+    let (_, list) = text.split_once("Supported: ")?;
+    Some(list.lines().next()?.trim().trim_end_matches('.').split(", ").map(String::from).collect())
+}
+
 /// Lines such as `gpt-5 - GPT-5 (default)`, between a title and a tip, with an empty line around them.
 fn cursor_models(text: &str) -> Vec<String> {
     let rows = text.lines().map(str::trim).skip_while(|l| *l != "Available models").skip(2);
     first_words(&rows.take_while(|l| !l.is_empty()).collect::<Vec<_>>().join("\n"))
+}
+
+/// Lines such as `  * grok-4.7 (default)`, after a title.
+fn grok_models(text: &str) -> Vec<String> {
+    let rows = text.lines().map(str::trim).skip_while(|l| *l != "Available models:").skip(1);
+    let rows = rows.take_while(|l| !l.is_empty()).map(|l| l.trim_start_matches(['*', '-', ' ']));
+    first_words(&rows.collect::<Vec<_>>().join("\n"))
 }
 
 /// Lines such as `gpt-5.5    latest model`, in groups with a title. Text about the CLI comes after them.
@@ -234,6 +383,36 @@ mod tests {
     use crate::config::AgentDefaults;
 
     #[test]
+    fn the_efforts_of_one_model() {
+        let codex =
+            r#"{"models": [{"slug": "a", "supported_reasoning_levels": [{"effort": "high"}, {"effort": "low"}]}]}"#;
+        assert_eq!(codex_efforts(codex, "a").unwrap(), ["low", "high"]);
+        assert_eq!(codex_efforts(codex, "b"), None);
+        let junie = r#"{"models": [{"id": "a", "efforts": ["low", "max"]}, {"id": "b", "efforts": []}]}"#;
+        assert_eq!(junie_efforts(junie, "a").unwrap(), ["low", "max"]);
+        assert!(junie_efforts(junie, "b").unwrap().is_empty());
+        let opencode = "p/a\n{\n  \"variants\": {\"high\": {}, \"low\": {}}\n}\np/b\n{\n  \"variants\": {}\n}\n";
+        assert_eq!(opencode_efforts(opencode, "p/a").unwrap(), ["low", "high"]);
+        assert!(opencode_efforts(opencode, "p/b").unwrap().is_empty());
+        assert_eq!(opencode_efforts(opencode, "p/c"), None);
+        let agy = "g-1-low\tG (Low)\ng-1-high\tG (High)\nx\tX\n";
+        assert_eq!(agy_models(agy), ["g-1", "x"]);
+        assert_eq!(agy_efforts(agy, "g-1").unwrap(), ["low", "high"]);
+        assert!(agy_efforts(agy, "g-1-low").unwrap().is_empty() && agy_efforts(agy, "x").unwrap().is_empty());
+        assert_eq!(agy_efforts(agy, "y"), None);
+        let pi = "provider model context max-out thinking images\np a 1 1 yes no\np b 1 1 no no\n";
+        assert_eq!((pi_efforts(pi, "p/a"), pi_efforts(pi, "p/b")), (None, Some(vec![])));
+        assert_eq!(grok_default("x\n\nDefault model: grok-4.7\n"), Some("grok-4.7"));
+        assert_eq!((grok_efforts("grok-4.7"), grok_efforts("grok-5")), (Some(vec![]), None));
+        let command = commandcode_efforts("Unknown effort \"kartaro\". Supported: off, high.\n");
+        assert_eq!(command.unwrap(), ["off", "high"]);
+        assert!(commandcode_efforts("Kimi K2.5 has no adjustable reasoning effort.").unwrap().is_empty());
+        assert_eq!(commandcode_efforts("Error: unknown model \"x\"."), None);
+        assert_eq!(efforts("claude", "opus").names, ["low", "medium", "high", "xhigh", "max"]);
+        assert!(!efforts("copilot", "gpt-5").exact && efforts("cursor-agent", "").exact);
+    }
+
+    #[test]
     fn the_lists_of_the_clis() {
         assert_eq!(first_words("opencode/big-pickle\nanthropic/x\n\n"), ["opencode/big-pickle", "anthropic/x"]);
         assert_eq!(first_words("gemini-4-low\tGemini 4 (Low)\n"), ["gemini-4-low"]);
@@ -243,6 +422,10 @@ mod tests {
         let cursor = "Available models\n\nauto - Auto (current, default)\ngpt-5 - GPT-5\nx\n\nTip: use --model <id>\n";
         assert_eq!(cursor_models(cursor), ["auto", "gpt-5", "x"]);
         assert!(cursor_models("No models available for this account.\n").is_empty());
+        let grok =
+            "You are logged in.\n\nDefault model: a\n\nAvailable models:\n  * a (default)\n  - b\n    c\n\nTip\n";
+        assert_eq!(grok_models(grok), ["a", "b", "c"]);
+        assert!(grok_models("Not logged in\n").is_empty());
         let commandcode = "\nAvailable models  ·  2 models\n\nOpen Source\n\nz-ai/glm-5  a  b\n\nOpenAI\n\ngpt-5.5   new\n\n\
                            Pass the full id, or the short name:\ncmd --model x\n\ntypesafe/jev  typed questions\n";
         assert_eq!(commandcode_models(commandcode), ["z-ai/glm-5", "gpt-5.5"]);

@@ -110,7 +110,7 @@ Later, `kartaro project rename <key> <name>` changes the name (the key does not 
 
 ## 3. Connect an agent
 
-1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi, OpenCode, Command Code, Copilot CLI and Junie, when they are on the `PATH`.
+1. Run `kartaro connect`. It registers `kartaro mcp` in Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, Pi, OpenCode, Command Code, Copilot CLI, Junie and Grok, when they are on the `PATH`.
 2. When a command fails, `connect` prints the command. Run it by hand:
 
    ```sh
@@ -120,6 +120,7 @@ Later, `kartaro project rename <key> <name>` changes the name (the key does not 
    gemini mcp add --scope user kartaro "$(command -v kartaro)" mcp
    commandcode mcp add --scope user kartaro -- "$(command -v kartaro)" mcp
    copilot mcp add kartaro -- "$(command -v kartaro)" mcp
+   grok mcp add --scope user kartaro -- "$(command -v kartaro)" mcp
    ```
 
    Cursor CLI asks before it uses a tool. A headless run cannot ask, so add `"Mcp(kartaro:*)"` to `permissions.allow` in `~/.cursor/cli-config.json`, and the shell commands and folders that the agent needs.
@@ -154,7 +155,7 @@ From a terminal:
 kartaro add "Add rate limit" --tags auth,infra --priority P1 --waits-on api#3 --human -d "Files: server.rs. Limit: 100 requests per minute."
 ```
 
-"Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Pi, Command Code, Copilot CLI, Junie or your custom agent (Settings → Agents) for the task: in a terminal window, in a terminal inside Kartaro (a tab of the task dialog, next to the code), in a conversation, or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. The right click on a project in the sidebar has "Run agent" too: the agent starts in the repo folder with no prompt, in a terminal window or in a terminal inside Kartaro. "Copy prompt for" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
+"Run agent" in the "…" menu of the task dialog (or the right click on a card) starts Claude Code, Codex, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Pi, Command Code, Copilot CLI, Junie, Grok or your custom agent (Settings → Agents) for the task: in a terminal window, in a terminal inside Kartaro (a tab of the task dialog, next to the code), in a conversation, or headless. Link the repository folder first (Settings → Project, or `kartaro project link <key>` in the repo). A headless run writes its output to a log file and adds a line to the work log at the end. The right click on a project in the sidebar has "Run agent" too: the agent starts in the repo folder with no prompt, in a terminal window or in a terminal inside Kartaro. "Copy prompt for" copies the prompt of an agent for the task. "Copy as Markdown" copies the task with its comments.
 
 In a conversation, Kartaro shows the messages, the work and the permission questions of the agent, with a field for your messages. The work is one short line, for example "Read 5 files · Ran 2 commands". Click it to see the details. To always see the changed files or all the details, open Settings → Appearance → "Conversations". The agent can also ask you a question with options: select an answer and click "Send answer", or click "Skip". Select "Conversation" in "Run agent" or in "Opens in" of a stage, or keep "Use ACP" on for the agent in Settings → Agents (on by default; without the ACP program, the agent opens in a terminal). The conversation continues when you close the board. Some agents need one more program. Settings → Agents shows it when it is missing: click "Install", or copy the command. It needs `npm`:
 

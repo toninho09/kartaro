@@ -965,17 +965,21 @@
 - **Reason**: Report of a user (2026-12-28): `the agent cannot take the model glm-5p3-max: invalid params: invalid model value`. Without the flag, Cursor CLI (2026.12.23) gives one value for each model with each effort, and no option for the effort. Kartaro sent names that the agent did not know, and the error of the agent did not show the valid values.
 - **Consequence**: `Talk::open` in `crates/core/src/acp.rs` sets the flag. `full_value` returns `None` for a value that is not in a list. The flag has no test with the real Cursor CLI (`pending.md`).
 
-## P-147 — The web interface always needs a token and listens only on this computer
+- **Consequence**: `Talk::open` in `crates/core/src/acp.rs` sets the flag. `full_value` returns `None` for a value that is not in a list. The real Cursor CLI accepts the flag (P-147).
 
-- **Decision** (2026-12-27): Each page needs a login with the token of `secrets.toml` (`web_token`), also on `localhost`. The server listens only on `127.0.0.1`, with no option for another address. The access from outside goes through SSH or Tailscale. The browser gets a random session, not the token.
-- **Reason**: The board starts processes on the computer of the human. The sandbox keeps the network open, so an agent can open the port, but it cannot read the data folder. A tunnel gives the encryption, and Kartaro does not have to keep certificates.
-- **Consequence**: A session ends when the server stops. The command prints the host `kartaro.localhost`, because a browser sends a cookie to all the ports of a host name. See [web.md](../web.md#security).
+## P-147 — Grok is an agent, and Cursor CLI trusts the folder through ACP
 
-## P-148 — The web interface becomes the same as the GUI
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: Grok (`grok`) is in "Run agent", "Connect", the workflow and the plans, separate from Cursor CLI. The ACP command of Cursor CLI is `cursor-agent acp --trust`. Kartaro permits the tools of `kartaro-chat` with no question also for Grok and Cursor CLI. A question of the question tool of Cursor CLI is a question in the conversation, and "Skip permissions" does not answer it.
+- **Reason**: Decision of the human (2026-12-28) for Grok. Its installer makes a link `cursor-agent` that opens Grok, so "Cursor CLI" could start Grok. Without `--trust`, the real Cursor CLI refuses `session/new`: `Workspace Trust Required`. The two CLIs name the tool of a permission in a different way, so Kartaro asked the human for its own question tool (P-83).
+- **Consequence**: `default_command` has the commands. A headless run of Grok refuses the tools without a rule, so its command has `--allow mcp__kartaro`. `own_tool` and `choice` in `crates/core/src/acp/form.rs` know the formats of the two CLIs. The list of the models of Cursor CLI has names such as `deepseek-v41-flash-1017-none`, and its ACP list has only `deepseek-v41-flash-1017`. `crates/core/src/cursor.rs` divides the name into the model, the effort, `thinking` and `fast`. The human decided that the list shows no effort in the names, so it has the short names. For a terminal and a headless run with an effort, Kartaro asks the CLI for its list and uses the full name: the CLI refuses `model[effort=high]` when a parameter of the model is absent. This replaces the format of P-46. An ACP command that the user saved does not change. Kartaro does not read the tokens or the usage limit of Grok (`pending.md`).
 
-- **Decision** (2026-12-28): The browser gets the board, the cards, the code, the agents, the plans and the settings of the GUI, on a computer and on a phone. A phone shows one column at a time and moves a card with a menu. The terminals, the floating window, the tray icon and the global shortcut stay only in the GUI. The human writes from the browser with the same rules as in the GUI. The work goes in parts, and [web.md](../web.md) tells what works now. This changes the part "only reads" of P-151.
-- **Reason**: Request of the human (2026-12-28). HTML from the server (P-151) continues: a client in WebAssembly needs a new model for the data, and a terminal in a browser gives a shell to each person with the login.
-- **Consequence**: A change of the interface now has two places. The login is worth more, because it can approve and delete. The tunnel stays the main protection (P-147).
+## P-148 — The efforts depend on the model
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: The field "Effort" shows only the efforts that the model takes, when the CLI tells them. A new model empties the effort only when it does not take that effort. The default effort of a CLI applies only with its default model.
+- **Reason**: Decision of the human (2026-12-28). The list of the efforts was the same for all the models of a CLI, so the human could select a pair that the CLI refuses.
+- **Consequence**: `models::efforts` asks the CLI, and sends no prompt to a model. Command Code has no list: it gets the effort `kartaro`, and its error has the valid ones. With another model and an empty effort, the CLI decides the effort. This changes rule 3 of the defaults (P-44).
 
 ## P-149 — `kartaro serve` starts the agents of the workflows
 
@@ -994,3 +998,15 @@
 - **Decision** (2026-12-27): `kartaro serve` shows the projects, the board and the cards in a browser. This changes P-01: the native GUI stays the main interface. The first version only reads: it changes no card, marks no card as seen and starts no agent. The server makes the HTML in Rust (`axum`, `maud`), and htmx puts the changes in the page.
 - **Reason**: Request of the human (2026-12-27): use the board from another computer, alone, with the native GUI still in use. HTML from the server uses the Rust types directly. A client in WebAssembly needs a second model with JSON, because the core uses SQLite, git and processes.
 - **Consequence**: One binary has the two interfaces, and it needs no other file. The code that they share is in `kartaro-app` (A-45). See [web.md](../web.md).
+
+## P-152 — The web interface always needs a token and listens only on this computer
+
+- **Decision** (2026-12-27): Each page needs a login with the token of `secrets.toml` (`web_token`), also on `localhost`. The server listens only on `127.0.0.1`, with no option for another address. The access from outside goes through SSH or Tailscale. The browser gets a random session, not the token.
+- **Reason**: The board starts processes on the computer of the human. The sandbox keeps the network open, so an agent can open the port, but it cannot read the data folder. A tunnel gives the encryption, and Kartaro does not have to keep certificates.
+- **Consequence**: A session ends when the server stops. The command prints the host `kartaro.localhost`, because a browser sends a cookie to all the ports of a host name. See [web.md](../web.md#security).
+
+## P-153 — The web interface becomes the same as the GUI
+
+- **Decision** (2026-12-28): The browser gets the board, the cards, the code, the agents, the plans and the settings of the GUI, on a computer and on a phone. A phone shows one column at a time and moves a card with a menu. The terminals, the floating window, the tray icon and the global shortcut stay only in the GUI. The human writes from the browser with the same rules as in the GUI. The work goes in parts, and [web.md](../web.md) tells what works now. This changes the part "only reads" of P-151.
+- **Reason**: Request of the human (2026-12-28). HTML from the server (P-151) continues: a client in WebAssembly needs a new model for the data, and a terminal in a browser gives a shell to each person with the login.
+- **Consequence**: A change of the interface now has two places. The login is worth more, because it can approve and delete. The tunnel stays the main protection (P-152).

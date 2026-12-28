@@ -13,7 +13,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `kartaro-mcp` | `crates/mcp` | MCP server over stdio (`rmcp`), text replies. | core |
 | `kartaro-app` | `crates/app` | What each interface for a human needs, with no user interface: the content of the views, the flows, the notices (A-45). | core |
 | `kartaro-gui` | `crates/gui` | GPUI app and notifications. On macOS also the menu bar item and the Dock badge, on Linux the tray icon. | core, app, `gpui`, `gpui-component`, `objc2-app-kit`, `ksni` |
-| `kartaro-web` | `crates/web` | The web interface of `kartaro serve` (P-151, P-148). See [web.md](web.md). | core, app, `axum`, `maud`, `markdown`, `tree-sitter-highlight` |
+| `kartaro-web` | `crates/web` | The web interface of `kartaro serve` (P-151, P-153). See [web.md](web.md). | core, app, `axum`, `maud`, `markdown`, `tree-sitter-highlight` |
 | `kartaro` | `crates/cli` | The binary. `clap` commands. | core, mcp, gui, web |
 
 `kartaro-core` has no GPUI dependency. The core and MCP tests compile without the GUI.
@@ -103,7 +103,7 @@ Closed (A-42):
 - Linux: `/run/user/<uid>` and `XDG_RUNTIME_DIR` (session D-Bus, systemd of the user, Wayland, rootless Podman), `/run/dbus` (system D-Bus), `/run/docker.sock`, `/run/podman`, the Docker folders in the home folder. `/tmp` is new, so `/tmp/.X11-unix` is not there. `systemd-run --user` and `docker` fail.
 - macOS (not tested on a Mac): the Docker and Podman sockets, the SSH agent of launchd, Apple Events and LaunchServices (`lsopen`).
 - Variables: `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `DISPLAY`, `WAYLAND_DISPLAY`, `GH_TOKEN`, `GITLAB_TOKEN`. Copilot keeps `GH_TOKEN`, which can be its API key. The other API keys stay.
-- Files that run later, read only: `~/.claude/settings.json`, `settings.local.json` and `hooks`; `~/.codex/config.toml` and `hooks.json`; `settings.json`, `extensions` and `bin` of Pi; `opencode.json`, `opencode.jsonc` and the plugins of OpenCode; `~/.gemini/settings.json`; `settings.json` and `bin` of `antigravity-cli`, and `mcp_config.json` and `plugins` in `~/.gemini/config`; `settings.json`, `mcp-config.json`, `hooks` and `installed-plugins` of Copilot; `mcp.json` and `mods` of Command Code; `settings.json`, `mcp` and `versions` of Junie; `~/.cargo/bin`, `config.toml` and `config`; `~/.npmrc`. The variables that move these folders are used.
+- Files that run later, read only: `~/.claude/settings.json`, `settings.local.json` and `hooks`; `~/.codex/config.toml` and `hooks.json`; `settings.json`, `extensions` and `bin` of Pi; `opencode.json`, `opencode.jsonc` and the plugins of OpenCode; `~/.gemini/settings.json`; `settings.json` and `bin` of `antigravity-cli`, and `mcp_config.json` and `plugins` in `~/.gemini/config`; `settings.json`, `mcp-config.json`, `hooks` and `installed-plugins` of Copilot; `mcp.json` and `mods` of Command Code; `settings.json`, `mcp` and `versions` of Junie; `config.toml`, `hooks`, `bin` and `downloads` of Grok; `~/.cargo/bin`, `config.toml` and `config`; `~/.npmrc`. The variables that move these folders are used.
 
 Open:
 
@@ -338,7 +338,7 @@ A destination is ready when it is on and has all that a send needs: `telegram` n
 
 ## Secrets file
 
-`secrets.toml` is in the data folder. Code: `crates/core/src/secrets.rs`. It has the secrets of the integrations, one key for each: `telegram_token`, `slack_webhook_url`, `slack_bot_token`, `ntfy_topic` and `ntfy_token`. `web_token` is the login of the web interface (P-147).
+`secrets.toml` is in the data folder. Code: `crates/core/src/secrets.rs`. It has the secrets of the integrations, one key for each: `telegram_token`, `slack_webhook_url`, `slack_bot_token`, `ntfy_topic` and `ntfy_token`. `web_token` is the login of the web interface (P-152).
 
 - Only the user can read the file (mode 0600 on Linux and macOS). Kartaro corrects a wider mode when it reads the file. On Windows the file has the access of the data folder.
 - A write goes to a new private file, which then replaces `secrets.toml`.

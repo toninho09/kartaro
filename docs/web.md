@@ -1,6 +1,6 @@
 # Web interface
 
-`kartaro serve` shows the board in a browser (P-151). You can work on the cards and talk to the agents there (P-148). Code: `crates/web`.
+`kartaro serve` shows the board in a browser (P-151). You can work on the cards and talk to the agents there (P-153). Code: `crates/web`.
 
 ## Start
 
@@ -169,14 +169,14 @@ The browser does not change a setting that decides which commands run on the com
 
 ## Not in the browser
 
-- The terminals and the agents that open in one (P-148). Such a card waits for the app and tells it.
+- The terminals and the agents that open in one (P-153). Such a card waits for the app and tells it.
 - The floating window, the tray icon, the global shortcut and "Show in folder".
 - The extra windows: open another tab of the browser.
 - A notification shows while a page of Kartaro is open. When no page is open, use Telegram, Slack or ntfy.
 
 ## Access from another computer
 
-The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tunnel that encrypts the data:
+The server listens only on `127.0.0.1`. No option changes this (P-152). Use a tunnel that encrypts the data:
 
 - **SSH**: on the other computer, run `ssh -L 4780:127.0.0.1:4780 <computer of the board>`. Then open `http://kartaro.localhost:4780` there.
 - **Tailscale**: on the computer of the board, run `tailscale serve --bg 4780`. Then open the `https` address that it prints. Do not use `tailscale funnel`: it opens the board to the internet.

@@ -139,7 +139,9 @@ fn an_empty_choice_gets_the_defaults() {
         (choice("", "", "", ""), Headless, choice("opencode", "build", "m", "high")),
         // The terminal of OpenCode takes no effort.
         (choice("", "", "", ""), Kartaro, choice("opencode", "build", "m", "")),
-        (choice("", "", "x", ""), Headless, choice("opencode", "", "x", "high")),
+        // The default effort is for the default model (P-148).
+        (choice("", "", "x", ""), Headless, choice("opencode", "", "x", "")),
+        (choice("", "", "m", ""), Headless, choice("opencode", "", "m", "high")),
         (choice("", "review", "", ""), Headless, choice("opencode", "review", "", "")),
         (choice("claude", "", "", "max"), Kartaro, choice("claude", "", "", "max")),
         (choice("aider", "", "", "max"), Kartaro, choice("aider", "", "", "max")),
@@ -416,7 +418,7 @@ fn unique() -> u128 {
 
 #[test]
 fn a_trusted_agent_runs_without_permission_questions() {
-    use RunMode::{Headless, Kartaro, Terminal};
+    use RunMode::{Acp, Headless, Kartaro, Terminal};
     let mut cfg = Config::default();
     for (bin, _) in RUN_AGENTS {
         assert_eq!(cfg.command_for(bin, Headless), default_command(bin, Headless));
@@ -442,6 +444,7 @@ fn a_trusted_agent_runs_without_permission_questions() {
         ("commandcode", "commandcode --yolo {prompt}", "commandcode --yolo -p {prompt}"),
         ("copilot", "copilot --yolo -i {prompt}", "copilot --yolo --allow-tool=kartaro -p {prompt}"),
         ("junie", "junie --brave --prompt {prompt}", "junie --task {prompt}"),
+        ("grok", "grok --always-approve {prompt}", "grok --always-approve --allow mcp__kartaro -p {prompt}"),
     ] {
         assert_eq!(cfg.command_for(bin, Terminal), terminal);
         assert_eq!(cfg.command_for(bin, Kartaro), terminal);
@@ -449,6 +452,9 @@ fn a_trusted_agent_runs_without_permission_questions() {
         assert_eq!(cfg.skips_permissions(bin, Headless), !["pi", "junie"].contains(&bin));
     }
     assert_eq!(toml::from_str::<Config>(&toml::to_string(&cfg).unwrap()).unwrap(), cfg);
+
+    assert_eq!(default_command("cursor-agent", Acp), "cursor-agent acp --trust");
+    assert_eq!(default_command("grok", Acp), "grok acp");
 
     // The saved text stays, so the command comes back without the check.
     cfg.permit_headless("claude");

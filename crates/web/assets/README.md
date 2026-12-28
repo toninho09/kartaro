@@ -1,6 +1,6 @@
 # Files of other projects
 
-The server puts these files in the binary, so the browser gets nothing from another server (P-147).
+The server puts these files in the binary, so the browser gets nothing from another server (P-152).
 The scripts have the license 0BSD (BSD Zero Clause). They are the files of the npm packages, with no change.
 
 | File | Package |

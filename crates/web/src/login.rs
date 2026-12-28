@@ -1,4 +1,4 @@
-//! The login with the token of `secrets.toml` (P-147). The token is always necessary: an agent in the sandbox
+//! The login with the token of `secrets.toml` (P-152). The token is always necessary: an agent in the sandbox
 //! can open the ports of this computer, but it cannot read the data folder.
 
 use std::collections::HashMap;

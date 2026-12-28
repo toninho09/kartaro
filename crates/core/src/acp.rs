@@ -18,6 +18,7 @@ pub(crate) use form::Asks;
 use form::Form;
 pub use form::TalkTools;
 
+use crate::cursor::Name;
 use crate::journal::{self, OrLog};
 use crate::{
     AcpRequest, AcpRequestKind, AgentChoice, Answer, Error, Service, TalkQuestion, connect, db, files, platform,
@@ -237,12 +238,30 @@ impl<'a> Talk<'a> {
         self.svc.save_talk_id(self.row, &self.session).map_err(failed)?;
         // The answer of `session/set_config_option` has all the options with their current values.
         let mut options = opened["configOptions"].as_array().cloned().unwrap_or_default();
-        let chosen = [("model", "model", &choice.model), ("thought_level", "effort", &choice.effort)];
-        for (category, name, value) in chosen {
+        let mut chosen = vec![("model", choice.model.clone()), ("effort", choice.effort.clone())];
+        // The CLI also takes names such as `gemini-helium-high`. ACP has the model and the effort apart (P-148).
+        if choice.agent == "agy" {
+            let (model, effort) = crate::cursor::split_effort(&choice.model);
+            let effort = if choice.effort.is_empty() { effort } else { &choice.effort };
+            chosen = vec![("model", model.into()), ("effort", effort.into())];
+        }
+        if choice.agent == "cursor-agent" && !choice.model.is_empty() {
+            let name = Name::parse(&choice.model);
+            let effort = Some(choice.effort.clone()).filter(|e| !e.is_empty()).unwrap_or(name.effort);
+            // The CLI lists the automatic model as `auto`, but its ACP option has the value `default` (P-147).
+            let model = if name.model == "auto" { "default".into() } else { name.model };
+            chosen = vec![("model", model), ("effort", effort), ("fast", name.fast.to_string())];
+            chosen.extend(name.thinking.map(|on| ("thinking", on.to_string())));
+        }
+        for (name, value) in &chosen {
             if value.is_empty() {
                 continue;
             }
-            let Some(at) = options.iter().position(|o| o["category"] == category) else {
+            let Some(at) = option_at(&options, name) else {
+                // Some models of Cursor CLI have a part of their name with no option: the agent cannot change it.
+                if *name != "model" && *value != choice.effort {
+                    continue;
+                }
                 return Err(End::Failed(format!("the agent cannot take the {name} {value}")));
             };
             let Some(full) = full_value(&options[at]["options"], value) else {
@@ -266,10 +285,10 @@ impl<'a> Talk<'a> {
         }
         // The model and the effort in use. A later change comes as an `update` of the agent.
         let mut setup = json!({"kind": "setup"});
-        for (category, key, value) in chosen {
-            let current = options.iter().find(|o| o["category"] == category).and_then(|o| o["currentValue"].as_str());
-            if let Some(value) = current.or(Some(value.as_str())).filter(|v| !v.is_empty()) {
-                setup[key] = value.into();
+        for (key, value) in &chosen[..2] {
+            let current = option_at(&options, key).and_then(|at| options[at]["currentValue"].as_str());
+            if let Some(value) = current.or(Some(value)).filter(|v| !v.is_empty()) {
+                setup[*key] = value.into();
             }
         }
         self.event(setup);
@@ -550,10 +569,12 @@ impl<'a> Talk<'a> {
                 Asked::Form(_) => {
                     json!({"id": id, "result": {"action": if state == "declined" { "decline" } else { "cancel" }}})
                 }
-                Asked::Choice(params) => match form::chosen(params, &answers) {
-                    Some(option) => selected(&id, &option),
-                    None => cancelled(&id),
-                },
+                Asked::Choice(params) => {
+                    match if state == "declined" { form::skip(params) } else { form::chosen(params, &answers) } {
+                        Some(option) => selected(&id, &option),
+                        None => cancelled(&id),
+                    }
+                }
                 Asked::Permission => cancelled(&id),
             };
             // At the end of a turn the agent can be gone.
@@ -637,12 +658,26 @@ fn error_text(error: &Value) -> String {
     }
 }
 
+/// The position of the option `name` of a conversation.
+fn option_at(options: &[Value], name: &str) -> Option<usize> {
+    options.iter().position(|o| match name {
+        "model" => o["category"] == "model",
+        // Cursor CLI also gives the on/off option `thinking` this category (P-147).
+        "effort" => o["category"] == "thought_level" && o["id"] != "thinking",
+        _ => o["id"] == name,
+    })
+}
+
 /// The value of an option with the name `name`. `None` when the option has a list and `name` is not in it.
 /// Junie puts the provider before the name of a model, for example `v1:12:jetbrains-ai:gpt-6`, and has the values in groups.
 fn full_value<'a>(options: &'a Value, name: &'a str) -> Option<&'a str> {
     let list = values(options);
     if list.is_empty() || list.contains(&name) {
         return Some(name);
+    }
+    // Cursor CLI has this second name for some models.
+    if name == "xhigh" && list.contains(&"extra-high") {
+        return Some("extra-high");
     }
     let mut found = list.into_iter().filter(|v| v.strip_suffix(name).is_some_and(|start| start.ends_with(':')));
     match (found.next(), found.next()) {
@@ -704,7 +739,7 @@ pub fn install_hint(bin: &str) -> Option<&'static str> {
 /// `true` when the conversations of the CLI have the same ID in ACP and in its terminal. The other
 /// CLIs were not tested, so their conversations continue only in the same mode.
 pub(crate) fn shares_conversations(agent: &str) -> bool {
-    matches!(agent, "claude" | "codex" | "opencode" | "commandcode" | "agy" | "junie")
+    matches!(agent, "claude" | "codex" | "opencode" | "commandcode" | "agy" | "junie" | "grok")
 }
 
 /// The open permission requests in `list`.
@@ -720,6 +755,19 @@ pub fn questions(list: &[AcpRequest]) -> impl Iterator<Item = &AcpRequest> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_effort_is_not_the_thinking_switch() {
+        let option = |id: &str, category: &str| json!({"id": id, "category": category});
+        let thinking = option("thinking", "thought_level");
+        let options = [option("m", "model"), thinking.clone(), option("reasoning", "thought_level")];
+        assert_eq!(
+            ["model", "effort", "thinking", "fast"].map(|n| option_at(&options, n)),
+            [Some(0), Some(2), Some(1), None]
+        );
+        assert_eq!(option_at(&[thinking], "effort"), None);
+        assert_eq!(full_value(&json!([{"value": "high"}, {"value": "extra-high"}]), "xhigh"), Some("extra-high"));
+    }
 
     #[test]
     fn an_error_tells_what_to_do() {
@@ -751,6 +799,6 @@ mod tests {
             assert!(install_hint(bin).is_some());
         }
         assert!(install_hint("opencode").is_none());
-        assert!(shares_conversations("claude") && !shares_conversations("gemini"));
+        assert!(shares_conversations("claude") && shares_conversations("grok") && !shares_conversations("gemini"));
     }
 }

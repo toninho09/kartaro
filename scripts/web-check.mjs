@@ -27,7 +27,7 @@ writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { kartaro
 writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Kartaro\n\temail = check@example.com\n[init]\n\tdefaultBranch = main\n");
 writeFileSync(env.SHELL, '#!/bin/sh\nflags=$(printf %s "$1" | tr -d li)\nshift\nexec /bin/sh "$flags" "$@"\n', { mode: 0o755 });
 // The server starts agents. A real one would cost money, so each name of an agent CLI is a program that only ends.
-for (const name of ["claude", "claude-agent-acp", "codex", "codex-acp", "agy", "gemini", "opencode", "pi", "pi-acp", "cursor-agent", "commandcode", "copilot", "junie"]) {
+for (const name of ["claude", "claude-agent-acp", "codex", "codex-acp", "agy", "gemini", "opencode", "pi", "pi-acp", "cursor-agent", "commandcode", "copilot", "junie", "grok"]) {
   writeFileSync(join(tools, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 }
 if (out) mkdirSync(out, { recursive: true });

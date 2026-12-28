@@ -16,7 +16,7 @@ pub enum Secret {
     SlackBotToken,
     NtfyTopic,
     NtfyToken,
-    /// The login of the web interface (P-147).
+    /// The login of the web interface (P-152).
     WebToken,
 }
 

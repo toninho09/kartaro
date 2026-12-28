@@ -3,7 +3,7 @@
 use kartaro_core::Workflow;
 
 pub const NOTE: &str = "At a limit, the agents at work continue and no new one starts. The cost is known when an agent \
-                    ends. Codex, Antigravity CLI and Gemini CLI give only their tokens. Cursor CLI and a custom agent give nothing.";
+                    ends. Codex, Antigravity CLI and Gemini CLI give only their tokens. Cursor CLI, Grok and a custom agent give nothing.";
 
 /// A limit that the user types (P-55, P-57). An empty field is no limit.
 #[derive(Clone, Copy, PartialEq, Eq)]
