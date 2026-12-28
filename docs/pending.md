@@ -61,7 +61,7 @@ Open points of the first sandbox (A-35, A-37, A-39).
 
 | # | Item | Plan | Now | Next step |
 |---|---|---|---|---|
-| 9 | Release build | `profile.release` with LTO. | `.github/workflows/release.yml` builds it for macOS and Linux on a `v*` tag (T-13, T-14). The tag `v0.2.0` ran and published the macOS archive. The Linux jobs did not run yet. On a branch, the macOS job made the archive, `Kartaro.app` in the `.zip` file and the cask (T-28). | Set the new version in `Cargo.toml`, push its tag, then check the files of the GitHub Release. Publish the `PKGBUILD` in the AUR (T-15). Copy `kartaro.rb` of the release to `Casks/kartaro.rb` in the tap and delete `Formula/kartaro.rb` (T-28). |
+| 9 | Release build | `profile.release` with LTO. | `.github/workflows/release.yml` builds it for macOS and Linux on a `v*` tag (T-13, T-14). The tag `v0.2.0` ran and published the macOS archive. The Linux jobs did not run yet. The release 0.7.1 publishes the archive, `Kartaro.app` in the `.zip` file and the cask `kartaro.rb` (T-28). | Publish the `PKGBUILD` in the AUR (T-15). Open the pull request of the tap: `Casks/kartaro.rb` from the release, and the end of `Formula/kartaro.rb` (T-28). |
 | 24 | Click on a notification | A click on the notification opens the task (`UNUserNotificationCenter` delegate). | Not built. The release now has an app bundle with the bundle identifier `com.toninho09.kartaro` (T-28), with the ad hoc signature of the linker. `UNUserNotificationCenter` with that bundle is not tested (G-26). | Run the app from the bundle and look at a notification. If the identifier is accepted, add the delegate and call `menubar::open_in_app`. If not, the bundle needs an Apple signature. |
 
 ## Changed

@@ -80,7 +80,7 @@ A push of a `v*` tag publishes the release. Do these steps for each version:
    ```
 
 6. When the run ends, look at the files in [Releases](https://github.com/toninho09/kartaro/releases): macOS (the archive, `Kartaro.app` in the `.zip` file and `kartaro.rb`), Linux, the AppImage, the `.zip` and the installer of Windows, the `.sha256` files and the `PKGBUILD`.
-7. Update Homebrew (T-28): in `toninho09/homebrew-tap`, open a pull request that copies `kartaro.rb` of the release to `Casks/kartaro.rb`. The file has the new `version` and `sha256`.
+7. Update Homebrew (T-28): in `toninho09/homebrew-tap`, open a pull request that copies `kartaro.rb` of the release to `Casks/kartaro.rb`. The file has the new `version` and `sha256`. The first time, also delete `Formula/kartaro.rb`.
 
 ## Linux packages
 
