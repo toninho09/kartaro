@@ -3,6 +3,8 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use kartaro_core::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -174,7 +176,7 @@ fn agent_needs_code_to_move_to_review_in_a_linked_project() {
     let moved = s.update_task(&agent(), &t.reference, to_review(Some(CodeChange::Round(snapshot())))).unwrap();
     assert_eq!(moved.code_stat, Some((1, 0)));
     // The rule compares seconds: the move back comes in a later second than the round.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    common::next_second();
     let back = TaskUpdate { status: Some(Status::Todo), comment: Some("fix".into()), ..Default::default() };
     s.update_task(&Actor::Human, &t.reference, back).unwrap();
     s.update_task(&agent(), &t.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() }).unwrap();

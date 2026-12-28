@@ -1,6 +1,8 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use kartaro_core::*;
 use std::time::Duration;
 
@@ -804,14 +806,14 @@ fn status_at_changes_only_on_move() {
     let t = s.update_task(&Actor::Human, &t.reference, up).unwrap();
     assert_eq!(t.status_at, created, "a comment and a tag change keep status_at");
 
-    std::thread::sleep(Duration::from_millis(1100));
+    common::next_second();
     let review = TaskUpdate { status: Some(Status::Review), ..Default::default() };
     let t = s.update_task(&Actor::Human, &t.reference, review).unwrap();
     assert!(t.status_at > created, "a move sets status_at");
     let moved = t.status_at;
 
     add(&mut s, "y", |_| {});
-    std::thread::sleep(Duration::from_millis(1100));
+    common::next_second();
     let claimed = s.next_task("claude", p, "").unwrap().unwrap();
     assert!(claimed.status_at > moved, "next_task sets status_at");
 }
@@ -835,7 +837,7 @@ fn sort_orders_tasks() {
     assert_eq!(titles(&s, p, "sort:id", None), ["c", "b", "a"]);
 
     // The task changed last comes first with sort:updated and last with sort:-updated.
-    std::thread::sleep(Duration::from_millis(1100));
+    common::next_second();
     s.update_task(&Actor::Human, &a.reference, TaskUpdate { comment: Some("x".into()), ..Default::default() }).unwrap();
     // The clock can change its second between "b" and "c", so their order is not fixed.
     assert_eq!(titles(&s, p, "sort:updated", None)[0], "a");
@@ -1451,7 +1453,7 @@ fn activity_lists_agent_changes_and_comments_newest_first() {
     // An agent status change is a move.
     s.update_task(&agent("claude"), &t.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() })
         .unwrap();
-    std::thread::sleep(Duration::from_millis(1100));
+    common::next_second();
     // An agent comment.
     s.update_task(&agent("pi"), &t.reference, TaskUpdate { comment: Some("working".into()), ..Default::default() })
         .unwrap();

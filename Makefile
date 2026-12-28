@@ -10,12 +10,7 @@ KHOME ?= /tmp/kartaro-dev
 N ?= 5000
 
 CARGO_SHORT := --quiet --message-format short
-# Removes empty test binaries and blank lines from `cargo test` output.
-# awk always exits 0, so `pipefail` keeps the exit code of `cargo test`. Each recipe sets it: the make of
-# macOS (3.81) ignores `.SHELLFLAGS`.
-TEST_FILTER := awk 'NF && !/^running 0 tests/ && !/^test result: ok\. 0 passed/'
-
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli build release run timing seed perf shot docs-shots landing-images coverage clean
+.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -38,17 +33,22 @@ lint: ## Clippy, warnings are errors
 deny: ## Security, licenses and sources of the dependencies (needs cargo-deny and the network)
 	@cargo deny --all-features --log-level error check && echo "deny: ok"
 
-test: ## All tests
-	@set -o pipefail; cargo test --quiet --workspace --no-fail-fast 2>&1 | $(TEST_FILTER)
+# Options for the test targets: FILE=merge runs one test file (`unit`: the tests in src/), TEST=text runs the
+# tests with this text in their name. Make gives them to the script in the environment.
+test: ## All tests (FILE=merge runs one test file, TEST=text the tests with this name; also for test-*)
+	@scripts/test.sh --workspace
 
 test-core: ## Core tests only (no GPUI build, fast)
-	@set -o pipefail; cargo test --quiet -p kartaro-core 2>&1 | $(TEST_FILTER)
+	@scripts/test.sh -p kartaro-core
 
 test-mcp: ## MCP tests only (no GPUI build)
-	@set -o pipefail; cargo test --quiet -p kartaro-mcp 2>&1 | $(TEST_FILTER)
+	@scripts/test.sh -p kartaro-mcp
 
 test-cli: ## CLI tests only (builds the binary, thus the GUI)
-	@set -o pipefail; cargo test --quiet -p kartaro 2>&1 | $(TEST_FILTER)
+	@scripts/test.sh -p kartaro
+
+test-gui: ## GUI tests only
+	@scripts/test.sh -p kartaro-gui
 
 coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails when a file is under 90%
 	@# Without llvm-tools, cargo-llvm-cov waits for an answer that `2>/dev/null` hides.

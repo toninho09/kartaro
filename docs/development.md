@@ -42,6 +42,42 @@ A new crate needs `[lints] workspace = true`. A new test file with helper functi
 
 `make` with no target lists all targets (`test-core`, `test-mcp`, `test-cli`, `build`, `run`, `seed`, `perf`, ...).
 `make test-cli` runs only the tests of the CLI (`-p kartaro`). It builds the binary, thus the GUI.
+The test targets run some test binaries at the same time (`scripts/test.sh`, T-30). `make test JOBS=1` runs them one after the other.
+
+Each test target has two filters. Use them together for the shortest loop:
+
+| Command | It runs |
+|---|---|
+| `make test-core FILE=merge` | `crates/core/tests/merge.rs`. Cargo builds only this test file. |
+| `make test-core FILE="merge revert"` | Two test files. |
+| `make test-core FILE=unit` | The tests in `crates/core/src/`. |
+| `make test-core TEST=squash` | The core tests with `squash` in their name. |
+| `make test-core FILE=merge TEST=squash` | The same, in one test file. |
+
+The target fails when no test agrees with the filters.
+
+### Fast development loop
+
+1. Write the code. Run `cargo check -q -p kartaro-core` to see only the build errors.
+2. Run the one test of your change: `make test-core FILE=merge TEST=squash`.
+3. Run the file of your area: `make test-core FILE=merge`.
+4. Run the target of the crate: `make test-core`.
+5. Run `make check` one time, before you finish.
+
+Times after a change in `crates/core/src/service.rs`, build included (Mac with 8 cores, 2026-12-28, approximate):
+
+| Command | Time |
+|---|---|
+| `make test-core FILE=merge TEST=squash` | 5 s |
+| `make lint` | 6 s |
+| `make test-mcp FILE=mcp` | 8 s |
+| `make test-cli FILE=cli` | 17 s |
+| `make check` | 70 s |
+
+- Give `FILE` when you know the file. With `TEST` alone, cargo builds all the test files of the crate.
+- Test a rule in `core` when you can. A CLI test also builds the GUI.
+- `make test-gui` takes about 9 s after a change in the GUI. Its first run took 3 minutes, because it built GPUI.
+- To add a test, use an existing file in `tests/`. Each new file is one more binary to build and link.
 Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your real board.
 
 ## CI (GitHub Actions)
@@ -110,6 +146,8 @@ To test the cask before a release, make a copy with `url "file:///tmp/kartaro-di
 | `crates/core/src/repo.rs` (unit) | Remote normalization. |
 | `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |
 | `crates/cli/tests/cli.rs` | Each CLI command on a temporary data folder: `project add/link/list/rename/archive/delete`, `add`, `list`, `move`, `done`, `comment`, `log`, `export`, the default project of a linked repo, and the errors. |
+
+Do not use a fixed `sleep` to wait for a result: wait for the condition, with a limit. `crates/core/tests/common/mod.rs` has `next_second`, for a rule that compares times in seconds. `crates/cli/tests/common/mod.rs` has the shell functions of a fake agent that talks to `kartaro mcp` (T-29).
 
 ## Manual runs without touching your data
 
