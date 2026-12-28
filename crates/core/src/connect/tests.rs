@@ -34,15 +34,16 @@ fn an_appimage_gives_its_own_file() {
 #[test]
 fn commands_for_the_clis() {
     let all = targets("/Applications/Kartaro App/kartaro");
-    assert_eq!(all.len(), 10);
-    assert_eq!([all[8].bin, all[9].bin], ["cursor-agent", "junie"]);
-    assert!(all[8].args.is_empty() && all[9].args.is_empty());
-    assert_eq!(all[8].command, all[9].command);
-    assert_eq!(all[8].command, r#""kartaro": {"command":"/Applications/Kartaro App/kartaro","args":["mcp"]}"#);
-    assert!(all[7].args.is_empty());
+    assert_eq!(all.len(), 11);
+    assert_eq!([all[9].bin, all[10].bin], ["cursor-agent", "junie"]);
+    assert!(all[9].args.is_empty() && all[10].args.is_empty());
+    assert_eq!(all[9].command, all[10].command);
+    assert_eq!(all[9].command, r#""kartaro": {"command":"/Applications/Kartaro App/kartaro","args":["mcp"]}"#);
+    assert!(all[8].args.is_empty());
+    assert_eq!(all[7].command, "grok mcp add --scope user kartaro -- '/Applications/Kartaro App/kartaro' mcp");
     assert_eq!(all[6].command, "copilot mcp add kartaro -- '/Applications/Kartaro App/kartaro' mcp");
     assert_eq!(
-        all[7].command,
+        all[8].command,
         r#""kartaro": {"type":"local","command":["/Applications/Kartaro App/kartaro","mcp"],"enabled":true}"#
     );
     assert_eq!(all[0].bin, "claude");

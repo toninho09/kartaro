@@ -67,6 +67,10 @@ const PERSISTENT: &[(&str, Option<&str>, &str)] = &[
     (".junie", Some("JUNIE_HOME"), "settings.json"),
     (".junie", Some("JUNIE_HOME"), "mcp"),
     (".junie", Some("JUNIE_HOME"), "versions"),
+    (".grok", Some("GROK_HOME"), "config.toml"),
+    (".grok", Some("GROK_HOME"), "hooks"),
+    (".grok", Some("GROK_HOME"), "bin"),
+    (".grok", Some("GROK_HOME"), "downloads"),
     (".cargo", Some("CARGO_HOME"), "bin"),
     (".cargo", Some("CARGO_HOME"), "config.toml"),
     (".cargo", Some("CARGO_HOME"), "config"),
@@ -245,6 +249,7 @@ fn state_folders(var: &impl Fn(&str) -> Option<PathBuf>, home: &Path, agent: &st
         "commandcode" => vec![home.join(".commandcode")],
         "copilot" => vec![dir("COPILOT_HOME", ".copilot")],
         "junie" => vec![dir("JUNIE_HOME", ".junie")],
+        "grok" => vec![dir("GROK_HOME", ".grok")],
         _ => Vec::new(),
     }
 }
@@ -407,6 +412,7 @@ mod tests {
             ("commandcode", ".commandcode"),
             ("copilot", ".copilot"),
             ("junie", ".junie"),
+            ("grok", ".grok"),
         ];
         for (agent, folder) in agents {
             fs::create_dir_all(root.join(folder)).unwrap();

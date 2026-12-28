@@ -963,4 +963,18 @@
 - **Date**: 2026-12-28 · **Status**: Accepted
 - **Decision**: In ACP, Kartaro sends `clientCapabilities._meta.parameterizedModelPicker: true` only to `cursor-agent`. Then Cursor CLI gives the names of the models and a separate option for the effort. When an option of an agent has a list and the value of the human is not in it, the start fails and the error shows the list. Kartaro does not send the value. An option with no list takes any value.
 - **Reason**: Report of a user (2026-12-28): `the agent cannot take the model glm-5p3-max: invalid params: invalid model value`. Without the flag, Cursor CLI (2026.12.23) gives one value for each model with each effort, and no option for the effort. Kartaro sent names that the agent did not know, and the error of the agent did not show the valid values.
-- **Consequence**: `Talk::open` in `crates/core/src/acp.rs` sets the flag. `full_value` returns `None` for a value that is not in a list. The flag has no test with the real Cursor CLI (`pending.md`).
+- **Consequence**: `Talk::open` in `crates/core/src/acp.rs` sets the flag. `full_value` returns `None` for a value that is not in a list. The real Cursor CLI accepts the flag (P-147).
+
+## P-147 — Grok is an agent, and Cursor CLI trusts the folder through ACP
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: Grok (`grok`) is in "Run agent", "Connect", the workflow and the plans, separate from Cursor CLI. The ACP command of Cursor CLI is `cursor-agent acp --trust`. Kartaro permits the tools of `kartaro-chat` with no question also for Grok and Cursor CLI. A question of the question tool of Cursor CLI is a question in the conversation, and "Skip permissions" does not answer it.
+- **Reason**: Decision of the human (2026-12-28) for Grok. Its installer makes a link `cursor-agent` that opens Grok, so "Cursor CLI" could start Grok. Without `--trust`, the real Cursor CLI refuses `session/new`: `Workspace Trust Required`. The two CLIs name the tool of a permission in a different way, so Kartaro asked the human for its own question tool (P-83).
+- **Consequence**: `default_command` has the commands. A headless run of Grok refuses the tools without a rule, so its command has `--allow mcp__kartaro`. `own_tool` and `choice` in `crates/core/src/acp/form.rs` know the formats of the two CLIs. The list of the models of Cursor CLI has names such as `deepseek-v41-flash-1017-none`, and its ACP list has only `deepseek-v41-flash-1017`. `crates/core/src/cursor.rs` divides the name into the model, the effort, `thinking` and `fast`. The human decided that the list shows no effort in the names, so it has the short names. For a terminal and a headless run with an effort, Kartaro asks the CLI for its list and uses the full name: the CLI refuses `model[effort=high]` when a parameter of the model is absent. This replaces the format of P-46. An ACP command that the user saved does not change. Kartaro does not read the tokens or the usage limit of Grok (`pending.md`).
+
+## P-148 — The efforts depend on the model
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: The field "Effort" shows only the efforts that the model takes, when the CLI tells them. A new model empties the effort only when it does not take that effort. The default effort of a CLI applies only with its default model.
+- **Reason**: Decision of the human (2026-12-28). The list of the efforts was the same for all the models of a CLI, so the human could select a pair that the CLI refuses.
+- **Consequence**: `models::efforts` asks the CLI, and sends no prompt to a model. Command Code has no list: it gets the effort `kartaro`, and its error has the valid ones. With another model and an empty effort, the CLI decides the effort. This changes rule 3 of the defaults (P-44).

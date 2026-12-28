@@ -568,6 +568,7 @@ mod tests {
             commandcode: dir.join("commandcode"),
             copilot: dir.join("copilot"),
             junie: dir.join("junie"),
+            grok: dir.join("grok"),
         };
         for agent in ["claude", "pi", "codex", "opencode", "agy", "gemini", "commandcode", "copilot", "junie"] {
             assert_eq!(read(&stores, agent, "x"), None);

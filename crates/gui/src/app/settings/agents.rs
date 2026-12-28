@@ -497,7 +497,7 @@ impl KartaroApp {
         self.config.agent_defaults.entry(bin.clone()).or_default().models = models;
         self.clean_defaults(&bin);
         // The next list shows the new names.
-        self.agent_lists.retain(|(_, agent, _), _| *agent != bin);
+        self.agent_lists.retain(|(_, agent, ..), _| *agent != bin);
         self.save_config(cx);
         self.notice("Saved the models", cx);
     }

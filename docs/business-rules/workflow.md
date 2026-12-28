@@ -132,7 +132,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 | Cursor CLI | The output. It has only a date, so the run waits until the next day | The model |
 
 - Kartaro reads the output only when the agent failed, and only the text of the last start.
-- With no known time, the run fails as before. Copilot CLI, Junie and a custom agent always do.
+- With no known time, the run fails as before. Copilot CLI, Junie, Grok and a custom agent always do.
 
 - The run goes to `queued` and starts again 1 minute after the reset, in the same conversation. No other agent with the same limit starts before, in all the projects. A limit for a model stops only the agents of this CLI with the same model.
 - In a shared folder, the run keeps its slot: the folder can have unfinished changes. In a worktree, the slot is free.
@@ -164,7 +164,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 **Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs, the plans and "Run agent".
 
 - A run that starts again continues its conversation when Kartaro knows its ID: after an answer of the human and after "Continue". The agent gets the prompt `continue`. "Start over" makes a new conversation, with the prompt of the rule and `resume`. A new conversation has the note "You worked on this task before" when the run had a start before, or when the card is in `doing`: the human sent it to the agent again (P-71). A new run of a card in `todo` or `review` starts clean.
-- Claude Code, Pi, Gemini CLI, Cursor CLI and Copilot CLI: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI, Codex, Command Code and Junie: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
+- Claude Code, Pi, Gemini CLI, Cursor CLI, Copilot CLI and Grok: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI, Codex, Command Code and Junie: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
 - A custom agent, and a command that selects a conversation itself or does not start with the CLI cannot continue. They show "Try again", which starts over.
 - Junie starts the MCP servers in a temporary folder when the user does not trust the repository. Kartaro then does not find the repository. Kartaro does not add `--trust-project`, because this option also loads the servers and the hooks of the repository: the user decides (P-86).
 - When the command changed so that the agent cannot continue, the run fails: `the agent cannot continue its conversation; start over`.
@@ -209,7 +209,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 1. An empty agent becomes the default agent. With no saved default agent, or a hidden one, it is the first visible CLI on the `PATH`; when none is installed, the first visible one (P-74). A saved default agent stays, also when it is not installed.
 2. A choice with a profile gets no default, because the profile can have its own model.
-3. In a choice without a profile, an empty model and an empty effort get the defaults of the CLI. The default profile applies only when the profile, the model and the effort are all empty.
+3. In a choice without a profile, an empty model and an empty effort get the defaults of the CLI. The default effort applies only with the default model, because another model can refuse it (P-148). The default profile applies only when the profile, the model and the effort are all empty.
 4. A value that stays empty gives no argument: the CLI decides.
 
 - A run and a plan save the result. A later change of the defaults does not change them, also after "Continue" and "Start over".
@@ -229,18 +229,20 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 | CLI | Profile | Model | Effort |
 |---|---|---|---|
-| Claude Code, Antigravity CLI, Junie | `--agent` | `--model` | `--effort` |
+| Claude Code, Antigravity CLI, Junie, Grok | `--agent` | `--model` | `--effort` |
 | Copilot CLI | `--agent` | `--model` | `--reasoning-effort` |
 | Codex | No | `--model` | `-c model_reasoning_effort=` |
 | Gemini CLI | No | `--model` | No |
 | Pi | No | `--model` | `--thinking` |
 | Command Code | No | `--model` | `--effort` |
-| Cursor CLI | No | `--model` | `--model '<model>[effort=<effort>]'`; it needs a model |
+| Cursor CLI | No | `--model` | The full name of the model in its list, for example `gpt-5.5-high`; it needs a model |
 | OpenCode 1 | `--agent` | `--model` | `--variant`, only headless |
 | OpenCode 2 | `--agent` | `--model` | `--model <model>#<effort>`, only headless; it needs a model |
 
 - OpenCode updates itself, so Kartaro asks its version at each start. In a terminal, OpenCode 2 takes a profile or a model only with `opencode mini`, so Kartaro uses it then.
 - When the CLI cannot take an effort in the mode of the run, the run starts without it.
+- **Efforts of a model** (P-148). The field "Effort" shows only the efforts that the model takes. Codex, Junie, OpenCode, Cursor CLI, Antigravity CLI and Command Code tell them. The aliases of Claude Code take all its efforts. Grok 4.7 has none. A model of Pi with no thinking has none. In the other cases, for example Copilot CLI or a model name that the CLI does not list, the field shows all the efforts of the CLI, with a note. This check is only in the GUI fields: a value that is already saved stays.
+- The list of Antigravity CLI has names such as `gemini-helium-high`. Kartaro shows `gemini-helium`, and the effort has its own field. In ACP, Kartaro divides a full name that the human wrote (P-148).
 - A command can have the fields `{agent}`, `{model}` and `{effort}`. A custom agent needs them. A field without a value, or a value that the command cannot take, stops the run with the reason.
 
 <a id="skip-the-permissions"></a>
@@ -266,14 +268,15 @@ An agent can work in a conversation through the Agent Client Protocol (P-80). `c
 - **Questions** (P-83). The agent can ask the human in the conversation. The question does not go to the card and does not change its status. Decisions about the task use `ask_human`.
   - "Skip permissions" never answers a question. The first answer is the only valid one. The human can also skip the question. "Stop turn" and the end of the conversation cancel it.
   - Claude Code sends a form of ACP. A form with a field that Kartaro cannot show gets an error.
-  - Codex, OpenCode, Antigravity CLI, Gemini CLI, Cursor CLI, Copilot CLI, Junie and the custom agent get the MCP server `kartaro-chat` (M-36) at each start of the conversation. Kartaro permits the tools of this server with no question.
+  - Codex, OpenCode, Antigravity CLI, Gemini CLI, Cursor CLI, Copilot CLI, Junie, Grok and the custom agent get the MCP server `kartaro-chat` (M-36) at each start of the conversation. Kartaro permits the tools of this server with no question.
   - Pi does not use the MCP servers of the client. Its process gets `KARTARO_TALK`, and the registered `kartaro mcp` then has the same tools. Kartaro adds a text to the first message that the process gets: use only `ask_in_chat` for a question in the conversation. The conversation does not show this text. Without it, Pi can select the question tool of an extension, which fails outside a terminal.
-  - Command Code sends a question as a permission. A permission with 2 or more options, all `allow_once`, is a question.
+  - Command Code sends a question as a permission. A permission with 2 or more options, all `allow_once`, is a question. Cursor CLI does the same for its own question tool, with one more option, `__ask_question_skip__`. Kartaro does not show this option and sends it when the human skips the question (P-147).
 - **Thoughts** (P-83). Kartaro sets `CLAUDE_CODE_THINKING_DISPLAY=summarized` for Claude Code, when the user did not set it. Claude Code sends a thought only when the model thinks.
 - Kartaro sets the model and the effort with the options of the agent. Junie puts the provider before the model (`v1:12:jetbrains-ai:<model>`), so Kartaro finds the value that ends with the name. When the option has a list and the value is not in it, the start fails and the error shows the list. An option with no list takes any value. A profile does not work in a conversation: the start fails.
-- Cursor CLI has one value for each model with each effort. Kartaro sends `parameterizedModelPicker` in `_meta` of `clientCapabilities` (P-146). Then Cursor CLI gives the names of the models and a separate option for the effort.
+- Cursor CLI has one value for each model with each effort. Kartaro sends `parameterizedModelPicker` in `_meta` of `clientCapabilities` (P-146). Then Cursor CLI gives the names of the models and a separate option for the effort. The model `auto` of its list is `default` in ACP. The lists of Kartaro show the short name of each model one time, for example `claude-opus-5`, and the effort has its own field. The names of the list of the CLI have the model, the effort, `thinking` and `fast`, for example `claude-opus-5-thinking-high-fast`. The human can also write such a name. In ACP, Kartaro sends each part to its own option (P-147). An effort that the human selects replaces the effort of the name. With no selected effort, the effort of the name applies.
+- Cursor CLI refuses a conversation in a folder that the user does not trust. The ACP command of Kartaro thus has `--trust`, as the headless command (P-147).
 - At each start, also when a conversation continues, Kartaro writes the event `{"kind": "setup", "model": "…", "effort": "…"}` in the file of events (`runs/acp-<id>.jsonl`). Each value is the current value of the option of the agent with the category `model` or `thought_level`. Without the option, it is the choice of the human. With no value, the event does not have the key. A later change comes from the agent as `config_option_update`, in an event `update`.
-- Claude Code, Codex, OpenCode, Command Code, Antigravity CLI and Junie use the same conversations in a terminal and through ACP, so "Continue" can change the mode. The other agents continue only in the mode of the start.
+- Claude Code, Codex, OpenCode, Command Code, Antigravity CLI, Junie and Grok use the same conversations in a terminal and through ACP, so "Continue" can change the mode. The other agents continue only in the mode of the start.
 - Claude Code, Codex and Pi need one more program: `claude-agent-acp`, `codex-acp` and `pi-acp`. Kartaro installs it only when the human clicks "Install" in Settings → Agents (P-81). The error of a start shows the command.
 
 ### Conversations of a project (P-89)
@@ -306,10 +309,11 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 | Gemini CLI, Command Code, Copilot CLI | `--yolo` |
 | Junie | `--brave`, only in a terminal |
 | Cursor CLI | `--force` |
+| Grok | `--always-approve` |
 | Pi, custom agent | No |
 
 - A saved command gets the option too, when it starts with the CLI. A command that has the option does not get it again.
-- A saved command with an option that conflicts does not change: `-a`, `--ask-for-approval` and `--approve-for-me` of Codex, `--approval-mode` of Gemini CLI.
+- A saved command with an option that conflicts does not change: `-a`, `--ask-for-approval` and `--approve-for-me` of Codex, `--approval-mode` of Gemini CLI, `--permission-mode` of Grok.
 - Junie has no option for a headless run. The permissions then come from Junie. With its Brave Mode on, the agent changes files and runs commands with no question, also when "Skip permissions" is off.
 - `opencode mini` does not have the option. OpenCode 2 thus asks for permissions in a terminal when the command has a profile or a model, and when it continues a conversation.
 
@@ -325,7 +329,7 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 | OpenCode | Yes, with subagents | When the model has a price |
 | Codex, Gemini CLI | Yes (not tested) | No |
 | Antigravity CLI | Yes, with subagents | No |
-| Cursor CLI, custom | No | No |
+| Cursor CLI, Grok, custom | No | No |
 
 - The numbers of a continued conversation replace the old ones. "Start over" makes a new conversation, which adds to the run.
 - The work time goes from the start of the process to the end of the run. When the process died and nobody saw it, that part of the time is not known. A plan has no work time of its planner.

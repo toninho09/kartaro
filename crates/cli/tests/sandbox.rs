@@ -216,7 +216,8 @@ fn a_stop_lets_the_command_save_and_a_kill_ends_the_sandbox() {
 fn closes_the_ways_to_the_system() {
     let Some(setup) = Setup::new("ways") else { return };
     let home = setup.path("home");
-    let folders = [".gemini/antigravity-cli/bin", ".copilot/hooks", ".commandcode/mods", ".junie/versions"];
+    let folders =
+        [".gemini/antigravity-cli/bin", ".copilot/hooks", ".commandcode/mods", ".junie/versions", ".grok/hooks"];
     for folder in folders {
         fs::create_dir_all(home.join(folder)).unwrap();
     }
@@ -259,6 +260,7 @@ fn closes_the_ways_to_the_system() {
         ("copilot", ".copilot/hooks/run"),
         ("commandcode", ".commandcode/mods/a.ts"),
         ("junie", ".junie/versions/junie"),
+        ("grok", ".grok/hooks/run"),
     ] {
         let policy = policy_with(var, &setup.path("work"), agent, &[], &[], &[]).unwrap();
         let other = setup.path("other.json");

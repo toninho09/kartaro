@@ -68,7 +68,7 @@ pub struct ConnectTarget {
 /// The agent CLIs with MCP. `exe` is the path of the `kartaro` binary. Pi needs a version
 /// with `pi mcp` (G-99).
 pub fn targets(exe: &str) -> Vec<ConnectTarget> {
-    let specs: [(&'static str, &'static str, &'static str, &[&str]); 7] = [
+    let specs: [(&'static str, &'static str, &'static str, &[&str]); 8] = [
         ("claude", "Claude Code", ".claude.json", &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
         ("codex", "Codex", ".codex/config.toml", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
         ("agy", "Antigravity CLI", ".gemini/config/mcp_config.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
@@ -81,6 +81,7 @@ pub fn targets(exe: &str) -> Vec<ConnectTarget> {
             &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"],
         ),
         ("copilot", "Copilot CLI", ".copilot/mcp-config.json", &["mcp", "add", "kartaro", "--", exe, "mcp"]),
+        ("grok", "Grok", ".grok/config.toml", &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
     ];
     specs
         .into_iter()
@@ -234,6 +235,7 @@ fn config_file_with(target: &ConnectTarget, var: impl Fn(&str) -> Option<PathBuf
         "opencode" => var("XDG_CONFIG_HOME").map(|d| d.join("opencode/opencode.json")),
         "copilot" => var("COPILOT_HOME").map(|d| d.join("mcp-config.json")),
         "junie" => var("JUNIE_HOME").map(|d| d.join("mcp/mcp.json")),
+        "grok" => var("GROK_HOME").map(|d| d.join("config.toml")),
         _ => None,
     };
     custom.or_else(|| var("HOME").map(|home| home.join(target.config)))
@@ -256,7 +258,7 @@ pub fn status(target: &ConnectTarget, path: &Path) -> ConnectState {
         return ConnectState::NotConnected;
     }
     match target.bin {
-        "codex" => status_toml(&text),
+        "codex" | "grok" => status_toml(&text),
         "opencode" => status_json(&text, "mcp"),
         _ => status_json(&text, "mcpServers"),
     }
@@ -313,15 +315,16 @@ pub fn find_on_path(bin: &str, path: &str) -> Option<PathBuf> {
 /// Runs `command` and returns its output. A command that runs longer than `limit` stops,
 /// for example a shell startup file that waits for the network. Then the result is `None`.
 pub(crate) fn output_with_limit(mut command: Command, limit: Duration) -> Option<Output> {
-    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
     // A child with much output waits until this side reads it.
     let reader = PipeReader::new(child.stdout.take()?);
+    let errors = PipeReader::new(child.stderr.take()?);
     let end = Instant::now() + limit;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
                 let stdout = reader.finish(PIPE_GRACE);
-                return Some(Output { status, stdout, stderr: Vec::new() });
+                return Some(Output { status, stdout, stderr: errors.finish(PIPE_GRACE) });
             }
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(20)),
             _ => {

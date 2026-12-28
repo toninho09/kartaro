@@ -8,6 +8,7 @@ pub mod check;
 pub mod config;
 pub mod conflicts;
 pub mod connect;
+mod cursor;
 pub mod db;
 pub mod diff;
 pub mod dispatch;

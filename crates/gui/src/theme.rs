@@ -27,7 +27,7 @@ const CYAN: u32 = 0x0891b2;
 
 /// Base color, its text color in the light theme and in the dark theme (G-129). Each text color has
 /// a contrast of 4.5:1 or more on a tint of 20% of the base color, on a card and on a column.
-const TEXT_COLORS: [(u32, u32, u32); 23] = [
+const TEXT_COLORS: [(u32, u32, u32); 24] = [
     (0x3b82f6, 0x094fc2, 0x6ca1f8),
     (VIOLET, 0x5c1af2, 0xad8cf9),
     (0xec4899, 0xa6115b, 0xf176b3),
@@ -42,6 +42,7 @@ const TEXT_COLORS: [(u32, u32, u32); 23] = [
     (0x64748b, 0x475569, 0x94a3b8),
     (0x0369a1, 0x07547f, 0x38bdf8),
     (0x047857, 0x065f46, 0x34d399),
+    (0x78716c, 0x57534e, 0xa8a29e),
     (ACCENT, 0x3746c6, 0x8f98e0),
     (ORANGE, 0x924a0b, 0xf2994a),
     (AMBER, 0x795e09, 0xf2c94c),
@@ -233,7 +234,7 @@ fn name_hash(name: &str) -> usize {
 
 /// The mark of each agent CLI: the start of its name, two letters and a color (G-130). `claude` and
 /// `claude-code` are the same CLI. No color is red, and no color is the color of a status.
-const AGENT_MARKS: [(&str, &str, u32); 10] = [
+const AGENT_MARKS: [(&str, &str, u32); 11] = [
     ("claude", "CC", 0xec4899),
     ("codex", "CX", 0x14b8a6),
     ("gemini", "GE", 0x3b82f6),
@@ -243,6 +244,7 @@ const AGENT_MARKS: [(&str, &str, u32); 10] = [
     ("commandcode", "CM", 0x64748b),
     ("copilot", "CP", 0x0369a1),
     ("junie", "JU", 0x047857),
+    ("grok", "GK", 0x78716c),
     ("pi", "PI", VIOLET),
 ];
 
@@ -401,8 +403,19 @@ mod tests {
 
     #[test]
     fn agent_marks_are_distinct_and_never_red() {
-        let names =
-            ["pi", "codex", "claude", "gemini", "opencode", "agy", "cursor-agent", "commandcode", "copilot", "junie"];
+        let names = [
+            "pi",
+            "codex",
+            "claude",
+            "gemini",
+            "opencode",
+            "agy",
+            "cursor-agent",
+            "commandcode",
+            "copilot",
+            "junie",
+            "grok",
+        ];
         for (i, a) in names.iter().enumerate() {
             for b in &names[i + 1..] {
                 assert_ne!(agent_mark(a).0, agent_mark(b).0, "{a} and {b} have the same letters");
