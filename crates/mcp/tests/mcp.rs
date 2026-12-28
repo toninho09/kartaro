@@ -1523,7 +1523,7 @@ async fn each_conversation_has_one_tool_for_each_operation() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_check_of_a_move_to_review_runs_in_the_sandbox() {
     if kartaro_core::platform::sandbox_ready().is_err() {

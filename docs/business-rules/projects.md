@@ -125,7 +125,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 - When the sandbox cannot start (for example no `bwrap`, or Windows), the agent does not start. The run fails with the reason, or the GUI shows it.
 - The agent cannot read or change the data folder of Kartaro, except the worktree of its run (M-43). It reads the attachments of the cards of its project through copies that the MCP server gives. The `kartaro` commands do not work in the sandbox: the agent uses the MCP tools.
 - The MCP server of an agent in the sandbox is limited to the project of the agent (M-42). Each read and write of another project fails with `this agent can only use the project <key>`. An agent with no sandbox and the other connections keep their access.
-- "Skip permissions" does not depend on the sandbox.
+- "Skip permissions" does not depend on the sandbox. On macOS, Codex uses its own sandbox with the rules of the project (A-45). There, the sandbox stays on with "Skip permissions", and Codex does not ask for approval, also without it.
 - The human can add writable folders and hidden paths. A path is absolute or starts with `~`, and has no `..`.
 - A writable folder cannot be `/`, the home or a folder above the home, also through a link.
 - The default secrets are hidden (`sandbox::SECRETS`). The human can allow one, for example `~/.ssh` for a push. Kartaro keeps this exception. To hide the secret again removes it.

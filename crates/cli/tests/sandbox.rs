@@ -115,6 +115,30 @@ fn writes_only_in_the_allowed_folders_and_reads_no_secret() {
     assert!(!setup.path("board").exists());
 }
 
+/// Node reads the metadata of its streams at the start, and stops when it cannot.
+#[test]
+fn a_log_in_the_data_folder_shows_only_its_metadata() {
+    let Some(setup) = Setup::new("log") else { return };
+    fs::create_dir_all(setup.path("board/runs")).unwrap();
+    let mut policy = setup.policy("work");
+    policy.hide_data(&setup.path("board")).unwrap();
+    // The log has the name of the policy, like the files of a run.
+    let (file, log) = (setup.path("board/runs/run-1.policy"), setup.path("board/runs/run-1.log"));
+    fs::write(&file, serde_json::to_string(&policy).unwrap()).unwrap();
+    fs::write(&log, "text\n").unwrap();
+    let script = "perl -e 'exit !stat STDERR' || exit 3; cat $ROOT/board/runs/run-1.log && exit 4; exit 0";
+    let status = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .arg("sandbox-exec")
+        .arg(&file)
+        .args(["--", "sh", "-c", script])
+        .env("KARTARO_HOME", setup.path("board"))
+        .env("ROOT", &setup.root)
+        .stderr(fs::OpenOptions::new().append(true).open(&log).unwrap())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0), "{}", fs::read_to_string(&log).unwrap());
+}
+
 #[test]
 fn does_not_run_a_hidden_program() {
     let Some(setup) = Setup::new("program") else { return };

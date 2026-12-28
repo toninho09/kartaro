@@ -1,6 +1,6 @@
 //! The check and the setup of a project with the sandbox on (A-41). Without a working sandbox, the test
 //! says that it skips.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::unwrap_used)]
 
 use std::fs;

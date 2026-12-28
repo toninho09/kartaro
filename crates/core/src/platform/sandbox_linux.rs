@@ -7,6 +7,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use super::docker::docker_sockets;
 use crate::sandbox::{HIDDEN_MARK, Policy};
 
 /// The start of each sandbox: all the disk is read only, and `/dev` and `/proc` are new. The new PID
@@ -16,7 +17,12 @@ const BASE: &[&str] = &["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc
 
 /// The path of the MCP socket in the sandbox. `/dev` is new there, and only root can write the real one,
 /// so no other user can put a socket at this path.
-pub const SANDBOX_SOCKET: Option<&str> = Some("/dev/kartaro-mcp.sock");
+const SANDBOX_SOCKET: &str = "/dev/kartaro-mcp.sock";
+
+/// The MCP socket of the sandbox of this process, found with no variable.
+pub fn sandbox_socket() -> Option<PathBuf> {
+    Some(PathBuf::from(SANDBOX_SOCKET)).filter(|path| path.exists())
+}
 
 /// The path in the sandbox of the copies of the attachments, which the MCP server makes (M-43).
 pub const SANDBOX_FILES: Option<&str> = Some("/dev/kartaro-files");
@@ -36,8 +42,12 @@ pub(crate) fn session_bus(var: impl Fn(&str) -> Option<PathBuf>, home: &Path) ->
 pub(crate) fn service_sockets(var: impl Fn(&str) -> Option<PathBuf>, home: &Path) -> Vec<PathBuf> {
     let system = ["/run/dbus", "/run/docker.sock", "/run/podman"].map(PathBuf::from);
     let docker = [".docker/run", ".docker/desktop"].map(|folder| home.join(folder));
-    user_folders(&var, home).into_iter().chain(system).chain(docker).collect()
+    let used = docker_sockets(&var, home);
+    user_folders(&var, home).into_iter().chain(system).chain(docker).chain(used).collect()
 }
+
+/// The CLIs that use their own sandbox in place of the one of the system (A-45).
+pub(crate) const OWN_SANDBOX: &[&str] = &[];
 
 /// What the user can do when `sandbox_ready` fails.
 pub(crate) const SANDBOX_FIX: &str = "install bubblewrap; when the system blocks user namespaces, permit them \
@@ -101,9 +111,9 @@ fn arguments(policy: &Policy) -> Vec<OsString> {
     let mut args: Vec<OsString> = BASE.iter().map(OsString::from).collect();
     let mut add = |words: &[&std::ffi::OsStr]| args.extend(words.iter().map(|w| w.to_os_string()));
     add(&["--tmpfs".as_ref(), "/tmp".as_ref()]);
-    if let (Some(socket), Some(inside)) = (&policy.socket, SANDBOX_SOCKET) {
-        add(&["--bind".as_ref(), socket.as_ref(), inside.as_ref()]);
-        add(&["--setenv".as_ref(), "KARTARO_MCP_SOCKET".as_ref(), inside.as_ref()]);
+    if let Some(socket) = &policy.socket {
+        add(&["--bind".as_ref(), socket.as_ref(), SANDBOX_SOCKET.as_ref()]);
+        add(&["--setenv".as_ref(), "KARTARO_MCP_SOCKET".as_ref(), SANDBOX_SOCKET.as_ref()]);
     }
     if let (Some(socket), Some(files)) = (&policy.socket, SANDBOX_FILES) {
         let copies = socket.with_file_name("files");

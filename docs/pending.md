@@ -43,15 +43,14 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 Open points of the first sandbox (A-35, A-37, A-39).
 
-- The rules of the data folder and the copies of the attachments (M-43) are not tested on a Mac.
-- macOS is not tested on a real Mac with the real CLIs. Test Claude Code and Codex in `sandbox-exec`: edit and commit, the login (Keychain, also the renewal of a token), an interactive terminal, and the folders that they need to write (for example in `~/Library`). The own sandbox of Codex possibly cannot start in another one.
-- The sandbox of the check and the setup (A-41) is not tested on a Mac.
-- The macOS socket rule of M-41 is not tested on a Mac. macOS has no fixed socket path: a CLI that removes `KARTARO_MCP_SOCKET` from its MCP servers makes `kartaro mcp` fail, because the sandbox hides the database (M-43).
-- `agy`, `copilot` and `junie` keep the session D-Bus, and other ways out stay open (`architecture.md`, "Ways out of the sandbox"). The rules of A-42 are not tested on a Mac.
+- macOS: test an interactive terminal and the renewal of a login token in the sandbox. Claude Code, Codex and Pi did a real card (2026-12-28).
+- macOS: the sandbox of Codex (A-45) has no automatic test with the real Codex. A new version can change the profiles or `network_proxy`.
+- `agy`, `copilot` and `junie` keep the session D-Bus, and other ways out stay open (`architecture.md`, "Ways out of the sandbox").
 - The agent can write in a part of the folders of the CLI and of the caches: some of their programs run later with no sandbox.
 - A hooks folder in the work tree (`core.hooksPath`) and the `.git` file of a submodule in the work tree stay writable.
 - `~/.cargo/credentials.toml` and `~/.npmrc` can have tokens. They are not in the list of secrets.
-- A real card did not reach the review in the sandbox with Codex, Antigravity CLI, Command Code and Copilot CLI (table in `architecture.md`, "Sandbox"). Test Codex and Antigravity CLI with "Skip permissions", and the other two with an account that works. Gemini CLI and Cursor CLI are not installed.
+- A real card did not reach the review in the sandbox with Codex on Linux, Antigravity CLI, Command Code and Copilot CLI (table in `architecture.md`, "Sandbox"). Test Codex and Antigravity CLI with "Skip permissions", and the other two with an account that works. On the Mac, the account of Cursor CLI and Copilot CLI does not permit the use, and Gemini CLI does not answer in ACP, also with no sandbox. Pi and OpenCode start and work, but their cards did not end.
+- OpenCode can send `code` of `update_task` as text, and the MCP server refuses it (2026-12-28). It is not a problem of the sandbox.
 - The warning about the session D-Bus reads the default agent and the workflow. A card or a schedule with its own `agy`, `copilot` or `junie` gives no warning.
 
 ## Missing

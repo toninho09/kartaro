@@ -14,6 +14,12 @@
 //! - Desktop: `open_terminal`, `TERMINAL_APPS`, `OPTIONAL_PROGRAMS`.
 //! - `ChangeSignal`: the signal of a write in the data folder.
 
+// Also in the tests of the other systems, because it only makes settings.
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod codex_sandbox;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod docker;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

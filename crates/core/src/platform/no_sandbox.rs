@@ -10,7 +10,9 @@ use crate::sandbox::Policy;
 const NOT_AVAILABLE: &str = "the sandbox is not available on this system";
 
 /// There is no sandbox, so there is no socket in one.
-pub const SANDBOX_SOCKET: Option<&str> = None;
+pub fn sandbox_socket() -> Option<PathBuf> {
+    None
+}
 
 /// The MCP server makes the copies of the attachments in its own folder, at the same path (M-43).
 pub const SANDBOX_FILES: Option<&str> = None;
@@ -24,6 +26,9 @@ pub(crate) fn session_bus(_var: impl Fn(&str) -> Option<PathBuf>, _home: &Path) 
 pub(crate) fn service_sockets(_var: impl Fn(&str) -> Option<PathBuf>, _home: &Path) -> Vec<PathBuf> {
     Vec::new()
 }
+
+/// The CLIs that use their own sandbox in place of the one of the system (A-45).
+pub(crate) const OWN_SANDBOX: &[&str] = &[];
 
 /// What the user can do when `sandbox_ready` fails.
 pub(crate) const SANDBOX_FIX: &str = "turn the sandbox of the projects off";

@@ -13,6 +13,7 @@ use crate::platform::{self, quote, script_text};
 use crate::sandbox::Policy;
 
 /// One start of an agent.
+#[derive(Clone, Copy)]
 pub struct RunRequest<'a> {
     /// The task reference, for example `api#3`.
     pub reference: &'a str,
@@ -176,14 +177,48 @@ pub fn headless_agents(runs: &Path) -> Vec<HeadlessAgent> {
     list
 }
 
+/// The command of a CLI with its own sandbox (A-45): with no option that selects another sandbox, and with
+/// the arguments that `kartaro sandbox-exec` gives at the end. The error says why Kartaro cannot do it.
+fn own_sandbox_template(bin: &str, template: &str) -> Result<String, String> {
+    let words: Vec<&str> = template.split_whitespace().collect();
+    let program = words.iter().find(|w| w.starts_with(['/', '~', '.']) || !w.contains('='));
+    let runs = program.is_some_and(|w| Path::new(w).file_name().is_some_and(|name| name == bin));
+    if !runs || words.contains(&"--") || template.contains(['|', ';', '&', '<', '>', '`', '$', '(', '#', '\n']) {
+        return Err(format!(
+            "the sandbox of the project is on, and Kartaro cannot add it to the command of {bin}: use a simple command, \
+             with no shell operator, variable or `--`"
+        ));
+    }
+    let mut kept = Vec::new();
+    let mut words = words.into_iter();
+    while let Some(word) = words.next() {
+        match word {
+            "--sandbox" | "-s" | "--ask-for-approval" | "-a" => _ = words.next(),
+            "--dangerously-bypass-approvals-and-sandbox" | "--yolo" | "--approve-for-me" | "--full-auto" => {}
+            _ if ["--sandbox=", "--ask-for-approval="].iter().any(|option| word.starts_with(option)) => {}
+            _ if !word.starts_with("--") && (word.starts_with("-s") || word.starts_with("-a")) => {}
+            _ => kept.push(word),
+        }
+    }
+    kept.push("\"$@\"");
+    Ok(kept.join(" "))
+}
+
 /// Writes the script of an agent and, next to it, the policy of its sandbox. The cleanup of the old files
 /// removes both, because they have the same name.
 pub(crate) fn write_script(req: &RunRequest, script: &Path, log: Option<&Path>) -> std::io::Result<()> {
+    let template;
+    let mut req = *req;
+    // The ACP adapter gets the settings from a script, so its command stays.
+    if req.sandbox.is_some_and(|policy| policy.own) && req.mode != RunMode::Acp {
+        template = own_sandbox_template(req.bin, req.template).map_err(std::io::Error::other)?;
+        req.template = &template;
+    }
     let policy = req.sandbox.map(|policy| (script.with_extension("policy"), policy));
     if let Some((file, policy)) = &policy {
         std::fs::write(file, serde_json::to_string(policy)?)?;
     }
-    std::fs::write(script, script_text(req, log, policy.as_ref().map(|(file, _)| file.as_path())))
+    std::fs::write(script, script_text(&req, log, policy.as_ref().map(|(file, _)| file.as_path())))
 }
 
 /// Writes the script and starts it. A Kartaro run only writes the script. A terminal run opens a window of `req.terminal`; when the
@@ -241,6 +276,38 @@ mod tests {
         assert_eq!(command_line("opencode --prompt {prompt}", ""), "opencode");
         assert_eq!(command_line("claude --model opus {prompt}", ""), "claude --model opus");
         assert_eq!(command_line("claude {prompt}", "fix it"), "claude 'fix it'");
+    }
+
+    #[test]
+    fn a_cli_with_its_own_sandbox_gets_the_arguments_and_no_other_sandbox() {
+        let clean = |template: &str| own_sandbox_template("codex", template);
+        assert_eq!(clean("codex exec {prompt}").unwrap(), "codex exec {prompt} \"$@\"");
+        for options in [
+            "--sandbox danger-full-access",
+            "--sandbox=danger-full-access",
+            "-s danger-full-access",
+            "-sdanger-full-access",
+            "--dangerously-bypass-approvals-and-sandbox",
+            "--yolo -a never",
+        ] {
+            let template = format!("A=/b /opt/codex exec {options} --model x {{prompt}}");
+            assert_eq!(clean(&template).unwrap(), "A=/b /opt/codex exec --model x {prompt} \"$@\"");
+        }
+        for template in
+            ["codex exec {prompt} | tee log", "npx codex {prompt}", "codex $ARGS {prompt}", "codex -- {prompt}", ""]
+        {
+            assert!(clean(template).unwrap_err().contains("simple command"), "{template}");
+        }
+        let dir = std::env::temp_dir().join(format!("kartaro-run-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let policy = Policy { dir: dir.clone(), own: true, ..Policy::default() };
+        let mut req = request(RunMode::Headless, &dir, &dir);
+        (req.bin, req.template, req.prompt, req.sandbox) = ("codex", "codex exec --yolo {prompt}", "go", Some(&policy));
+        let script = dir.join("run-1.sh");
+        write_script(&req, &script, None).unwrap();
+        let text = std::fs::read_to_string(&script).unwrap();
+        assert!(text.contains(r#"-- /bin/sh -c 'codex exec go "$@"'"#), "{text}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

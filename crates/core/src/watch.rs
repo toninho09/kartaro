@@ -35,3 +35,22 @@ impl Watch {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_checks_are_closer_only_for_a_time_after_a_signal() {
+        let mut watch = Watch::new(None);
+        let end = Instant::now() + Duration::from_secs(60);
+        watch.settle = Some(end);
+        let start = Instant::now();
+        watch.sleep(Duration::from_secs(30));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        // The time after the signal ended.
+        watch.settle = Some(Instant::now());
+        watch.sleep(Duration::from_millis(1));
+        assert!(watch.settle.is_none_or(|settle| settle != end));
+    }
+}

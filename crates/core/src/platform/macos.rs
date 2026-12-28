@@ -21,7 +21,11 @@ pub(crate) const OPTIONAL_PROGRAMS: &[(&str, &str)] = &[];
 
 /// Opens a window of the terminal app that runs the script.
 pub fn open_terminal(app: TerminalApp, script: &Path) -> Result<(), Error> {
-    let mut command = match app {
+    launch(&mut terminal_command(app, script), app)
+}
+
+fn terminal_command(app: TerminalApp, script: &Path) -> Command {
+    match app {
         TerminalApp::Terminal => {
             let mut c = Command::new("open");
             c.args(["-a", "Terminal"]).arg(script);
@@ -42,8 +46,7 @@ pub fn open_terminal(app: TerminalApp, script: &Path) -> Result<(), Error> {
             c.args(["-na", "Ghostty", "--args", "-e"]).arg(script);
             c
         }
-    };
-    launch(&mut command, app)
+    }
 }
 
 /// Starts the launcher of a terminal run (`open` or `osascript`) and waits for its end. The
@@ -84,6 +87,20 @@ impl ChangeSignal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_terminal_app_gets_the_script() {
+        let words = |app| {
+            let command = terminal_command(app, Path::new("/a b/run-1.sh"));
+            let words = std::iter::once(command.get_program()).chain(command.get_args());
+            words.map(|word| word.to_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(words(TerminalApp::Terminal), ["open", "-a", "Terminal", "/a b/run-1.sh"]);
+        assert_eq!(words(TerminalApp::Ghostty), ["open", "-na", "Ghostty", "--args", "-e", "/a b/run-1.sh"]);
+        let iterm = words(TerminalApp::Iterm2);
+        assert_eq!(iterm[..2], ["osascript", "-e"]);
+        assert!(iterm[2].ends_with(r#"with default profile command "'/a b/run-1.sh'""#), "{}", iterm[2]);
+    }
 
     #[test]
     fn launcher_error_has_its_text() {

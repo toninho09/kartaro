@@ -121,10 +121,13 @@ impl ProjectSandbox {
         // The sandbox does not let the agent run a file that it cannot read.
         let mut hidden = full(&self.settings.hidden);
         hidden.extend(blocked_files(&self.settings.blocked, platform::login_shell_path(), &home));
-        sandbox::policy(run_dir, agent, &writable, &hidden, &self.settings.allowed)
+        let own = platform::OWN_SANDBOX.contains(&agent);
+        // The CLI itself is not in its own sandbox, so its commands do not need its state folders.
+        let state = if own { "" } else { agent };
+        sandbox::policy(run_dir, state, &writable, &hidden, &self.settings.allowed)
             .and_then(|mut policy| {
                 policy.hide_data(data)?;
-                Ok(Policy { project: key.clone(), ..policy })
+                Ok(Policy { project: key.clone(), own, ..policy })
             })
             .map_err(|e| cannot(e.to_string()))
     }

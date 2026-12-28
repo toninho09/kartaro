@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use crate::sandbox::Policy;
+use crate::sandbox::{OUTSIDE_MARK, Policy};
 
 /// The devices that a command and its terminal write to.
 const DEVICES: &str = r##"(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (literal "/dev/ptmx") (literal "/dev/dtracehelper") (subpath "/dev/fd") (regex #"^/dev/ttys[0-9]+$"))"##;
@@ -48,8 +48,9 @@ pub(super) fn profile(policy: &Policy, temp: &[PathBuf]) -> Result<String, Strin
             .filter(inside)
             .flat_map(|p| p.ancestors().skip(1).filter(|folder| folder.starts_with(data)))
             .collect();
-        for folder in above {
-            rules.push(format!("(allow file-read-metadata (literal {}))", text(folder)?));
+        // Node reads the metadata of its streams at the start, and stops when it cannot. The log is one.
+        for path in above.into_iter().chain(policy.log.as_deref()) {
+            rules.push(format!("(allow file-read-metadata (literal {}))", text(path)?));
         }
     }
     for path in &policy.read_only {
@@ -76,6 +77,8 @@ pub(super) fn profile(policy: &Policy, temp: &[PathBuf]) -> Result<String, Strin
         rules.push(r##"(deny file-read* file-write* (regex #"^/private/tmp/kartaro-mcp-"))"##.into());
         if let Some(folder) = socket.parent() {
             rules.push(format!("(allow file-read* (subpath {}))", text(folder)?));
+            // Tells `kartaro mcp` that it is in this sandbox (`sandbox_socket`).
+            rules.push(format!("(deny file-read* (literal {}))", text(&folder.join(OUTSIDE_MARK))?));
         }
         // The agent connects to its own MCP server, and not to the server of another agent (M-41).
         rules.push(
@@ -144,6 +147,7 @@ mod tests {
             read_only: vec!["/d/worktrees/a/.git".into()],
             private: Some("/d".into()),
             socket: Some("/private/tmp/kartaro-mcp-1/mcp.sock".into()),
+            log: Some("/d/runs/run-1.log".into()),
             ..Policy::default()
         };
         let profile = profile(&policy, &[]).unwrap();
@@ -153,9 +157,11 @@ mod tests {
             r#"(allow file-read* file-write* (subpath "/d/worktrees/a"))"#,
             r#"(allow network-outbound (remote unix-socket (subpath "/d/worktrees/a")))"#,
             r#"(allow file-read-metadata (literal "/d/worktrees"))"#,
+            r#"(allow file-read-metadata (literal "/d/runs/run-1.log"))"#,
             r#"(deny file-write* (subpath "/d/worktrees/a/.git"))"#,
             r##"(deny file-read* file-write* (regex #"^/private/tmp/kartaro-mcp-"))"##,
             r#"(allow file-read* (subpath "/private/tmp/kartaro-mcp-1"))"#,
+            r#"(deny file-read* (literal "/private/tmp/kartaro-mcp-1/outside"))"#,
         ];
         let at: Vec<usize> = order.iter().map(|rule| profile.find(rule).expect(rule)).collect();
         assert!(at.is_sorted(), "{profile}");
