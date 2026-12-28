@@ -11,14 +11,32 @@ Requirements: macOS or Linux, and Git. On Linux, use `ctrl` in place of `cmd` in
 ### With Homebrew (macOS on Apple silicon)
 
 ```sh
-brew install toninho09/tap/kartaro
+brew install --cask toninho09/tap/kartaro
 ```
 
-Homebrew sets no quarantine flag on the binary, so no other step is necessary. The formula is in [homebrew-tap](https://github.com/toninho09/homebrew-tap).
+The cask installs `Kartaro.app` in `/Applications`, so the app is in Launchpad, Spotlight and the Dock like the other apps. It also links the command `kartaro` in `$(brew --prefix)/bin`. The cask is in [homebrew-tap](https://github.com/toninho09/homebrew-tap).
+
+The app has no Apple signature (T-28). macOS marks the download with the quarantine flag and stops a quarantined app that has no Apple signature. The cask removes the flag after each install and upgrade, so no other step is necessary. Homebrew 7 prints a warning that `postflight` is deprecated. The warning has no effect on the install.
+
+If you have the old formula, do this one time:
+
+```sh
+brew uninstall toninho09/tap/kartaro
+brew install --cask toninho09/tap/kartaro
+kartaro connect     # the path of the binary changed
+```
 
 ### From a release
 
-Download `kartaro-<version>-aarch64-apple-darwin.tar.gz` from [Releases](https://github.com/toninho09/kartaro/releases) (macOS on Apple silicon). The binary has no Apple signature. Remove the quarantine flag before the first start:
+For the app with the icon, download `kartaro-<version>-aarch64-apple-darwin.zip` from [Releases](https://github.com/toninho09/kartaro/releases), then move `Kartaro.app` to Applications. The app has no Apple signature, so remove the quarantine flag before the first start:
+
+```sh
+unzip kartaro-*-aarch64-apple-darwin.zip
+mv Kartaro.app /Applications/
+xattr -dr com.apple.quarantine /Applications/Kartaro.app
+```
+
+For the command line only, download `kartaro-<version>-aarch64-apple-darwin.tar.gz`. The binary has no Apple signature. Remove the quarantine flag before the first start:
 
 ```sh
 tar -xzf kartaro-*-aarch64-apple-darwin.tar.gz
@@ -414,6 +432,7 @@ The board or `kartaro work` must run. When both are closed, nothing goes out.
 | Problem | Cause | Fix |
 |---|---|---|
 | The agent gets `no project is linked to <dir>. Pass project, or ask the human to run kartaro project link <key> in this repo` | The folder of the agent is not linked to a project. | Run `kartaro project link <key>` in the repository, or link the folder in Settings → Project. |
+| macOS says that it cannot verify Kartaro, or `kartaro --version` ends with `Killed: 9` | The quarantine flag is on an app that has no Apple signature. | Run `xattr -dr com.apple.quarantine /Applications/Kartaro.app`. Or, for the app only: System Settings → Privacy & Security → Open Anyway. |
 | The agent gets `agent name '<name>' has invalid characters; use letters, digits, '.', '_' and '-'` | The name of the agent client has other characters. | Change the name of the client, or start the agent with a valid name. |
 | `kartaro connect` exits with code 1 | One registration failed, for example because `kartaro` is registered already. | `connect` prints the command. Run it by hand, or ignore it when the server is registered. |
 | `kartaro open <id>` gives `cannot reach the kartaro gui` | The GUI does not run or does not answer. | Start the board with `kartaro`, then run the command again. |

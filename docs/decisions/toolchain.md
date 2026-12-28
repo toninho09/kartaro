@@ -101,7 +101,7 @@
 
 ## T-16 — Homebrew formula
 
-- **Date**: 2026-12-21 · **Status**: Accepted
+- **Date**: 2026-12-21 · **Status**: Changed by T-28
 - **Decision**: The tap `toninho09/homebrew-tap` has the formula `kartaro`. It installs the macOS arm64 binary of the GitHub Release.
 - **Reason**: The human asked for it (2026-12-21). Homebrew sets no quarantine flag on a formula, so the user does not need `xattr` and the project does not need a paid Apple certificate.
 - **Consequence**: Each release needs a new `url` and `sha256` in the tap. The formula has no Linux part, because v0.2.0 has no Linux binary.
@@ -181,3 +181,10 @@
 - **Decision**: `deny.toml` ignores `RUSTSEC-2026-0724`, and only this report. `zbus` 6 is at 6.9.0, which has the fix.
 - **Reason**: GPUI 0.3.0 and `ksni` also need `zbus` 5, which has no fix. The report is a denial of service from a local program, on Linux only: the app can lose its connection to D-Bus. The human accepted the exception (2026-12-27).
 - **Consequence**: `make deny` does not show this report for any version of `zbus`. Remove the exception when no crate uses `zbus` 5 (`docs/pending.md`).
+
+## T-28 — macOS app bundle and Homebrew cask
+
+- **Date**: 2026-12-27 · **Status**: Accepted (changes T-16)
+- **Decision**: The macOS release has `Kartaro.app` in `kartaro-<version>-aarch64-apple-darwin.zip`, the archive `kartaro-<version>-aarch64-apple-darwin.tar.gz` and the cask `kartaro.rb`. `scripts/package-macos.sh` makes the three files from the templates `packaging/macos/Info.plist` and `packaging/homebrew/kartaro.rb`. The bundle identifier is `com.toninho09.kartaro`. The tap `toninho09/homebrew-tap` replaces the formula with the cask: `app "Kartaro.app"` puts the app in `/Applications`, and `binary` links `kartaro` in `$(brew --prefix)/bin`. The app has no Apple signature: the binary keeps the ad hoc signature of the linker. The cask has a `postflight` block that removes the quarantine flag with `xattr -dr` after each install and upgrade.
+- **Reason**: The human asked for an app that is in the list of applications, Launchpad and Spotlight (2026-12-27). A formula installs a binary only. A bundle also gives the app an icon, its name in the Dock and a bundle identifier, which the click on a notification needs (G-26). A quarantine flag stops an app that has no Apple signature: in the test, `kartaro --version` ended with `Killed: 9`, and `open` showed the Gatekeeper block. Homebrew 7.0.22 has no `--no-quarantine` option. The human chose the `postflight` block over a manual `xattr` step in the docs and over a paid Apple certificate (2026-12-27).
+- **Consequence**: Each release needs a pull request in the tap that copies `kartaro.rb` to `Casks/kartaro.rb`. The first pull request deletes `Formula/kartaro.rb`. A user of the formula runs `brew uninstall toninho09/tap/kartaro` before the install of the cask, then `kartaro connect` again, because the path of the binary changes to `/Applications/Kartaro.app/Contents/MacOS/kartaro`. Homebrew 7 prints a warning that `postflight` is deprecated; the install works. When a later Homebrew removes `postflight`, use `postflight_steps` or the manual step. The quarantine argument of T-16 does not apply to the cask. A user of the `.zip` file removes the flag by hand (`docs/guide.md`). Not verified: Launchpad, Spotlight, `brew upgrade --cask` and the notification with the bundle (`docs/pending.md`).
