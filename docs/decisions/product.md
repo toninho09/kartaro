@@ -978,3 +978,17 @@
 - **Decision**: The field "Effort" shows only the efforts that the model takes, when the CLI tells them. A new model empties the effort only when it does not take that effort. The default effort of a CLI applies only with its default model.
 - **Reason**: Decision of the human (2026-12-28). The list of the efforts was the same for all the models of a CLI, so the human could select a pair that the CLI refuses.
 - **Consequence**: `models::efforts` asks the CLI, and sends no prompt to a model. Command Code has no list: it gets the effort `kartaro`, and its error has the valid ones. With another model and an empty effort, the CLI decides the effort. This changes rule 3 of the defaults (P-44).
+
+## P-149 — "Run agent" works in the worktree of the card
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: When the project uses worktrees, "Run agent" on a card works in the worktree of the card, or of its plan with one agent. Kartaro makes the worktree when it does not exist, and runs the setup before the agent. "Continue" keeps the folder of the first start. "Run agent" of a project and "New terminal" stay in the folder of the repository.
+- **Reason**: Decision of the human (2026-12-28). "Run agent" always used the folder of the repository, so the agent changed the main checkout.
+- **Consequence**: `dispatch::card_folder` gives the folder. `agent_sessions.branch` keeps the branch, and the view `card_worktrees` gives the worktrees of the runs and of "Run agent" to the merge, the requests and the cleanup. The setup runs in the script (`kartaro session-setup`) or in the ACP process, so it does not block the GUI.
+
+## P-150 — "Run agent" warns about the code of the dependencies
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: When the project uses worktrees, "Run agent" on a card shows a warning if the card waits on work that is not finished, or if the code of a finished dependency is not in the base branch. The warning does not stop the start. "Continue" shows no warning.
+- **Reason**: The human asked for a warning (2026-12-28). A worktree starts at the base branch, so it can miss the code of a dependency (P-149).
+- **Consequence**: `dispatch::missing_code` gives the text, with the same check as the workflow (P-67). The board shows it in a toast.

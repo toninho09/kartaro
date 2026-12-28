@@ -615,6 +615,65 @@ fn a_card_has_its_own_worktree() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// "Run agent" on a card uses the same worktree as the workflow (P-149).
+#[test]
+fn run_agent_works_in_the_worktree_of_the_card() {
+    let dir = temp("run-agent-worktree");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
+    let task = add(&mut s, "a");
+    let owner = SessionOwner::Task(task.id);
+    let r = task.reference.as_str();
+    let start = |s: &mut Service, folder: &Path| {
+        let (template, mode) = ("claude {prompt}", RunMode::Kartaro);
+        session::prepare(s, owner, "claude", template, mode, folder, false, None).unwrap();
+        s.last_session(owner).unwrap().unwrap()
+    };
+
+    // Without worktrees, the agent works in the folder of the repository.
+    let folder = dispatch::card_folder(&s, &dir, r, None).unwrap();
+    assert_eq!(folder, repo);
+    assert_eq!(start(&mut s, &folder).branch, None);
+
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Worktree, ..all_on() }).unwrap();
+    let folder = dispatch::card_folder(&s, &dir, r, None).unwrap();
+    assert!(folder.ends_with("worktrees/api-1") && folder.is_dir());
+    let open = start(&mut s, &folder);
+    assert_eq!(open.branch.as_deref(), Some("kartaro/api-1"));
+
+    // The setup of the project runs in the worktree. A failure goes to the work log.
+    s.set_setup(&Actor::Human, "api", "exit 3", 60).unwrap();
+    assert!(dispatch::exec_session_setup(&mut s, &dir, open.id).is_err());
+    assert_eq!(s.task_detail(r).unwrap().logs.len(), 1);
+    s.set_setup(&Actor::Human, "api", "git branch --show-current > ../name", 60).unwrap();
+    dispatch::exec_session_setup(&mut s, &dir, open.id).unwrap();
+    assert_eq!(std::fs::read_to_string(dir.join("worktrees/name")).unwrap().trim(), "kartaro/api-1");
+
+    // The branch has a commit of "Run agent": the workflow and the merge know it.
+    git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
+    assert_eq!(dispatch::card_folder(&s, &dir, r, None).unwrap(), folder);
+    mv(&mut s, &Actor::Human, r, Status::Review);
+    assert_eq!(s.review_branches().unwrap()[&task.id].branch, "kartaro/api-1");
+
+    // The folder of a finished card goes after the end of the agent. "Continue" makes it again.
+    mv(&mut s, &Actor::Human, r, Status::Done);
+    assert!(s.finished_worktrees().unwrap().is_empty());
+    session::end(&mut s, open.id).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    d.tick(&mut s, &config::Config::default());
+    assert!(!folder.exists());
+    assert_eq!(dispatch::card_folder(&s, &dir, r, Some(&open)).unwrap(), folder);
+    assert!(folder.is_dir());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A project with a folder and the agent `fake`, a script that runs `body`.
 fn with_agent(name: &str, body: &str, headless: bool) -> (PathBuf, Service, config::Config) {
     let dir = temp(name);
@@ -1721,11 +1780,16 @@ fn the_next_card_skips_a_card_whose_dependency_has_no_merge() {
     let b = NewTask { title: "b".into(), waits_on: vec![a.reference.clone()], ..Default::default() };
     let b = s.create_task(&Actor::Human, "api", b).unwrap();
     let c = add(&mut s, "c");
+    let warning = |s: &Service| dispatch::missing_code(s, &b.reference).unwrap();
+    assert!(warning(&s).unwrap().contains("not finished"));
 
     // The code of the done card a is not in the base branch.
     let (folder, _) = worktree::ensure(&repo, &dir.join("trees"), &format!("api-{}", a.number), "main").unwrap();
     git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
     mv(&mut s, &Actor::Human, &a.reference, Status::Done);
+    // "Run agent" warns about it (P-150).
+    assert!(warning(&s).unwrap().ends_with("merge kartaro/api-1 first"));
+    assert_eq!(dispatch::missing_code(&s, &c.reference).unwrap(), None);
 
     // All the slots in use, so no card can start: `waits for a free slot` hides
     // `merge kartaro/api-1 first`, but the next card is still the card behind b.
@@ -1737,6 +1801,7 @@ fn the_next_card_skips_a_card_whose_dependency_has_no_merge() {
     // The merge clears the obstacle of b, and the earlier card is next again.
     git(&repo, &["merge", "-q", "kartaro/api-1"]);
     assert_eq!(next(&s), Some(b.id));
+    assert_eq!(warning(&s), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
