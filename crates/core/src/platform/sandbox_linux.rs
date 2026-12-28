@@ -166,15 +166,11 @@ mod tests {
     fn a_later_mount_covers_an_earlier_one() {
         let policy = Policy {
             socket: Some("/tmp/s/mcp.sock".into()),
-            talk: None,
-            project: String::new(),
-            private: None,
-            unset: Vec::new(),
-            shown: Vec::new(),
             writable: vec!["/w".into()],
             read_only: vec!["/w/r".into()],
             hidden: vec!["/".into(), "/w/file".into()],
             dir: "/w".into(),
+            ..Policy::default()
         };
         let text = arguments(&policy).join(std::ffi::OsStr::new(" ")).to_string_lossy().into_owned();
         let end = "--tmpfs /tmp --bind /tmp/s/mcp.sock /dev/kartaro-mcp.sock --setenv KARTARO_MCP_SOCKET \

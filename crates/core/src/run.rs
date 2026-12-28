@@ -298,6 +298,12 @@ mod tests {
         {
             assert!(clean(template).unwrap_err().contains("simple command"), "{template}");
         }
+    }
+
+    // Windows has no sandbox, so its script does not use the policy.
+    #[cfg(unix)]
+    #[test]
+    fn the_script_of_a_cli_with_its_own_sandbox_passes_the_arguments() {
         let dir = std::env::temp_dir().join(format!("kartaro-run-own-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let policy = Policy { dir: dir.clone(), own: true, ..Policy::default() };
