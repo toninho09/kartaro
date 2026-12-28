@@ -12,9 +12,9 @@ use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::popover::Popover;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::{AgentOption, RunMode};
+use kartaro_core::config::{AgentOption, Config, RunMode};
 use kartaro_core::journal::OrLog;
-use kartaro_core::{AgentChoice, models, session};
+use kartaro_core::{AgentChoice, models};
 
 use super::KartaroApp;
 use crate::theme::px;
@@ -28,12 +28,16 @@ pub(super) struct AgentPicked(pub AgentChoice);
 /// A list of names from an agent CLI. Kartaro asks the CLI one time, and again after "Read again".
 pub(super) enum AgentList {
     Loading,
-    Ready(Vec<String>),
+    /// `exact`: the option takes no other name.
+    Ready {
+        names: Vec<String>,
+        exact: bool,
+    },
     Failed(String),
 }
 
-/// What a list has: the option, the CLI, and the folder of the profiles.
-pub(super) type AgentListKey = (&'static str, String, PathBuf);
+/// What a list has: the option, the CLI, the folder of the profiles, and the model of the efforts.
+pub(super) type AgentListKey = (&'static str, String, PathBuf, String);
 
 /// The agents that the menu shows.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +63,8 @@ pub(super) struct AgentPicker {
     /// The folder of the profiles. `set_open` reads it, because a render runs no SQL (G-67).
     folder: PathBuf,
     open: Option<AgentOption>,
+    /// The human changed the model, and the efforts of the new model are not known yet.
+    check_effort: bool,
     search: Entity<InputState>,
 }
 
@@ -90,7 +96,16 @@ fn matches(names: &[String], text: &str) -> Vec<String> {
 impl AgentPicker {
     pub(super) fn new(menu: AgentMenu, window: &mut Window, cx: &mut Context<KartaroApp>) -> Entity<Self> {
         let app = cx.weak_entity();
+        let owner = cx.entity();
         cx.new(|cx| {
+            // The efforts of a model come in the background.
+            cx.observe(&owner, |this: &mut Self, _, cx| {
+                if this.drop_invalid_effort(cx) {
+                    cx.emit(AgentPicked(this.choice.clone()));
+                    cx.notify();
+                }
+            })
+            .detach();
             let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search or write a name"));
             cx.subscribe_in(&search, window, |this: &mut Self, _, ev: &InputEvent, window, cx| match ev {
                 InputEvent::PressEnter { .. } => this.pick_text(window, cx),
@@ -107,6 +122,7 @@ impl AgentPicker {
                 project: None,
                 folder: PathBuf::new(),
                 open: None,
+                check_effort: false,
                 search,
             }
         })
@@ -134,6 +150,7 @@ impl AgentPicker {
         self.mode = mode;
         self.project = project.map(String::from);
         self.open = None;
+        self.check_effort = false;
         cx.notify();
     }
 
@@ -153,6 +170,7 @@ impl AgentPicker {
 
     fn choose(&mut self, choice: AgentChoice, cx: &mut Context<Self>) {
         self.choice = choice;
+        self.check_effort = false;
         cx.emit(AgentPicked(self.choice.clone()));
         cx.notify();
     }
@@ -164,8 +182,27 @@ impl AgentPicker {
             AgentOption::Effort => self.choice.effort = text,
         }
         self.open = None;
+        self.check_effort = option == AgentOption::Model && !self.choice.effort.is_empty();
+        if self.check_effort {
+            self.load(AgentOption::Effort, false, cx);
+            self.drop_invalid_effort(cx);
+        }
         cx.emit(AgentPicked(self.choice.clone()));
         cx.notify();
+    }
+
+    /// After a change of the model, empties an effort that the new model does not take (P-148).
+    fn drop_invalid_effort(&mut self, cx: &gpui::App) -> bool {
+        if !self.check_effort {
+            return false;
+        }
+        let Some((names, exact)) = self.names(AgentOption::Effort, cx).ok() else { return false };
+        self.check_effort = false;
+        let invalid = exact && !names.contains(&self.choice.effort);
+        if invalid {
+            self.choice.effort.clear();
+        }
+        invalid
     }
 
     /// `Enter` in the search: the name with the same text, else the first match, else the text.
@@ -175,24 +212,40 @@ impl AgentPicker {
         if text.is_empty() {
             return;
         }
-        let names = self.names(option, cx).unwrap_or_default();
+        let (names, exact) = match self.names(option, cx) {
+            Ok(list) => list,
+            // The efforts of the model are not known yet.
+            Err(_) if option == AgentOption::Effort => return,
+            Err(_) => Default::default(),
+        };
         let found = if names.contains(&text) { None } else { matches(&names, &text).into_iter().next() };
+        if exact && found.is_none() && !names.contains(&text) {
+            return;
+        }
         self.pick(option, found.unwrap_or(text), cx);
     }
 
-    fn list_key(&self, option: AgentOption) -> AgentListKey {
-        let folder = if option == AgentOption::Profile { self.folder.clone() } else { PathBuf::new() };
-        (name(option), self.choice.agent.clone(), folder)
+    /// The choice with the defaults of Settings.
+    fn resolved(&self, config: &Config) -> AgentChoice {
+        match self.menu {
+            AgentMenu::Fixed => self.choice.clone(),
+            _ => config.resolve(self.choice.clone(), self.mode.unwrap_or(RunMode::Headless)),
+        }
     }
 
-    /// The names of the list. `Err` has the text for a list that is not ready.
-    fn names(&self, option: AgentOption, cx: &gpui::App) -> Result<Vec<String>, String> {
-        if option == AgentOption::Effort {
-            return Ok(session::efforts(&self.choice.agent).iter().map(|e| e.to_string()).collect());
-        }
-        let Some(app) = self.app.upgrade() else { return Ok(Vec::new()) };
-        match app.read(cx).agent_lists.get(&self.list_key(option)) {
-            Some(AgentList::Ready(names)) => Ok(names.clone()),
+    fn list_key(&self, option: AgentOption, config: &Config) -> AgentListKey {
+        let folder = if option == AgentOption::Profile { self.folder.clone() } else { PathBuf::new() };
+        let model = if option == AgentOption::Effort { self.resolved(config).model } else { String::new() };
+        (name(option), self.choice.agent.clone(), folder, model)
+    }
+
+    /// The names of the list, and `true` when the option takes no other name. `Err` has the text for a
+    /// list that is not ready.
+    fn names(&self, option: AgentOption, cx: &gpui::App) -> Result<(Vec<String>, bool), String> {
+        let Some(app) = self.app.upgrade() else { return Ok(Default::default()) };
+        let app = app.read(cx);
+        match app.agent_lists.get(&self.list_key(option, &app.config)) {
+            Some(AgentList::Ready { names, exact }) => Ok((names.clone(), *exact)),
             Some(AgentList::Failed(e)) => Err(e.clone()),
             Some(AgentList::Loading) | None => Err("Reading the list…".into()),
         }
@@ -219,10 +272,10 @@ impl AgentPicker {
     }
 
     fn load(&mut self, option: AgentOption, again: bool, cx: &mut Context<Self>) {
-        if option != AgentOption::Effort {
-            let key = self.list_key(option);
-            let _ = self.app.update(cx, |app, cx| app.load_agent_list(key, again, cx));
-        }
+        let _ = self.app.update(cx, |app, cx| {
+            let key = self.list_key(option, &app.config);
+            app.load_agent_list(key, again, cx);
+        });
     }
 
     /// The button of one option, with its list.
@@ -290,12 +343,15 @@ impl AgentPicker {
             items.push(row(0, label.into(), String::new(), current.is_empty(), cx));
         }
         let names = self.names(option, cx);
-        let known = names.as_ref().is_ok_and(|n| n.contains(&text));
-        if !text.is_empty() && !known {
+        let closed = match &names {
+            Ok((names, exact)) => *exact || names.contains(&text),
+            Err(_) => option == AgentOption::Effort,
+        };
+        if !text.is_empty() && !closed {
             items.push(row(1, format!("Use “{text}”"), text.clone(), false, cx));
         }
         match names {
-            Ok(names) => {
+            Ok((names, exact)) => {
                 let found = matches(&names, &text);
                 for (i, n) in found.iter().take(SHOWN).enumerate() {
                     items.push(row(i + 2, n.clone(), n.clone(), *n == current, cx));
@@ -304,27 +360,29 @@ impl AgentPicker {
                     items.push(note(format!("{} more. Write a part of the name.", found.len() - SHOWN)));
                 }
                 if names.is_empty() {
-                    items.push(note("No list. Write the name that the CLI knows.".into()));
+                    let text = if exact {
+                        "No effort to select for this model."
+                    } else {
+                        "No list. Write the name that the CLI knows."
+                    };
+                    items.push(note(text.into()));
+                } else if option == AgentOption::Effort && !exact {
+                    items.push(note("The CLI does not tell which efforts this model takes.".into()));
                 }
             }
             Err(e) => items.push(note(e)),
         }
-        let again = (option != AgentOption::Effort).then(|| {
-            Button::new("agent-list-again")
-                .icon(Icon::new(Lucide::RefreshCw))
-                .ghost()
-                .small()
-                .tooltip("Read the list again")
-                .on_click(cx.listener(move |this, _, _, cx| this.load(option, true, cx)))
-        });
+        let again = Button::new("agent-list-again")
+            .icon(Icon::new(Lucide::RefreshCw))
+            .ghost()
+            .small()
+            .tooltip("Read the list again")
+            .on_click(cx.listener(move |this, _, _, cx| this.load(option, true, cx)));
         v_flex()
             .w(px(320.))
             .gap_1()
             .child(
-                h_flex()
-                    .gap_1()
-                    .child(div().flex_1().min_w_0().child(Input::new(&self.search).small()))
-                    .children(again),
+                h_flex().gap_1().child(div().flex_1().min_w_0().child(Input::new(&self.search).small())).child(again),
             )
             .child(v_flex().id("agent-values").max_h(px(280.)).overflow_y_scroll().children(items))
             .into_any_element()
@@ -413,10 +471,7 @@ impl Render for AgentPicker {
         }
         let agent = self.choice.agent.clone();
         let config = &app.config;
-        let default = match self.menu {
-            AgentMenu::Fixed => self.choice.clone(),
-            _ => config.resolve(self.choice.clone(), self.mode.unwrap_or(RunMode::Headless)),
-        };
+        let default = self.resolved(config);
         // An empty agent has no options: its defaults are in Settings.
         let shown: Vec<AgentOption> = [AgentOption::Profile, AgentOption::Model, AgentOption::Effort]
             .into_iter()
@@ -445,24 +500,29 @@ impl KartaroApp {
     pub(super) fn load_agent_list(&mut self, key: AgentListKey, again: bool, cx: &mut Context<Self>) {
         match self.agent_lists.get(&key) {
             Some(AgentList::Loading) => return,
-            Some(AgentList::Ready(_)) if !again => return,
+            Some(AgentList::Ready { .. }) if !again => return,
             _ => {}
         }
         self.agent_lists.insert(key.clone(), AgentList::Loading);
         let config = self.config.clone();
         cx.spawn(async move |this, cx| {
-            let (what, bin, folder) = key.clone();
+            let (what, bin, folder, model) = key.clone();
             let job = async move {
-                if what == name(AgentOption::Profile) {
+                if what == name(AgentOption::Effort) {
+                    let list = models::efforts(&bin, &model);
+                    return Ok((list.names, list.exact));
+                }
+                let names = if what == name(AgentOption::Profile) {
                     models::profiles(&bin, &folder)
                 } else {
                     models::models(&config, &bin)
-                }
+                };
+                names.map(|names| (names, false))
             };
             let result = cx.background_spawn(job).await;
             let _ = this.update(cx, |this, cx| {
                 let list = match result {
-                    Ok(names) => AgentList::Ready(names),
+                    Ok((names, exact)) => AgentList::Ready { names, exact },
                     Err(e) => AgentList::Failed(e.to_string()),
                 };
                 this.agent_lists.insert(key, list);

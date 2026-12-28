@@ -467,3 +467,6 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-143 | 2026-12-27 | Accepted | A review round keeps the reviewers that the card had at its start. |
 | P-144 | 2026-12-27 | Accepted | A plan can choose the reviewers of each card. |
 | P-145 | 2026-12-27 | Accepted | A member can have its own reserve agent; it comes before the one of the project. |
+| P-146 | 2026-12-28 | Accepted | Cursor CLI through ACP gives the names of the models and a separate effort. |
+| P-147 | 2026-12-28 | Accepted | Grok is an agent. Cursor CLI trusts the folder through ACP. |
+| P-148 | 2026-12-28 | Accepted | The field "Effort" shows only the efforts of the model. The default effort applies only with the default model. |

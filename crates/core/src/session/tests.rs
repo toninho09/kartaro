@@ -25,6 +25,9 @@ fn the_commands_start_and_continue_a_conversation() {
     assert_eq!(start("junie", Headless), None);
     assert_eq!(resume("junie", Headless).unwrap(), "junie --session-id ID --task {prompt}");
     assert_eq!(resume("junie", Kartaro).unwrap(), "junie --resume --session-id ID --prompt {prompt}");
+    assert_eq!(start("grok", Headless).unwrap(), "grok --session-id ID --allow mcp__kartaro -p {prompt}");
+    assert_eq!(resume("grok", Kartaro).unwrap(), "grok --resume ID {prompt}");
+    assert_eq!(start_command("grok", "grok -c {prompt}", "ID"), None);
     assert_eq!(start("commandcode", Kartaro), None);
     assert_eq!(resume("commandcode", Headless).unwrap(), "commandcode --resume ID -p {prompt}");
     assert_eq!(resume_command("commandcode", "commandcode -c {prompt}", Kartaro, "ID"), None);
@@ -104,6 +107,7 @@ fn the_effort_and_the_profile_go_into_the_command() {
             Headless,
             "junie --agent rev --model gpt-6 --effort low --task {prompt}",
         ),
+        (choice("grok", "rev", "grok-4.7", "low"), Kartaro, "grok --agent rev --model grok-4.7 --effort low {prompt}"),
         (choice("codex", "", "", "high"), Headless, "codex exec -c model_reasoning_effort=high {prompt}"),
         (choice("opencode", "review", "", ""), Kartaro, "opencode --agent review --prompt {prompt}"),
         (choice("opencode", "review", "", "max"), Headless, "opencode run --agent review --variant max {prompt}"),
@@ -154,20 +158,22 @@ fn the_effort_and_the_profile_go_into_the_command() {
 fn cursor_has_the_effort_in_the_model() {
     let with = |text: &str, model: &str| {
         let choice = AgentChoice { model: model.into(), effort: "high".into(), ..AgentChoice::of("cursor-agent") };
-        with_choice(text, &choice)
+        cursor_effort(&with_options(text, &choice)?, || Ok(["gpt-5-high", "old-high"].map(String::from).to_vec()))
     };
     for (text, model, new) in [
-        ("cursor-agent {prompt}", "gpt-5", "cursor-agent --model 'gpt-5[effort=high]' {prompt}"),
+        ("cursor-agent {prompt}", "gpt-5", "cursor-agent --model gpt-5-high {prompt}"),
         (
             "cursor-agent -p {prompt}",
             "m[fast=false,effort=low]",
             "cursor-agent --model 'm[fast=false,effort=high]' -p {prompt}",
         ),
-        ("cursor-agent --model=old {prompt}", "", "cursor-agent --model='old[effort=high]' {prompt}"),
+        ("cursor-agent --model=old {prompt}", "", "cursor-agent --model=old-high {prompt}"),
         ("cursor-agent --model m[effort={effort}] {prompt}", "", "cursor-agent --model m[effort=high] {prompt}"),
     ] {
         assert_eq!(with(text, model).unwrap(), new);
     }
+    let e = with("cursor-agent {prompt}", "auto").unwrap_err();
+    assert_eq!(e.to_string(), "Cursor CLI has no model auto with the effort high");
     let e = with("cursor-agent {prompt}", "").unwrap_err();
     assert_eq!(e.to_string(), "Cursor CLI needs a model for the effort high");
 }
@@ -194,6 +200,8 @@ fn the_folders_come_from_the_environment() {
     assert_eq!(s.copilot, Path::new("/p/session-state"));
     let s = Stores::with(|n| (n == "JUNIE_HOME").then(|| "/j".into()));
     assert_eq!(s.junie, Path::new("/j/sessions"));
+    let s = Stores::with(|n| (n == "GROK_HOME").then(|| "/k".into()));
+    assert_eq!(s.grok, Path::new("/k"));
 }
 
 #[test]
@@ -285,6 +293,9 @@ fn find_gives_an_id_only_when_it_is_sure() {
 
     write(stores.copilot.join("p/events.jsonl"), "");
     assert!(stores.exists("copilot", "p") && !stores.exists("copilot", "k"));
+    write(stores.grok.join("agent-host/sessions/g/session.sqlite"), "");
+    write(stores.grok.join("sessions/%2Frepo/h/updates.jsonl"), "");
+    assert!(stores.exists("grok", "g") && stores.exists("grok", "h") && !stores.exists("grok", "k"));
     write(stores.claude.join("-repo/k.jsonl"), "");
     write(stores.pi.join("--repo--/2026_p.jsonl"), "");
     write(stores.cursor.join("hash/c/store.db"), "");

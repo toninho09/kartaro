@@ -147,9 +147,11 @@ impl Config {
             if choice.model.is_empty() && choice.effort.is_empty() {
                 choice.profile = d.profile.clone();
             }
-            for (value, default) in [(&mut choice.model, &d.model), (&mut choice.effort, &d.effort)] {
+            // Another model can refuse the default effort (P-148).
+            let effort = if choice.model.is_empty() || choice.model == d.model { d.effort.as_str() } else { "" };
+            for (value, default) in [(&mut choice.model, d.model.as_str()), (&mut choice.effort, effort)] {
                 if value.is_empty() {
-                    *value = default.clone();
+                    *value = default.into();
                 }
             }
         }
@@ -349,7 +351,7 @@ impl RunMode {
 }
 
 /// The agent CLIs of "Run agent": the binary and the name in the UI (G-86, G-89).
-pub const RUN_AGENTS: [(&str, &str); 10] = [
+pub const RUN_AGENTS: [(&str, &str); 11] = [
     ("claude", "Claude Code"),
     ("codex", "Codex"),
     ("agy", "Antigravity CLI"),
@@ -361,6 +363,7 @@ pub const RUN_AGENTS: [(&str, &str); 10] = [
     ("commandcode", "Command Code"),
     ("copilot", "Copilot CLI"),
     ("junie", "Junie"),
+    ("grok", "Grok"),
 ];
 
 /// Claude Code with the permissions for the files, git and the tools of Kartaro (P-75).
@@ -386,13 +389,17 @@ pub fn default_command(bin: &str, mode: RunMode) -> String {
         ("copilot", RunMode::Headless) => "copilot --allow-tool=kartaro -p {prompt}",
         ("junie", RunMode::Terminal | RunMode::Kartaro) => "junie --prompt {prompt}",
         ("junie", RunMode::Headless) => "junie --task {prompt}",
+        // A headless run cannot ask, so Grok refuses the tools of the board without this rule (P-147).
+        ("grok", RunMode::Headless) => "grok --allow mcp__kartaro -p {prompt}",
+        // Without `--trust`, Cursor CLI refuses a conversation in each new folder (P-147).
+        ("cursor-agent", RunMode::Acp) => "cursor-agent acp --trust",
         ("claude", RunMode::Acp) => "claude-agent-acp",
         ("codex", RunMode::Acp) => "codex-acp",
         ("pi", RunMode::Acp) => "pi-acp",
         ("gemini", RunMode::Acp) => "gemini --acp",
         ("copilot", RunMode::Acp) => "copilot --acp",
         ("junie", RunMode::Acp) => "junie --acp=true",
-        ("agy" | "opencode" | "cursor-agent" | "commandcode", RunMode::Acp) => return format!("{bin} acp"),
+        ("agy" | "opencode" | "commandcode" | "grok", RunMode::Acp) => return format!("{bin} acp"),
         (_, RunMode::Acp) => "",
         _ => return format!("{bin} {{prompt}}"),
     };

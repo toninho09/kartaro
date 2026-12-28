@@ -207,9 +207,11 @@ mod tests {
         spawn_tree(Command::new("cmd").args(["/c", "ping -n 30 127.0.0.1 >nul & rem end"])).unwrap()
     }
 
-    fn wait_for_two(id: u32) {
+    /// Windows can show a process in its list for a short time after the end of the process.
+    fn wait_until(done: impl Fn() -> bool) {
         let end = Instant::now() + Duration::from_secs(10);
-        while tree(&processes(ProcessesToUpdate::All).unwrap(), id).len() < 2 && Instant::now() < end {
+        while !done() {
+            assert!(Instant::now() < end, "the wait took more than 10 s");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -223,7 +225,7 @@ mod tests {
         assert!(all_commands().unwrap().contains("ping"));
         ask_tree_to_stop(id);
         child.wait().unwrap();
-        assert!(!process_running(id) && !tree_alive(id));
+        wait_until(|| !process_running(id) && !tree_alive(id));
         assert!(command_of(id).unwrap().is_empty());
     }
 
@@ -231,17 +233,12 @@ mod tests {
     fn a_tree_of_another_kartaro_stops_with_its_children() {
         let mut child = waiting();
         let id = child.id();
-        wait_for_two(id);
+        wait_until(|| tree(&processes(ProcessesToUpdate::All).unwrap(), id).len() >= 2);
         // Another process does not have the handle of the job.
         let job = jobs().as_mut().unwrap().remove(&id).unwrap();
         assert!(tree_alive(id) && active(&job) >= 2);
         kill_tree(id);
         child.wait().unwrap();
-        let end = Instant::now() + Duration::from_secs(5);
-        while active(&job) > 0 && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert_eq!(active(&job), 0);
-        assert!(!tree_alive(id));
+        wait_until(|| active(&job) == 0 && !tree_alive(id));
     }
 }

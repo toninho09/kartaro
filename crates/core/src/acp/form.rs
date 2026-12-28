@@ -184,10 +184,15 @@ impl Form {
     }
 }
 
+/// The option of Cursor CLI to skip a question. Only its questions have it (P-147).
+const SKIP: &str = "__ask_question_skip__";
+
 /// The question in a permission request: two or more options, and each one permits one time (P-83).
+/// The human skips a question with the form, so `SKIP` is not an answer.
 pub(super) fn choice(params: &Value) -> Option<TalkQuestion> {
-    let list = params["options"].as_array().filter(|l| l.len() > 1)?;
-    if !list.iter().all(|o| o["kind"] == "allow_once") {
+    let all = params["options"].as_array().filter(|l| l.len() > 1)?;
+    let list: Vec<&Value> = all.iter().filter(|o| o["optionId"] != SKIP).collect();
+    if list.is_empty() || !list.iter().all(|o| o["kind"] == "allow_once") {
         return None;
     }
     let call = &params["toolCall"];
@@ -209,6 +214,11 @@ pub(super) fn chosen(params: &Value, answers: &[Answer]) -> Option<String> {
     option["optionId"].as_str().map(str::to_string)
 }
 
+/// The ID of the option that skips the question, if the agent has one.
+pub(super) fn skip(params: &Value) -> Option<String> {
+    params["options"].as_array()?.iter().any(|o| o["optionId"] == SKIP).then(|| SKIP.to_string())
+}
+
 /// `true` for the permission to call a tool of the conversation server of Kartaro. The human sees the
 /// question itself, and approves the plan itself.
 /// The agent writes the input, so a call that says that it runs a command or changes a file does not get this permission.
@@ -219,7 +229,17 @@ pub(super) fn own_tool(params: &Value) -> bool {
         || ["command", "CommandLine"].iter().any(|key| !input[*key].is_null());
     // `claude-agent-acp` writes the name of the server in `_meta`.
     let claude = &call["_meta"]["claudeCode"]["mcpServer"]["name"];
-    (input["ServerName"] == SERVER || *claude == SERVER) && !acts
+    // Grok writes `<server>__<tool>`.
+    let grok = input["variant"] == "MCPTool"
+        && input["tool_name"].as_str().and_then(|n| n.strip_prefix(SERVER)).is_some_and(|n| n.starts_with("__"));
+    // Cursor CLI gives no input. Its title is `<server>-<tool>: <tool>`.
+    let cursor = input.is_null()
+        && call["kind"] == "other"
+        && call["title"]
+            .as_str()
+            .and_then(|t| t.strip_prefix(SERVER)?.strip_prefix('-')?.split_once(": "))
+            .is_some_and(|(name, tool)| name == tool);
+    (input["ServerName"] == SERVER || *claude == SERVER || grok || cursor) && !acts
 }
 
 #[cfg(test)]
@@ -290,6 +310,14 @@ mod tests {
         assert!(!own(json!({"rawInput": {"ServerName": "other"}})));
         assert!(!own(json!({"kind": "execute", "rawInput": {"ServerName": SERVER}})));
         assert!(!own(json!({"rawInput": {"ServerName": SERVER, "CommandLine": "ls"}})));
+        let grok = |name: &str| json!({"kind": "other", "rawInput": {"variant": "MCPTool", "tool_name": name}});
+        assert!(own(grok("kartaro-chat__ask_in_chat")));
+        assert!(!own(grok("kartaro-chat2__ask")) && !own(grok("other__kartaro-chat__ask")));
+        let cursor = |kind: &str, title: &str| json!({"kind": kind, "title": title});
+        assert!(own(cursor("other", "kartaro-chat-ask_in_chat: ask_in_chat")));
+        assert!(!own(cursor("execute", "kartaro-chat-ask_in_chat: ask_in_chat")));
+        assert!(!own(cursor("other", "kartaro-chat-ask_in_chat: rm")));
+        assert!(!own(cursor("other", "other-ask_in_chat: ask_in_chat")));
     }
 
     #[test]
@@ -304,5 +332,13 @@ mod tests {
         assert_eq!(chosen(&params, &[answer(&["N1"], None)]).as_deref(), Some("o1"));
         assert_eq!(chosen(&params, &[]), None);
         assert_eq!(choice(&options(["allow_once", "reject_once"])), None);
+        assert_eq!(skip(&params), None);
+        // Cursor CLI adds an option that skips the question.
+        let mut cursor = params;
+        let option = json!({"optionId": SKIP, "name": "Skip", "kind": "reject_once"});
+        cursor["options"].as_array_mut().unwrap().push(option);
+        let labels: Vec<_> = choice(&cursor).unwrap().questions[0].options.iter().map(|o| o.label.clone()).collect();
+        assert_eq!(labels, ["N0", "N1"]);
+        assert_eq!(skip(&cursor).as_deref(), Some(SKIP));
     }
 }
