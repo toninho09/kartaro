@@ -957,3 +957,10 @@
 - **Decision** (2026-12-27): A member has an agent and, if the human wants, a reserve agent. During a usage limit the order is: the agent of the member, its reserve agent, the reserve agent of the project (P-95). A run waits for the reset only when none of them can start. All the other rules of P-95 and P-134 apply.
 - **Reason**: Decision of the human (2026-12-27). The members have different work, so one reserve agent for the project is not correct for all of them.
 - **Consequence**: `team_members.reserve` has the choice. `find_reserve` in `crates/core/src/service_workflow.rs` selects the agent, for the cards and the schedules. See [business-rules/workflow.md](../business-rules/workflow.md).
+
+## P-146 — Cursor CLI through ACP: the names of the models and a separate effort
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: In ACP, Kartaro sends `clientCapabilities._meta.parameterizedModelPicker: true` only to `cursor-agent`. Then Cursor CLI gives the names of the models and a separate option for the effort. When an option of an agent has a list and the value of the human is not in it, the start fails and the error shows the list. Kartaro does not send the value. An option with no list takes any value.
+- **Reason**: Report of a user (2026-12-28): `the agent cannot take the model glm-5p3-max: invalid params: invalid model value`. Without the flag, Cursor CLI (2026.12.23) gives one value for each model with each effort, and no option for the effort. Kartaro sent names that the agent did not know, and the error of the agent did not show the valid values.
+- **Consequence**: `Talk::open` in `crates/core/src/acp.rs` sets the flag. `full_value` returns `None` for a value that is not in a list. The flag has no test with the real Cursor CLI (`pending.md`).
