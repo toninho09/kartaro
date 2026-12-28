@@ -7,18 +7,8 @@ use gpui_component::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 
 use super::Conversation;
-use super::events::Command;
-use super::mentions::insert;
 use crate::theme::px;
-
-/// One row of the menu.
-pub(super) struct MenuItem {
-    /// Only the rows of `@` have one.
-    pub icon: Option<IconName>,
-    /// The name. A choice of a command puts it in the field.
-    pub label: String,
-    pub detail: String,
-}
+use kartaro_app::completion::{self, Item, Kind};
 
 #[derive(Default)]
 pub(super) struct Menu {
@@ -41,43 +31,15 @@ impl Menu {
     }
 }
 
-/// The first word of `text` without its `/`, when the message is a command and the cursor is in that word.
-pub(super) fn command_word(text: &str, cursor: usize) -> Option<&str> {
-    let rest = text.strip_prefix('/')?;
-    let word = &rest[..rest.find(char::is_whitespace).unwrap_or(rest.len())];
-    (cursor <= word.len() + 1).then_some(word)
-}
-
-/// The commands for `word`, with no difference of case: first the names that start with it, then the
-/// names that contain it.
-fn matches(commands: &[Command], word: &str) -> Vec<MenuItem> {
-    let word = word.to_lowercase();
-    let mut found: Vec<(bool, &Command)> = commands
-        .iter()
-        .filter_map(|c| {
-            let name = c.name.to_lowercase();
-            name.contains(&word).then(|| (!name.starts_with(&word), c))
-        })
-        .collect();
-    // The sort keeps the order of the agent in each part.
-    found.sort_by_key(|(inside, _)| *inside);
-    let item = |c: &Command| MenuItem {
-        icon: None,
-        label: format!("/{}", c.name),
-        detail: c.description.split_whitespace().collect::<Vec<_>>().join(" "),
-    };
-    found.into_iter().map(|(_, c)| item(c)).collect()
-}
-
 impl Conversation {
     /// The rows of the menu. Empty = the menu is closed, and the keys work as usual.
-    fn menu_items(&self, cx: &gpui::App) -> Vec<MenuItem> {
+    fn menu_items(&self, cx: &gpui::App) -> Vec<Item> {
         let Some(input) = self.input.as_ref().filter(|_| !self.menu.closed).map(|i| i.read(cx)) else {
             return Vec::new();
         };
         let text = input.value();
-        match command_word(&text, input.cursor()) {
-            Some(word) => matches(&self.log.commands, word),
+        match completion::command_word(&text, input.cursor()) {
+            Some(word) => completion::commands(&self.log.commands, word),
             None => self.mention_items(cx),
         }
     }
@@ -87,18 +49,8 @@ impl Conversation {
     fn choose(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = self.menu_items(cx).into_iter().nth(ix) else { return };
         let Some(input) = self.input.clone() else { return };
-        let mention = self.mention(cx);
         input.update(cx, |input, cx| {
-            let text = input.value();
-            let (new, end) = if let Some(word) = mention {
-                insert(&text, word.range, &item.detail)
-            } else {
-                // At most one space goes away: the new lines after the word stay.
-                let rest = text.find(char::is_whitespace).map_or("", |at| &text[at..]);
-                let rest = rest.strip_prefix(' ').unwrap_or(rest);
-                let start = format!("{} ", item.label);
-                (format!("{start}{rest}"), start.len())
-            };
+            let (new, end) = completion::choose(&input.value(), input.cursor(), &item);
             input.replace_all(new, window, cx);
             input.set_selected_range(end..end, cx);
             input.focus(window, cx);
@@ -135,6 +87,11 @@ impl Conversation {
         let (muted, active) = (cx.theme().muted_foreground, cx.theme().primary.opacity(0.14));
         let (border, background, radius) = (cx.theme().border, cx.theme().popover, cx.theme().radius);
         let rows = items.into_iter().enumerate().map(|(ix, item)| {
+            let icon = match item.kind {
+                Kind::Command => None,
+                Kind::Folder => Some(IconName::Folder),
+                Kind::File => Some(IconName::File),
+            };
             h_flex()
                 .id(("talk-menu-row", ix))
                 .flex_none()
@@ -144,7 +101,7 @@ impl Conversation {
                 .text_sm()
                 .cursor_pointer()
                 .when(ix == selected, |d| d.bg(active))
-                .children(item.icon.map(|icon| Icon::new(icon).small().text_color(muted)))
+                .children(icon.map(|icon| Icon::new(icon).small().text_color(muted)))
                 .child(div().flex_none().child(item.label))
                 .child(div().flex_1().min_w_0().truncate().text_color(muted).child(item.detail))
                 .on_click(cx.listener(move |this, _, window, cx| this.choose(ix, window, cx)))

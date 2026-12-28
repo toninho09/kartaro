@@ -6,36 +6,28 @@ use gpui::{AnyElement, ClipboardItem, Context, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
-use kartaro_core::config::{Destination, SlackConfig, SlackMode};
-use kartaro_core::db;
-use kartaro_core::integrations::slack::{API, Bot, Channel, SCOPES, SlackError, WEBHOOKS, Webhook};
-use kartaro_core::secrets::{self, Secret};
+use kartaro_app::integrations::{
+    BOT_HELP, Connection, Services, SlackBot, WAYS, WEBHOOK_HELP, channel_label, connected_text, disconnect,
+    disconnect_text,
+};
+use kartaro_core::config::{Destination, SlackMode};
+use kartaro_core::integrations::slack::{Channel, SCOPES};
+use kartaro_core::secrets::Secret;
+use kartaro_core::{Error, db};
 
 use super::integrations::{Calls, disconnect_button, secret_field, test_button};
 use super::{choice, hint, rows, setting_block};
 use crate::app::KartaroApp;
 
-const WEBHOOK_HELP: &str = "In api.slack.com/apps, make an app, turn on \"Incoming Webhooks\", add a webhook for a \
-    channel and put its address here.";
-const BOT_HELP: &str = "In api.slack.com/apps, make an app with these bot scopes, install it and put the \
-    \"Bot User OAuth Token\" here. The scope groups:read is only for private channels.";
 /// The most channels that the list shows. The search finds the others.
 const MAX_SHOWN: usize = 8;
-
-/// A bot token that Slack accepted, while the human selects the channel. The token is not saved before the
-/// test of a channel works.
-pub(in crate::app) struct Picker {
-    pub(in crate::app) token: String,
-    pub(in crate::app) workspace: String,
-    pub(in crate::app) channels: Vec<Channel>,
-}
 
 /// The state of the form, which the file of the settings does not have.
 #[derive(Default)]
 pub(in crate::app) struct SlackForm {
     /// The way that the human selected. `None`: the saved one.
     pub(in crate::app) way: Option<SlackMode>,
-    pub(in crate::app) picker: Option<Picker>,
+    pub(in crate::app) picker: Option<SlackBot>,
     pub(in crate::app) calls: Calls,
 }
 
@@ -77,9 +69,7 @@ impl KartaroApp {
         let saved = self.config.integrations.slack.mode;
         let way = self.slack.way.unwrap_or(saved);
         let mut ways = h_flex().flex_wrap().gap_1();
-        for (i, (value, label)) in
-            [(SlackMode::Webhook, "Webhook (recommended)"), (SlackMode::Bot, "Bot")].into_iter().enumerate()
-        {
+        for (i, (value, label, _)) in WAYS.into_iter().enumerate() {
             ways = ways.child(choice(("slack-way", i), label, way == value).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.slack.cancel();
@@ -89,10 +79,7 @@ impl KartaroApp {
                 },
             )));
         }
-        let ways_help = match way {
-            SlackMode::Webhook => "One fixed channel.",
-            SlackMode::Bot => "You choose the channel.",
-        };
+        let ways_help = WAYS.into_iter().find(|(value, ..)| *value == way).map_or("", |(.., help)| help);
         let ways = setting_block("Way", Some(ways_help), ways, cx).into_any_element();
         let shown = view(way, saved, connected, self.slack.picker.is_some());
         let body = match shown {
@@ -146,7 +133,7 @@ impl KartaroApp {
         let more = channels.len().saturating_sub(MAX_SHOWN);
         let list =
             v_flex().items_start().children(channels.into_iter().take(MAX_SHOWN).enumerate().map(|(i, c)| {
-                let label = if c.private { format!("#{} (private)", c.name) } else { format!("#{}", c.name) };
+                let label = channel_label(c);
                 let channel = c.clone();
                 Button::new(("slack-channel", i)).label(label).ghost().small().disabled(self.slack.calls.busy).on_click(
                     cx.listener(move |this, _, window, cx| this.pick_slack_channel(channel.clone(), window, cx)),
@@ -182,12 +169,7 @@ impl KartaroApp {
     fn render_slack_connected(&self, cx: &mut Context<Self>) -> AnyElement {
         let config = &self.config.integrations.slack;
         let bot = config.mode == SlackMode::Bot;
-        let channel = if config.channel_name.is_empty() { &config.channel_id } else { &config.channel_name };
-        let text = match config.mode {
-            SlackMode::Webhook => "Connected with a webhook".to_string(),
-            SlackMode::Bot if config.workspace.is_empty() => format!("Connected with a bot · #{channel}"),
-            SlackMode::Bot => format!("Connected with a bot · {} · #{channel}", config.workspace),
-        };
+        let text = connected_text(&self.config, &self.secrets, Destination::Slack);
         let test = test_button("slack-test", self.slack.calls.busy)
             .on_click(cx.listener(|this, _, window, cx| this.test_slack(window, cx)));
         let change = bot.then(|| {
@@ -199,7 +181,7 @@ impl KartaroApp {
                 .on_click(cx.listener(|this, _, window, cx| this.refresh_slack_channels(window, cx)))
         });
         let disconnect = disconnect_button("slack-disconnect").on_click(cx.listener(|this, _, window, cx| {
-            let note = "This deletes the secret of Slack from this computer.";
+            let note = disconnect_text(Destination::Slack);
             let run = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.disconnect_slack(cx);
             this.ask_delete("Disconnect Slack?", note, "Disconnect", run, window, cx);
         }));
@@ -215,7 +197,7 @@ impl KartaroApp {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        work: impl FnOnce() -> Result<T, SlackError> + Send + 'static,
+        work: impl FnOnce() -> Result<T, Error> + Send + 'static,
         done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
     ) {
         self.call_service(|this| &mut this.slack.calls, window, cx, work, done);
@@ -227,12 +209,7 @@ impl KartaroApp {
         if url.is_empty() || self.slack.calls.busy {
             return;
         }
-        let test = url.clone();
-        let work = move || Webhook::new(WEBHOOKS, &test)?.send_test();
-        self.call_slack(window, cx, work, move |this, (), window, cx| {
-            let config = SlackConfig { mode: SlackMode::Webhook, ..this.new_slack_config() };
-            this.save_slack(Secret::SlackWebhook, &url, config, window, cx);
-        });
+        self.try_slack(Connection::SlackWebhook { url }, window, cx);
     }
 
     /// Checks the token and reads the channels of the bot.
@@ -255,12 +232,7 @@ impl KartaroApp {
     }
 
     fn read_slack_channels(&mut self, token: String, window: &mut Window, cx: &mut Context<Self>) {
-        let work = move || {
-            let bot = Bot::new(API, &token)?;
-            let workspace = bot.workspace()?;
-            let channels = bot.channels()?;
-            Ok(Picker { token, workspace, channels })
-        };
+        let work = move || SlackBot::read(&Services::default(), token);
         self.call_slack(window, cx, work, |this, picker, window, cx| {
             this.slack.picker = Some(picker);
             for input in [&this.slack_token_input, &this.slack_search_input] {
@@ -275,79 +247,41 @@ impl KartaroApp {
         if self.slack.calls.busy {
             return;
         }
-        let (token, workspace) = (picker.token.clone(), picker.workspace.clone());
-        let (test, id) = (token.clone(), channel.id.clone());
-        let work = move || Bot::new(API, &test)?.send_test(&id);
+        let new = picker.clone().connection(channel);
+        self.try_slack(new, window, cx);
+    }
+
+    /// Sends a test, and saves the connection only when it works.
+    fn try_slack(&mut self, new: Connection, window: &mut Window, cx: &mut Context<Self>) {
+        let test = new.clone();
+        let work = move || test.test(&Services::default());
         self.call_slack(window, cx, work, move |this, (), window, cx| {
-            let config = SlackConfig {
-                mode: SlackMode::Bot,
-                channel_id: channel.id,
-                channel_name: channel.name,
-                workspace,
-                ..this.new_slack_config()
-            };
-            this.save_slack(Secret::SlackBotToken, &token, config, window, cx);
+            if let Err(e) = new.save(&db::home_dir(), &mut this.config) {
+                this.slack.calls.error = Some(e.to_string());
+                return;
+            }
+            this.slack.picker = None;
+            this.slack.way = None;
+            for input in [&this.slack_webhook_input, &this.slack_token_input] {
+                input.update(cx, |s, cx| s.set_value("", window, cx));
+            }
+            this.save_config(cx);
+            this.reload_integrations();
+            this.notice("Test alert sent. Slack is connected.", cx);
         });
-    }
-
-    /// The settings of a new connection: on, with the events of the last one.
-    fn new_slack_config(&self) -> SlackConfig {
-        SlackConfig { enabled: true, muted: self.config.integrations.slack.muted.clone(), ..Default::default() }
-    }
-
-    /// Saves a connection that works. The secret of the other way goes away only now.
-    fn save_slack(
-        &mut self,
-        secret: Secret,
-        value: &str,
-        config: SlackConfig,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let other = match config.mode {
-            SlackMode::Webhook => Secret::SlackBotToken,
-            SlackMode::Bot => Secret::SlackWebhook,
-        };
-        let dir = db::home_dir();
-        if let Err(e) = secrets::set(&dir, secret, value).and_then(|()| secrets::remove(&dir, other)) {
-            self.slack.calls.error = Some(e.to_string());
-            return;
-        }
-        self.config.integrations.slack = config;
-        self.slack.picker = None;
-        self.slack.way = None;
-        for input in [&self.slack_webhook_input, &self.slack_token_input] {
-            input.update(cx, |s, cx| s.set_value("", window, cx));
-        }
-        self.save_config(cx);
-        self.reload_integrations();
-        self.notice("Test alert sent. Slack is connected.", cx);
     }
 
     /// Sends a test with the saved connection.
     fn test_slack(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let config = self.config.integrations.slack.clone();
-        let secret = match config.mode {
-            SlackMode::Webhook => Secret::SlackWebhook,
-            SlackMode::Bot => Secret::SlackBotToken,
-        };
-        let Some(secret) = self.secrets.get(secret).map(String::from) else { return };
-        let work = move || match config.mode {
-            SlackMode::Webhook => Webhook::new(WEBHOOKS, &secret)?.send_test(),
-            SlackMode::Bot => Bot::new(API, &secret)?.send_test(&config.channel_id),
-        };
+        let Some(saved) = Connection::saved(&self.config, &self.secrets, Destination::Slack) else { return };
+        let work = move || saved.test(&Services::default());
         self.call_slack(window, cx, work, |this, (), _, cx| this.notice("Test alert sent", cx));
     }
 
     fn disconnect_slack(&mut self, cx: &mut Context<Self>) {
-        let dir = db::home_dir();
-        let removed =
-            secrets::remove(&dir, Secret::SlackWebhook).and_then(|()| secrets::remove(&dir, Secret::SlackBotToken));
-        if let Err(e) = removed {
+        if let Err(e) = disconnect(&db::home_dir(), &mut self.config, Destination::Slack) {
             return self.error(e.to_string(), cx);
         }
-        let muted = std::mem::take(&mut self.config.integrations.slack.muted);
-        self.config.integrations.slack = SlackConfig { muted, ..Default::default() };
         self.slack.cancel();
         self.slack.way = None;
         self.slack.calls.error = None;

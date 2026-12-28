@@ -215,6 +215,15 @@ pub(super) enum Cmd {
         #[arg(short, long)]
         project: Option<String>,
     },
+    /// Show the board in a browser. Runs until Ctrl+C.
+    Serve {
+        /// The port on this computer. 0 selects a free one.
+        #[arg(long, default_value_t = 4780)]
+        port: u16,
+        /// Print the token of the login and stop.
+        #[arg(long)]
+        show_token: bool,
+    },
     /// The process of one run of the workflow. Kartaro starts it.
     #[command(hide = true)]
     RunExec { id: i64 },

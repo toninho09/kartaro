@@ -43,8 +43,8 @@ pub fn last_output_in(log: &Path) -> Option<String> {
     last_line(&String::from_utf8_lossy(&bytes))
 }
 
-/// The last line with text, at most 200 characters. A carriage return starts the line again.
-pub(super) fn last_line(text: &str) -> Option<String> {
+/// The text of a log with no terminal codes. A carriage return starts the line again.
+pub fn plain_text(text: &str) -> String {
     let mut plain = String::with_capacity(text.len());
     let mut chars = text.chars();
     while let Some(c) = chars.next() {
@@ -70,6 +70,12 @@ pub(super) fn last_line(text: &str) -> Option<String> {
             _ => plain.push(' '),
         }
     }
+    plain
+}
+
+/// The last line with text, at most 200 characters.
+pub(super) fn last_line(text: &str) -> Option<String> {
+    let plain = plain_text(text);
     let line = plain.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
     Some(line.chars().take(200).collect())
 }

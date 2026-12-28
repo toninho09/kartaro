@@ -5,46 +5,13 @@ use gpui::{AnyElement, Context, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::{Actor, PlanProgress, Status};
+use kartaro_app::plans::archive_text;
+use kartaro_core::{Actor, PlanProgress};
 
 use super::super::KartaroApp;
 use super::super::dialogs::{CONFIRM_W, DialogSpec};
 use super::list::PlansView;
 use crate::theme;
-
-/// The cards of a plan that the archive is about. `doing` is a part of `open`.
-#[derive(Clone, Copy, Default)]
-struct Cards {
-    open: usize,
-    doing: usize,
-    done: usize,
-}
-
-/// The effect of the archive, and the warning when the work is not finished.
-fn confirm_text(c: Cards) -> (String, Option<String>) {
-    let cards = |n: usize, kind: &str| format!("{n} {kind}card{}", if n == 1 { "" } else { "s" });
-    let mut parts = Vec::new();
-    if c.open > 0 {
-        parts.push(cards(c.open, "open "));
-    }
-    if c.done > 0 {
-        parts.push(format!("{} in Done", cards(c.done, "")));
-    }
-    let mut note = String::new();
-    if !parts.is_empty() {
-        let verb = if c.open + c.done == 1 { "goes" } else { "go" };
-        note = format!("{} {verb} to Archived. ", parts.join(" and "));
-    }
-    note += "\"Unarchive\" brings back the plan, but not the status of the cards.";
-    let warning = (c.open > 0).then(|| {
-        let mut text = "This work is not finished.".to_string();
-        if c.doing > 0 {
-            text += " Kartaro does not stop an agent that already works.";
-        }
-        text
-    });
-    (note, warning)
-}
 
 impl KartaroApp {
     /// "Archive" or "Unarchive" of an approved plan. `label`: with its text, else only the icon.
@@ -87,18 +54,7 @@ impl KartaroApp {
         let plan = self.archive_confirm.and_then(|id| self.project_plans.iter().find(|p| p.plan.id == id));
         let Some(p) = plan else { return div().into_any_element() };
         let id = p.plan.id;
-        let mut counts = Cards::default();
-        for card in p.cards.iter().flatten() {
-            match card.status {
-                Status::Done => counts.done += 1,
-                Status::Archived => {}
-                status => {
-                    counts.open += 1;
-                    counts.doing += usize::from(status == Status::Doing);
-                }
-            }
-        }
-        let (note, warning) = confirm_text(counts);
+        let (note, warning) = archive_text(p);
         let question = theme::question_color();
         v_flex()
             .gap_4()
@@ -145,29 +101,5 @@ impl KartaroApp {
         if self.write(cx, |svc| svc.unarchive_plan(&Actor::Human, id)) {
             self.notice(format!("Unarchived plan #{id}"), cx);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Cards, confirm_text};
-
-    const BACK: &str = "\"Unarchive\" brings back the plan, but not the status of the cards.";
-
-    #[test]
-    fn the_confirmation_gives_the_effect_of_the_archive() {
-        let (note, warning) = confirm_text(Cards { open: 3, doing: 0, done: 4 });
-        assert_eq!(note, format!("3 open cards and 4 cards in Done go to Archived. {BACK}"));
-        assert_eq!(warning.as_deref(), Some("This work is not finished."));
-
-        let (note, warning) = confirm_text(Cards { open: 0, doing: 0, done: 1 });
-        assert_eq!((note, warning), (format!("1 card in Done goes to Archived. {BACK}"), None));
-
-        let (note, warning) = confirm_text(Cards { open: 1, doing: 1, done: 0 });
-        assert_eq!(note, format!("1 open card goes to Archived. {BACK}"));
-        let stop = "This work is not finished. Kartaro does not stop an agent that already works.";
-        assert_eq!(warning.as_deref(), Some(stop));
-
-        assert_eq!(confirm_text(Cards::default()), (BACK.to_string(), None));
     }
 }

@@ -304,3 +304,84 @@
 - **Decision**: The sandbox choice of a project has the list `blocked`: names or paths of programs. Each start finds the files of a name in `PATH` and adds them to the hidden paths of the policy. On macOS a hidden path also denies `process-exec*`.
 - **Reason**: Request of the human. A hidden file already does not run on Linux, where `/dev/null` covers it. On macOS the profile permitted the run, because it is not a read.
 - **Consequence**: The list prevents a mistake, not a hostile agent: a copy of the program in another folder runs. The sandbox does not see the arguments, so it cannot block only `docker push`.
+
+## A-45: The code that the interfaces share is in `kartaro-app`
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: The crate `crates/app` (`kartaro-app`) has what each interface for a human needs: the content of the views, the flows of more than one step and the notices. It depends on `kartaro-core`. It does not depend on `gpui`, a web framework or an async runtime.
+  - A business rule stays in `Service`. A read or a write of one call goes directly to `Service`, with no function in `kartaro-app`.
+  - The functions are synchronous and take `&Service` or `&mut Service`. The interface selects the thread.
+  - The interface keeps the drawing, the text fields, the focus, the cursor, the scroll, the dialogs and the windows.
+- **Reason**: Request of the human: a web interface comes next to the GUI. The code was in `crates/gui`, which needs GPUI, so a web interface had to copy it. The compiler now shows an error when the shared code uses GPUI.
+- **Consequence**: The shared code has tests without GPUI (`make test-app`) and is in the 90% of `make coverage`.
+
+## A-46: A save of `config.toml` writes only the changed values
+
+- **Date**: 2026-12-27 · **Status**: Accepted
+- **Decision**: `config::save_changes(dir, base, mine)` takes a lock (`config.lock`), reads the file again, puts in it the values that differ between `base` and `mine`, and writes it. `base` is the config at the last read or write of the caller. A table changes key by key. A list is one value. The GUI uses this function for each save.
+- **Reason**: The GUI wrote all the file from its memory. With a web interface next to it, or an editor, the last write removed the changes of the other one.
+- **Consequence**: Two interfaces can change different values at the same time. For the same value, the last write wins. The GUI does not apply a change of another process before its next start. A file with an error stops the save: before, the GUI replaced the file.
+- **Changed by**: A-55 (the GUI applies the change of another process).
+
+## A-47: One source for the look of the two interfaces
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: `kartaro-app` has the colors (`palette.rs`, `themes/kartaro.json`) and the names, texts and icons of the marks of a card (`marks.rs`). A color is a number, and an icon is the name of a file of Lucide. The GUI makes the types of GPUI from them, and the web makes `theme.css`. In the browser, idiomorph changes only the parts of a page that are different.
+- **Reason**: The human wants the same interface in the browser (2026-12-28). A copy of the colors and the texts becomes different with time. A replacement of the full content closed the menus and removed the text of a field at each change of the board.
+- **Consequence**: A new color or mark goes in `kartaro-app`. The layout still has two sources: GPUI and CSS.
+
+## A-48: The browser sends each write to one address and reads the page again
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: A write is `POST /do/<action>` with the fields of a form. The reply is JSON: a toast, an error, or the next address. Then the page reads its address again, as for a change of another process. The menus and the short dialogs come from `GET /layer/<name>` and stay outside of the part that changes. The Undo stack belongs to one login.
+- **Reason**: One path for all the changes: the page cannot show a state that the database does not have. A new page during a menu or a form must not close it. Two browsers must not revert the changes of each other.
+- **Consequence**: Each write costs one more read of the page. A drag moves the card at once, and the next page corrects its place.
+
+## A-49: The browser saves a property at once and keeps the texts that are not saved
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: In the dialog of a card, a property, a reviewer or a step is one write. A write of a step has the text that the human saw, and the server refuses it when the step is different. "Save" sends only the changed texts. The browser keeps a text that is not saved for its tab, so a closed card asks nothing. A `GET` writes nothing: the script sends the write that marks a card as seen.
+- **Reason**: An agent marks the steps while the human reads the card. A list of all the steps from an old page removes its marks. A browser can load a page again, or before the human opens it.
+- **Consequence**: The steps are different from the GUI, which saves them with "Save". A text that is not saved is only in one tab.
+
+## A-50: Markdown becomes HTML from its tree, with a limit
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: The web interface reads a text with the crate `markdown` (it was in `Cargo.lock` through GPUI Component) and writes the HTML of each known node. It does not use the HTML of the crate. HTML in a text shows as text. A text with a line of more than 100 marks of quotes and lists, or with a longer row of `*`, `_` or `~`, shows as plain text.
+- **Reason**: The text comes from agents and from issues. The time of the parser grows with the square of the levels: 16 KB of `>` took 0.9 s, and the drop of its tree used all the stack and stopped the server.
+- **Consequence**: One text cannot stop the server. A normal text never has 100 levels.
+
+## A-51: The server makes the diff, in parts and with a time limit for its colors
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: `crates/app/src/diff.rs` reads the patches of the core, and `crates/web` writes the HTML of the lines. The colors come from `tree-sitter-highlight` with the grammars of the GUI, in parts of 32 KiB, for one second at most for a page. A page has the files of the first 1,500 lines and reads the next ones on scroll. The server makes the quote of a line note from the round, not from the browser.
+- **Reason**: The patch reader of the GUI is a part of GPUI Component. The time of the colors grows with the square of the levels of the code, and the library does not stop when the caller asks. The code comes from agents.
+- **Consequence**: Some files of a very large round show with no color. A part that starts in the middle of a long comment can have wrong colors.
+
+## A-52: The long git work runs in the server, only for the code that the human saw
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: A merge, a push and a revert run on a thread of the server (`crates/web/src/jobs.rs`). The reply of the write comes at once, and the end comes as an event. A write of a merge, a push or a queue has the commit of the branch that the dialog showed. The server refuses it when the branch has another commit.
+- **Reason**: A check can take some minutes. A phone closes its page before that. An agent can add commits while the human reads the dialog.
+- **Consequence**: The GUI does not compare the commits of a merge, because its dialog reads them in the same process. The work ends with the server.
+
+## A-53: The browser reads a conversation in parts, over one connection
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: `/events` tells the page that a conversation has new text, and the page asks for the parts after its last number. The server keeps the messages of the last 8 conversations in memory, and it looks at their files 4 times a second only while a page is open. The state, the requests and the field of a conversation are normal page content. `router` starts no agent: only `kartaro serve` does.
+- **Reason**: A browser opens six connections to one address without `https`, so a second stream for each conversation blocks the tabs. The text of an agent changes many times a second, and a new page for each change is slow and moves the cursor of the human.
+- **Consequence**: New text shows about 0.3 s after the agent writes it. After a restart of the server, the page reads the conversation again.
+
+## A-54: The browser saves each field of a draft by itself
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: A write of a draft has one field, the position of its card and the shape of the draft that the page showed: its revision and the origin of each card. The server puts the field in the saved draft, in one step with the read. It refuses a write with another shape.
+- **Reason**: The GUI saves the whole draft, because it has the draft in memory. A page of a browser can be old: the agent can send a new draft, and a phone can show the same plan. A whole draft from an old page removes the changes of the others.
+- **Consequence**: Two pages can edit different fields of one draft. A text belongs to the card and the draft that showed when the human typed it. When the page shows another one, a message gives the text back.
+
+## A-55: The GUI and the browser follow `config.toml`
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: The GUI looks at the time and the size of `config.toml` at each change of the database, and each 5 s. When the file has other values than the last read or write, the GUI takes them (`config::Follower`). A value that this GUI changed and did not save stays. The open pages of the browser read their address again for such a change. This changes A-46, where the GUI used the change at its next start.
+- **Reason**: The browser now changes the settings (P-153). A window with the old columns, prompts or agents shows and starts something else than the human set.
+- **Consequence**: An edit with a text editor also applies at once, and so do the commands of the agents in the file. A file with an error changes nothing, and the GUI tells it one time. A text field of the Settings that is open keeps its text: a save there writes this text.

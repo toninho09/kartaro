@@ -3,9 +3,9 @@
 use kartaro_core::PlanItem;
 
 use super::super::NewCardForm;
-use super::super::reviewer_picker::missing_reviewers;
 use super::super::widgets::list_value;
 use super::*;
+use kartaro_app::reviewers::missing_reviewers;
 
 impl KartaroApp {
     pub(in crate::app) fn render_new_card(&mut self, cx: &mut Context<Self>) -> AnyElement {

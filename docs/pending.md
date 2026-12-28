@@ -32,8 +32,20 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 - Members of a team (P-133): "Continue" of a conversation of "Run agent" in a terminal uses the present defaults of the CLI, not the model and the effort of the member. **Decision**.
 - Verify the display ID lookup with two equal displays in a vertical arrangement.
 - Verify global shortcut registration and layout changes on a non-US keyboard.
-- The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/gui/src/app/copy.rs`). A local time is easier to read. Decide the format before the change.
+- The Markdown copy of a task prints the dates in UTC (`utc_datetime` in `crates/app/src/copy.rs`). A local time is easier to read. Decide the format before the change.
 - `is:mine` and `owner:me` work in the MCP tools only (`replace_mine` in `crates/mcp/src/lib.rs`). The GUI and the CLI do not replace them. This needs a rule: the GUI is the human, and the CLI has no agent name.
+
+## Web interface
+
+Open points of the web interface (P-153, P-151).
+
+- Test a conversation in the browser with a real agent CLI. The tests use a false agent. **not verified**.
+- More than one user. **Decision**.
+- Test `tailscale serve` (P-152): the login must have the `Secure` cookie. **not verified**.
+- The field "Effort" in the browser shows all the efforts of the CLI. The GUI shows only the efforts of the model (P-148).
+- Test the merge, the pull request and the revert of `kartaro-app` with a real git server. The tests use a local repository and a false server. **not verified**.
+- Test the browser on a real phone. The tests use the emulation of Chrome. **not verified**.
+- Test the import of issues in the browser with a real git server. The tests use a false server. **not verified**.
 
 ## Dependencies
 

@@ -15,17 +15,17 @@ use gpui_component::resizable::{h_resizable, resizable_panel};
 use gpui_component::switch::Switch;
 use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_core::config;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{
-    Actor, AgentChoice, Attachment, CommentKind, Error, HUMAN, SessionOwner, Status, Step, Task, TaskDetail,
-    TaskUpdate, age, now, size_text,
+    Actor, Attachment, CommentKind, HUMAN, Status, Step, Task, TaskDetail, TaskUpdate, age, now, size_text,
 };
-use kartaro_core::{config, connect, run, session};
 
 use super::dialogs::{PendingDiscard, TASK_W};
 use super::members::warning_line;
-use super::reviewer_picker::warning_text;
 use crate::theme::px;
+use kartaro_app::copy;
+use kartaro_app::reviewers::warning_text;
 
 mod agent;
 mod attachments;
@@ -35,10 +35,10 @@ mod new_card;
 mod text;
 mod timeline;
 
-pub(super) use agent::{RunTarget, can_run, mode_label, run_label, run_modes};
 pub(super) use attachments::PasteTarget;
 use attachments::has_file_payload;
 use fields::{plan_link, property, ref_chip, ref_links, status_pill};
+pub(super) use kartaro_app::agents::{can_run, mode_label, run_modes};
 use menus::status_menu;
 pub(super) use menus::{fill_task_menu, priority_menu};
 pub(super) use text::{markdown, rich_text, segment};
@@ -51,7 +51,7 @@ const TASK_MAX_W: f32 = 900.;
 const TASK_PART: f32 = 0.35;
 /// The smallest width of the code and terminal side of the split task dialog.
 const PANEL_MIN_W: f32 = 360.;
-use super::{KartaroApp, avatar, copy, owner_chip, priority_bars, question, section_label, tooltip_text};
+use super::{KartaroApp, avatar, owner_chip, priority_bars, question, section_label, tooltip_text};
 use crate::theme;
 use gpui_kit_assets::IconName as Lucide;
 
@@ -630,7 +630,7 @@ impl KartaroApp {
         }
         let (c, r) = self.cursor;
         // The columns can change after the key event, for example when a filter gives fewer columns.
-        let Some(column) = self.columns.get(c) else { return };
+        let Some(column) = self.board.columns.get(c) else { return };
         let row = match ev.keystroke.key.as_str() {
             "j" | "down" => (r + 1).min(column.len().saturating_sub(1)),
             "k" | "up" => r.saturating_sub(1),

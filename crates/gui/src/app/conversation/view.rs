@@ -14,7 +14,6 @@ use kartaro_core::schedule::local_zone;
 use kartaro_core::{AcpRequest, AcpRequestKind, TalkQuestion, now};
 
 use super::Conversation;
-use super::events::{Item, Part, Tool, summary};
 use crate::app::KartaroApp;
 use crate::app::chats::chat_icon;
 use crate::app::detail::markdown;
@@ -23,6 +22,7 @@ use crate::app::terminals::{TerminalState, state_icon};
 use crate::app::widgets::tooltip_text;
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::conversation::{Item, Part, Tool, summary};
 
 /// The longest line of text, so that a wide window stays easy to read.
 const TEXT_W: f32 = 820.;
@@ -46,14 +46,14 @@ impl Render for Conversation {
         self.sync_forms(window, cx);
         let questions: Vec<AnyElement> = self.forms.iter().map(|f| render_form(f, cx)).collect();
         let requests: Vec<AnyElement> =
-            acp::permissions(&self.requests).map(|r| self.render_permission(r, cx)).collect();
+            acp::permissions(&self.data.requests).map(|r| self.render_permission(r, cx)).collect();
         v_flex()
             .size_full()
             .bg(cx.theme().background)
             .child(div().flex_1().min_h_0().child(body))
             .children(requests)
             .children(questions)
-            .children((self.running() || self.chat()).then(|| self.render_input(&input, cx)))
+            .children((self.running() || self.data.is_chat()).then(|| self.render_input(&input, cx)))
     }
 }
 
@@ -61,7 +61,7 @@ impl Conversation {
     /// Makes one form for each open question.
     fn sync_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open: Vec<(i64, TalkQuestion)> =
-            acp::questions(&self.requests).filter_map(|r| Some((r.id, r.question()?))).collect();
+            acp::questions(&self.data.requests).filter_map(|r| Some((r.id, r.question()?))).collect();
         self.forms.retain(|f| open.iter().any(|(id, _)| f.read(cx).id == *id));
         for (id, ask) in open {
             if !self.forms.iter().any(|f| f.read(cx).id == id) {
@@ -310,7 +310,7 @@ impl Conversation {
 
     fn render_input(&self, input: &Entity<TextareaState>, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let queued = self.requests.iter().filter(|r| r.kind == AcpRequestKind::Message).count();
+        let queued = self.data.requests.iter().filter(|r| r.kind == AcpRequestKind::Message).count();
         let mut notes = Vec::new();
         if !self.running() {
             notes.push("The conversation ended. A message starts the agent again.".to_string());
@@ -318,7 +318,7 @@ impl Conversation {
         if queued > 0 {
             notes.push(format!("{queued} waiting for the end of the turn"));
         }
-        let (id, session) = (self.id, self.session.id);
+        let (id, session) = (self.id, self.data.session.id);
         let (send_app, stop_app) = (self.app.clone(), self.app.clone());
         let working = matches!(self.state(), TerminalState::Working | TerminalState::Asks);
         let send = Button::new("talk-send").label("Send").primary().small().on_click(move |_, window, cx| {
@@ -340,10 +340,10 @@ impl Conversation {
 
     /// The line below the field: the agent, the model, the effort, the context, the cost and the limit.
     fn render_facts(&self, cx: &App) -> Div {
-        let agent = &self.session.agent;
+        let agent = &self.data.session.agent;
         let name = self
             .app
-            .read_with(cx, |app, _| app.agent_name(agent, self.session.member))
+            .read_with(cx, |app, _| app.names().agent(agent, self.data.session.member))
             .unwrap_or_else(|_| agent.clone());
         // Each item starts with its separator, so a narrow window breaks the line between two items.
         let item = |text: String| div().child(format!("· {text}"));
@@ -452,9 +452,9 @@ impl KartaroApp {
     pub(in crate::app) fn talk_header(&self, talk: &Entity<Conversation>, cx: &mut Context<Self>) -> Div {
         let t = talk.read(cx);
         let (id, running) = (t.id, t.running());
-        let (title, text) = (t.title.clone(), t.state_text());
-        let (delete, session) = (t.chat() && !running, t.session.id);
-        let icon = match t.chat() {
+        let (title, text) = (t.data.title.clone(), t.data.state_text());
+        let (delete, session) = (t.data.is_chat() && !running, t.data.session.id);
+        let icon = match t.data.is_chat() {
             true => chat_icon(t.state(), text, id, cx),
             false => state_icon(t.state(), ("talk-header-state", id), cx),
         };

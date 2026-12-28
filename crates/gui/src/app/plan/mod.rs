@@ -14,21 +14,20 @@ mod stages;
 mod timeline;
 mod waits;
 
-pub(in crate::app) use timeline::{ChartRow, Place, chart, period};
-
-use kartaro_core::alert::notice;
-use std::collections::HashMap;
+pub(in crate::app) use timeline::{Place, chart};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::{NotificationKind, RunMode};
+use kartaro_app::agents::{Launcher, Started};
+use kartaro_app::plans::{Tone, cards};
+use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
-use kartaro_core::{AcpRequestKind, Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, run};
+use kartaro_core::{Actor, Plan, PlanState, SessionOwner};
 
 use super::KartaroApp;
 use crate::theme;
@@ -66,109 +65,45 @@ impl KartaroApp {
         if self.in_main(cx, move |app, window, cx| app.run_plan(&of, prompt, resume, window, cx)) {
             return;
         }
-        if let Some(chat) = plan.chat {
-            return self.ask_plan_chat(plan, chat, prompt, window, cx);
+        if plan.chat.is_some() {
+            return self.ask_plan_chat(plan, prompt, window, cx);
         }
-        let started = self.start_plan_agent(plan, prompt, resume, cx);
-        match started {
-            Ok(Some(id)) => self.show_terminal(id, window, cx),
-            // `start_terminal` shows its error.
-            Ok(None) => self.end_plan(plan.id, "cannot start the terminal", cx),
-            Err(e) => {
-                self.end_plan(plan.id, &e, cx);
-                self.error(e, cx);
+        let config = self.config.clone();
+        let started = self.try_write(cx, |svc| Launcher::new(&config)?.plan(svc, plan, prompt, resume));
+        let id = match started {
+            Ok(Started::Talk(session)) => self.talk_of_session(session, cx),
+            Ok(Started::Terminal(job)) => {
+                let id = self.start_job(job, cx);
+                if let Some(t) = id.and_then(|id| self.terminal(id, cx)) {
+                    t.update(cx, |t, _| t.plan = Some(plan.id));
+                }
+                id
             }
+            Ok(Started::Background | Started::External) => None,
+            Err(e) => {
+                let e = e.to_string();
+                self.end_plan(plan.id, &e, cx);
+                return self.error(e, cx);
+            }
+        };
+        match id {
+            Some(id) => self.show_terminal(id, window, cx),
+            // `start_job` shows its error.
+            None => self.end_plan(plan.id, "cannot start the terminal", cx),
         }
     }
 
     /// Sends the prompt to the conversation that started the plan (P-105). One that ended starts again.
-    fn ask_plan_chat(
-        &mut self,
-        plan: &Plan,
-        chat: i64,
-        prompt: PromptKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let text = match self.svc.plan_prompt(&self.config, prompt, plan) {
-            Ok(text) => text,
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let running = self.svc.session(chat).or_log("read.session").is_some_and(|s| s.running);
-        if running {
-            self.write(cx, |svc| svc.send_acp(chat, AcpRequestKind::Message, &text));
-        } else if !self.continue_chat(chat, &text, cx) {
-            // `continue_chat` shows its error.
-            return self.end_plan(plan.id, "the conversation did not start again", cx);
-        }
+    fn ask_plan_chat(&mut self, plan: &Plan, prompt: PromptKind, window: &mut Window, cx: &mut Context<Self>) {
+        let config = self.config.clone();
+        let started = self.try_write(cx, |svc| Launcher::new(&config)?.ask_plan(svc, plan, prompt, true));
+        self.reload_chats();
+        self.reload_talks(cx);
         self.reload_plans();
-        self.open_plan(plan.id, PlanTab::Agent, window, cx);
-    }
-
-    fn start_plan_agent(
-        &mut self,
-        plan: &Plan,
-        prompt: PromptKind,
-        resume: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<Option<u64>, String> {
-        let repo = self.svc.repo_path(&plan.project).map_err(|e| e.to_string())?;
-        let repo = repo.ok_or("The repository folder does not exist.")?;
-        let agent = &plan.choice.agent;
-        let mode = RunMode::Kartaro;
-        let exe = connect::kartaro_exe().map_err(|e| e.to_string())?;
-        let text = self.svc.plan_prompt(&self.config, prompt, plan).map_err(|e| e.to_string())?;
-        if self.config.run_mode(&plan.choice, None) == RunMode::Acp {
-            let owner = SessionOwner::Plan(plan.id);
-            let home = db::home_dir();
-            let id = dispatch::start_talk(
-                &mut self.svc,
-                &home,
-                &exe,
-                &self.config,
-                owner,
-                &plan.choice,
-                &repo,
-                &text,
-                resume,
-            )
-            .map_err(|e| e.to_string())?;
-            return Ok(self.talk_of_session(id, cx));
+        match started {
+            Ok(_) => self.open_plan(plan.id, PlanTab::Agent, window, cx),
+            Err(e) => self.error(e.to_string(), cx),
         }
-        let sandbox =
-            self.svc.sandbox_policy(&plan.project, &repo, agent, &db::home_dir()).map_err(|e| e.to_string())?;
-        let template =
-            session::with_choice(&self.config.command_for(agent, mode), &plan.choice).map_err(|e| e.to_string())?;
-        let owner = SessionOwner::Plan(plan.id);
-        let template =
-            session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume, plan.choice.member)
-                .map_err(|e| e.to_string())?;
-        // Only a new conversation gets the context of the member (P-135). A conversation keeps its member.
-        let text =
-            if resume { text } else { self.svc.member_prompt(plan.choice.member, &text).map_err(|e| e.to_string())? };
-        let member = self.svc.last_session(owner).map_err(|e| e.to_string())?.and_then(|s| s.member);
-        let request = run::RunRequest {
-            reference: &format!("{}-plan-{}", plan.project, plan.id),
-            bin: agent,
-            mode,
-            template: &template,
-            prompt: &text,
-            repo: &repo,
-            runs: &db::home_dir().join("runs"),
-            exe: &exe,
-            terminal: self.config.gui.terminal_app,
-            session: None,
-            sandbox: sandbox.as_ref(),
-            member,
-        };
-        let started = run::start(&request).map_err(|e| e.to_string())?;
-        let program = kartaro_core::platform::script_program(&started.script);
-        let title = format!("{agent} plan {}", plan.project);
-        let id = self.start_terminal(title, &repo, Some(program), Some((plan.project.clone(), None)), cx);
-        if let Some(session) = self.terminals.iter().find(|t| Some(t.read(cx).id) == id) {
-            session.update(cx, |s, _| s.plan = Some(plan.id));
-        }
-        Ok(id)
     }
 
     /// Starts the agent of a plan that failed again. With `resume`, it continues its conversation.
@@ -241,20 +176,8 @@ impl KartaroApp {
     /// Reads the open plans. A new draft sends a notification.
     pub(in crate::app) fn reload_plans(&mut self) {
         let Some(plans) = self.svc.open_plans().or_log("read.open_plans") else { return };
-        let revisions: HashMap<i64, i64> = plans.iter().map(|p| (p.id, p.revision)).collect();
-        if let Some(old) = self.plan_revisions.replace(revisions) {
-            for p in plans.iter().filter(|p| p.revision > old.get(&p.id).copied().unwrap_or(0)) {
-                let (title, body) = notice::plan_ready(&p.project, p.items.len());
-                self.notify_if(NotificationKind::PlanReady, title, body);
-            }
-        }
-        let failed = || plans.iter().filter(|p| p.state == PlanState::Failed);
-        let new = self.alerts.failed_plans.update(failed().map(|p| p.id));
-        for p in failed().filter(|p| new.contains(&p.id)) {
-            let title = notice::plan_failed_title(&p.project);
-            self.notify_if(NotificationKind::PlanFailed, title, p.reason.clone());
-        }
         self.plans = plans;
+        self.notify_new(|n, app| n.plans(&app.config.gui, &app.plans));
         if let Some(page) = &mut self.plan_page
             && let Some(plan) = self.plans.iter().find(|p| p.id == page.id)
             && let Some(wf) = self.svc.workflow(&plan.project).or_log("read.workflow")
@@ -354,6 +277,12 @@ impl KartaroApp {
     }
 }
 
-fn cards(n: usize) -> String {
-    if n == 1 { "1 card".into() } else { format!("{n} cards") }
+pub(super) fn tone_color(tone: Tone, cx: &gpui::App) -> gpui::Hsla {
+    match tone {
+        Tone::Accent => theme::hex(theme::ACCENT),
+        Tone::Question => theme::question_color(),
+        Tone::Danger => cx.theme().danger,
+        Tone::Good => theme::hex(theme::GREEN),
+        Tone::Muted => cx.theme().muted_foreground,
+    }
 }

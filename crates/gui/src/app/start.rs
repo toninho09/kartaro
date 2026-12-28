@@ -298,7 +298,9 @@ impl KartaroApp {
             scope: None,
             narrow: false,
             group_by: GroupBy::None,
-            columns: vec![Vec::new(); Status::ALL.len()],
+            board: Board::default(),
+            overview: Overview::default(),
+            runs: Runs::default(),
             cursor: (1, 0),
             detail: None,
             new_card: None,
@@ -317,9 +319,6 @@ impl KartaroApp {
             message: None,
             message_id: 0,
             data_version: 0,
-            cursor_seq: 0,
-            board_seq: None,
-            activity_seq: None,
             board_focus: cx.focus_handle(),
             board_scroll: ScrollHandle::new(),
             scrolls: (0..Status::ALL.len()).map(|_| UniformListScrollHandle::new()).collect(),
@@ -335,17 +334,8 @@ impl KartaroApp {
             check_timeout_input,
             instructions_input,
             workflow_form,
-            board_runs: HashMap::new(),
             agents_view: Default::default(),
-            run_waiting: HashMap::new(),
-            queue_order: Vec::new(),
-            next_cards: HashSet::new(),
-            quiet_runs: HashMap::new(),
-            conflicts: HashMap::new(),
-            review_branches: HashMap::new(),
-            agent_approvals: HashMap::new(),
-            review_progress: HashMap::new(),
-            other_runs: Vec::new(),
+            flow: Flow::default(),
             merge_form: None,
             revert_form: None,
             request_form: None,
@@ -358,12 +348,10 @@ impl KartaroApp {
             revertable: false,
             queue_form: None,
             away: Default::default(),
-            merge_queue: Vec::new(),
             memory_form: memory::MemoryForm::new(window, cx),
             team_form: settings::TeamForm::new(window, cx),
             sandbox_form: settings::SandboxForm::new(window, cx),
             plans: Vec::new(),
-            plan_revisions: None,
             goal_form: None,
             plan_page: None,
             guide: Default::default(),
@@ -386,8 +374,7 @@ impl KartaroApp {
             chats: Default::default(),
             window_active: window.is_window_active(),
             card_costs: HashMap::new(),
-            alerts: Default::default(),
-            failed_runs: None,
+            notices: Notices::default(),
             title_input,
             tags_input,
             members: Vec::new(),
@@ -407,7 +394,6 @@ impl KartaroApp {
             reply,
             comment_edit,
             answer_form: None,
-            inbox: Vec::new(),
             inbox_forms: Vec::new(),
             waiting_counts: Vec::new(),
             palette: None,
@@ -417,12 +403,11 @@ impl KartaroApp {
             project_error: None,
             project_mode: None,
             project_skip: false,
-            stalled: None,
             key_suggestion: String::new(),
             project_subs: Vec::new(),
             editing_comment: None,
             desc_preview: false,
-            undo_stack: VecDeque::new(),
+            undo_stack: Default::default(),
             batch: None,
             next_batch: 1,
             selection: Vec::new(),
@@ -433,10 +418,6 @@ impl KartaroApp {
             current: None,
             last_project: None,
             switcher_open: false,
-            attention: HashMap::new(),
-            inbox_count: 0,
-            my_tasks_count: 0,
-            view_counts: Vec::new(),
             view_edit: None,
             project_search,
             group_edit: None,
@@ -445,9 +426,6 @@ impl KartaroApp {
             delete_key_input,
             view_name_input,
             view_query_input,
-            doing_count: 0,
-            unread: HashSet::new(),
-            activity: Vec::new(),
             activity_open: false,
             activity_filter: activity::ActivityFilter::All,
             shortcut_recording: false,
@@ -483,19 +461,17 @@ impl KartaroApp {
             custom_agent_input,
             floating: None,
             open_collapsed: HashSet::new(),
-            review_total: 0,
             review_scroll: gpui::ScrollHandle::new(),
             detail_code_tab: false,
             show_properties: false,
             archive_search,
             plan_search,
             plan_search_project: 0,
-            archived_total: 0,
-            filter_total: 0,
             agents: Vec::new(),
             menu_cards: Vec::new(),
-            sound_state: None,
             celebration_start: None,
+            saved_config: config.clone(),
+            config_file: config::Follower::default(),
             config,
             theme,
             started,
@@ -516,12 +492,12 @@ impl KartaroApp {
         if let Some(e) = config_error {
             app.error(e, cx);
         }
-        if let Some(flow) = app.main_app().map(|main| main.read(cx).flow()) {
-            app.take_flow(flow);
+        if let Some(flow) = app.main_app().map(|main| main.read(cx).flow.clone()) {
+            app.flow = flow;
         }
         app.svc.prune_events().or_log("events.prune");
         app.data_version = app.svc.data_version().or_log("read.data_version").unwrap_or(0);
-        app.cursor_seq = app.svc.last_seq().or_log("read.last_seq").unwrap_or(0);
+        app.notices = Notices::new(&app.svc);
         if let Some(key) = &opts.project {
             app.scope = app.projects_by_key(key, cx);
         }
@@ -529,8 +505,9 @@ impl KartaroApp {
         // The last project opens. `--project` and `--open` win over it (G-39, G-159).
         if opts.project.is_none()
             && opts.open.is_none()
-            && let Some(id) =
-                projects.as_deref().and_then(|p| navigation::last_project(app.config.gui.last_view.as_deref(), p))
+            && let Some(id) = projects
+                .as_deref()
+                .and_then(|p| kartaro_app::board::last_project(app.config.gui.last_view.as_deref(), p))
         {
             app.set_scope(Scope::Project(id));
         }
@@ -538,7 +515,7 @@ impl KartaroApp {
         let archived = app.svc.list_archived_projects().or_log("read.archived_projects").map(|p| p.len());
         if let (Some(projects), Some(archived)) = (projects, archived)
             && !app.is_extra()
-            && guide::opens_by_itself(projects + archived)
+            && kartaro_app::guide::opens_by_itself(projects + archived)
         {
             app.config.gui.guide_open = Some(true);
             app.save_config(cx);
@@ -564,7 +541,7 @@ impl KartaroApp {
             app.reload(cx);
         }
         for reference in &opts.select {
-            if let Some(t) = app.columns.iter().flatten().find(|t| t.reference == *reference) {
+            if let Some(t) = app.board.columns.iter().flatten().find(|t| t.reference == *reference) {
                 app.selection.push(t.id);
             }
         }
@@ -578,7 +555,7 @@ impl KartaroApp {
             app.set_group_by(value, cx);
         }
         crate::mark("reload");
-        app.reset_sound_state();
+        app.notices.reset_sounds(&app.svc, now());
         // The main window has the time of the last use and the digest.
         if !app.is_extra() {
             app.start_away(opts.screenshot.is_none() && !bench_scroll && !bench_poll, cx);
@@ -654,9 +631,26 @@ impl KartaroApp {
                 }
                 // The pull request of the first card in review that has a branch.
                 "request" => {
-                    if let Some(id) = this.review_branches.keys().min().copied() {
+                    if let Some(id) = this.runs.branches.keys().min().copied() {
                         this.open_request(kartaro_core::RequestOf::Card(id), window, cx);
                     }
+                }
+                // The dialogs of the git work of the first cards that can have them.
+                "merge" => {
+                    let id = this.runs.branches.keys().min().copied();
+                    if let Some(t) = id.and_then(|id| this.svc.task_by_id(id).ok().flatten()) {
+                        this.open_merge(&t.reference, window, cx);
+                    }
+                }
+                "revert" => {
+                    let done = this.board.columns[Status::Done.index()].iter().map(|t| t.reference.clone());
+                    if let Some(card) = done.collect::<Vec<_>>().iter().find(|r| this.svc.can_revert(r).is_ok()) {
+                        this.open_revert(card, window, cx);
+                    }
+                }
+                "queue" => {
+                    this.selection = this.runs.branches.keys().copied().collect();
+                    this.open_queue_dialog(window, cx);
                 }
                 "schedules" => this.show_schedules(cx),
                 "costs" => this.show_costs(cx),
@@ -771,7 +765,14 @@ impl KartaroApp {
                 }
             });
         }
-        let (changes, run_changes) = watch_database();
+        let ((board, changes), (runs, run_changes)) = (async_channel::bounded(1), async_channel::bounded(1));
+        watch_database(db::default_db_path(), move || {
+            // A full channel has a message that the receiver did not read yet.
+            let _ = board.try_send(());
+            let _ = runs.try_send(());
+            // The dispatcher lives longer than the window that started it (G-158).
+            !(board.is_closed() && runs.is_closed())
+        });
         // The Agents view reads the output of the agents from files. This starts no agent.
         app.start_agent_output(cx);
         // The menus and the empty state show the installed CLIs (P-74).
@@ -823,7 +824,7 @@ impl KartaroApp {
                 cx.background_executor().timer(Duration::from_secs(60)).await;
                 let tick = this.update(cx, |this, cx| {
                     let calendar = this.tick_calendar();
-                    if calendar || this.columns.iter().flatten().any(|t| t.status == Status::Doing) {
+                    if calendar || this.board.columns.iter().flatten().any(|t| t.status == Status::Doing) {
                         cx.notify();
                     }
                 });
@@ -907,40 +908,6 @@ impl KartaroApp {
         .detach();
         app
     }
-}
-
-/// Waits for the changes of the database on its own thread (A-24), so an idle board does not wake the
-/// main thread. Each receiver gets one message for a change and for each `HEARTBEAT`.
-pub(super) fn watch_database() -> (async_channel::Receiver<()>, async_channel::Receiver<()>) {
-    let ((board, board_rx), (runs, runs_rx)) = (async_channel::bounded(1), async_channel::bounded(1));
-    std::thread::spawn(move || {
-        let mut open: Option<(Service, kartaro_core::watch::Watch)> = None;
-        let mut version = -1;
-        // The dispatcher lives longer than the window that started it (G-158).
-        while !(board.is_closed() && runs.is_closed()) {
-            if open.is_none() {
-                open = Service::open(&db::default_db_path()).or_log("watch.open").map(|svc| {
-                    let watch = svc.watch();
-                    (svc, watch)
-                });
-            }
-            let seen = open
-                .as_mut()
-                .and_then(|(svc, watch)| svc.wait_change(watch, version, Some(HEARTBEAT)).or_log("watch.wait"));
-            match seen {
-                Some(seen) => version = seen,
-                // The next turn opens the database again.
-                None => {
-                    open = None;
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-            }
-            // A full channel has a message that the receiver did not read yet.
-            let _ = board.try_send(());
-            let _ = runs.try_send(());
-        }
-    });
-    (board_rx, runs_rx)
 }
 
 /// Saves a PNG of the window. Builds without the `screenshot` feature return an error.

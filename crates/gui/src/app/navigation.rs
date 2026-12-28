@@ -18,6 +18,7 @@ impl KartaroApp {
             return Ok(());
         }
         let found = self
+            .board
             .columns
             .iter()
             .enumerate()
@@ -66,7 +67,7 @@ impl KartaroApp {
     }
 
     pub(super) fn selected(&self) -> Option<&Task> {
-        self.columns[self.cursor.0].get(self.cursor.1)
+        self.board.columns[self.cursor.0].get(self.cursor.1)
     }
 
     /// The view and its project, to show them again: in a new window, or after a change of the saved filters.
@@ -163,7 +164,7 @@ impl KartaroApp {
         let Some(project) = self.current else { return };
         let page = if let Some(id) = self.terminal_open {
             match self.talk(id, cx) {
-                Some(talk) => ProjectPage::Talk(talk.read(cx).session.id),
+                Some(talk) => ProjectPage::Talk(talk.read(cx).data.session.id),
                 None => ProjectPage::Terminal(id),
             }
         } else if let Some(page) = &self.plan_page {
@@ -219,21 +220,7 @@ impl KartaroApp {
         if let Some(p) = self.projects.iter().find(|p| Some(p.id) == self.last_project) {
             self.config.gui.last_view = Some(format!("project:{}", p.key));
         }
-        // Read the file again: a change of the user in the file while the board was open stays.
-        let dir = db::home_dir();
-        let mut config = match config::read(&dir) {
-            Ok(config) => config,
-            Err(e) => return journal::warn("window.save", "", e),
-        };
-        let gui = &self.config.gui;
-        config.gui.window_x = gui.window_x;
-        config.gui.window_y = gui.window_y;
-        config.gui.window_width = gui.window_width;
-        config.gui.window_height = gui.window_height;
-        config.gui.floating_x = gui.floating_x;
-        config.gui.floating_y = gui.floating_y;
-        config.gui.last_view = gui.last_view.clone();
-        if let Err(e) = config::save(&dir, &config) {
+        if let Err(e) = config::save_changes(&db::home_dir(), &self.saved_config, &self.config) {
             journal::warn("window.save", "", e);
         }
     }
@@ -246,7 +233,7 @@ impl KartaroApp {
             return;
         }
         if let Some(col) = visible.iter().find(|s| open(s)).map(|s| s.index()) {
-            self.cursor = (col, self.cursor.1.min(self.columns[col].len().saturating_sub(1)));
+            self.cursor = (col, self.cursor.1.min(self.board.columns[col].len().saturating_sub(1)));
         }
     }
 
@@ -289,7 +276,7 @@ impl KartaroApp {
             return self.select_palette_row(p.selected + 1, cx);
         }
         let (c, r) = self.cursor;
-        let last = self.columns[c].len().saturating_sub(1);
+        let last = self.board.columns[c].len().saturating_sub(1);
         self.select(c, (r + 1).min(last), window, cx);
     }
 
@@ -305,7 +292,7 @@ impl KartaroApp {
         let current = visible.iter().position(|s| s.index() == self.cursor.0).unwrap_or(0) as isize;
         let next = (current + step).clamp(0, visible.len() as isize - 1) as usize;
         let c = visible[next].index();
-        let r = self.cursor.1.min(self.columns[c].len().saturating_sub(1));
+        let r = self.cursor.1.min(self.board.columns[c].len().saturating_sub(1));
         self.select(c, r, window, cx);
     }
 
@@ -364,74 +351,4 @@ pub(super) enum ProjectPage {
     Chats(Option<i64>),
     Schedules,
     Costs,
-}
-
-/// The view and the project after a reload. A project or a saved filter can go away at any time.
-/// No view (the start) and a deleted project give the board of the first project.
-pub(super) fn valid_view(
-    scope: Option<Scope>,
-    current: Option<i64>,
-    projects: &[i64],
-    views: usize,
-) -> (Option<Scope>, Option<i64>) {
-    let current = if let Some(Scope::Project(id)) = scope { Some(id) } else { current };
-    let first = projects.first().copied();
-    let lost = current.is_some_and(|id| !projects.contains(&id));
-    let current = if lost { first } else { current };
-    let board = |id: Option<i64>| (id.map(Scope::Project), id);
-    match scope {
-        Some(Scope::Guide) => (scope, current),
-        _ if lost => board(first),
-        None => board(current.or(first)),
-        Some(Scope::View(i)) if i >= views => match current {
-            Some(_) => board(current),
-            None => (Some(Scope::Inbox), None),
-        },
-        _ => (scope, current),
-    }
-}
-
-/// The project of `[gui] last_view`. An old value can be a view of all projects: it gives `None`.
-pub(super) fn last_project(saved: Option<&str>, projects: &[Project]) -> Option<i64> {
-    let key = saved?.strip_prefix("project:")?;
-    projects.iter().find(|p| p.key == key).map(|p| p.id)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_view_stays_in_its_project() {
-        let ids = [1, 2];
-        assert_eq!(valid_view(Some(Scope::Inbox), Some(2), &ids, 0), (Some(Scope::Inbox), Some(2)));
-        assert_eq!(valid_view(Some(Scope::Inbox), None, &ids, 0), (Some(Scope::Inbox), None));
-        assert_eq!(valid_view(Some(Scope::Project(2)), Some(1), &ids, 0), (Some(Scope::Project(2)), Some(2)));
-    }
-
-    #[test]
-    fn a_missing_view_or_project_gives_a_board() {
-        let ids = [1, 2];
-        let first = (Some(Scope::Project(1)), Some(1));
-        assert_eq!(valid_view(None, None, &ids, 0), first);
-        assert_eq!(valid_view(Some(Scope::Project(9)), Some(9), &ids, 0), first);
-        assert_eq!(valid_view(Some(Scope::Review), Some(9), &ids, 0), first);
-        assert_eq!(valid_view(Some(Scope::View(1)), Some(2), &ids, 1), (Some(Scope::Project(2)), Some(2)));
-        assert_eq!(valid_view(Some(Scope::View(1)), None, &ids, 1), (Some(Scope::Inbox), None));
-        assert_eq!(valid_view(Some(Scope::Project(9)), Some(9), &[], 0), (None, None));
-        assert_eq!(valid_view(Some(Scope::Guide), None, &[], 0), (Some(Scope::Guide), None));
-    }
-
-    #[test]
-    fn the_start_opens_the_last_project() {
-        let mut svc = Service::open_in_memory().unwrap();
-        svc.create_project("api", "API").unwrap();
-        let web = svc.create_project("web", "Web").unwrap().id;
-        let projects = svc.list_projects().unwrap();
-        assert_eq!(last_project(Some("project:web"), &projects), Some(web));
-        assert_eq!(last_project(Some("project:gone"), &projects), None);
-        // An old version saved the views of all projects too.
-        assert_eq!(last_project(Some("waiting"), &projects), None);
-        assert_eq!(last_project(None, &projects), None);
-    }
 }

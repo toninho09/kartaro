@@ -163,7 +163,7 @@ impl Render for FloatingWindow {
             .cursor_pointer()
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
-            .child(crate::app::widgets::plain_title(&task.title))
+            .child(kartaro_app::text::plain_title(&task.title))
             .tooltip(tooltip_text("Open in the board"))
             .on_click(cx.listener(|this, _: &gpui::ClickEvent, _, cx| this.open_in_board(cx)));
         root = root.child(
@@ -207,7 +207,7 @@ impl Render for FloatingWindow {
         root = root.child(meta);
         let mut items: Vec<(i64, String, String)> = Vec::new();
         for c in comment_list {
-            items.push((c.created_at, c.author.clone(), super::copy::comment_text(c)));
+            items.push((c.created_at, c.author.clone(), kartaro_app::copy::comment_text(c)));
         }
         for l in logs {
             items.push((l.created_at, l.author.clone(), l.body.clone()));

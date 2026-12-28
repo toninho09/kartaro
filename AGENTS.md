@@ -11,9 +11,9 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 |---|---|
 | All checks (run before you finish) | `make check` |
 | Format | `make fmt` |
-| Fast tests while you work on one crate | `make test-core`, `make test-mcp`, `make test-cli`, `make test-gui` |
+| Fast tests while you work on one crate | `make test-core`, `make test-app` (the shared code), `make test-mcp`, `make test-web`, `make test-cli`, `make test-gui` |
 | One test file, or one test | `make test-core FILE=merge`, `make test-core FILE=merge TEST=squash` (`FILE=unit`: the tests in `src/`) |
-| Line coverage (core, MCP, CLI ≥ 90% for each file) | `make coverage` |
+| Line coverage (all the crates but the GUI, ≥ 90% for each file) | `make coverage` |
 | Check the dependencies (run after you change one) | `make deny` |
 | Build the binary | `make build` |
 | Open the GUI with test data | `make seed run` |
@@ -21,9 +21,10 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Update the doc screenshots | `make docs-shots` (`ONLY="board task-dark"` makes only those; name the images that your change affects) |
 | Test on Windows from Linux (VM) | `docs/windows-vm.md` |
 | Make a release (only when the user asks) | `docs/development.md`, "Make a release" |
+| Check the web interface in a real Chrome | `make web-check` (`OUT_WEB=<folder>` saves screenshots) |
 | List all targets | `make` |
 
-`make test-core` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
+`make test-core`, `make test-app`, `make test-mcp` and `make test-web` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
 
 While you work, run only the test of your change, with `FILE` and `TEST` (about 5 s, build included). Then run the file, then the crate. `make check` takes about 70 s: run it one time, at the end. Tips and times: `docs/development.md`, "Fast development loop".
 
@@ -51,14 +52,15 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/service_workflow.rs` | Rules of the workflow. `dispatch.rs` starts the agents (`dispatch/exec.rs` is the process of one run), `worktree.rs` makes the worktrees. |
 | `crates/core/src/filter.rs` | Search syntax → SQL. |
 | `crates/mcp/src/lib.rs` | MCP tools. `args.rs` has their arguments, `format.rs` makes the text replies, `output.rs` the structured content, `schema.rs` the small tool schemas. |
+| `crates/app/src/` | What each interface for a human needs, with no user interface (A-45): `board.rs` (the views and the read of the cards), `overview.rs` (the counts), `runs.rs`, `worker.rs` (the steps of the dispatcher and the wait for a change), `notices.rs` (the notifications and the sounds), `undo.rs`, `merge.rs`, `request.rs`, `revert.rs`, `queue.rs` (the steps of each git dialog), `summary.rs` (the lines of their state), `diff.rs` (the reader of patches), `agents.rs` (the start of an agent), `work.rs` (the rows of "Agents" and the actions of a run), `talks.rs` (the state of a conversation), `conversation.rs` (its messages), `completion.rs` (the menus `/` and `@`), `plans.rs` and `draft.rs` (the plans and the page of a draft), `chart.rs` (the rows of a time axis), `schedules.rs` (with the calendar), `away.rs`, `issues.rs`, `filter.rs`, `reviewers.rs`, `projects.rs`, `costs.rs`, `guide.rs`, `copy.rs`, `text.rs`, and for the settings `settings.rs`, `workflow.rs`, `autonomy.rs`, `budget.rs`, `integrations.rs`, `clis.rs` (the agent CLIs) and `first_commit.rs`. |
 | `crates/gui/src/app.rs` | GUI state and the main render. `app/start.rs` makes the state, `navigation.rs` moves between the views, `keys.rs` has the shortcuts, `widgets.rs` the small shared elements. |
 | `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
 | `crates/gui/src/app/windows.rs` | The extra board windows, and what they share with the main window. |
-| `crates/gui/src/app/alerts.rs` | The notifications that compare the board with the last read. |
 | `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `switcher` (the project switcher), `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `review` (list "To review"), `revert` (revert dialog), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `chats` (conversations of a project), `guide` ("Getting started"), `answer_window` (small window of the menu bar item). |
 | `crates/gui/src/app/{detail,board}/` | Parts of the task dialog (`agent`, `attachments`, `new_card`, `fields`, `menus`, `text`) and of the board (`card`, `column`, `lanes`). |
-| `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
+| `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. The colors are in `crates/app/src/palette.rs` and `crates/app/themes/kartaro.json`, for the two interfaces. |
 | `crates/core/src/config.rs` | `config.toml`. `config/gui.rs` has the `[gui]` section, `config/agents.rs` the agent CLIs. `prompts.rs` has the default prompts. |
+| `crates/web/src/` | The web interface of `kartaro serve` (P-151, P-153). `lib.rs` has the server and the routes, `login.rs` the token, `shell.rs` the frame of the pages, `address.rs` the values of an address, `theme.rs` the CSS of the colors, `ui.rs` the small elements. `board.rs`, `feed.rs`, `card.rs` and `projects.rs` are the pages, `actions.rs` and `card_actions.rs` the writes, `layer.rs` the menus, `code.rs` the code panel, `git.rs` the merge, the request and the revert, `jobs.rs` the long work, `agents.rs`, `talk.rs` and `chats.rs` the agents and their conversations, `plans.rs`, `draft.rs`, `chart.rs`, `schedules.rs`, `costs.rs`, `issues.rs` and `away.rs` the pages of a project, `settings.rs` and `settings/` the settings, `setup.rs` the new project and the choice of a folder, `guide.rs` "Getting started", `live.rs` the dispatcher and the news for the pages, `assets/app.js` and `assets/talk.js` the code of the browser. See `docs/web.md`. |
 | `crates/cli/src/main.rs` | CLI commands. `args.rs` has their arguments, `watch.rs` has `kartaro watch`. |
 | `packaging/`, `scripts/package-*.sh` | The files of a release for each OS: the archives, the AppImage, the Windows installer, `Kartaro.app` and the Homebrew cask (`docs/development.md`). |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Plan with an agent: the draft of the cards. |
@@ -107,11 +109,13 @@ Read the doc for the area before you change it. Start at `docs/business-rules.md
 12. Put code for one operating system only in a `platform` folder (A-27). `make platform-check` finds the errors.
 13. When you find an improvement that the task does not ask for, do not implement it. Suggest it as a next step in your final message.
 14. Windows is not a priority. Test on Windows (`docs/windows-vm.md`) only when the `windows` job on GitHub fails or the user asks for it.
+15. Put code that a web interface needs too in `crates/app`, with no GPUI (A-45). Do not write a function there for one call of `Service`.
 
 ## Traps
 
 - The toolchain is `stable`. GPUI 0.3.0 needs Rust 1.101 or later. If the build does not find `str::trim_prefix`, run `rustup update stable`.
 - For manual runs, set `KARTARO_HOME` (the Makefile uses `/tmp/kartaro-dev`). Without it, you change the user's real board in `~/.kartaro`.
+- `kartaro serve`, `kartaro work` and the window start the agents of each workflow that is on. Before you start one of them with test data, put false agent CLIs first in `PATH` and set `SHELL` to a shell with no profile (`scripts/web-check.mjs` does it). Else a real agent starts and costs money.
 - An agent that Kartaro starts has its variables. Run the tests without them: `env -u KARTARO_HOME -u KARTARO_TALK -u KARTARO_MEMBER make check`.
 - A GPUI build uses about 5 GB of disk. Check free space before `make release`.
 - `gpui_platform` needs the `font-kit` feature. Without it GPUI uses `NoopTextSystem` and the window shows no text.

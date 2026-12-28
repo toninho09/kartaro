@@ -15,7 +15,7 @@ use serde_json::Value;
 const MAX_TEXT: usize = 20_000;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Item {
+pub enum Item {
     User(String),
     /// The text of the project that the agent got before the first message (P-89).
     Context(String),
@@ -35,7 +35,7 @@ pub(super) enum Item {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Tool {
+pub struct Tool {
     pub id: String,
     pub title: String,
     /// The kind of ACP, for example `read` or `execute`. Empty: the agent did not tell it.
@@ -48,14 +48,14 @@ pub(super) struct Tool {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Part {
+pub enum Part {
     Text(String),
     Diff { path: String, lines: Vec<(char, String)> },
 }
 
 /// One command of the agent, from `available_commands_update`.
 #[derive(Debug, Default, PartialEq)]
-pub(super) struct Command {
+pub struct Command {
     pub name: String,
     pub description: String,
     /// What the agent expects after the name. Empty = none.
@@ -65,7 +65,7 @@ pub(super) struct Command {
 
 /// The items of a conversation, in the order of the file.
 #[derive(Default)]
-pub(super) struct Log {
+pub struct Log {
     pub items: Vec<Item>,
     /// The commands in the last list of the agent.
     pub commands: Vec<Command>,
@@ -289,7 +289,7 @@ const WORK: [(&str, &str, &str); 6] = [
 
 /// The line of a group, for example `Read 5 files · Ran 2 commands`. A file counts one time. A call that
 /// failed does not count, because the agent usually tries again.
-pub(super) fn summary(items: &[Item]) -> String {
+pub fn summary(items: &[Item]) -> String {
     let tools = || items.iter().filter_map(|i| if let Item::Tool(t) = i { Some(t) } else { None });
     let mut counts = [0; WORK.len()];
     let mut seen = HashSet::new();
@@ -419,7 +419,7 @@ fn diff(old: &str, new: &str) -> Vec<(char, String)> {
 }
 
 /// The complete lines of the file after `offset`, and the offset of the next read.
-pub(super) fn read_from(path: &Path, offset: u64) -> std::io::Result<(Vec<Value>, u64)> {
+pub fn read_from(path: &Path, offset: u64) -> std::io::Result<(Vec<Value>, u64)> {
     let mut file = std::fs::File::open(path)?;
     file.seek(SeekFrom::Start(offset))?;
     let mut bytes = Vec::new();

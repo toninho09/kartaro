@@ -9,16 +9,19 @@ use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::plan::{Change, DraftItem, can_wait, remove_item, swap_items};
+use kartaro_core::plan::{remove_item, swap_items};
 use kartaro_core::{CardReviewers, Plan, PlanItem};
 
 use super::super::board::pill;
 use super::super::members::warning_line;
-use super::super::reviewer_picker::{choice_line, missing_reviewers, summary, warning_text};
 use super::super::{KartaroApp, priority_bars, section_label};
 use super::page::{ItemInputs, PlanTab};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::draft::{
+    REMOVE_NOTE, apply_reviewers, before_and_after, changed_lines, lines, needed_by, neighbors, wait_options,
+};
+use kartaro_app::reviewers::{choice_line, missing_reviewers, summary, warning_text};
 
 const TABS: [(PlanTab, &str); 3] = [(PlanTab::Card, "Card"), (PlanTab::Plan, "Plan"), (PlanTab::Agent, "Agent")];
 
@@ -81,11 +84,7 @@ impl KartaroApp {
         let muted = cx.theme().muted_foreground;
         let editing = page.edit.is_some();
         // A move exchanges the card with its neighbor of the same stage.
-        let grid = page.grid();
-        let stage = grid.iter().position(|rows| rows.contains(&i)).unwrap_or(0);
-        let rows = grid.get(stage).cloned().unwrap_or_default();
-        let at = rows.iter().position(|n| *n == i).unwrap_or(0);
-        let (above, below) = (at.checked_sub(1).map(|n| rows[n]), rows.get(at + 1).copied());
+        let (stage, above, below) = neighbors(&page.draft, i);
         let app = cx.entity().downgrade();
         let removed = d.clone();
         let menu =
@@ -114,8 +113,8 @@ impl KartaroApp {
                             });
                         };
                         let heading = format!("Remove card {} from the plan?", i + 1);
-                        let note = "Its text goes away. You cannot undo this.";
-                        let _ = app.update(cx, |this, cx| this.ask_delete(heading, note, "Remove", run, window, cx));
+                        let _ =
+                            app.update(cx, |this, cx| this.ask_delete(heading, REMOVE_NOTE, "Remove", run, window, cx));
                     }))
                 },
             );
@@ -145,10 +144,7 @@ impl KartaroApp {
             Some(inputs) => self.render_plan_fields(plan, inputs, i, cx),
             None => self.render_plan_reading(plan, i, &d.item, cx),
         };
-        let changed = match page.change_of(plan, i) {
-            Some(Change::Changed(n)) => plan.previous.get(n).zip(d.origin.and_then(|o| plan.items.get(o - 1))),
-            _ => None,
-        };
+        let changed = before_and_after(plan, &page.draft, i);
         let changed = changed.map(|(before, after)| {
             let text = |item: &PlanItem, all: &[PlanItem]| {
                 let mut text = lines(item, all);
@@ -178,10 +174,7 @@ impl KartaroApp {
     fn render_plan_reading(&self, plan: &Plan, i: usize, item: &PlanItem, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let empty = item.title.trim().is_empty();
-        let needed: Vec<usize> = self.plan_page.as_ref().map_or(Vec::new(), |p| {
-            let items = p.draft.items.iter().enumerate();
-            items.filter(|(_, d)| d.item.waits_on.contains(&(i + 1))).map(|(n, _)| n + 1).collect()
-        });
+        let needed: Vec<usize> = self.plan_page.as_ref().map_or(Vec::new(), |p| needed_by(&p.draft.items, i));
         let description = if item.description.trim().is_empty() {
             div().text_sm().text_color(muted).child("No description.").into_any_element()
         } else {
@@ -205,7 +198,7 @@ impl KartaroApp {
                     .gap_2()
                     .child(
                         div().text_lg().font_weight(FontWeight::SEMIBOLD).when(empty, |d| d.text_color(muted)).child(
-                            if empty { "No title".to_string() } else { crate::app::widgets::plain_title(&item.title) },
+                            if empty { "No title".to_string() } else { kartaro_app::text::plain_title(&item.title) },
                         ),
                     )
                     .when(item.priority.is_some() || !item.tags.is_empty(), |d| {
@@ -219,7 +212,7 @@ impl KartaroApp {
                     }),
             )
             .children(self.shows_member(plan, item).then(|| {
-                let name = self.active_member(item.member).map(|_| self.agent_name("", item.member));
+                let name = self.active_member(item.member).map(|_| self.names().agent("", item.member));
                 let name = div().text_sm().child(name.unwrap_or_else(|| "No member".into()));
                 let content = v_flex().gap_1().child(name).children(self.archived_member_note(item, cx));
                 section("Member", content.into_any_element(), cx)
@@ -281,12 +274,12 @@ impl KartaroApp {
     fn render_plan_member(&self, plan: &Plan, i: usize, item: &PlanItem, cx: &mut Context<Self>) -> AnyElement {
         let current = self.active_member(item.member).map(|m| m.id);
         let label = match current {
-            Some(id) => self.agent_name("", Some(id)),
+            Some(id) => self.names().agent("", Some(id)),
             None => "No member".into(),
         };
         let mut options = vec![("No member".to_string(), None)];
         let team = self.team_of(&plan.project);
-        options.extend(team.iter().map(|m| (self.agent_name("", Some(m.id)), Some(m.id))));
+        options.extend(team.iter().map(|m| (self.names().agent("", Some(m.id)), Some(m.id))));
         let app = cx.entity().downgrade();
         let button = Button::new("plan-member")
             .child(
@@ -372,23 +365,21 @@ impl KartaroApp {
                     .on_click(cx.listener(move |this, _, _, cx| this.change_plan_item(cx, i, |d| d.item.priority = p)))
             }));
         // A card that would make a cycle is not in the list.
-        let waits = h_flex().gap_1().flex_wrap().children(
-            (1..=items.len()).filter(|n| item.waits_on.contains(n) || can_wait(items, i, n - 1)).map(|n| {
-                let on = item.waits_on.contains(&n);
-                Button::new(("plan-wait", n))
-                    .label(n.to_string())
-                    .xsmall()
-                    .when(on, |b| b.primary())
-                    .when(!on, |b| b.outline())
-                    .tooltip(items[n - 1].item.title.clone())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.change_plan_item(cx, i, |d| match d.item.waits_on.iter().position(|x| *x == n) {
-                            Some(at) => drop(d.item.waits_on.remove(at)),
-                            None => d.item.waits_on.push(n),
-                        })
-                    }))
-            }),
-        );
+        let waits = h_flex().gap_1().flex_wrap().children(wait_options(items, i).into_iter().map(|n| {
+            let on = item.waits_on.contains(&n);
+            Button::new(("plan-wait", n))
+                .label(n.to_string())
+                .xsmall()
+                .when(on, |b| b.primary())
+                .when(!on, |b| b.outline())
+                .tooltip(items[n - 1].item.title.clone())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_plan_item(cx, i, |d| match d.item.waits_on.iter().position(|x| *x == n) {
+                        Some(at) => drop(d.item.waits_on.remove(at)),
+                        None => d.item.waits_on.push(n),
+                    })
+                }))
+        }));
         v_flex()
             .gap_3()
             .child(section("Title", Input::new(&inputs.title).into_any_element(), cx))
@@ -429,14 +420,6 @@ impl KartaroApp {
     }
 }
 
-/// Gives the reviewers of the card `from` to the cards that are not left out. No other field changes.
-fn apply_reviewers(items: &mut [DraftItem], from: usize) {
-    let Some(choice) = items.get(from).map(|d| d.item.reviewers.clone()) else { return };
-    for d in items.iter_mut().filter(|d| !d.skip) {
-        d.item.reviewers = choice.clone();
-    }
-}
-
 /// The comment that the agent has and did not answer yet.
 fn sent_comment(text: &str, cx: &gpui::App) -> Option<AnyElement> {
     let theme = cx.theme();
@@ -456,61 +439,26 @@ fn section(label: &'static str, content: AnyElement, cx: &gpui::App) -> AnyEleme
     v_flex().gap_1p5().child(section_label(label, cx)).child(content).into_any_element()
 }
 
-/// The text of a card, one fact on each line, to compare two drafts.
-fn lines(item: &PlanItem, all: &[PlanItem]) -> Vec<String> {
-    let mut lines = vec![item.title.clone()];
-    lines.extend(item.priority.map(|p| format!("Priority P{p}")));
-    if !item.tags.is_empty() {
-        lines.push(format!("Tags {}", item.tags.join(", ")));
-    }
-    lines.extend(item.waits_on.iter().filter_map(|n| all.get(n - 1)).map(|d| format!("Waits for {}", d.title)));
-    lines.extend(item.description.lines().filter(|l| !l.trim().is_empty()).map(str::to_string));
-    lines.extend(item.steps.iter().map(|s| format!("Step: {s}")));
-    lines
-}
-
 /// The lines that are only in `before`, then the lines that are only in `after`.
 fn diff_lines(before: &[String], after: &[String], cx: &gpui::App) -> AnyElement {
-    let row = |sign: &'static str, text: &String, color: Hsla| {
+    let row = |sign: &'static str, text: String, color: Hsla| {
         h_flex()
             .items_start()
             .gap_2()
             .px_2()
             .bg(color.opacity(0.1))
             .child(div().flex_none().text_color(color).child(sign))
-            .child(div().flex_1().min_w_0().child(text.clone()))
+            .child(div().flex_1().min_w_0().child(text))
     };
     let (red, green) = (cx.theme().danger, theme::hex(theme::GREEN));
     v_flex()
         .text_xs()
         .rounded(cx.theme().radius)
         .overflow_hidden()
-        .children(before.iter().filter(|l| !after.contains(l)).map(|l| row("−", l, red)))
-        .children(after.iter().filter(|l| !before.contains(l)).map(|l| row("+", l, green)))
+        .children(
+            changed_lines(before, after)
+                .into_iter()
+                .map(|(new, line)| if new { row("+", line, green) } else { row("−", line, red) }),
+        )
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn card(title: &str, skip: bool, members: Option<&[i64]>) -> DraftItem {
-        let reviewers = members.map(|m| CardReviewers { project: None, members: m.to_vec() });
-        DraftItem {
-            item: PlanItem { title: title.into(), reviewers, ..Default::default() },
-            skip,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn all_the_cards_get_only_the_reviewers() {
-        let mut items = vec![card("a", false, None), card("b", false, Some(&[1])), card("c", true, Some(&[2]))];
-        apply_reviewers(&mut items, 1);
-        assert_eq!(items, [card("a", false, Some(&[1])), card("b", false, Some(&[1])), card("c", true, Some(&[2]))]);
-        // A card with no choice makes all of them follow the project.
-        items[0].item.reviewers = None;
-        apply_reviewers(&mut items, 0);
-        assert_eq!(items[1], card("b", false, None));
-    }
 }

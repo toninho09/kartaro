@@ -9,9 +9,10 @@ use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::menu::{ContextMenuExt, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::agents::Launcher;
 use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
-use kartaro_core::{Actor, AgentChoice, AgentSession, age, connect, db, dispatch, now};
+use kartaro_core::{Actor, AgentChoice, AgentSession, age, now};
 
 use super::terminals::{TerminalState, state_icon};
 use super::{AgentMenu, AgentPicker, KartaroApp, Scope, section_label, tooltip_text};
@@ -153,7 +154,7 @@ impl KartaroApp {
     pub(super) fn chat_talk(&self, cx: &gpui::App) -> Option<u64> {
         let hidden = self.terminal_open.is_some() || self.plan_page.is_some() || !self.chats_open();
         let shown = self.chats.shown.filter(|_| !hidden)?;
-        self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == shown).map(|t| t.id)
+        self.talks.iter().map(|t| t.read(cx)).find(|t| t.data.session.id == shown).map(|t| t.id)
     }
 
     /// Starts the agent with the first message. After an error, the text stays in the field.
@@ -170,17 +171,8 @@ impl KartaroApp {
         // The preset of a member, before the defaults of its CLI (P-132).
         let choice = self.member_preset(&form.picker.read(cx).choice);
         let choice = self.config.resolve(choice, RunMode::Acp);
-        let folder = match self.svc.repo_path(&project) {
-            Ok(Some(folder)) => folder,
-            Ok(None) => return self.error("Link the repository folder first", cx),
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let (home, exe) = match connect::kartaro_exe() {
-            Ok(exe) => (db::home_dir(), exe),
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let svc = &mut self.svc;
-        let started = dispatch::start_chat(svc, &home, &exe, &self.config, &project, &choice, &folder, context, &text);
+        let started = Launcher::new(&self.config)
+            .and_then(|launcher| launcher.chat(&mut self.svc, &project, &choice, context, &text));
         match started {
             Ok(id) => {
                 input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -200,8 +192,7 @@ impl KartaroApp {
 
     /// Starts the agent of an ended conversation again. `false`: the text must stay in the field.
     pub(super) fn continue_chat(&mut self, id: i64, text: &str, cx: &mut Context<Self>) -> bool {
-        let started = connect::kartaro_exe()
-            .and_then(|exe| dispatch::continue_chat(&mut self.svc, &db::home_dir(), &exe, &self.config, id, text));
+        let started = Launcher::new(&self.config).and_then(|launcher| launcher.continue_chat(&mut self.svc, id, text));
         self.reload_chats();
         self.reload_talks(cx);
         cx.notify();
@@ -225,7 +216,7 @@ impl KartaroApp {
 
     fn delete_chat(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.write(cx, |svc| svc.delete_chat(&Actor::Human, id)) {
-            self.talks.retain(|t| t.read(cx).session.id != id);
+            self.talks.retain(|t| t.read(cx).data.session.id != id);
             self.reload_chats();
             self.notice("Deleted the conversation", cx);
         }
@@ -252,7 +243,7 @@ impl KartaroApp {
         let content = match talk {
             Some(talk) => {
                 let top = self.talk_header(&talk, cx).flex_none().px_4().py_1p5();
-                let plan = self.render_chat_plan(talk.read(cx).session.id, cx);
+                let plan = self.render_chat_plan(talk.read(cx).data.session.id, cx);
                 v_flex()
                     .size_full()
                     .child(top)
@@ -317,16 +308,16 @@ impl KartaroApp {
 
     fn render_chat_row(&self, s: &AgentSession, cx: &mut Context<Self>) -> AnyElement {
         let (id, key, running, pinned) = (s.id, s.id as u64, s.running, s.pinned);
-        let talk = self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == id && t.running());
+        let talk = self.talks.iter().map(|t| t.read(cx)).find(|t| t.data.session.id == id && t.running());
         let (state, text) = match talk {
-            Some(talk) => (talk.state(), talk.state_text()),
+            Some(talk) => (talk.state(), talk.data.state_text()),
             None if running => (TerminalState::Working, "Working"),
             None => (TerminalState::Exited(0), "Ended"),
         };
         let mark = chat_icon(state, text, key, cx);
         let theme = cx.theme();
         let (muted, hover, active) = (theme.muted_foreground, theme.accent, self.chats.shown == Some(id));
-        let note = format!("{} · {}", self.agent_name(&s.agent, s.member), age(s.created_at, now()));
+        let note = format!("{} · {}", self.names().agent(&s.agent, s.member), age(s.created_at, now()));
         let app = cx.weak_entity();
         h_flex()
             .id(("chat-row", key))

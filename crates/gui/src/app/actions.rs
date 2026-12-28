@@ -4,12 +4,15 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, PathPromptOptions, Window};
 use gpui_component::WindowExt;
-use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{Actor, HUMAN, NewTask, Service, Status, Task, TaskUpdate, repo};
+use kartaro_core::journal;
+use kartaro_core::now;
+use kartaro_core::{Actor, NewTask, Service, Status, Task, TaskUpdate, repo};
 
-use super::undo::UndoEntry;
-use super::widgets::one_line;
 use super::{KartaroApp, Scope, list_value, split_list};
+use kartaro_app::board::{SameCard, anchor_before};
+use kartaro_app::edit::{Edit, still_in};
+use kartaro_app::review;
+use kartaro_app::text::one_line;
 
 impl KartaroApp {
     /// Runs a human write, then skips its own events in the notification feed.
@@ -27,7 +30,7 @@ impl KartaroApp {
         // A batch operation reloads one time at its end.
         if self.batch.is_none() {
             self.reload_changed(cx);
-            self.reset_sound_state();
+            self.notices.reset_sounds(&self.svc, now());
         }
         res
     }
@@ -43,7 +46,7 @@ impl KartaroApp {
         f(self, cx);
         self.batch = None;
         self.reload_changed(cx);
-        self.reset_sound_state();
+        self.notices.reset_sounds(&self.svc, now());
     }
 
     /// Like `try_write`, but shows an error toast. Returns `true` when the write succeeds.
@@ -103,7 +106,7 @@ impl KartaroApp {
             match self.try_write(cx, |svc| svc.create_task(&Actor::Human, &key, new)) {
                 Ok(t) => {
                     let col = t.status.index();
-                    if let Some(row) = self.columns[col].iter().position(|c| c.id == t.id) {
+                    if let Some(row) = self.board.columns[col].iter().position(|c| c.id == t.id) {
                         self.select(col, row, window, cx);
                     }
                     window.close_dialog(cx);
@@ -125,21 +128,13 @@ impl KartaroApp {
 
     /// Applies a human field change to a task and records it for Undo.
     pub(super) fn update_human(&mut self, reference: &str, up: TaskUpdate, cx: &mut Context<Self>) -> bool {
-        let before = journal::found("read.task", self.svc.task(reference));
-        let retry = up.clone();
-        let result = self.try_write(cx, |svc| svc.update_task(&Actor::Human, reference, retry));
-        self.record_human(before, result, up, cx)
+        self.edit(cx, |e| e.update(reference, up))
     }
 
     /// Adds or removes one tag on a card in one transaction. An edit of the tags of an agent that
     /// starts at the same time is not lost. Undo reverts the tags.
     pub(super) fn toggle_tag_human(&mut self, reference: &str, tag: &str, on: bool, cx: &mut Context<Self>) -> bool {
-        let before = journal::found("read.task", self.svc.task(reference));
-        let result = self.try_write(cx, |svc| svc.toggle_tag(&Actor::Human, reference, tag, on));
-        let up = result
-            .as_ref()
-            .map_or(TaskUpdate::default(), |after| TaskUpdate { tags: Some(after.tags.clone()), ..Default::default() });
-        self.record_human(before, result, up, cx)
+        self.edit(cx, |e| e.toggle_tag(reference, tag, on))
     }
 
     /// Saves the fields of the open task that changed. A field that did not change is not sent,
@@ -194,46 +189,22 @@ impl KartaroApp {
         );
     }
 
-    /// The cards that "Archive N cards" moves (G-92): in a project view all Done tasks of the
-    /// project, in other views the cards of the Done column.
-    pub(super) fn done_references(&self) -> Vec<String> {
-        match self.scope {
-            Some(Scope::Project(id)) => {
-                self.svc.list_tasks(Some(id), "status:done", None).or_log("read.list_tasks").unwrap_or_default()
-            }
-            _ => self.columns[Status::Done.index()].clone(),
-        }
-        .into_iter()
-        .map(|t| t.reference)
-        .collect()
-    }
-
-    /// The cards of `references` that still have `status`.
-    fn still_in(&self, references: Vec<String>, status: Status) -> Vec<String> {
-        references
-            .into_iter()
-            .filter(|r| journal::found("read.task", self.svc.task(r)).is_some_and(|t| t.status == status))
-            .collect()
-    }
-
     /// Moves the confirmed cards of Done to Archived (G-58, G-92).
     pub(super) fn archive_done(&mut self, references: Vec<String>, cx: &mut Context<Self>) {
-        let references = self.still_in(references, Status::Done);
+        let references = still_in(&self.svc, references, Status::Done);
         if references.is_empty() {
             return;
         }
         self.batch(cx, |this, cx| {
             for reference in references {
-                this.move_task_record(&reference, Status::Archived, cx, |svc| {
-                    svc.place_task(&reference, Status::Archived, None)
-                });
+                this.move_card(&reference, Status::Archived, cx, |e| e.place(&reference, Status::Archived, None));
             }
         });
     }
 
     /// Deletes the confirmed cards of Archived (G-58).
     pub(super) fn delete_archived_cards(&mut self, references: Vec<String>, cx: &mut Context<Self>) {
-        let references = self.still_in(references, Status::Archived);
+        let references = still_in(&self.svc, references, Status::Archived);
         if references.is_empty() {
             return;
         }
@@ -311,20 +282,20 @@ impl KartaroApp {
     pub(super) fn move_task(&mut self, reference: &str, status: Status, before: Option<usize>, cx: &mut Context<Self>) {
         let anchor = match before {
             Some(row) => match journal::found("read.task", self.svc.task(reference)).map(|t| t.project_id) {
-                Some(project) => match anchor_before(&self.columns[status.index()], reference, project, row) {
+                Some(project) => match anchor_before(&self.board.columns[status.index()], reference, project, row) {
                     Ok(anchor) => anchor,
-                    Err(()) => return,
+                    Err(SameCard) => return,
                 },
                 None => None,
             },
             None => None,
         };
         let moved = if before.is_some() {
-            self.move_task_record(reference, status, cx, |svc| svc.place_task(reference, status, anchor.as_deref()))
+            self.move_card(reference, status, cx, |e| e.place(reference, status, anchor.as_deref()))
         } else {
             self.move_task_to(reference, status, None, cx)
         };
-        if moved && let Some(row) = self.columns[status.index()].iter().position(|t| t.reference == reference) {
+        if moved && let Some(row) = self.board.columns[status.index()].iter().position(|t| t.reference == reference) {
             self.cursor = (status.index(), row);
             self.show_cursor();
         }
@@ -343,7 +314,7 @@ impl KartaroApp {
     pub(super) fn request_changes(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let comment = self.reply.read(cx).value().trim().to_string();
         if comment.is_empty() && !self.has_review_note() {
-            self.error("Enter a comment or add a line note, then select Request changes.", cx);
+            self.error(review::NO_REASON, cx);
             self.reply.update(cx, |s, cx| s.focus(window, cx));
             return;
         }
@@ -357,11 +328,7 @@ impl KartaroApp {
 
     /// `true` when the open task has a line note of the human since it entered its status.
     pub(super) fn has_review_note(&self) -> bool {
-        self.detail.as_ref().is_some_and(|d| {
-            d.comment_list
-                .iter()
-                .any(|c| c.note.is_some() && c.author_kind == HUMAN && c.created_at >= d.task.status_at)
-        })
+        self.detail.as_ref().is_some_and(|d| review::has_note(d))
     }
 
     /// Opens the review dialog and puts the focus in the comment box.
@@ -386,37 +353,20 @@ impl KartaroApp {
     /// Moves a task with `up` and records Undo for the change of status or position.
     pub(super) fn move_task_with(&mut self, reference: &str, up: TaskUpdate, cx: &mut Context<Self>) -> bool {
         let status = up.status.unwrap_or(Status::Todo);
-        self.move_task_record(reference, status, cx, |svc| svc.update_task(&Actor::Human, reference, up))
+        self.move_card(reference, status, cx, |e| e.change_status(reference, up))
     }
 
-    pub(super) fn move_task_record(
+    /// Moves a card to `status` with `write`, and celebrates when Review gets empty.
+    pub(super) fn move_card(
         &mut self,
         reference: &str,
         status: Status,
         cx: &mut Context<Self>,
-        write: impl FnOnce(&mut Service) -> Result<Task, kartaro_core::Error>,
+        write: impl FnOnce(&mut Edit) -> Result<Task, kartaro_core::Error>,
     ) -> bool {
-        let r = reference.to_string();
-        let previous = journal::found("read.task", self.svc.task(reference));
-        let from_review = previous.as_ref().is_some_and(|b| b.status == Status::Review);
-        let ok = self.write(cx, write);
-        if ok
-            && let (Some(before), Ok(after)) = (previous, self.svc.task(reference))
-            && (before.status != after.status || before.position != after.position)
-        {
-            self.undo_stack.push_back(UndoEntry {
-                reference: r,
-                revert: TaskUpdate {
-                    status: Some(before.status),
-                    position: Some(before.position),
-                    ..Default::default()
-                },
-                after: TaskUpdate { status: Some(after.status), position: Some(after.position), ..Default::default() },
-                verb: "moved",
-                status: Some(before.status.label()),
-                batch: self.batch,
-            });
-        }
+        let before = journal::found("read.task", self.svc.task(reference));
+        let from_review = before.is_some_and(|b| b.status == Status::Review);
+        let ok = self.edit(cx, write);
         if ok && from_review && status != Status::Review && self.review_count() == Some(0) {
             self.celebrate(cx);
         }
@@ -435,44 +385,5 @@ impl KartaroApp {
         if self.write(cx, |svc| svc.update_task(&Actor::Human, &reference, up)) {
             self.reply.update(cx, |s, cx| s.set_value("", window, cx));
         }
-    }
-}
-
-/// The reference of the card before which `reference` goes in `column`. `Err(())` when the
-/// drop target is the card itself.
-pub(super) fn anchor_before(
-    column: &[Task],
-    reference: &str,
-    project_id: i64,
-    row: usize,
-) -> Result<Option<String>, ()> {
-    if column.get(row).is_some_and(|t| t.reference == reference) {
-        return Err(());
-    }
-    Ok(column
-        .iter()
-        .skip(row)
-        .find(|t| t.reference != reference && t.project_id == project_id)
-        .map(|t| t.reference.clone()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::undo::tests::task;
-    use super::*;
-
-    #[test]
-    fn drop_anchor_in_same_column_keeps_the_target_before() {
-        let mut a = task();
-        a.reference = "api#1".into();
-        let mut b = task();
-        b.reference = "api#2".into();
-        let mut c = task();
-        c.reference = "api#3".into();
-        let column = vec![a, b, c];
-        assert_eq!(anchor_before(&column, "api#1", 1, 2), Ok(Some("api#3".into())));
-        assert_eq!(anchor_before(&column, "api#1", 1, 1), Ok(Some("api#2".into())));
-        assert_eq!(anchor_before(&column, "api#3", 1, 0), Ok(Some("api#1".into())));
-        assert_eq!(anchor_before(&column, "api#1", 1, 0), Err(()));
     }
 }

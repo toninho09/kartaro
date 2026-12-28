@@ -10,7 +10,7 @@ KHOME ?= /tmp/kartaro-dev
 N ?= 5000
 
 CARGO_SHORT := --quiet --message-format short
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean
+.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-app test-mcp test-web web-check test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -41,6 +41,15 @@ test: ## All tests (FILE=merge runs one test file, TEST=text the tests with this
 test-core: ## Core tests only (no GPUI build, fast)
 	@scripts/test.sh -p kartaro-core
 
+test-app: ## Tests of the code that the interfaces share (no GPUI build)
+	@scripts/test.sh -p kartaro-app
+
+test-web: ## Tests of the web interface (no GPUI build)
+	@scripts/test.sh -p kartaro-web
+
+web-check: ## Check the web interface in a real Chrome (needs Node 22; OUT_WEB=folder saves screenshots)
+	@cargo build --quiet -p kartaro && env -u KARTARO_HOME node scripts/web-check.mjs target/debug/kartaro $(OUT_WEB)
+
 test-mcp: ## MCP tests only (no GPUI build)
 	@scripts/test.sh -p kartaro-mcp
 
@@ -50,7 +59,7 @@ test-cli: ## CLI tests only (builds the binary, thus the GUI)
 test-gui: ## GUI tests only
 	@scripts/test.sh -p kartaro-gui
 
-coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails when a file is under 90%
+coverage: ## Line coverage of all the crates but the GUI (needs cargo-llvm-cov). Fails when a file is under 90%
 	@# Without llvm-tools, cargo-llvm-cov waits for an answer that `2>/dev/null` hides.
 	@rustup component list --installed | grep -q '^llvm-tools' || { echo "coverage: run 'rustup component add llvm-tools-preview'"; exit 1; }
 	@set -o pipefail; cargo llvm-cov --quiet --workspace --summary-only --ignore-filename-regex 'crates/gui/' 2>/dev/null \

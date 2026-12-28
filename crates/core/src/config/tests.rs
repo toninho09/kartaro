@@ -524,3 +524,114 @@ fn only_a_connected_agent_shows_until_the_user_selects() {
     let text = toml::to_string(&cfg).unwrap();
     assert!(text.contains("shown_agents") && !text.contains("unconnected_agents"));
 }
+
+/// A new folder for one test.
+fn folder(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("kartaro-config-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn save_changes_keeps_the_changes_of_the_others() {
+    let dir = folder("changes");
+    let text =
+        "[prompts]\nplan = \"P\"\ntask = \"T\"\n[agent_prompts]\npi = \"old\"\n[gui.columns]\napi = [\"todo\"]\n";
+    std::fs::write(path(&dir), text).unwrap();
+    let base = read(&dir).unwrap();
+
+    // Another interface changes the file.
+    let mut other = base.clone();
+    other.gui.zoom = 120;
+    other.prompts.insert("work".into(), "W".into());
+    other.gui.columns.insert("web".into(), vec![Status::Doing]);
+    save_changes(&dir, &base, &other).unwrap();
+
+    // This one still has the old values in memory.
+    let mut mine = base.clone();
+    mine.gui.theme = ThemeChoice::Dark;
+    mine.prompts.clear();
+    mine.agent_prompts.clear();
+    mine.agent_prompts.insert("codex".into(), "new".into());
+    mine.gui.columns.insert("api".into(), vec![Status::Review]);
+    mine.gui.window_x = Some(10.5);
+    save_changes(&dir, &base, &mine).unwrap();
+
+    let saved = read(&dir).unwrap();
+    assert_eq!((saved.gui.zoom, saved.gui.theme, saved.gui.window_x), (120, ThemeChoice::Dark, Some(10.5)));
+    assert_eq!(saved.prompts.into_iter().collect::<Vec<_>>(), [("work".into(), "W".into())]);
+    assert_eq!(saved.agent_prompts.into_iter().collect::<Vec<_>>(), [("codex".into(), "new".into())]);
+    assert_eq!(saved.gui.columns["api"], [Status::Review]);
+    assert_eq!(saved.gui.columns["web"], [Status::Doing]);
+
+    // An empty value goes away.
+    let base = read(&dir).unwrap();
+    let mut mine = base.clone();
+    mine.prompts.clear();
+    mine.gui.window_x = None;
+    save_changes(&dir, &base, &mine).unwrap();
+    assert_eq!(read(&dir).unwrap(), mine);
+    assert!(!std::fs::read_to_string(path(&dir)).unwrap().contains("prompts]\nwork"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_follower_takes_the_changes_of_the_others() {
+    let dir = folder("follow");
+    let mut follower = Follower::default();
+    let mut mine = Config { missing_agents: vec!["pi".into()], ..Config::default() };
+    // No file changes nothing.
+    assert_eq!(follower.news(&dir, &mine, &mine), Ok(None));
+    save(&dir, &mine).unwrap();
+    assert_eq!(follower.news(&dir, &mine, &mine), Ok(None));
+
+    let mut other = read(&dir).unwrap();
+    other.gui.zoom = 120;
+    save_changes(&dir, &read(&dir).unwrap(), &other).unwrap();
+    // This value is not in the file yet, so it stays.
+    let base = mine.clone();
+    mine.gui.floating_x = Some(9.);
+    let (disk, merged) = follower.news(&dir, &base, &mine).unwrap().unwrap();
+    assert_eq!((disk.gui.zoom, disk.gui.floating_x), (120, None));
+    assert_eq!((merged.gui.zoom, merged.gui.floating_x), (120, Some(9.)));
+    assert_eq!((disk.missing_agents, merged.missing_agents), (vec!["pi".to_string()], vec!["pi".to_string()]));
+    assert_eq!(follower.news(&dir, &base, &mine), Ok(None));
+
+    // A file with an error tells it one time, and the next good file applies.
+    std::fs::write(path(&dir), "[gui\n").unwrap();
+    assert!(follower.news(&dir, &base, &mine).is_err());
+    assert_eq!(follower.news(&dir, &base, &mine), Ok(None));
+    std::fs::write(path(&dir), "[gui]\nzoom = 90\n").unwrap();
+    assert_eq!(follower.news(&dir, &base, &mine).unwrap().unwrap().1.gui.zoom, 90);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn save_changes_at_the_same_time() {
+    let dir = folder("same-time");
+    let base = Config::default();
+    std::thread::scope(|scope| {
+        for i in 0..8 {
+            let (dir, base) = (&dir, &base);
+            scope.spawn(move || {
+                let mut mine = base.clone();
+                mine.agent_prompts.insert(format!("agent{i}"), "text".into());
+                save_changes(dir, base, &mine).unwrap();
+            });
+        }
+    });
+    assert_eq!(read(&dir).unwrap().agent_prompts.len(), 8);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn save_changes_does_not_replace_a_file_with_an_error() {
+    let dir = folder("error");
+    std::fs::write(path(&dir), "[gui\n").unwrap();
+    let mine = Config { log_level: Level::Error, ..Config::default() };
+    let error = save_changes(&dir, &Config::default(), &mine).unwrap_err().to_string();
+    assert!(error.contains("config.toml") && error.contains("the change is not saved"), "{error}");
+    assert_eq!(std::fs::read_to_string(path(&dir)).unwrap(), "[gui\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

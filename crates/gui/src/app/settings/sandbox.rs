@@ -111,9 +111,9 @@ impl KartaroApp {
                 .agents_at_work()
                 .or_log("read.agents_at_work")
                 .is_some_and(|list| list.iter().any(|(_, reference)| reference.starts_with(&prefix)))
-            || self.schedules.runs.iter().any(|r| r.project == key && r.state.active())
+            || self.schedules.runs.list.iter().any(|r| r.project == key && r.state.active())
             || self.terminals.iter().map(|t| t.read(cx)).any(|t| t.running() && t.project.as_deref() == Some(key))
-            || self.talks.iter().map(|t| t.read(cx)).any(|t| t.session.project == key && t.session.running)
+            || self.talks.iter().map(|t| t.read(cx)).any(|t| t.data.session.project == key && t.data.session.running)
     }
 
     pub(super) fn render_sandbox_page(&self, cx: &mut Context<Self>) -> AnyElement {

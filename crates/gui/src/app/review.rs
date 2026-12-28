@@ -9,16 +9,9 @@ use kartaro_core::{Status, Task, age, now};
 
 use super::KartaroApp;
 use super::agents::{Row, agent_row};
-use crate::app::workflow::approved_count;
 use crate::theme;
 use crate::theme::px;
-
-/// The size of the code of a card and the result of its check, for example `+24 −6 · check passed`.
-fn code_text(t: &Task) -> String {
-    let Some((added, removed)) = t.code_stat else { return "No code".into() };
-    let check = if t.checked { " · check passed" } else { "" };
-    format!("+{added} −{removed}{check}")
-}
+use kartaro_app::review;
 
 impl KartaroApp {
     /// The reference of the selected card, when it is in Review.
@@ -27,7 +20,7 @@ impl KartaroApp {
     }
 
     pub(super) fn render_review(&self, cx: &mut Context<Self>) -> AnyElement {
-        let tasks = &self.columns[Status::Review.index()];
+        let tasks = &self.board.columns[Status::Review.index()];
         let muted = cx.theme().muted_foreground;
         if tasks.is_empty() {
             return v_flex()
@@ -94,19 +87,11 @@ impl KartaroApp {
     /// The seal and "Approved by <agent>" of a card that the reviewer agent approved (G-149). With 2 or
     /// more reviewers, their names; before all of them approve, the count.
     fn approval_line(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
-        let progress = self.review_progress.get(&task_id);
-        let agents = self.agent_approvals.get(&task_id);
-        let (text, color) = match (agents, progress) {
-            (Some(agents), progress) => {
-                let names = progress.map(|list| list.iter().map(|r| r.name.clone()).collect::<Vec<_>>());
-                let names = names.unwrap_or_else(|| agents.clone()).join(", ");
-                (format!("Approved by {names}"), theme::text_color(theme::hex(theme::GREEN), cx))
-            }
-            (None, Some(list)) => {
-                (format!("{} of {} approved", approved_count(list), list.len()), cx.theme().muted_foreground)
-            }
-            (None, None) => return None,
-        };
+        let progress = self.runs.progress.get(&task_id);
+        let agents = self.runs.approvals.get(&task_id);
+        let (text, all) = review::approval_line(agents.map(Vec::as_slice), progress.map(Vec::as_slice))?;
+        let green = theme::text_color(theme::hex(theme::GREEN), cx);
+        let color = if all { green } else { cx.theme().muted_foreground };
         let line = h_flex()
             .gap_1()
             .min_w_0()
@@ -143,7 +128,7 @@ impl KartaroApp {
             label: self.projects.iter().find(|p| p.key == t.project).map_or(&t.project, |p| &p.name).clone(),
             time: age(t.status_at, now()),
             mark: self.approval_line(t.id, cx),
-            detail: Some(code_text(t)),
+            detail: Some(review::code_text(t)),
             danger: false,
             actions: vec![request.into_any_element(), approve.into_any_element()],
         }

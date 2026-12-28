@@ -6,21 +6,17 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_app::integrations as shared;
 use kartaro_core::alert::{self, Alert, notice};
-use kartaro_core::config::{ALERT_DELAY_MINUTES, AlertKind, AlertWhen, Destination};
-use kartaro_core::forge::{self, CliLogin, ForgeKind};
+use kartaro_core::config::{AlertKind, AlertWhen, Destination};
+use kartaro_core::forge::{self, ForgeKind};
 use kartaro_core::journal::OrLog;
-use kartaro_core::{DestinationState, age, db, now, platform, secrets};
+use kartaro_core::{DestinationState, db, now, platform, secrets};
 
 use super::general::{field_with_save, number_field};
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::KartaroApp;
-use crate::theme;
-
-const COMMAND_HELP: &str = "The command gets the title and the text of each alert. The command and its tokens \
-    stay as plain text in config.toml.";
-const SERVICE_WARNING: &str = "An alert has the title and the question of the card. They go through the service \
-    that you choose. The board or \"kartaro work\" must run.";
+use crate::app::plan::tone_color;
 
 /// A field for a secret, which shows no character, with its button.
 pub(super) fn secret_field(input: &Entity<InputState>, button: Button) -> impl IntoElement {
@@ -151,14 +147,7 @@ impl KartaroApp {
     fn render_alert_send(&self, cx: &mut Context<Self>) -> AnyElement {
         let alerts = &self.config.alerts;
         let mut when = h_flex().flex_wrap().gap_1();
-        for (i, (value, label)) in [
-            (AlertWhen::Always, "Always"),
-            (AlertWhen::BoardClosed, "Only when the board is closed"),
-            (AlertWhen::Unanswered, "When nobody acts"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (i, (value, label)) in shared::WHEN.into_iter().enumerate() {
             when = when.child(
                 choice(("alert-when", i), label, alerts.when == value)
                     .on_click(cx.listener(move |this, _, _, cx| this.set_alert_when(value, cx))),
@@ -166,9 +155,9 @@ impl KartaroApp {
         }
         let delay = (alerts.when == AlertWhen::Unanswered).then(|| {
             let field = number_field(&self.alert_delay_input, "min", "save-alert-delay", Self::save_alert_delay, cx);
-            setting_row("Wait", Some("The time with no action before the alert goes out."), field, cx)
+            setting_row("Wait", Some(shared::DELAY_NOTE), field, cx)
         });
-        let warning = hint(SERVICE_WARNING, cx);
+        let warning = hint(shared::SERVICE_WARNING, cx);
         let when = setting_block("Send", None, when, cx);
         rows([Some(when), delay, Some(warning)].into_iter().flatten(), cx)
     }
@@ -180,19 +169,10 @@ impl KartaroApp {
         let open = self.integration_open == Some(destination);
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
-        let (label, color) = match state {
-            DestinationState::NotConnected => ("Not connected", muted),
-            DestinationState::Off => ("Off", muted),
-            DestinationState::On => ("On", theme::hex(theme::GREEN)),
-            DestinationState::Error => ("Error", danger),
-        };
-        let last = self.alert_last.iter().find(|d| d.destination == destination).map(|d| {
-            let age = age(d.at, now());
-            match &d.error {
-                None => (format!("Last send: {age} ago"), muted),
-                Some(error) => (format!("Last send failed {age} ago: {error}"), danger),
-            }
-        });
+        let (label, tone) = shared::state_text(state);
+        let color = tone_color(tone, cx);
+        let last = shared::last_text(&self.alert_last, destination, now())
+            .map(|(text, failed)| (text, if failed { danger } else { muted }));
         let connected = state != DestinationState::NotConnected;
         let switch = Switch::new(("destination-on", destination as usize))
             .checked(connected && self.config.is_on(destination))
@@ -240,7 +220,7 @@ impl KartaroApp {
             .small()
             .on_click(cx.listener(|this, _, _, cx| this.save_alert_command(cx)));
         let command =
-            setting_block("Command", Some(COMMAND_HELP), field_with_save(&self.alert_command_input, save), cx);
+            setting_block("Command", Some(shared::COMMAND_HELP), field_with_save(&self.alert_command_input, save), cx);
 
         let test = Button::new("test-alert")
             .label("Send a test")
@@ -256,12 +236,7 @@ impl KartaroApp {
 
     /// The switches of the events of one destination, with the text that says so.
     pub(super) fn event_switches(&self, destination: Destination, on: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let muted = match destination {
-            Destination::Command => &self.config.alerts.muted,
-            Destination::Telegram => &self.config.integrations.telegram.muted,
-            Destination::Slack => &self.config.integrations.slack.muted,
-            Destination::Ntfy => &self.config.integrations.ntfy.muted,
-        };
+        let muted = shared::muted(&self.config, destination);
         let switches = AlertKind::ALL.into_iter().enumerate().map(|(i, kind)| {
             let (label, help) = kind.text();
             let switch = Switch::new(("alert-kind", destination as usize * AlertKind::ALL.len() + i))
@@ -271,31 +246,15 @@ impl KartaroApp {
             setting_row(label, Some(help), switch, cx).into_any_element()
         });
         let switches: Vec<_> = switches.collect();
-        let own = hint(
-            "These switches are only for the alerts of this destination. The notifications do not change them, \
-             and they do not change the notifications.",
-            cx,
-        );
+        let own = hint(shared::EVENTS_NOTE, cx);
         [own.into_any_element()].into_iter().chain(switches).collect()
     }
 
     fn render_git_servers(&self, cx: &mut Context<Self>) -> AnyElement {
-        let note = hint(
-            "Kartaro saves no token of these. The repository is in the settings of each project, page Git server.",
-            cx,
-        );
+        let note = hint(shared::GIT_NOTE, cx);
         let servers = [ForgeKind::GitHub, ForgeKind::GitLab].into_iter().enumerate().map(|(i, kind)| {
             let login = self.git_logins.as_ref().and_then(|all| all.iter().find(|(k, _)| *k == kind));
-            let state = match login.map(|(_, login)| login) {
-                None => "Checking…".to_string(),
-                Some(CliLogin::NotInstalled) => format!("{} is not installed", kind.bin()),
-                Some(CliLogin::NoLogin) => "No login".to_string(),
-                Some(CliLogin::Unknown) => format!("{} did not answer", kind.bin()),
-                Some(CliLogin::LoggedIn(accounts)) => {
-                    let all: Vec<_> = accounts.iter().map(|(user, host)| format!("{user} on {host}")).collect();
-                    format!("Logged in: {}", all.join(", "))
-                }
-            };
+            let state = login.map_or("Checking…".to_string(), |(_, login)| shared::login_text(kind, login));
             let command = kind.login_command();
             let copy = Button::new(("copy-git-login", i)).label("Copy").ghost().small();
             let text = command.clone();
@@ -347,12 +306,7 @@ impl KartaroApp {
     }
 
     fn set_destination_on(&mut self, destination: Destination, on: bool, cx: &mut Context<Self>) {
-        match destination {
-            Destination::Command => self.config.alerts.command_off = !on,
-            Destination::Telegram => self.config.integrations.telegram.enabled = on,
-            Destination::Slack => self.config.integrations.slack.enabled = on,
-            Destination::Ntfy => self.config.integrations.ntfy.enabled = on,
-        }
+        shared::set_on(&mut self.config, destination, on);
         self.save_config(cx);
         cx.notify();
     }
@@ -387,10 +341,9 @@ impl KartaroApp {
     }
 
     pub(in crate::app) fn save_alert_delay(&mut self, cx: &mut Context<Self>) {
-        let minutes = self.alert_delay_input.read(cx).value().trim().parse::<u32>().ok();
-        let Some(minutes) = minutes.filter(|m| ALERT_DELAY_MINUTES.contains(m)) else {
-            let (min, max) = (ALERT_DELAY_MINUTES.start(), ALERT_DELAY_MINUTES.end());
-            return self.error(format!("the wait must be {min} to {max} minutes"), cx);
+        let minutes = match shared::delay(&self.alert_delay_input.read(cx).value()) {
+            Ok(minutes) => minutes,
+            Err(e) => return self.error(e.to_string(), cx),
         };
         self.config.alerts.delay_minutes = minutes;
         self.save_config(cx);
@@ -405,16 +358,7 @@ impl KartaroApp {
     }
 
     fn set_alert_kind(&mut self, destination: Destination, kind: AlertKind, on: bool, cx: &mut Context<Self>) {
-        let muted = match destination {
-            Destination::Command => &mut self.config.alerts.muted,
-            Destination::Telegram => &mut self.config.integrations.telegram.muted,
-            Destination::Slack => &mut self.config.integrations.slack.muted,
-            Destination::Ntfy => &mut self.config.integrations.ntfy.muted,
-        };
-        muted.retain(|k| *k != kind);
-        if !on {
-            muted.push(kind);
-        }
+        shared::set_kind(&mut self.config, destination, kind, on);
         self.save_config(cx);
         cx.notify();
     }

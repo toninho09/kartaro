@@ -1,6 +1,7 @@
 //! The changes of `config.toml`: zoom, theme, columns, menu bar and shortcuts.
 
 use gpui::{Context, Keystroke, Window};
+use kartaro_app::settings::add_column;
 use kartaro_core::config::{self, MenuBarFormat, NotificationKind, TalkDetail, ThemeChoice};
 use kartaro_core::journal;
 use kartaro_core::{Status, db};
@@ -10,12 +11,43 @@ use crate::theme;
 use super::{KartaroApp, set_terminal_prefs};
 
 impl KartaroApp {
-    /// Saves `config.toml`. An error goes to the toast.
+    /// Saves the changes of the config in `config.toml` (A-46). An error goes to the toast.
     pub(super) fn save_config(&mut self, cx: &mut Context<Self>) {
-        if let Err(e) = config::save(&db::home_dir(), &self.config) {
-            self.error(e.to_string(), cx);
+        match config::save_changes(&db::home_dir(), &self.saved_config, &self.config) {
+            Ok(()) => self.saved_config = self.config.clone(),
+            Err(e) => self.error(e.to_string(), cx),
         }
         self.share_config(cx);
+    }
+
+    /// Takes the changes of `config.toml` by the browser, the CLI or an editor (A-55). A text field of the
+    /// Settings keeps its text.
+    pub(super) fn follow_config(&mut self, cx: &mut Context<Self>) {
+        // The main window gives its config to the other windows.
+        if self.is_extra() {
+            return;
+        }
+        let (saved, config) = match self.config_file.news(&db::home_dir(), &self.saved_config, &self.config) {
+            Ok(Some(news)) => news,
+            Ok(None) => return,
+            Err(e) => return self.error(format!("config.toml has an error, so its changes do not apply: {e}"), cx),
+        };
+        let old = std::mem::replace(&mut self.saved_config, saved);
+        self.take_config(config, cx);
+        // These values also have a copy outside of the config.
+        let (level, gui) = (self.config.log_level, self.config.gui.clone());
+        if gui.theme != old.gui.theme {
+            theme::apply(gui.theme, None, cx);
+        }
+        theme::set_zoom(gui.zoom(), gui.code_font_size(), cx);
+        set_terminal_prefs(&gui, cx);
+        journal::set_level(level);
+        let shortcut = gui.quick_add_shortcut();
+        if shortcut != old.gui.quick_add_shortcut() && !crate::menubar::set_quick_add(shortcut.as_deref()) {
+            journal::warn("shortcut", "", "cannot set the shortcut of Quick add");
+        }
+        self.share_config(cx);
+        cx.refresh_windows();
     }
 
     /// Sets the zoom of the interface, in the limits, and saves it in `config.toml` (G-98).
@@ -207,16 +239,6 @@ impl KartaroApp {
         }
         true
     }
-}
-
-/// Adds `status` to `list` at its default position: before the first column that comes after it (G-30).
-/// A column that is in the list does not move.
-pub(super) fn add_column(list: &mut Vec<Status>, status: Status) {
-    if list.contains(&status) {
-        return;
-    }
-    let pos = list.iter().position(|s| s.index() > status.index()).unwrap_or(list.len());
-    list.insert(pos, status);
 }
 
 /// `true` when the modifiers include one that a global shortcut needs (G-57).

@@ -10,6 +10,10 @@ use gpui_component::input::{Enter, Input, InputEvent, InputState, Textarea, Text
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::budget::Limit;
+use kartaro_app::workflow::{
+    self, field_prompt, follows_default, mode_name, ready_text, stage_fields, stage_name, stored_prompt,
+};
 use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{
@@ -17,11 +21,10 @@ use kartaro_core::{
     merge,
 };
 
-use super::budget::Limit;
-use super::reviewers::{ReviewerForm, stage_fields};
-use super::workflow_flow::{stage_icon, stage_name};
+use super::reviewers::ReviewerForm;
+use super::workflow_flow::stage_icon;
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
-use crate::app::autonomy::{autonomy_cards, autonomy_name};
+use crate::app::autonomy::autonomy_cards;
 use crate::app::merge::option_menu;
 use crate::app::{AgentMenu, AgentPicked, AgentPicker, KartaroApp};
 use crate::theme;
@@ -106,31 +109,6 @@ impl WorkflowForm {
 
 fn index(kind: RuleKind) -> usize {
     RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0)
-}
-
-/// The text of a prompt field: the text of the project, or the default.
-pub(super) fn field_prompt<'a>(saved: &'a str, default: &'a str) -> &'a str {
-    if saved.trim().is_empty() { default } else { saved }
-}
-
-/// The text to save. The default saves as empty, thus the project follows a later change of the default.
-fn stored_prompt(text: &str, default: &str) -> String {
-    if text.trim() == default.trim() { String::new() } else { text.trim().to_string() }
-}
-
-/// `true` when a field must show a new default: no text of the project and no edit.
-fn follows_default(saved: &str, field: &str, old_default: &str) -> bool {
-    saved.trim().is_empty() && field.trim() == old_default.trim()
-}
-
-/// The name of the mode of a stage. `None`: the default of the agent.
-pub(super) fn mode_name(mode: Option<RunMode>) -> &'static str {
-    match mode {
-        None => "Default",
-        Some(RunMode::Acp) => "Conversation",
-        Some(RunMode::Headless) => "Headless",
-        Some(_) => "Terminal",
-    }
 }
 
 impl KartaroApp {
@@ -261,11 +239,7 @@ impl KartaroApp {
         if saved.autonomy(p.agents_can_finish) == Some(mode) {
             return cx.notify();
         }
-        // A stage that is on started its cards already.
-        let count = RuleKind::ALL
-            .into_iter()
-            .filter(|kind| mode != Autonomy::Off && !saved.rule(*kind).enabled)
-            .try_fold(0, |sum, kind| self.svc.count_rule_cards(&key, kind).map(|n| sum + n));
+        let count = kartaro_app::autonomy::ready_cards(&self.svc, &key, saved, mode);
         match count {
             Ok(0) => self.save_autonomy(mode, cx),
             Ok(count) => {
@@ -285,7 +259,7 @@ impl KartaroApp {
         };
         let setup = self.config.autonomy_setup(mode, &author);
         if self.write(cx, |svc| svc.set_autonomy(&Actor::Human, &key, &setup)) {
-            self.notice(format!("Autonomy: {}", autonomy_name(mode)), cx);
+            self.notice(format!("Autonomy: {}", kartaro_app::autonomy::name(mode)), cx);
         }
         self.reload_workflow();
         cx.notify();
@@ -296,8 +270,8 @@ impl KartaroApp {
         let form = &self.workflow_form;
         let current = form.saved.autonomy(agents_can_finish);
         let text = match current {
-            None => "Custom: you changed the settings below. A preset keeps your agents, prompts and budgets.",
-            Some(_) => "A preset changes the settings below. It keeps your agents, prompts and budgets.",
+            None => workflow::CUSTOM_NOTE,
+            Some(_) => workflow::PRESET_NOTE,
         };
         let mut group =
             v_flex().gap_2().child(autonomy_cards(current, false, Self::pick_autonomy, cx)).child(hint(text, cx));
@@ -350,7 +324,7 @@ impl KartaroApp {
         if self.config.proposed_headless(&agent).is_some() {
             text += &format!(
                 " Kartaro can permit file changes, all git commands and its own tools for {}, in all the projects.",
-                self.agent_label(&agent)
+                self.names().cli(&agent)
             );
             buttons = buttons.child(Button::new("permit-headless").label("Permit").outline().small().on_click(
                 cx.listener(move |this, _, window, cx| {
@@ -391,13 +365,7 @@ impl KartaroApp {
     /// The labels and the values of a menu of agents. `current` stays in the list when it is hidden
     /// or not installed.
     pub(in crate::app) fn agent_options(&self, current: &str) -> Vec<(String, String)> {
-        let shown = self.config.run_agents();
-        let mut agents = self.config.all_agents();
-        agents.retain(|agent| agent.0 == current || shown.contains(agent));
-        if !current.is_empty() && !agents.iter().any(|(bin, _)| bin == current) {
-            agents.push((current.to_string(), current.to_string()));
-        }
-        agents.into_iter().map(|(bin, name)| (name, bin)).collect()
+        kartaro_app::agents::options(&self.config, current)
     }
 
     /// "Agents by card" (P-41): the saved routes in their order, then the fields of a new one.
@@ -405,19 +373,10 @@ impl KartaroApp {
         let form = &self.workflow_form;
         let muted = cx.theme().muted_foreground;
         let count = form.saved.routes.len();
-        let mut items = vec![hint(
-            "The first row that matches a card selects the author. Without a match, the agent of the stage works. \
-             An agent selected on the card always wins. The reviewer does not change.",
-            cx,
-        )];
+        let mut items = vec![hint(workflow::ROUTES_NOTE, cx)];
         for (i, route) in form.saved.routes.iter().enumerate() {
-            let mut when = Vec::new();
-            if !route.tag.is_empty() {
-                when.push(format!("#{}", route.tag));
-            }
-            when.extend(route.priority.map(|p| format!("P{p}")));
             let cards = form.route_cards.get(i).copied().unwrap_or(0);
-            let mut agent = self.agent_name(&route.choice.agent, route.choice.member);
+            let mut agent = self.names().agent(&route.choice.agent, route.choice.member);
             if !route.choice.options().is_empty() {
                 agent += &format!(" · {}", route.choice.options());
             }
@@ -465,7 +424,7 @@ impl KartaroApp {
                     .gap_2()
                     .py_1p5()
                     .text_sm()
-                    .child(div().w(px(150.)).flex_none().truncate().child(when.join(" and ")))
+                    .child(div().w(px(150.)).flex_none().truncate().child(workflow::route_text(route)))
                     .child(Icon::new(IconName::ArrowRight).xsmall().text_color(muted))
                     .child(div().flex_1().min_w_0().truncate().child(agent))
                     .child(div().flex_none().text_xs().text_color(muted).child(format!("{cards} in Todo")))
@@ -507,19 +466,7 @@ impl KartaroApp {
 
     /// The agent of a stage: its profile, or the name of the CLI.
     pub(super) fn choice_label(&self, choice: &AgentChoice) -> String {
-        if choice.member.is_some() {
-            return self.agent_name(&choice.agent, choice.member);
-        }
-        match (choice.agent.is_empty(), choice.profile.is_empty()) {
-            (true, _) => self.agent_label(&self.config.default_agent()),
-            (_, true) => self.agent_label(&choice.agent),
-            _ => format!("{} · {}", self.agent_label(&choice.agent), choice.profile),
-        }
-    }
-
-    /// The name of an agent in the UI.
-    pub(in crate::app) fn agent_label(&self, bin: &str) -> String {
-        self.config.all_agents().into_iter().find(|(b, _)| b == bin).map_or(bin.to_string(), |(_, name)| name)
+        workflow::choice_label(&self.names(), choice)
     }
 
     /// The options of the selected stage.
@@ -532,15 +479,7 @@ impl KartaroApp {
         let mut rule = shown.rule(kind).clone();
         let (choice_of, mode_of, prompt_of) = stage_fields(&mut shown, kind, reviewer);
         (rule.choice, rule.mode, rule.prompt) = (choice_of.clone(), *mode_of, prompt_of.clone());
-        let text = match kind {
-            RuleKind::Work => {
-                "Starts when a card is in Todo and waits on no other card. Writes the code and moves the card to Review."
-            }
-            RuleKind::Changes => {
-                "Starts when a card goes from Review back to Todo. Reads the comments and changes the code."
-            }
-            RuleKind::Review => "Starts when a card goes to Review. Reads the code and writes a comment.",
-        };
+        let text = workflow::stage_text(kind);
         let mut items = Vec::new();
 
         if kind == RuleKind::Changes {
@@ -550,9 +489,7 @@ impl KartaroApp {
                     this.change_workflow(|wf| wf.keep_conversation = on, cx);
                 }),
             );
-            let text = "The agent that did the work gets the changes. Kartaro closes its terminal first. \
-                        Without a conversation to continue, the agent of Author starts a new one.";
-            items.push(setting_row("Continue the conversation", Some(text), switch, cx));
+            items.push(setting_row("Continue the conversation", Some(workflow::KEEP_NOTE), switch, cx));
         }
 
         if kind == RuleKind::Review {
@@ -562,13 +499,7 @@ impl KartaroApp {
                     this.change_workflow(|wf| wf.auto_approve = on, cx);
                 }),
             );
-            let text = if self.workflow_form.saved.extra_reviewers.is_empty() {
-                "When the reviewer approves, Kartaro merges the card into the base branch and moves it to Done. \
-                 It does not push. Off: you approve."
-            } else {
-                "When all the reviewers approve, Kartaro merges the card into the base branch and moves it to Done. \
-                 It does not push. Off: you approve."
-            };
+            let text = workflow::approve_text(&self.workflow_form.saved);
             items.push(setting_row("Approve automatically", Some(text), switch, cx));
             items.push(self.reviewers_block(cx));
         }
@@ -580,9 +511,7 @@ impl KartaroApp {
                     this.change_workflow(|wf| wf.plan_same_agent = on, cx);
                 }),
             );
-            let text = "The first value for a new plan. You can change it when you create the cards. \
-                        One agent does the cards one at a time, in one conversation.";
-            items.push(setting_row("Same agent for the cards of a plan", Some(text), switch, cx));
+            items.push(setting_row("Same agent for the cards of a plan", Some(workflow::SAME_AGENT_NOTE), switch, cx));
         }
 
         // The changes have no agent of their own when they continue the conversation (P-63).
@@ -609,12 +538,7 @@ impl KartaroApp {
                 },
             ))
         }));
-        let where_text = match rule.mode {
-            None => "The default of the agent, from Agents settings: a terminal or a conversation.",
-            Some(RunMode::Headless) => "No window. The output goes to a log file.",
-            Some(RunMode::Acp) => "A conversation in Kartaro (ACP). You answer the permission requests there.",
-            Some(_) => "A terminal in Kartaro. You can talk to the agent.",
-        };
+        let where_text = workflow::mode_text(rule.mode);
         items.push(setting_block("Opens in", Some(where_text), mode, cx));
 
         let open = self.workflow_form.prompt_open;
@@ -884,11 +808,7 @@ impl KartaroApp {
         groups.push(self.stage_panel(cx));
         groups.push(self.routes_group(cx));
 
-        let rounds = if wf.review_rounds == 0 {
-            "The reviewer only comments."
-        } else {
-            "The reviewer can send a card back this many times."
-        };
+        let rounds = workflow::rounds_text(wf.review_rounds);
         let steppers = [
             Stepper {
                 id: "max-parallel",
@@ -939,9 +859,7 @@ impl KartaroApp {
         let reserve = {
             let picker = &self.workflow_form.reserve_picker;
             picker.update(cx, |picker, cx| picker.sync(&wf.reserve, None, Some(&p.key), cx));
-            let text = "Continues the work when an agent is at its usage limit. It gets the branch, the log and \
-                        the notes, but not the conversation. The reserve agent of a member comes first.";
-            setting_block("Reserve agent", Some(text), picker.clone(), cx)
+            setting_block("Reserve agent", Some(workflow::RESERVE_NOTE), picker.clone(), cx)
         };
         let limits = rows(
             [
@@ -957,12 +875,6 @@ impl KartaroApp {
         groups.push(settings_group(Icon::new(Lucide::Gauge), "Limits", limits, cx));
         page(groups)
     }
-}
-
-/// The question before a change that starts agents.
-fn ready_text(count: usize) -> String {
-    let cards = if count == 1 { "1 card is".to_string() } else { format!("{count} cards are") };
-    format!("{cards} ready and will start agents now.")
 }
 
 /// One number of the limits.
@@ -989,29 +901,4 @@ fn banner(icon: Icon, text: String, action: impl IntoElement, color: Hsla) -> An
         .child(div().flex_1().min_w_0().text_sm().child(text))
         .child(div().flex_none().child(action))
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_field_with_no_text_of_the_project_shows_the_default() {
-        assert_eq!(field_prompt("", "Default"), "Default");
-        assert_eq!(field_prompt("Own", "Default"), "Own");
-    }
-
-    #[test]
-    fn the_default_saves_as_empty() {
-        assert_eq!(stored_prompt("Default\n", "Default"), "");
-        assert_eq!(stored_prompt("  ", "Default"), "");
-        assert_eq!(stored_prompt("Own\n", "Default"), "Own");
-    }
-
-    #[test]
-    fn only_a_field_with_no_text_and_no_edit_follows_a_new_default() {
-        assert!(follows_default("", "Old", "Old"));
-        assert!(!follows_default("", "Old and an edit", "Old"));
-        assert!(!follows_default("Own", "Own", "Old"));
-    }
 }

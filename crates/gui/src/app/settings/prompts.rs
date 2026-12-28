@@ -6,43 +6,12 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::settings::prompt_text;
 use kartaro_core::prompts::PromptKind;
 
 use super::agents::name_cell;
 use super::{differs, hint, page, rows, settings_group};
 use crate::app::KartaroApp;
-
-/// The name of a prompt and the text that tells when Kartaro uses it.
-fn describe(kind: PromptKind) -> (&'static str, &'static str) {
-    match kind {
-        PromptKind::Task => ("Work on a card", "For \"Run agent\" and \"Copy prompt for\". {ref} is the card."),
-        PromptKind::Work => ("Author", "For a new card in Todo. {ref} is the card."),
-        PromptKind::Changes => ("Changes", "For a card that comes back from Review. {ref} is the card."),
-        PromptKind::Review => (
-            "Reviewer",
-            "For a card in Review. {ref} is the card. The agent must call review_task to give its verdict.",
-        ),
-        PromptKind::Resume => (
-            "Start over",
-            "Goes after the prompt when an agent starts again on a card with a new conversation. {ref} is the card.",
-        ),
-        PromptKind::Continue => {
-            ("Continue", "For an agent that continues its conversation after a stop or an answer. {ref} is the card.")
-        }
-        PromptKind::PlanContinue => (
-            "Continue a plan",
-            "For an agent that continues its conversation before it sent a plan. {plan} is the number of the plan.",
-        ),
-        PromptKind::PlanChanges => (
-            "Changes to a plan",
-            "For \"Ask for changes\" on the page of a plan. {plan} is the number of the plan. The agent must call get_plan and propose_plan.",
-        ),
-        PromptKind::Plan => (
-            "Plan with agent",
-            "{goal} is your goal, {plan} is the number of the plan, {project} is the project. The agent must call propose_plan.",
-        ),
-    }
-}
 
 impl KartaroApp {
     pub(super) fn render_prompts_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -130,7 +99,7 @@ impl KartaroApp {
         for &kind in kinds {
             let i = kind as usize;
             let Some(input) = self.default_prompt_inputs.get(i) else { continue };
-            let (label, note) = describe(kind);
+            let (label, note) = prompt_text(kind);
             let custom = self.config.prompts.contains_key(kind.as_str());
             let row = v_flex()
                 .gap_1p5()

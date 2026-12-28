@@ -7,26 +7,6 @@ pub(super) fn list_value(input: &Entity<InputState>, cx: &gpui::App) -> Vec<Stri
     split_list(&input.read(cx).value())
 }
 
-/// Splits a comma separated list. Empty items are removed.
-pub(super) fn split_list(text: &str) -> Vec<String> {
-    text.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
-}
-
-/// A title without the Markdown marks of its code words: `` `ring` `` shows as `ring` (G-133).
-/// A mark with no pair stays.
-pub(crate) fn plain_title(title: &str) -> String {
-    let parts: Vec<&str> = title.split('`').collect();
-    match parts.as_slice() {
-        [start @ .., last] if parts.len().is_multiple_of(2) => format!("{}`{last}", start.concat()),
-        _ => parts.concat(),
-    }
-}
-
-/// The text of a title field on one line. The field wraps, so a paste can put line breaks in it.
-pub(super) fn one_line(text: &str) -> String {
-    text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(" ")
-}
-
 /// A small muted label above a group of fields.
 pub(super) fn section_label(text: &'static str, cx: &gpui::App) -> impl IntoElement + use<> {
     div().text_xs().font_weight(FontWeight::MEDIUM).text_color(cx.theme().muted_foreground).child(text)
@@ -147,26 +127,4 @@ pub(crate) fn owner_mark(owner: &str, id: impl Into<gpui::ElementId>, cx: &gpui:
 pub(crate) fn tooltip_text(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
     let text: SharedString = text.into();
     move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{one_line, plain_title};
-
-    #[test]
-    fn one_line_joins_the_lines() {
-        assert_eq!(one_line(" Fix the\r\n\n  login \n"), "Fix the login");
-        assert_eq!(one_line("a  b"), "a  b");
-        assert_eq!(one_line(" \n "), "");
-    }
-
-    #[test]
-    fn plain_title_removes_only_pairs() {
-        assert_eq!(plain_title("Upgrade `ring` to 0.17"), "Upgrade ring to 0.17");
-        assert_eq!(plain_title("`a` and `b`"), "a and b");
-        assert_eq!(plain_title("A lone ` mark"), "A lone ` mark");
-        assert_eq!(plain_title("`a` and ` b"), "a and ` b");
-        assert_eq!(plain_title("no code"), "no code");
-        assert_eq!(plain_title(""), "");
-    }
 }

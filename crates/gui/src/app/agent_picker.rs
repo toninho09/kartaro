@@ -402,14 +402,14 @@ impl AgentPicker {
         let members: Vec<(String, i64)> = match self.project.as_deref().filter(|_| self.team) {
             Some(project) => {
                 let team = app.team_of(project).into_iter();
-                team.map(|m| (app.agent_name("", Some(m.id)), m.id)).collect()
+                team.map(|m| (app.names().agent("", Some(m.id)), m.id)).collect()
             }
             None => Vec::new(),
         };
         let label = match (&empty, member.and_then(|id| app.member_of(id))) {
             (_, Some(member)) => member.name.clone(),
             (Some(name), None) if current.is_empty() => name.clone(),
-            _ => app.agent_label(&current),
+            _ => app.names().cli(&current),
         };
         // The empty choice stays first, then the members, then the CLIs.
         if let Some(name) = &empty {
@@ -461,7 +461,7 @@ impl Render for AgentPicker {
         // A member has a closed preset: a short text shows it, with no fields (P-138).
         if self.choice.member.is_some() {
             let preset = app.member_preset(&self.choice);
-            let mut text = app.agent_label(&preset.agent);
+            let mut text = app.names().cli(&preset.agent);
             if !preset.options().is_empty() {
                 text += &format!(" · {}", preset.options());
             }

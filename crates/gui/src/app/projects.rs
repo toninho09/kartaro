@@ -7,7 +7,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::{ActiveTheme, Disableable, Sizable, WindowExt, h_flex, v_flex};
 
-use kartaro_core::config::GuiConfig;
+use kartaro_app::projects::{Section, sections};
 use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, Project};
 
@@ -17,36 +17,11 @@ use super::palette::Cmd;
 
 const DIALOG_W: f32 = 420.;
 
-/// A section of the projects in the switcher.
-#[derive(Clone, PartialEq, Eq)]
-pub(super) enum Section {
-    Pinned,
-    Group(String),
-    /// The projects with no group (PROJECTS).
-    Ungrouped,
-}
-
 /// The project that the delete dialog deletes.
 pub(super) struct DeleteProject {
     key: String,
     name: String,
     tasks: usize,
-}
-
-/// The sections of the switcher with the projects that match `query` (lower case).
-fn sections<'a>(projects: &'a [Project], gui: &GuiConfig, query: &str) -> Vec<(Section, Vec<&'a Project>)> {
-    let found =
-        |p: &Project| query.is_empty() || p.name.to_lowercase().contains(query) || p.key.to_lowercase().contains(query);
-    let pick = |keep: &dyn Fn(&Project) -> bool| -> Vec<&'a Project> {
-        projects.iter().filter(|p| keep(p) && found(p)).collect()
-    };
-    let mut sections = vec![(Section::Pinned, pick(&|p| gui.is_pinned(&p.key)))];
-    for g in &gui.groups {
-        let members = pick(&|p| !gui.is_pinned(&p.key) && g.projects.contains(&p.key));
-        sections.push((Section::Group(g.name.clone()), members));
-    }
-    sections.push((Section::Ungrouped, pick(&|p| !gui.is_pinned(&p.key) && gui.group_of(&p.key).is_none())));
-    sections
 }
 
 impl KartaroApp {
@@ -221,11 +196,7 @@ impl KartaroApp {
 
     fn render_delete_project(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(d) = &self.delete_project else { return div().into_any_element() };
-        let tasks = match d.tasks {
-            0 => "The project has no tasks.".to_string(),
-            1 => "1 task, its comments and its files go away.".to_string(),
-            n => format!("{n} tasks, their comments and their files go away."),
-        };
+        let tasks = kartaro_app::settings::delete_text(d.tasks);
         let muted = cx.theme().muted_foreground;
         v_flex()
             .gap_3()
@@ -270,29 +241,5 @@ impl KartaroApp {
             window.close_dialog(cx);
             cx.notify();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_number_keys_use_the_pins_then_the_groups() {
-        let mut svc = kartaro_core::Service::open_in_memory().unwrap();
-        for key in ["api", "web", "app", "ops"] {
-            svc.create_project(key, key).unwrap();
-        }
-        let projects = svc.list_projects().unwrap();
-        let mut gui = GuiConfig::default();
-        gui.toggle_pin("ops");
-        gui.save_group(None, "Work").unwrap();
-        gui.set_group("web", Some("Work"));
-        let keys = |query: &str| {
-            let list = sections(&projects, &gui, query).into_iter().flat_map(|(_, list)| list);
-            list.map(|p| p.key.clone()).collect::<Vec<_>>()
-        };
-        assert_eq!(keys(""), ["ops", "web", "api", "app"]);
-        assert_eq!(keys("ap"), ["api", "app"]);
     }
 }

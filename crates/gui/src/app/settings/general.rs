@@ -6,6 +6,7 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_app::commands::theme_label;
 use kartaro_core::config::{
     self, CODE_FONT_SIZES, GuiConfig, MenuBarFormat, NotificationKind, TERMINAL_FONT_SIZES, TERMINAL_IDLE_SECONDS,
     TalkDetail, ThemeChoice, ZOOMS,
@@ -233,7 +234,7 @@ impl KartaroApp {
                 ThemeChoice::System => gpui_kit_assets::IconName::Monitor.into(),
             };
             themes = themes.child(
-                choice(("theme", i), theme::label(item), self.theme == item)
+                choice(("theme", i), theme_label(item), self.theme == item)
                     .icon(icon)
                     .on_click(cx.listener(move |this, _, window, cx| this.set_theme(item, window, cx))),
             );

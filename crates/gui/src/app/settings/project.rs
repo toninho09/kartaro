@@ -12,9 +12,9 @@ use kartaro_core::{Actor, Status};
 
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::KartaroApp;
-use crate::app::projects::Section;
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::projects::Section;
 
 impl KartaroApp {
     pub(super) fn render_project_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -66,7 +66,7 @@ impl KartaroApp {
         let ring = cx.theme().foreground;
         let colors = h_flex().gap_1p5().children(
             std::iter::once(("From key", ""))
-                .chain(crate::app::switcher::COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS))
+                .chain(kartaro_app::palette::COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS))
                 .enumerate()
                 .map(|(i, (label, color))| {
                     let picked = p.color == color;
@@ -322,7 +322,7 @@ impl KartaroApp {
                             // The list comes from the config, so two clicks before a render do not lose one change.
                             let mut next = this.config.gui.columns_for(&key);
                             if *value {
-                                crate::app::prefs::add_column(&mut next, status);
+                                kartaro_app::settings::add_column(&mut next, status);
                             } else {
                                 next.retain(|s| *s != status);
                             }

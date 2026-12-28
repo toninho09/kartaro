@@ -1,4 +1,4 @@
-//! The secrets of the integrations in `secrets.toml` of the data folder (P-116). Only the user can read
+//! The secrets of the integrations and of the web interface in `secrets.toml` of the data folder (P-116). Only the user can read
 //! the file. No error and no `Debug` text has a value of the file.
 
 use std::collections::BTreeMap;
@@ -16,11 +16,19 @@ pub enum Secret {
     SlackBotToken,
     NtfyTopic,
     NtfyToken,
+    /// The login of the web interface (P-152).
+    WebToken,
 }
 
 impl Secret {
-    pub const ALL: [Self; 5] =
-        [Self::TelegramToken, Self::SlackWebhook, Self::SlackBotToken, Self::NtfyTopic, Self::NtfyToken];
+    pub const ALL: [Self; 6] = [
+        Self::TelegramToken,
+        Self::SlackWebhook,
+        Self::SlackBotToken,
+        Self::NtfyTopic,
+        Self::NtfyToken,
+        Self::WebToken,
+    ];
 
     /// The key in the file.
     fn key(self) -> &'static str {
@@ -30,6 +38,7 @@ impl Secret {
             Self::SlackBotToken => "slack_bot_token",
             Self::NtfyTopic => "ntfy_topic",
             Self::NtfyToken => "ntfy_token",
+            Self::WebToken => "web_token",
         }
     }
 }

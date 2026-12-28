@@ -1,6 +1,7 @@
 //! The menus of a card: status, priority and the context menu.
 
 use super::*;
+use kartaro_app::agents::RunTarget;
 use kartaro_core::RuleKind;
 
 /// A menu button for the status. `on_pick` runs with the selected status.
@@ -68,7 +69,7 @@ pub(in crate::app) fn priority_menu(
 
 /// The icon of a status in a menu. A menu item draws its icon in the text color, thus it has no status color.
 fn status_menu_icon(status: Status) -> Icon {
-    Icon::new(theme::status_icon_name(status))
+    theme::lucide(kartaro_app::marks::status_icon(status))
 }
 
 /// The items of a card menu: "Copy reference", "Copy as Markdown", "Open in floating window",
@@ -105,7 +106,7 @@ pub(in crate::app) fn fill_task_menu(
     let send = app.upgrade().and_then(|a| {
         let a = a.read(cx);
         let rule = a.svc.send_rule(&reference).or_log("read.send_rule").flatten()?;
-        let active = a.board_runs.values().any(|r| r.reference == reference && r.state.active());
+        let active = a.runs.cards.values().any(|r| r.reference == reference && r.state.active());
         Some((rule, active))
     });
     if let Some((rule, active)) = send {
@@ -123,7 +124,11 @@ pub(in crate::app) fn fill_task_menu(
     let run_app = app.clone();
     let agents = app.upgrade().map(|a| {
         let config = &a.read(cx).config;
-        config.run_agents().into_iter().map(|(bin, name)| (run_modes(config, &bin), bin, name)).collect::<Vec<_>>()
+        config
+            .run_agents()
+            .into_iter()
+            .map(|(bin, name)| (run_modes(config, &bin, true), bin, name))
+            .collect::<Vec<_>>()
     });
     let mut agents = agents.unwrap_or_default();
     // The member of the card comes first: its CLI runs as the member (P-133).
@@ -135,7 +140,7 @@ pub(in crate::app) fn fill_task_menu(
         a.config.run_agents().iter().any(|(own, _)| *own == bin).then_some((bin, member.name))
     });
     if let Some((bin, name)) = member {
-        let modes = app.upgrade().map(|a| run_modes(&a.read(cx).config, &bin)).unwrap_or_default();
+        let modes = app.upgrade().map(|a| run_modes(&a.read(cx).config, &bin, true)).unwrap_or_default();
         agents.insert(0, (modes, bin, name));
     }
     let run_ref = reference;

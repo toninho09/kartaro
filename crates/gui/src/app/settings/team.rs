@@ -7,16 +7,15 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::settings::{uses_routes, uses_text};
+use kartaro_app::workflow::member_agent_text;
 use kartaro_core::journal::OrLog;
-use kartaro_core::{Actor, AgentChoice, Member, MemberDraft, MemberUses, RuleKind};
+use kartaro_core::{Actor, AgentChoice, Member, MemberDraft};
 
 use super::team_memory::MemberMemory;
 use super::{hint, page, rows, setting_block, settings_group};
 use crate::app::{AgentMenu, AgentPicker, KartaroApp};
 use crate::theme;
-
-/// The uses of a kind that the dialog "Archive" names. It counts the other ones.
-const USES_SHOWN: usize = 8;
 
 pub(in crate::app) struct TeamForm {
     /// The members of the project of the settings.
@@ -74,54 +73,6 @@ impl TeamForm {
             reserve: self.reserve_picker.read(cx).choice.clone(),
             guideline: self.guideline.read(cx).value().trim().to_string(),
         }
-    }
-}
-
-/// `a, b and 3 more`.
-fn names(items: &[String]) -> String {
-    let shown = items.iter().take(USES_SHOWN).cloned().collect::<Vec<_>>().join(", ");
-    match items.len().saturating_sub(USES_SHOWN) {
-        0 => shown,
-        more => format!("{shown} and {more} more"),
-    }
-}
-
-/// What the dialog "Archive" says about the uses of a member. `routes` has the tag or priority of each
-/// rule of "Agents by card".
-fn uses_text(uses: &MemberUses, routes: &[String]) -> String {
-    let rules: Vec<String> = uses
-        .rules
-        .iter()
-        .map(|kind| match kind {
-            RuleKind::Work => "Work".into(),
-            RuleKind::Review => "Reviewer".into(),
-            RuleKind::Changes => "Changes".into(),
-        })
-        .collect();
-    let schedules: Vec<String> = uses.schedules.iter().map(|(_, name)| name.clone()).collect();
-    let kinds = [
-        ("Cards", &uses.cards[..]),
-        ("Workflow rules", &rules),
-        ("Agents by card (the rule is removed)", routes),
-        ("Reviewers", &uses.reviewers),
-        ("Schedules", &schedules),
-    ];
-    let lines: Vec<String> = kinds
-        .iter()
-        .filter(|(_, items)| !items.is_empty())
-        .map(|(label, items)| format!("{label}: {}.", names(items)))
-        .collect();
-    let notes = "Its notes and its history stay, and you can restore it.";
-    if lines.is_empty() {
-        format!("Nothing uses this member. {notes}")
-    } else {
-        // The list of the cards also has the cards where the member is only a reviewer.
-        let reviews = if uses.cards.is_empty() {
-            ""
-        } else {
-            "A card that has the member as reviewer ignores the member until you restore it.\n"
-        };
-        format!("These uses go back to the default agent:\n{}\n{reviews}{notes}", lines.join("\n"))
     }
 }
 
@@ -204,17 +155,7 @@ impl KartaroApp {
             Err(e) => return self.error(e.to_string(), cx),
         };
         let workflow = self.svc.workflow(&key).or_log("read.workflow").unwrap_or_default();
-        let routes: Vec<String> = uses
-            .routes
-            .iter()
-            .filter_map(|i| workflow.routes.get(*i))
-            .map(|route| match (route.tag.is_empty(), route.priority) {
-                (false, Some(p)) => format!("tag {} P{p}", route.tag),
-                (false, None) => format!("tag {}", route.tag),
-                (true, Some(p)) => format!("P{p}"),
-                (true, None) => "all cards".into(),
-            })
-            .collect();
+        let routes = uses_routes(&uses, &workflow);
         let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.write(cx, |svc| svc.archive_member(&Actor::Human, id));
             this.reload_team();
@@ -224,13 +165,7 @@ impl KartaroApp {
     }
 
     fn member_agent_text(&self, choice: &AgentChoice) -> String {
-        let or = |value: &str, default: &str| if value.is_empty() { default.to_string() } else { value.to_string() };
-        let model = or(&choice.model, "default model");
-        let effort = match choice.effort.as_str() {
-            "" => "default effort".to_string(),
-            effort => format!("effort {effort}"),
-        };
-        format!("{} · {model} · {effort}", self.choice_label(choice))
+        member_agent_text(&self.names(), choice)
     }
 
     fn member_row(&self, m: &Member, cx: &mut Context<Self>) -> AnyElement {

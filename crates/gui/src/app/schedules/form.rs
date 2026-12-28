@@ -7,8 +7,9 @@ use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaSta
 use gpui_component::switch::Switch;
 use gpui_component::time_field::{TimeField, TimeFieldState};
 use gpui_component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
+use kartaro_app::schedules;
 use kartaro_core::config::RunMode;
-use kartaro_core::schedule::{Time, civil, hour_start, local_date, local_hour, local_zone};
+use kartaro_core::schedule::{Time, local_zone};
 use kartaro_core::{Actor, AgentChoice, CardTemplate, Error, ScheduleAction, ScheduleDraft, Timing, now};
 
 use super::date_field::{DateField, time_field};
@@ -19,17 +20,6 @@ use crate::app::{KartaroApp, list_value, section_label};
 use crate::theme::px;
 
 const FORM_W: f32 = 560.;
-/// Monday is the first day. 0 = Sunday.
-const DAYS: [(u8, &str, &str); 7] = [
-    (1, "day-1", "Mon"),
-    (2, "day-2", "Tue"),
-    (3, "day-3", "Wed"),
-    (4, "day-4", "Thu"),
-    (5, "day-5", "Fri"),
-    (6, "day-6", "Sat"),
-    (0, "day-0", "Sun"),
-];
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum When {
     Once,
@@ -105,12 +95,7 @@ impl ScheduleForm {
 
     /// The next 3 starts. `None`: the values are not correct, or no start comes.
     fn next_starts(&self, cx: &App) -> Option<String> {
-        let (timing, tz) = (self.timing(cx).ok()?, local_zone());
-        timing.check().ok()?;
-        let starts = std::iter::successors(timing.next(now(), &tz), |at| timing.next(*at, &tz));
-        let starts: Vec<String> =
-            starts.take(3).map(|at| civil(at, &tz).strftime("%a, %b %-d %H:%M").to_string()).collect();
-        (!starts.is_empty()).then(|| format!("Next: {}", starts.join(" · ")))
+        schedules::next_starts(&self.timing(cx).ok()?, now(), &local_zone())
     }
 
     fn draft(&self, cx: &gpui::App) -> Result<ScheduleDraft, Error> {
@@ -172,22 +157,14 @@ impl KartaroApp {
         };
         self.open_dialog(spec, window, cx);
 
-        let draft = old.unwrap_or_else(|| ScheduleDraft {
-            name: String::new(),
-            action: ScheduleAction::Card(CardTemplate::default()),
-            timing: at.map_or(Timing::Weekly { days: vec![1, 2, 3, 4, 5], hour: 9, minute: 0 }, Timing::Once),
-            catch_up: true,
-            overlap: false,
-        });
+        let draft = old.unwrap_or_else(|| schedules::new_draft(at));
         let agent = matches!(draft.action, ScheduleAction::Agent { .. });
         let (card, choice, mode, prompt) = match draft.action {
             ScheduleAction::Card(card) => (card, AgentChoice::default(), None, String::new()),
             ScheduleAction::Agent { choice, mode, prompt } => (CardTemplate::default(), choice, mode, prompt),
         };
         // The other kinds of time start with useful values.
-        let (now, tz) = (now(), local_zone());
-        // The next full hour of the local time. Some zones are not at a full hour from UTC.
-        let hour = hour_start(local_date(now, &tz), local_hour(now, &tz), &tz) + 3600;
+        let hour = schedules::next_hour(now(), &local_zone());
         let (mut date, mut start) = (hour, hour);
         let (mut days, mut time) = (vec![1, 2, 3, 4, 5], (9, 0));
         let (mut hours, mut cron) = ("24".to_string(), "0 9 1 * *".to_string());
@@ -303,8 +280,7 @@ impl KartaroApp {
         let run = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.delete_schedule(id, window, cx);
         };
-        let note = "Its history goes away. Its cards stay. You cannot undo this.";
-        self.ask_delete("Delete the schedule?", note, "Delete", run, window, cx);
+        self.ask_delete("Delete the schedule?", schedules::DELETE_NOTE, "Delete", run, window, cx);
     }
 
     fn delete_schedule(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -340,25 +316,18 @@ impl KartaroApp {
             );
         let content = if form.agent {
             let mut modes = bar();
-            for (id, label, mode) in [
-                ("mode-default", "Default", None),
-                ("mode-acp", "Conversation", Some(RunMode::Acp)),
-                ("mode-headless", "Headless", Some(RunMode::Headless)),
-            ] {
+            for (label, mode) in schedules::MODES {
                 modes = modes.child(
-                    segment(id, label, form.mode == mode, cx)
+                    segment(label, label, form.mode == mode, cx)
                         .on_click(cx.listener(move |this, _, _, cx| this.edit_schedule(cx, |f| f.mode = mode))),
                 );
             }
-            let note = "The agent works in the folder of the project, and it has no card. \
-                        It uses a slot of the workflow. {project_instructions} in the prompt adds the instructions \
-                        of the project.";
             v_flex()
                 .gap_4()
                 .child(field("Prompt", Textarea::new(&form.prompt).into_any_element(), cx))
                 .child(field("Agent", form.agent_picker.clone().into_any_element(), cx))
                 .child(field("Works in", modes.into_any_element(), cx))
-                .child(div().text_xs().text_color(muted).child(note))
+                .child(div().text_xs().text_color(muted).child(schedules::AGENT_NOTE))
         } else {
             let priority = priority_menu(form.priority, |this, p, cx| this.edit_schedule(cx, |f| f.priority = p), cx);
             let column = bar()
@@ -401,8 +370,8 @@ impl KartaroApp {
         let timing = match form.when {
             When::Weekly => h_flex()
                 .gap_2()
-                .child(bar().children(DAYS.map(|(day, id, label)| {
-                    segment(id, label, form.days.contains(&day), cx).px_2().on_click(cx.listener(
+                .child(bar().children(schedules::DAYS.map(|(day, label)| {
+                    segment(label, label, form.days.contains(&day), cx).px_2().on_click(cx.listener(
                         move |this, _, _, cx| {
                             this.edit_schedule(cx, |f| match f.days.iter().position(|d| *d == day) {
                                 Some(i) => {
@@ -441,7 +410,7 @@ impl KartaroApp {
                         this.edit_schedule(cx, |f| f.catch_up = on)
                     },
                 )),
-                "Start late, one time, when Kartaro was closed at the set time",
+                schedules::CATCH_UP,
             ))
             .child(option(
                 Switch::new("schedule-overlap").checked(form.overlap).on_click(cx.listener(
@@ -450,7 +419,7 @@ impl KartaroApp {
                         this.edit_schedule(cx, |f| f.overlap = on)
                     },
                 )),
-                "Start also when the last card or agent is not finished",
+                schedules::OVERLAP,
             ));
         let delete = form.id.map(|id| {
             Button::new("schedule-delete")

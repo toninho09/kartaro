@@ -11,6 +11,7 @@ use gpui_component::kbd::Kbd;
 use gpui_component::menu::PopupMenuItem;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::text::format_number;
 use kartaro_core::{Actor, Status};
 
 use crate::theme;
@@ -161,15 +162,15 @@ impl KartaroApp {
         let count_color = cx.theme().muted_foreground;
         let filter_count: Option<AnyElement> = (!terms.is_empty()).then(|| {
             let filtered: usize = if matches!(self.scope, Some(Scope::Inbox)) {
-                self.inbox.len()
+                self.overview.inbox.len()
             } else {
                 // The Archived column shows only some of its cards.
                 let archived = Status::Archived.index();
                 let others: usize =
-                    self.columns.iter().enumerate().filter(|(i, _)| *i != archived).map(|(_, c)| c.len()).sum();
-                others + self.archived_total
+                    self.board.columns.iter().enumerate().filter(|(i, _)| *i != archived).map(|(_, c)| c.len()).sum();
+                others + self.board.archived_total
             };
-            let text = format!("{} of {} cards", format_number(filtered), format_number(self.filter_total));
+            let text = format!("{} of {} cards", format_number(filtered), format_number(self.overview.filter_total));
             div().text_xs().text_color(count_color).child(text).into_any_element()
         });
         let suggestion_top = if terms.is_empty() { 34. } else { 64. };
@@ -377,32 +378,5 @@ impl KartaroApp {
                     },
                 ))),
         )
-    }
-}
-
-/// Formats a count with `,` between thousands: `1234` → `1,234` (G-36).
-pub(super) fn format_number(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formats_counts_with_commas() {
-        assert_eq!(format_number(0), "0");
-        assert_eq!(format_number(999), "999");
-        assert_eq!(format_number(1234), "1,234");
-        assert_eq!(format_number(6009), "6,009");
-        assert_eq!(format_number(1234567), "1,234,567");
     }
 }

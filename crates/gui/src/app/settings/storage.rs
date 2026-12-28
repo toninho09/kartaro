@@ -6,8 +6,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};
 use gpui_component::button::Button;
 use gpui_component::{Disableable, Icon, IconName, Sizable, h_flex};
+use kartaro_app::settings::{bytes, cleanup_text, limit_text};
 use kartaro_core::config::{CLEANUP_DAYS, STORAGE_LIMITS_MB};
-use kartaro_core::{Actor, Cleanup, Error, Service, StorageUse, db, size_text};
+use kartaro_core::{Actor, Cleanup, Error, Service, StorageUse, db};
 
 use super::{choice, hint, page, rows, setting_row, settings_group};
 use crate::app::KartaroApp;
@@ -22,23 +23,6 @@ pub(in crate::app) struct StorageView {
     /// What the cleanup deletes now.
     preview: Option<Cleanup>,
     busy: bool,
-}
-
-fn bytes(size: u64) -> String {
-    size_text(i64::try_from(size).unwrap_or(i64::MAX))
-}
-
-fn limit_text(mb: u64) -> String {
-    match mb {
-        0 => "No limit".into(),
-        mb if mb % 1024 == 0 => format!("{} GB", mb / 1024),
-        mb => format!("{mb} MB"),
-    }
-}
-
-fn cleanup_text(c: &Cleanup) -> String {
-    let s = |n: usize| if n == 1 { "" } else { "s" };
-    format!("{} archived card{} and {} file{} ({})", c.cards, s(c.cards), c.files, s(c.files), bytes(c.bytes))
 }
 
 impl KartaroApp {

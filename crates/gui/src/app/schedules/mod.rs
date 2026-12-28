@@ -5,32 +5,24 @@ mod calendar;
 mod date_field;
 mod form;
 
-use kartaro_core::alert::notice;
-use std::collections::HashSet;
-
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::{NotificationKind, RunMode};
-use kartaro_core::journal::{self, OrLog};
+use kartaro_core::journal::OrLog;
 use kartaro_core::schedule::{local_text, local_zone};
-use kartaro_core::{
-    Actor, RunState, Schedule, ScheduleAction, ScheduleRun, ScheduleState, SessionOwner, Timing, age, db, dispatch, now,
-};
+use kartaro_core::{Actor, Schedule, ScheduleRun, ScheduleState, age, now};
 
 use crate::app::palette::Cmd;
-use crate::app::workflow::run_icon;
 use crate::app::{KartaroApp, Scope};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::schedules::{self, HISTORY, run_text};
+use kartaro_app::work::{self, ScheduleRuns};
 
-/// The runs that the history of a schedule shows.
-const HISTORY: usize = 10;
-pub(super) use calendar::View;
 pub(super) use form::ScheduleForm;
+pub(super) use kartaro_app::schedules::View;
 
 /// The data of the schedules that the views show.
 #[derive(Default)]
@@ -42,34 +34,12 @@ pub(super) struct SchedulesView {
     /// The schedule whose history shows.
     history: Option<i64>,
     /// The agents at work and the failed agents of all the projects.
-    pub(in crate::app) runs: Vec<ScheduleRun>,
-    /// Why the queue of each run waits, by project.
-    blocked: Vec<(String, String)>,
-    /// The failed runs of the last reload. `None` before the first reload.
-    failed: Option<HashSet<i64>>,
+    pub(in crate::app) runs: ScheduleRuns,
     calendar: calendar::Calendar,
 }
 
 pub(in crate::app) fn state_icon(state: ScheduleState, cx: &gpui::App) -> Icon {
-    let state = match state {
-        ScheduleState::Queued => RunState::Queued,
-        ScheduleState::Starting | ScheduleState::Running => RunState::Running,
-        ScheduleState::Done => RunState::Done,
-        ScheduleState::Failed => RunState::Failed,
-        ScheduleState::Cancelled => RunState::Cancelled,
-        ScheduleState::Skipped => {
-            return Icon::new(Lucide::CircleDashed).xsmall().text_color(cx.theme().muted_foreground);
-        }
-    };
-    run_icon(state, cx)
-}
-
-fn run_text(run: &ScheduleRun) -> String {
-    let text = match &run.reference {
-        Some(reference) => format!("created {reference}"),
-        None => run.state.as_str().to_string(),
-    };
-    if run.reason.is_empty() { text } else { format!("{text}: {}", run.reason) }
+    theme::mark_icon(work::schedule_icon(state), cx).xsmall()
 }
 
 impl KartaroApp {
@@ -113,80 +83,12 @@ impl KartaroApp {
             })
             .collect();
         self.fill_calendar();
-        let Some(runs) = self.svc.open_schedule_runs().or_log("read.open_schedule_runs") else { return };
-        let failed = |r: &&ScheduleRun| r.state == ScheduleState::Failed;
-        let ids = runs.iter().filter(failed).map(|r| r.id).collect();
-        if let Some(old) = self.schedules.failed.replace(ids) {
-            for run in runs.iter().filter(failed).filter(|r| !old.contains(&r.id)) {
-                let title = notice::schedule_failed_title(&run.name);
-                self.notify_if(NotificationKind::ScheduleFailed, title, run.reason.clone());
-            }
-        }
-        // An agent that ended with no error is not in the list anymore.
-        for old in self.schedules.runs.iter().filter(|r| r.state.active() && !runs.iter().any(|n| n.id == r.id)) {
-            let run = journal::found("read.schedule_run", self.svc.schedule_run(old.id));
-            if let Some(run) = run.filter(|r| r.state == ScheduleState::Done) {
-                let title = format!("The schedule {} finished", run.name);
-                self.notify_if(
-                    NotificationKind::ScheduleDone,
-                    title,
-                    format!("{} in {}", self.agent_name(&run.choice.agent, run.choice.member), run.project),
-                );
-            }
-        }
-        let mut waiting: Vec<String> =
-            runs.iter().filter(|r| r.state == ScheduleState::Queued).map(|r| r.project.clone()).collect();
-        waiting.dedup();
-        self.schedules.blocked = waiting
-            .into_iter()
-            .filter_map(|key| Some((key.clone(), self.svc.schedule_blocked(&key).or_log("read.schedule_blocked")??)))
-            .collect();
-        self.schedules.runs = runs;
-    }
-
-    /// The reason of a run, or why it waits.
-    pub(in crate::app) fn schedule_run_detail(&self, run: &ScheduleRun) -> Option<String> {
-        if run.state == ScheduleState::Queued {
-            return self.schedules.blocked.iter().find(|(key, _)| *key == run.project).map(|(_, text)| text.clone());
-        }
-        (!run.reason.is_empty()).then(|| run.reason.clone())
-    }
-
-    /// The "Log", "Stop" and "Run again" buttons of the agent of a schedule. `latest`: no newer run exists.
-    pub(in crate::app) fn schedule_run_buttons(
-        &self,
-        run: &ScheduleRun,
-        latest: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let (id, schedule) = (run.id, run.schedule_id);
-        let mut buttons = Vec::new();
-        if run.started_at.is_some() && run.mode == Some(RunMode::Acp) {
-            let button = Button::new(("schedule-talk", id as u64)).label("Conversation").ghost().xsmall();
-            let show =
-                cx.listener(move |this, _, window, cx| this.show_talk_of(SessionOwner::Schedule(id), window, cx));
-            buttons.push(button.on_click(show).into_any_element());
-        } else if run.started_at.is_some() && run.reference.is_none() {
-            let log = dispatch::schedule_log_path(&db::home_dir(), id);
-            let button = Button::new(("schedule-log", id as u64)).label("Log").ghost().xsmall();
-            buttons.push(button.on_click(move |_, _, cx| cx.open_with_system(&log)).into_any_element());
-        }
-        if run.state.active() {
-            let button = Button::new(("schedule-stop", id as u64)).label("Stop").outline().xsmall();
-            let stop = cx.listener(move |this, _, _, cx| {
-                if this.write(cx, |svc| svc.cancel_schedule_run(&Actor::Human, id)) {
-                    cx.background_spawn(async move { dispatch::stop_schedule_orphan(&db::home_dir(), id) }).detach();
-                }
+        if self.schedules.runs.read(&self.svc) {
+            self.notify_new(|n, app| {
+                let agent = |r: &ScheduleRun| app.names().agent(&r.choice.agent, r.choice.member);
+                n.schedules(&app.svc, &app.config.gui, &app.schedules.runs.list, agent)
             });
-            buttons.push(button.on_click(stop).into_any_element());
-        } else if latest && run.state == ScheduleState::Failed {
-            let button = Button::new(("schedule-again", id as u64)).label("Run again").outline().xsmall();
-            let again = cx.listener(move |this, _, _, cx| {
-                this.write(cx, |svc| svc.run_schedule_now(&Actor::Human, schedule));
-            });
-            buttons.push(button.on_click(again).into_any_element());
         }
-        buttons
     }
 
     /// The tab, in place of the board.
@@ -206,10 +108,8 @@ impl KartaroApp {
                 .justify_center()
                 .gap_3()
                 .child(Icon::new(IconName::Calendar).large().text_color(muted))
-                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("No schedules yet"))
-                .child(
-                    div().text_sm().text_color(muted).child("A schedule creates a card or runs an agent at set times."),
-                )
+                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(schedules::NOTHING.0))
+                .child(div().text_sm().text_color(muted).child(schedules::NOTHING.1))
                 .child(
                     Button::new("schedules-first")
                         .label("New schedule")
@@ -251,41 +151,16 @@ impl KartaroApp {
         )
     }
 
-    /// The name of the member that the schedule `id` uses, and the name of its CLI.
-    fn schedule_member(&self, id: i64) -> Option<(String, String)> {
-        let (schedule, _) = self.schedules.list.iter().find(|(s, _)| s.id == id)?;
-        let choice = schedule.draft.action.choice();
-        self.member_label(&choice.agent, choice.member)
-    }
-
     /// When the schedules start.
     fn schedule_note(&self) -> &'static str {
-        if self.project().is_some_and(|p| p.paused) {
-            "The project is paused: the schedules create cards, but start no agents."
-        } else {
-            "The schedules start while the Kartaro window or `kartaro work` runs."
-        }
+        schedules::note(self.project().is_some_and(|p| p.paused))
     }
 
     fn render_schedule(&self, s: &Schedule, runs: &[ScheduleRun], cx: &mut Context<Self>) -> AnyElement {
         let (id, tz, now) = (s.id, local_zone(), now());
         let muted = cx.theme().muted_foreground;
         let open = self.schedules.history == Some(id);
-        let action = match &s.draft.action {
-            ScheduleAction::Card(card) => match self.schedule_member(id) {
-                Some((name, cli)) => format!("Card: {} · {name} · {cli}", card.title),
-                None => format!("Card: {}", card.title),
-            },
-            ScheduleAction::Agent { choice, .. } if choice.member.is_some() => {
-                format!("Agent: {}", self.agent_name(&choice.agent, choice.member))
-            }
-            ScheduleAction::Agent { choice, .. } if choice.agent.is_empty() => "Agent: the default agent".into(),
-            ScheduleAction::Agent { choice, .. } => format!("Agent: {}", choice.text()),
-        };
-        let next = match s.next_at {
-            Some(at) if !matches!(s.draft.timing, Timing::Once(_)) => format!(" · next {}", local_text(at, &tz)),
-            _ => String::new(),
-        };
+        let summary = schedules::summary(s, &self.names(), &tz);
         let last = runs.first().map(|run| {
             h_flex()
                 .gap_1p5()
@@ -317,7 +192,7 @@ impl KartaroApp {
                         .child(div().flex_none().text_color(muted).child(local_text(run.created_at, &tz)))
                         .child(div().flex_1().min_w_0().truncate().child(run_text(run)))
                         .children(card)
-                        .children(self.schedule_run_buttons(run, i == 0, cx))
+                        .children(self.action_buttons(work::schedule_actions(run, i == 0), cx))
                         .into_any_element()
                 })
                 .collect();
@@ -348,13 +223,7 @@ impl KartaroApp {
                             .child(
                                 div().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(s.draft.name.clone()),
                             )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(format!("{}{next} · {action}", s.draft.timing.text(&tz))),
-                            ),
+                            .child(div().truncate().text_xs().text_color(muted).child(summary)),
                     )
                     .child(Button::new(("schedule-run", id as u64)).label("Run now").ghost().small().on_click(
                         cx.listener(move |this, _, _, cx| {

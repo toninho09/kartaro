@@ -21,20 +21,6 @@ pub(super) fn card_height(status: Status) -> f32 {
     if status == Status::Doing { CARD_H + PROGRESS_H } else { CARD_H }
 }
 
-/// The text of the progress line: the first open step, else the last line of the work log (G-109).
-pub(in crate::app) fn progress_text(t: &Task) -> Option<String> {
-    if t.steps.is_empty() {
-        let line = t.last_log.as_deref()?.lines().map(str::trim).find(|l| !l.is_empty())?;
-        return Some(line.to_string());
-    }
-    let done = t.steps.iter().filter(|s| s.done).count();
-    let count = format!("{done}/{}", t.steps.len());
-    Some(match t.steps.iter().find(|s| !s.done) {
-        Some(step) => format!("{count} · {}", step.text),
-        None => count,
-    })
-}
-
 /// The number of a step of the empty state (G-45).
 pub(in crate::app) fn step_badge(n: u32, _cx: &gpui::App) -> impl IntoElement + use<> {
     let accent = theme::hex(theme::ACCENT);
@@ -323,7 +309,7 @@ pub(super) fn card(
 
     // The title shows a tooltip with the full text only when the line is cut (G-41).
     let title_truncated = Rc::new(Cell::new(false));
-    let title_text: SharedString = crate::app::widgets::plain_title(&t.title).into();
+    let title_text: SharedString = kartaro_app::text::plain_title(&t.title).into();
     let title_tooltip = title_text.clone();
     let title_measure = title_text.clone();
     let title_cell = title_truncated.clone();
@@ -419,19 +405,7 @@ pub(super) fn card(
                                     ]),
                             )
                         })
-                        .when(t.waiting, |d| {
-                            let mut parts = Vec::new();
-                            if !t.waits_on.is_empty() {
-                                parts.push(format!("Waits on {}", t.waits_on.join(", ")));
-                            }
-                            if !t.waits_on_plans.is_empty() {
-                                parts.push(format!("Waits on {}", t.plans_text()));
-                            }
-                            if t.children.0 < t.children.1 {
-                                parts.push("Waits on its subtasks".to_string());
-                            }
-                            let waits =
-                                if parts.is_empty() { "Waits on another task".to_string() } else { parts.join(". ") };
+                        .when_some(waits_text(t), |d, waits| {
                             d.child(
                                 div()
                                     .id(waiting_id)

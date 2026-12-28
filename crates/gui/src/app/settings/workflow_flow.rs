@@ -6,6 +6,7 @@ use gpui::{AnyElement, Context, FontWeight, Hsla, div};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::workflow::{mode_name, stage_name};
 use kartaro_core::{RuleKind, RunState, Status};
 
 use crate::app::KartaroApp;
@@ -22,14 +23,6 @@ const DONE_W: f32 = 72.;
 const ARROW_W: f32 = 20.;
 const COLUMN_H: f32 = 212.;
 const STAGE_H: f32 = 54.;
-
-pub(super) fn stage_name(kind: RuleKind) -> &'static str {
-    match kind {
-        RuleKind::Work => "Author",
-        RuleKind::Changes => "Changes",
-        RuleKind::Review => "Reviewer",
-    }
-}
 
 pub(super) fn stage_icon(kind: RuleKind) -> Lucide {
     match kind {
@@ -82,7 +75,7 @@ impl KartaroApp {
     /// The number of the agents of a stage that work now.
     fn stage_runs(&self, key: &str, kind: RuleKind) -> usize {
         let working = |s| matches!(s, RunState::Starting | RunState::Running | RunState::Waiting);
-        self.all_runs().filter(|r| r.project == key && r.rule == kind && working(r.state)).count()
+        self.runs.all().filter(|r| r.project == key && r.rule == kind && working(r.state)).count()
     }
 
     /// A stage: its name, its agent and its switch. A click shows its options.
@@ -98,7 +91,7 @@ impl KartaroApp {
         let on = rule.enabled;
         // The author works in Doing. That column shows its number.
         let running = if kind == RuleKind::Review { self.stage_runs(key, kind) } else { 0 };
-        let mode = super::workflow::mode_name(rule.mode);
+        let mode = mode_name(rule.mode);
         let own_agent = self.workflow_form.saved.agent_rule(kind) == kind;
         let others = self.workflow_form.saved.extra_reviewers.len();
         let agent = match own_agent {

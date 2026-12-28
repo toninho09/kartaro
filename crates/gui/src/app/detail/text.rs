@@ -1,6 +1,7 @@
 //! The text of a card: Markdown, links and references.
 
 use super::*;
+use kartaro_app::text::{Segment, safe_link, segments};
 
 /// The code lines of a line note, in mono, with a bar in the color of its side (G-80). A note on
 /// one line shows its line number; a note on many lines shows all its lines (G-82).
@@ -60,67 +61,12 @@ pub(super) fn muted(text: impl Into<SharedString>, cx: &Context<KartaroApp>) -> 
     div().text_sm().text_color(cx.theme().muted_foreground).child(text.into()).into_any_element()
 }
 
-/// One part of a text: Markdown text, or a task reference `key#number`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Segment {
-    Text(String),
-    Reference(String),
-}
-
-/// Splits `text` at task references. The pattern is `[a-z][a-z0-9_-]*#[0-9]+`.
-/// `#12` alone and `api#` stay text. Punctuation after a reference stays text.
-fn segments(text: &str) -> Vec<Segment> {
-    let bytes = text.as_bytes();
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i].is_ascii_lowercase() {
-            let mut j = i + 1;
-            while j < bytes.len() {
-                let b = bytes[j];
-                if !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') {
-                    break;
-                }
-                j += 1;
-            }
-            if j < bytes.len() && bytes[j] == b'#' {
-                let mut k = j + 1;
-                while k < bytes.len() && bytes[k].is_ascii_digit() {
-                    k += 1;
-                }
-                if k > j + 1 {
-                    if start < i {
-                        parts.push(Segment::Text(text[start..i].to_string()));
-                    }
-                    parts.push(Segment::Reference(text[i..k].to_string()));
-                    start = k;
-                    i = k;
-                    continue;
-                }
-            }
-        }
-        i += 1;
-    }
-    if start < bytes.len() {
-        parts.push(Segment::Text(text[start..].to_string()));
-    }
-    parts
-}
-
 /// Renders `text` with Markdown. Agents write the text, so a click opens only the links of `safe_link`.
 pub(in crate::app) fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>) -> TextView {
     TextView::markdown(id, text).on_link_click(|url, _, _, cx| {
         if safe_link(url) {
             cx.open_url(url);
         }
-    })
-}
-
-/// `true` for a link to the web or to an email address. Other links can start a local file or an app.
-fn safe_link(url: &str) -> bool {
-    url.split_once(':').is_some_and(|(scheme, _)| {
-        ["http", "https", "mailto"].iter().any(|allowed| scheme.eq_ignore_ascii_case(allowed))
     })
 }
 
@@ -154,38 +100,4 @@ pub(in crate::app) fn rich_text(
         }
     }
     row.into_any_element()
-}
-
-#[cfg(test)]
-pub(super) mod tests {
-    use super::{Segment, safe_link, segments};
-
-    #[test]
-    fn only_web_and_email_links_open() {
-        for url in ["https://example.com", "HTTP://example.com", "mailto:a@example.com"] {
-            assert!(safe_link(url), "{url}");
-        }
-        for url in ["file:///tmp/x.command", "ssh://host", "vscode://file/x", "/tmp/x", "docs/a.md", ""] {
-            assert!(!safe_link(url), "{url}");
-        }
-    }
-
-    #[test]
-    fn splits_task_references() {
-        assert_eq!(segments("api#12"), [Segment::Reference("api#12".into())]);
-        assert_eq!(segments("#12"), [Segment::Text("#12".into())]);
-        assert_eq!(segments("api#"), [Segment::Text("api#".into())]);
-        assert_eq!(segments("x_y-1#7"), [Segment::Reference("x_y-1#7".into())]);
-        assert_eq!(segments("api#12,"), [Segment::Reference("api#12".into()), Segment::Text(",".into())]);
-        assert_eq!(
-            segments("See api#3 and web#4."),
-            [
-                Segment::Text("See ".into()),
-                Segment::Reference("api#3".into()),
-                Segment::Text(" and ".into()),
-                Segment::Reference("web#4".into()),
-                Segment::Text(".".into()),
-            ]
-        );
-    }
 }

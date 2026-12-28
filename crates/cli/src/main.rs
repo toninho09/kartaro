@@ -82,6 +82,7 @@ fn main() -> Result<()> {
         let source = match cli.command {
             None => "gui",
             Some(Cmd::Mcp { .. }) => "mcp",
+            Some(Cmd::Serve { .. }) => "web",
             Some(_) => "cli",
         };
         journal::init(&home, source, config.log_level);
@@ -168,6 +169,7 @@ fn start(cli: Cli, started: Instant) -> Result<()> {
             }
             kartaro_gui::run(svc, opts)
         }
+        Some(Cmd::Serve { port, show_token }) => serve(&path, port, show_token)?,
         Some(Cmd::Mcp { talk }) => {
             // The event table stays small also when only agents use the database (rule 7).
             let mut svc = Service::open(&path)?;
@@ -241,6 +243,23 @@ fn restore(path: &Path, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Shows the board in a browser until the process stops (P-151).
+fn serve(db: &Path, port: u16, show_token: bool) -> Result<()> {
+    let home = db::home_dir();
+    let (token, new) = kartaro_web::token(&home)?;
+    if show_token {
+        out!("{token}");
+        return Ok(());
+    }
+    if new {
+        out!("the token of the login is {token}");
+        out!("to see it again: kartaro serve --show-token");
+    }
+    // Only this name gets the cookie of the login. The name `localhost` has the servers of the projects too.
+    let ready = |at: std::net::SocketAddr| println!("open http://kartaro.localhost:{}", at.port());
+    kartaro_web::serve(db, &home, port, ready)
+}
+
 /// Starts the headless agents of the workflows until the process stops (P-32).
 fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
     let project = project.map(|key| svc.project(&key).map(|p| p.key)).transpose()?;
@@ -309,9 +328,12 @@ fn current_identity() -> Result<String> {
 
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
-        Cmd::Mcp { .. } | Cmd::McpServe { .. } | Cmd::Doctor | Cmd::Restore { .. } | Cmd::SandboxExec { .. } => {
-            unreachable!()
-        }
+        Cmd::Mcp { .. }
+        | Cmd::McpServe { .. }
+        | Cmd::Serve { .. }
+        | Cmd::Doctor
+        | Cmd::Restore { .. }
+        | Cmd::SandboxExec { .. } => unreachable!(),
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {

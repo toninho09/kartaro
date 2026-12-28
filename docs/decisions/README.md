@@ -18,7 +18,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 
 | ID | Date | Status | Decision |
 |---|---|---|---|
-| P-01 | 2026-12-19 | Accepted | Kanban for humans and agents, like kanzo, with a native GPUI GUI. |
+| P-01 | 2026-12-19 | Accepted | Kanban for humans and agents, like kanzo, with a native GPUI GUI. P-151 adds a web interface. |
 | P-02 | 2026-12-19 | Changed | macOS only in v1. Replaced by G-95. |
 | P-03 | 2026-12-19 | Accepted | Seven fixed columns, with `awaiting_human`. |
 | P-04 | 2026-12-19 | Accepted | After the human answers, the task goes back to `doing` with the same agent. |
@@ -227,6 +227,17 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-42 | 2026-12-25 | Accepted | The sandbox closes the services of the system, and the CLIs of the keyring keep the session D-Bus. |
 | A-43 | 2026-12-25 | Accepted | A hostile agent proves the sandbox, and CI cannot skip it. |
 | A-44 | 2026-12-27 | Accepted | The human can block programs in the sandbox. |
+| A-45 | 2026-12-27 | Accepted | The code that the interfaces share is in `kartaro-app`. |
+| A-46 | 2026-12-27 | Accepted | A save of `config.toml` writes only the changed values. |
+| A-47 | 2026-12-28 | Accepted | One source for the look of the two interfaces. |
+| A-48 | 2026-12-28 | Accepted | The browser sends each write to one address and reads the page again. |
+| A-49 | 2026-12-28 | Accepted | The browser saves a property at once and keeps the texts that are not saved. |
+| A-50 | 2026-12-28 | Accepted | Markdown becomes HTML from its tree, with a limit. |
+| A-51 | 2026-12-28 | Accepted | The server makes the diff, in parts and with a time limit for its colors. |
+| A-52 | 2026-12-28 | Accepted | The long git work runs in the server, only for the code that the human saw. |
+| A-53 | 2026-12-28 | Accepted | The browser reads a conversation in parts, over one connection. |
+| A-54 | 2026-12-28 | Accepted | The browser saves each field of a draft by itself. |
+| A-55 | 2026-12-28 | Accepted | The GUI and the browser follow `config.toml`. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -470,3 +481,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-146 | 2026-12-28 | Accepted | Cursor CLI through ACP gives the names of the models and a separate effort. |
 | P-147 | 2026-12-28 | Accepted | Grok is an agent. Cursor CLI trusts the folder through ACP. |
 | P-148 | 2026-12-28 | Accepted | The field "Effort" shows only the efforts of the model. The default effort applies only with the default model. |
+| P-149 | 2026-12-28 | Accepted | `kartaro serve` starts the agents of the workflows. |
+| P-150 | 2026-12-28 | Accepted | The browser does not change what runs on the computer. |
+| P-151 | 2026-12-27 | Accepted | A web interface next to the native GUI, first to read only. |
+| P-152 | 2026-12-27 | Accepted | The web interface always needs a token and listens only on this computer. |
+| P-153 | 2026-12-28 | Accepted | The web interface becomes the same as the GUI. |

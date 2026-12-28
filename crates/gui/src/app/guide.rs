@@ -5,7 +5,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::journal::OrLog;
+use kartaro_app::clis::AgentCli;
+use kartaro_app::guide::{self, FirstPlan, Guide, STEPS};
 use kartaro_core::{PlanState, Status};
 
 use super::board::card::{hero_icon, step_badge};
@@ -15,56 +16,12 @@ use super::{KartaroApp, Scope};
 use crate::theme;
 use crate::theme::px;
 
-/// The number of steps of the guide.
-pub(super) const STEPS: usize = 3;
-
-/// The first plan of the project of the guide.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum FirstPlan {
-    #[default]
-    None,
-    /// The newest plan that is not approved, with its state.
-    Open(i64, PlanState),
-    /// A plan has cards.
-    Created,
-}
-
-impl FirstPlan {
-    /// `plans`: the plans of the project, newest first (`Service::project_plans`).
-    fn of(plans: impl IntoIterator<Item = (i64, PlanState)>) -> Self {
-        let mut first = FirstPlan::None;
-        for (id, state) in plans {
-            if state == PlanState::Approved {
-                return FirstPlan::Created;
-            }
-            if first == FirstPlan::None && state != PlanState::Discarded {
-                first = FirstPlan::Open(id, state);
-            }
-        }
-        first
-    }
-}
-
 /// What the guide knows about its project. A reload reads it.
 #[derive(Default)]
 pub(super) struct GuideState {
     /// The project of the guide. `None`: the newest project.
     pub project_id: Option<i64>,
-    /// The key and the name of the project.
-    project: Option<(String, String)>,
-    /// The project has a folder that exists.
-    linked: bool,
-    plan: FirstPlan,
-}
-
-/// The steps that are done, in order.
-fn steps(agent: bool, linked: bool, plan: FirstPlan) -> [bool; STEPS] {
-    [agent, linked, plan == FirstPlan::Created]
-}
-
-/// `true` when the guide opens by itself at the start: the user has no project (G-155, G-159).
-pub(super) fn opens_by_itself(projects: usize) -> bool {
-    projects == 0
+    guide: Guide,
 }
 
 impl KartaroApp {
@@ -102,28 +59,16 @@ impl KartaroApp {
         if !self.guide_active() && self.scope != Some(Scope::Guide) {
             return;
         }
-        let saved = self.projects.iter().find(|p| Some(p.id) == self.guide.project_id);
-        let project = saved.or_else(|| self.projects.iter().max_by_key(|p| p.id));
-        self.guide = match project {
-            Some(p) => GuideState {
-                project_id: Some(p.id),
-                project: Some((p.key.clone(), p.name.clone())),
-                linked: self.svc.repo_path(&p.key).or_log("read.repo_path").flatten().is_some(),
-                plan: FirstPlan::of(
-                    self.svc
-                        .project_plans(p.id)
-                        .or_log("read.project_plans")
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|p| (p.plan.id, p.plan.state)),
-                ),
-            },
-            None => GuideState::default(),
-        };
+        let guide = Guide::read(&self.svc, &self.projects, self.guide.project_id);
+        self.guide = GuideState { project_id: guide.project.as_ref().map(|p| p.id), guide };
+    }
+
+    fn agent_clis(&self) -> Vec<AgentCli> {
+        self.agents.iter().map(|row| row.cli.clone()).collect()
     }
 
     fn guide_steps(&self) -> [bool; STEPS] {
-        steps(self.agents.iter().any(|a| a.connected()), self.guide.linked, self.guide.plan)
+        self.guide.guide.steps(&self.agent_clis())
     }
 
     /// The number of steps that are done.
@@ -135,18 +80,15 @@ impl KartaroApp {
         let done = self.guide_steps();
         let current = done.iter().position(|done| !done);
         let muted = cx.theme().muted_foreground;
-        let (title, text) = match current {
-            Some(_) => ("Getting started", "One board for you and your agents. Three steps to your first plan."),
-            None => ("You are ready", "Your first plan has its cards. This is how the work continues."),
-        };
+        let (title, text) = guide::heading(current.is_none());
         let agent = self.render_guide_agent(done[0], cx);
         let project = self.render_guide_project(cx);
         let plan = self.render_guide_plan(done[0] && done[1], cx);
         let steps = v_flex()
             .gap_4()
-            .child(guide_step(1, "Connect an agent", done[0], current == Some(0), agent, cx))
-            .child(guide_step(2, "Create a project", done[1], current == Some(1), project, cx))
-            .child(guide_step(3, "Make the first plan", done[2], current == Some(2), plan, cx));
+            .child(guide_step(1, guide::NAMES[0], done[0], current == Some(0), agent, cx))
+            .child(guide_step(2, guide::NAMES[1], done[1], current == Some(1), project, cx))
+            .child(guide_step(3, guide::NAMES[2], done[2], current == Some(2), plan, cx));
         let next = current.is_none().then(|| self.render_guide_next(cx));
         let close = Button::new("guide-close").small().on_click(cx.listener(|this, _, _, cx| this.close_guide(cx)));
         let close = match current {
@@ -189,26 +131,17 @@ impl KartaroApp {
     fn render_guide_agent(&self, done: bool, cx: &mut Context<Self>) -> AnyElement {
         // A step that is done is short, so that the next step is on the screen.
         let rows = if done { Vec::new() } else { self.connect_rows(true, cx) };
-        let names: Vec<&str> = self.agents.iter().filter(|a| a.connected()).map(|a| a.name()).collect();
-        let text = if done {
-            format!("Connected: {}.", names.join(", "))
-        } else if self.agents.is_empty() {
+        let text = if self.agents.is_empty() {
             "Looking for the agent CLIs…".to_string()
-        } else if rows.is_empty() {
-            "No agent CLI is on the PATH. Install one, for example Claude Code or Codex, and sign in to it. Then \
-             select \"Check again\"."
-                .to_string()
         } else {
-            "Kartaro found these agent CLIs. \"Connect\" gives them the tools of the board. Start each CLI one time \
-             in a terminal to sign in."
-                .to_string()
+            guide::agent_text(&self.agent_clis())
         };
         let installed = self.config.run_agents();
         let default = (installed.len() > 1 && (done || !rows.is_empty())).then(|| {
             v_flex()
                 .gap_1()
                 .py_2()
-                .child(guide_text("Default agent: it makes your plans when you select no other agent.", cx))
+                .child(guide_text(guide::DEFAULT_AGENT, cx))
                 .child(self.default_agent_buttons(installed, cx))
         });
         v_flex()
@@ -241,23 +174,14 @@ impl KartaroApp {
     }
 
     fn render_guide_project(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some((key, name)) = self.guide.project.clone() else {
+        let Some((key, name)) = self.guide.guide.project.as_ref().map(|p| (p.key.clone(), p.name.clone())) else {
             return v_flex()
                 .gap_2()
-                .child(guide_text(
-                    "Select the folder of your code. The project gets its name, and the agents that start there \
-                     find the board.",
-                    cx,
-                ))
-                .child(guide_text(
-                    "You also select how the agents work. Off: you start each agent. Assisted: the agents write and \
-                     review, and you approve. Automatic: the agents also approve and merge.",
-                    cx,
-                ))
+                .children(guide::NEW_PROJECT.map(|text| guide_text(text, cx)))
                 .child(self.project_buttons(cx))
                 .into_any_element();
         };
-        if self.guide.linked {
+        if self.guide.guide.linked {
             return guide_text(format!("{name} is linked to its folder."), cx).into_any_element();
         }
         v_flex()
@@ -280,32 +204,15 @@ impl KartaroApp {
     }
 
     fn render_guide_plan(&self, ready: bool, cx: &mut Context<Self>) -> AnyElement {
-        let (text, label, id) = match self.guide.plan {
-            FirstPlan::Created => return guide_text("The cards of the plan are on the board.", cx).into_any_element(),
-            FirstPlan::Open(id, PlanState::Planning) => (
-                "The agent reads your code and makes the plan. It can ask you questions in its terminal.",
-                "Show the agent",
-                Some((id, PlanTab::Agent)),
-            ),
-            FirstPlan::Open(id, PlanState::Failed) => {
-                ("The agent stopped before it sent a plan.", "Open the plan", Some((id, PlanTab::Agent)))
-            }
-            FirstPlan::Open(id, _) => (
-                "The draft is ready. Read the cards, then create them. No agent works on them before that.",
-                "Review the draft",
-                Some((id, PlanTab::Card)),
-            ),
-            FirstPlan::None if !ready => {
-                return guide_text("First connect an agent and link the folder of a project.", cx).into_any_element();
-            }
-            FirstPlan::None => (
-                "Write what you want to build or change. The agent reads the code and sends a draft with the cards. \
-                 You approve the draft.",
-                "Plan with agent…",
-                None,
-            ),
+        let plan = self.guide.guide.plan;
+        let (text, label) = guide::plan_text(plan, ready);
+        let Some(label) = label else { return guide_text(text, cx).into_any_element() };
+        let id = match plan {
+            FirstPlan::Open(id, PlanState::Planning | PlanState::Failed) => Some((id, PlanTab::Agent)),
+            FirstPlan::Open(id, _) => Some((id, PlanTab::Card)),
+            _ => None,
         };
-        let key = self.guide.project.as_ref().map(|(key, _)| key.clone()).unwrap_or_default();
+        let key = self.guide.guide.project.as_ref().map(|p| p.key.clone()).unwrap_or_default();
         let button = Button::new("guide-plan").label(label).primary().small().on_click(cx.listener(
             move |this, _, window, cx| match id {
                 Some((id, tab)) => this.open_plan(id, tab, window, cx),
@@ -319,10 +226,10 @@ impl KartaroApp {
     fn render_guide_next(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut rows = Vec::new();
         if let Some(id) = self.guide.project_id {
-            rows.push(("Board", "The cards and their status.", Cmd::Project(id)));
+            rows.push(("Board", guide::BOARD_TEXT, Cmd::Project(id)));
         }
-        rows.push(("Waiting for me", "The questions of the agents and the drafts of the plans.", Cmd::Inbox));
-        rows.push(("To review", "The cards that wait for your approval.", Cmd::Review));
+        rows.push(("Waiting for me", guide::INBOX_TEXT, Cmd::Inbox));
+        rows.push(("To review", guide::REVIEW_TEXT, Cmd::Review));
         let border = cx.theme().border;
         v_flex()
             .gap_1()
@@ -403,37 +310,4 @@ fn guide_step(n: u32, title: &'static str, done: bool, current: bool, body: AnyE
                 .child(body),
         )
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_new_user_has_no_step() {
-        assert_eq!(steps(false, false, FirstPlan::of([])), [false; STEPS]);
-        assert_eq!(steps(true, false, FirstPlan::None), [true, false, false]);
-    }
-
-    #[test]
-    fn the_newest_open_plan_is_the_first_plan() {
-        for state in [PlanState::Planning, PlanState::Ready, PlanState::Failed] {
-            let plan = FirstPlan::of([(3, PlanState::Discarded), (2, state), (1, PlanState::Failed)]);
-            assert_eq!(plan, FirstPlan::Open(2, state));
-            assert_eq!(steps(true, true, plan), [true, true, false]);
-        }
-        assert_eq!(FirstPlan::of([(1, PlanState::Discarded)]), FirstPlan::None);
-    }
-
-    #[test]
-    fn an_approved_plan_ends_the_guide() {
-        let plan = FirstPlan::of([(2, PlanState::Planning), (1, PlanState::Approved)]);
-        assert_eq!(steps(true, true, plan), [true; STEPS]);
-    }
-
-    #[test]
-    fn the_guide_opens_only_without_a_project() {
-        assert!(opens_by_itself(0));
-        assert!(!opens_by_itself(1));
-    }
 }

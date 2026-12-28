@@ -16,11 +16,13 @@ use gpui_component::menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuIte
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
+use kartaro_app::board::lanes_for;
+use kartaro_app::marks::waits_text;
+use kartaro_app::text::progress_text;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{HUMAN, Status, Task, age, lease_expired, now};
 
 use super::detail::{can_run, fill_task_menu};
-use super::dialogs::{ColumnAction, cards_text};
 use super::palette::Cmd;
 use super::{
     ARCHIVED_SHOWN, GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Scope, Search,
@@ -28,13 +30,14 @@ use super::{
 };
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::edit::ColumnAction;
 
 pub(super) mod card;
 mod column;
 mod lanes;
 
 use card::{CARD_GAP, CARD_INSET, CardMarks, card, card_height, hero_icon};
-pub(super) use card::{attention_bar, pill, progress_text};
+pub(super) use card::{attention_bar, pill};
 
 const COLUMN_MIN_W: f32 = 235.;
 
@@ -80,8 +83,9 @@ impl KartaroApp {
         let review = self.scope == Some(Scope::Review);
         let filtering = !agents && !guide && !self.search.read(cx).value().trim().is_empty();
         // The feed replaces the columns, so it is the only source of cards.
-        let no_matches =
-            !empty && filtering && if inbox { self.inbox.is_empty() } else { self.columns.iter().all(Vec::is_empty) };
+        let no_matches = !empty
+            && filtering
+            && if inbox { self.overview.inbox.is_empty() } else { self.board.columns.iter().all(Vec::is_empty) };
         if inbox {
             self.sync_inbox_forms(window, cx);
         }
@@ -221,7 +225,7 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) -> Vec<impl IntoElement + use<>> {
         range
-            .filter_map(|row| self.columns[col].get(row).map(|_| row))
+            .filter_map(|row| self.board.columns[col].get(row).map(|_| row))
             .map(|row| self.render_card_row(col, row, None, cx))
             .collect()
     }
@@ -234,7 +238,7 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let (sel_col, sel_row) = self.cursor;
-        let Some(t) = self.columns[col].get(row) else {
+        let Some(t) = self.board.columns[col].get(row) else {
             return div().into_any_element();
         };
         let selected = col == sel_col && row == sel_row;
@@ -256,15 +260,15 @@ impl KartaroApp {
         let menu_reference = t.reference.clone();
         let runnable = can_run(t);
         let marks = CardMarks {
-            unread: self.unread.contains(&t.id),
+            unread: self.overview.unread.contains(&t.id),
             run: self.run_mark(t.id, cx),
-            next: self.next_cards.contains(&t.id).then(|| match self.run_waiting.get(&t.id) {
+            next: self.flow.next.contains(&t.id).then(|| match self.flow.waiting.get(&t.id) {
                 Some(reason) => format!("Next card for the agents: {reason}"),
                 None => "Next card for the agents".to_string(),
             }),
             conflict: self.conflict_mark(t.id, cx),
             queue: self.queue_mark(t.id, cx),
-            since: self.board_runs.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
+            since: self.runs.cards.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
             approve_label: self.approve_label(&t.project, t.id),
             request: self.request_mark(t.id, cx),
             approval: self.approval_mark(t.id, cx),
@@ -313,91 +317,5 @@ struct EmptyTooltip;
 impl Render for EmptyTooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::lanes::lanes_for;
-    use super::*;
-    use kartaro_core::Status;
-
-    fn task(id: i64, priority: Option<u8>, owner: Option<&str>, tags: &[&str]) -> Task {
-        Task {
-            id,
-            reference: format!("api#{id}"),
-            project: "api".into(),
-            project_id: 1,
-            number: id,
-            title: format!("task {id}"),
-            description: String::new(),
-            status: Status::Todo,
-            position: id as f64,
-            priority,
-            human: false,
-            owner: owner.map(str::to_string),
-            created_by: "human".into(),
-            tags: tags.iter().map(|t| t.to_string()).collect(),
-            waits_on: Vec::new(),
-            waits_on_plans: Vec::new(),
-            plan: None,
-            steps: Vec::new(),
-            parent: None,
-            children: (0, 0),
-            last_log: None,
-            waiting: false,
-            comments: 0,
-            created_at: 0,
-            updated_at: 0,
-            status_at: 0,
-            lease_at: None,
-            code_stat: None,
-            checked: false,
-            agent: None,
-            reviewers: None,
-        }
-    }
-
-    #[test]
-    fn progress_text_uses_the_steps_then_the_log() {
-        let mut t = task(1, None, None, &[]);
-        assert_eq!(progress_text(&t), None);
-        t.last_log = Some("\n  make test: ok \nmore".into());
-        assert_eq!(progress_text(&t).as_deref(), Some("make test: ok"));
-        let step = |text: &str, done| kartaro_core::Step { text: text.into(), done };
-        t.steps = vec![step("Read", true), step("Write tests", false), step("Fix", false)];
-        assert_eq!(progress_text(&t).as_deref(), Some("1/3 · Write tests"));
-        t.steps.iter_mut().for_each(|s| s.done = true);
-        assert_eq!(progress_text(&t).as_deref(), Some("3/3"));
-    }
-
-    #[test]
-    fn lanes_by_priority_owner_and_tag() {
-        let tasks = vec![
-            task(1, Some(1), Some("claude"), &["ui", "bug"]),
-            task(2, None, None, &[]),
-            task(3, Some(0), Some("human"), &["ui"]),
-            task(4, Some(1), Some("codex"), &["api"]),
-        ];
-
-        let lanes = lanes_for(&tasks, GroupBy::Priority);
-        let names: Vec<&str> = lanes.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["P0", "P1", "No priority"]);
-        assert_eq!(lanes[1].1, [0, 3]);
-        assert_eq!(lanes[2].1, [1]);
-
-        let lanes = lanes_for(&tasks, GroupBy::Owner);
-        let names: Vec<&str> = lanes.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["You", "claude", "codex", "Unassigned"]);
-        assert_eq!(lanes[1].1, [0]);
-
-        let lanes = lanes_for(&tasks, GroupBy::Tag);
-        let names: Vec<&str> = lanes.iter().map(|(name, _)| name.as_str()).collect();
-        assert_eq!(names, ["api", "bug", "ui", "No tag"]);
-        // Task 1 is in two lanes: `ui` and `bug`.
-        assert_eq!(lanes[1].1, [0]);
-        assert_eq!(lanes[2].1, [0, 2]);
-        assert_eq!(lanes[3].1, [1]);
-        assert!(lanes_for(&tasks, GroupBy::None).is_empty());
     }
 }

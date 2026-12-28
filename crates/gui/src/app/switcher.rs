@@ -13,14 +13,15 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::Status;
 use kartaro_core::config::RunMode;
 
-use super::detail::{RunTarget, mode_label};
+use super::detail::mode_label;
 use super::navigation::Place;
 use super::palette::Cmd;
-use super::projects::Section;
 use super::sidebar::{nav_item, plain_item, project_mark};
 use super::{KartaroApp, Scope, count_pill, tooltip_text};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::agents::RunTarget;
+use kartaro_app::projects::Section;
 
 const PANEL_W: f32 = 320.;
 
@@ -43,7 +44,7 @@ impl KartaroApp {
     fn waiting_by_project(&self, cx: &gpui::App) -> HashMap<String, usize> {
         let mut waiting: HashMap<String, usize> = HashMap::new();
         for p in &self.projects {
-            let questions = self.attention.get(&p.id).map_or(0, |a| a.questions);
+            let questions = self.overview.attention.get(&p.id).map_or(0, |a| a.questions);
             waiting.insert(p.key.clone(), questions);
         }
         let bells = self.bell_terminals(cx).into_iter().map(|b| b.home.unwrap_or_default());
@@ -291,7 +292,7 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let waiting = waiting.get(&p.key).copied().unwrap_or(0);
-        let reviews = self.attention.get(&p.id).map_or(0, |a| a.reviews);
+        let reviews = self.overview.attention.get(&p.id).map_or(0, |a| a.reviews);
         let (question, review) = (theme::question_color(), theme::status_color(Status::Review, cx));
         let pill = |id: &'static str, count: usize, color: Hsla, text: &'static str| {
             (count > 0).then(|| div().id(id).tooltip(tooltip_text(text)).child(count_pill(count, color, cx)))
@@ -339,12 +340,6 @@ impl KartaroApp {
     }
 }
 
-/// The labels of `PROJECT_COLORS` (G-62).
-pub(super) const COLOR_NAMES: [&str; 8] = ["Accent", "Green", "Orange", "Red", "Cyan", "Purple", "Yellow", "Gray"];
-
-// Each color of the core has a label.
-const _: () = assert!(COLOR_NAMES.len() == kartaro_core::PROJECT_COLORS.len());
-
 /// The click handler of an item of the menu of a project: it runs `action` on the app with
 /// the key of the project.
 fn project_action(
@@ -377,7 +372,7 @@ fn project_menu(
         this.open_board_window(Place { project: id, view: "board".into() }, window, cx)
     });
     // Only a project with a git server has issues (G-165).
-    if app.upgrade().is_some_and(|a| a.read(cx).has_git_server(&key)) {
+    if app.upgrade().is_some_and(|a| kartaro_app::issues::has_server(&a.read(cx).svc, &key)) {
         let issues = project_action(&app, &key, |this, key, window, cx| this.open_issues(key, window, cx));
         menu = menu.item(PopupMenuItem::new("Import issues…").on_click(issues));
     }
@@ -473,7 +468,7 @@ fn project_menu(
     menu = menu.submenu("Color", window, cx, move |mut menu, _, _| {
         let from_key = project_action(&color_app, &color_key, |this, key, _, cx| this.save_project_color(key, "", cx));
         menu = menu.item(PopupMenuItem::new("From key").on_click(from_key));
-        for (name, color) in COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS) {
+        for (name, color) in kartaro_app::palette::COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS) {
             let run =
                 project_action(&color_app, &color_key, move |this, key, _, cx| this.save_project_color(key, color, cx));
             menu = menu.item(PopupMenuItem::new(name).on_click(run));

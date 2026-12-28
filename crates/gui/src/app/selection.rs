@@ -12,7 +12,10 @@ use kartaro_core::journal;
 use kartaro_core::{Status, TaskUpdate};
 
 use super::KartaroApp;
-use super::dialogs::{DialogSpec, cards_text};
+use super::dialogs::DialogSpec;
+use kartaro_app::board::anchors;
+use kartaro_app::edit::one_tag;
+use kartaro_app::text::count;
 
 const TAG_W: f32 = 400.;
 
@@ -50,9 +53,9 @@ impl KartaroApp {
 
     /// Selects the cards of column `col` from row `anchor` to row `row`, inclusive.
     pub(super) fn select_range(&mut self, col: usize, anchor: usize, row: usize, cx: &mut Context<Self>) {
-        let Some(last) = self.columns[col].len().checked_sub(1) else { return };
+        let Some(last) = self.board.columns[col].len().checked_sub(1) else { return };
         let (lo, hi) = (anchor.min(row).min(last), anchor.max(row).min(last));
-        self.selection = self.columns[col][lo..=hi].iter().map(|t| t.id).collect();
+        self.selection = self.board.columns[col][lo..=hi].iter().map(|t| t.id).collect();
         cx.notify();
     }
 
@@ -60,7 +63,7 @@ impl KartaroApp {
     fn selected_references(&self) -> Vec<String> {
         Status::ALL
             .iter()
-            .flat_map(|s| self.columns[s.index()].iter())
+            .flat_map(|s| self.board.columns[s.index()].iter())
             .filter(|t| self.selection.contains(&t.id))
             .map(|t| t.reference.clone())
             .collect()
@@ -94,28 +97,21 @@ impl KartaroApp {
             return;
         }
         let col = status.index();
-        let mut anchors = std::collections::HashMap::new();
-        if let Some(row) = before {
-            for task in self.columns[col].iter().skip(row).filter(|t| !ids.contains(&t.id)) {
-                anchors.entry(task.project_id).or_insert_with(|| task.reference.clone());
-            }
-        }
-        let from_review = self.columns[Status::Review.index()].iter().any(|t| ids.contains(&t.id));
+        let anchors = before.map(|row| anchors(&self.board.columns[col], row, &ids)).unwrap_or_default();
+        let from_review = self.board.columns[Status::Review.index()].iter().any(|t| ids.contains(&t.id));
         let first = moving[0].clone();
         self.batch(cx, |this, cx| {
             for reference in &moving {
                 let target = journal::found("read.task", this.svc.task(reference))
                     .and_then(|task| anchors.get(&task.project_id));
-                this.move_task_record(reference, status, cx, |svc| {
-                    svc.place_task(reference, status, target.map(String::as_str))
-                });
+                this.move_card(reference, status, cx, |e| e.place(reference, status, target.map(String::as_str)));
             }
         });
         // The columns were not new during the batch, so the test of the celebration runs now.
         if from_review && status != Status::Review && self.review_count() == Some(0) {
             self.celebrate(cx);
         }
-        if let Some(row) = self.columns[col].iter().position(|t| t.reference == first) {
+        if let Some(row) = self.board.columns[col].iter().position(|t| t.reference == first) {
             self.cursor = (col, row);
             self.show_cursor();
         }
@@ -144,7 +140,7 @@ impl KartaroApp {
         if references.is_empty() {
             return;
         }
-        let heading = format!("Delete {}?", cards_text(references.len()));
+        let heading = format!("Delete {}?", count(references.len(), "card"));
         let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.batch(cx, |this, cx| {
                 for reference in references {
@@ -213,11 +209,13 @@ impl KartaroApp {
 
     /// Adds or removes one tag on the selected cards. Returns `false` on a bad tag.
     fn apply_selection_tag(&mut self, add: bool, cx: &mut Context<Self>) -> bool {
-        let tag = self.selection_tag_input.read(cx).value().trim().replace('#', "").to_lowercase();
-        if tag.is_empty() || tag.contains([' ', ',']) {
-            self.error("Enter one tag, without spaces", cx);
-            return false;
-        }
+        let tag = match one_tag(&self.selection_tag_input.read(cx).value()) {
+            Ok(tag) => tag,
+            Err(e) => {
+                self.error(e.to_string(), cx);
+                return false;
+            }
+        };
         self.batch(cx, |this, cx| {
             for reference in this.selected_references() {
                 this.toggle_tag_human(&reference, &tag, add, cx);

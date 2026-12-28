@@ -16,6 +16,9 @@ use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex
 
 use kartaro_core::{AgentChoice, Autonomy, Status, Workflow, key_from_name, repo};
 
+use kartaro_app::edit::{ColumnAction, Confirm};
+use kartaro_app::shortcuts;
+
 use super::autonomy::autonomy_cards;
 use super::code::DIALOG_MARGIN;
 use super::{KartaroApp, NewCardForm, Scope, section_label};
@@ -26,92 +29,6 @@ const PROJECT_W: f32 = 400.;
 const HELP_W: f32 = 560.;
 pub(super) const CONFIRM_W: f32 = 400.;
 pub(super) const TASK_W: f32 = 640.;
-
-/// The action that the menu of the Done and Archived columns starts (G-58, G-92).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum ColumnAction {
-    /// Move the cards of Done to Archived.
-    Archive,
-    /// Delete the archived cards that the column shows.
-    Delete,
-    /// Delete all archived cards of the project.
-    DeleteAll,
-}
-
-/// "1 card" or "4 cards".
-pub(super) fn cards_text(count: usize) -> String {
-    format!("{count} card{}", if count == 1 { "" } else { "s" })
-}
-
-struct HelpRow {
-    keys: &'static [&'static str],
-    desc: &'static str,
-}
-
-struct HelpSection {
-    title: &'static str,
-    rows: &'static [HelpRow],
-}
-
-/// The shortcut table of the help dialog. The doc `docs/gui.md` is the reference.
-const HELP: &[HelpSection] = &[
-    HelpSection {
-        title: "Board",
-        rows: &[
-            HelpRow { keys: &["h j k l", "↑ ↓ ← →"], desc: "Move the selection" },
-            HelpRow { keys: &["enter"], desc: "Open the task dialog" },
-            HelpRow { keys: &["n"], desc: "Open the New card dialog (status todo)" },
-            HelpRow { keys: &["/"], desc: "Focus the search box" },
-            HelpRow { keys: &["m"], desc: "Palette with \"Move to …\" commands" },
-            HelpRow { keys: &["i"], desc: "Show \"Waiting for me\"" },
-            HelpRow { keys: &["r"], desc: "Show \"To review\"" },
-            HelpRow { keys: &["u"], desc: "Show \"My tasks\"" },
-            HelpRow { keys: &["a"], desc: "Show \"Agents\"" },
-            HelpRow { keys: &["p"], desc: "Switch the project" },
-            HelpRow { keys: &["secondary-1", "secondary-9"], desc: "Open the project 1 to 9 of the switcher" },
-            HelpRow { keys: &["shift-a"], desc: "Approve the card in Review" },
-            HelpRow { keys: &["shift-r"], desc: "Request changes on the card in Review" },
-            HelpRow { keys: &["secondary-z"], desc: "Undo the last change" },
-            HelpRow { keys: &["x"], desc: "Select or unselect the focused card" },
-            HelpRow { keys: &["?"], desc: "Show this help" },
-        ],
-    },
-    HelpSection {
-        title: "Task dialog",
-        rows: &[
-            HelpRow { keys: &["j", "k", "up", "down"], desc: "Next or previous card of the same column" },
-            HelpRow { keys: &["shift-a", "shift-r"], desc: "Approve, or request changes (card in Review)" },
-            HelpRow { keys: &["escape"], desc: "Close the dialog" },
-        ],
-    },
-    HelpSection {
-        title: "Plan",
-        rows: &[
-            HelpRow { keys: &["up", "down", "left", "right"], desc: "Select a card" },
-            HelpRow { keys: &["space"], desc: "Create the card or leave it out" },
-            HelpRow { keys: &["enter"], desc: "Edit the card" },
-            HelpRow { keys: &["escape"], desc: "Go back" },
-        ],
-    },
-    HelpSection {
-        title: "Palette",
-        rows: &[
-            HelpRow { keys: &["up", "down"], desc: "Select a command" },
-            HelpRow { keys: &["enter"], desc: "Run the command" },
-            HelpRow { keys: &["escape"], desc: "Close the palette" },
-        ],
-    },
-    HelpSection {
-        title: "General",
-        rows: &[
-            HelpRow { keys: &["secondary-k"], desc: "Command palette" },
-            HelpRow { keys: &["secondary-/", "?"], desc: "Keyboard shortcuts" },
-            HelpRow { keys: &["secondary-=", "secondary--"], desc: "Zoom in and out" },
-            HelpRow { keys: &["secondary-0"], desc: "Normal size" },
-            HelpRow { keys: &["secondary-q"], desc: "Quit" },
-        ],
-    },
-];
 
 /// A key label as a `Kbd` tag. A string with spaces is a label as it is.
 fn kbd(key: &'static str) -> Kbd {
@@ -619,13 +536,7 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) {
         // The action changes only the cards that the human confirms, not the cards that come later.
-        let references = match action {
-            ColumnAction::Archive => self.done_references(),
-            ColumnAction::Delete => {
-                self.columns[Status::Archived.index()].iter().map(|t| t.reference.clone()).collect()
-            }
-            ColumnAction::DeleteAll => Vec::new(),
-        };
+        let references = action.references(&self.svc, &self.board, self.board_project().map(|p| p.id));
         let count = if matches!(action, ColumnAction::DeleteAll) { count } else { references.len() };
         self.column_action = Some((action, count, references));
         let spec = DialogSpec {
@@ -640,24 +551,7 @@ impl KartaroApp {
     /// The body of the confirmation dialog: the count, the effect and the buttons (G-58).
     pub(super) fn render_column_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some((action, count, _)) = self.column_action else { return div().into_any_element() };
-        let cards = cards_text(count);
-        let (heading, note, button, danger) = match action {
-            ColumnAction::Archive => {
-                ("Archive the cards of Done?", format!("{cards} in Done. The cards go to Archived."), "Archive", false)
-            }
-            ColumnAction::Delete => (
-                "Delete the archived cards that you see?",
-                format!("{cards} in the column. This cannot be undone."),
-                "Delete",
-                true,
-            ),
-            ColumnAction::DeleteAll => (
-                "Delete all archived cards?",
-                format!("{cards} in Archived, also the cards that the column does not show. This cannot be undone."),
-                "Delete all",
-                true,
-            ),
-        };
+        let Confirm { heading, note, button, danger } = action.confirm(count);
         v_flex()
             .gap_4()
             .py_2()
@@ -711,7 +605,7 @@ impl KartaroApp {
     fn render_help(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let mut sections = v_flex().gap_3();
-        for section in HELP {
+        for section in shortcuts::SECTIONS {
             let mut list = v_flex().gap_1();
             for row in section.rows {
                 let tags = row.keys.iter().map(|k| kbd(k)).collect::<Vec<_>>();
@@ -720,7 +614,7 @@ impl KartaroApp {
                         .gap_3()
                         .items_center()
                         .child(h_flex().w(px(150.)).flex_none().gap_1().children(tags))
-                        .child(div().text_sm().text_color(muted).child(row.desc)),
+                        .child(div().text_sm().text_color(muted).child(row.text)),
                 );
             }
             sections = sections.child(v_flex().gap_1().child(section_label(section.title, cx)).child(list));

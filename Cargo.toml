@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/mcp", "crates/gui", "crates/cli"]
+members = ["crates/core", "crates/app", "crates/mcp", "crates/gui", "crates/web", "crates/cli"]
 
 [workspace.package]
 version = "0.7.2"
@@ -9,8 +9,10 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 kartaro-core = { path = "crates/core" }
+kartaro-app = { path = "crates/app" }
 kartaro-mcp = { path = "crates/mcp" }
 kartaro-gui = { path = "crates/gui" }
+kartaro-web = { path = "crates/web" }
 rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
