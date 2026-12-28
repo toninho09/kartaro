@@ -3,7 +3,6 @@
 use kartaro_core::plan::PlanItem;
 
 use super::*;
-use crate::agents::with_agent;
 
 fn item(title: &str, waits_on: &[usize]) -> PlanItem {
     PlanItem { title: title.into(), waits_on: waits_on.to_vec(), ..Default::default() }
@@ -294,7 +293,7 @@ async fn an_agent_makes_a_plan_and_a_failed_plan_starts_again() {
     let start = |agent: &'static str, goal: &'static str| [("project", "api"), ("agent", agent), ("goal", goal)];
     std::fs::write(b.dir.join("config.toml"), "custom_agent = \"fake\"\ndefault_agent = \"fake\"\n").unwrap();
     assert_eq!(b.refused("/do/plan", &start("fake", "A goal")).await, "Link the repository folder first");
-    with_agent(&mut b).await;
+    crate::agents::with_agent(&mut b).await;
     let dialog = b.get("/layer/plan?project=api").await.text;
     assert!(dialog.contains("Plan with an agent: The API") && dialog.contains("plan-goal:api"), "{dialog}");
     assert!(b.get("/layer/plan?project=api&agent=fake").await.text.contains("No card is created before you approve"));

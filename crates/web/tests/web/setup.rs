@@ -17,6 +17,12 @@ fn folder(b: &Bench, path: &str) -> String {
     dir.to_string_lossy().into_owned()
 }
 
+/// The address of a page for a folder. A path of Windows has characters that an address cannot have.
+fn at(page: &str, folder: &str, more: &[(&str, &str)]) -> String {
+    let values = [&[("folder", folder)], more].concat();
+    format!("{page}?{}", serde_urlencoded::to_string(values).unwrap())
+}
+
 fn git(dir: &str, args: &[&str]) {
     let who = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
     assert!(Command::new("git").arg("-C").arg(dir).args(who).args(args).output().unwrap().status.success());
@@ -98,18 +104,19 @@ async fn the_default_agent_is_a_known_one() {
 async fn the_folders_stay_in_the_home_folder() {
     let b = Bench::login("folders").await;
     let home = b.dir.join("home").to_string_lossy().into_owned();
-    folder(&b, "work/<b>api</b>");
+    folder(&b, "work/R&D");
     folder(&b, ".ssh");
     let list = b.get("/layer/folders").await.text;
     assert!(list.contains("work") && !list.contains(".ssh") && list.contains("disabled"), "{list}");
-    let inside = b.get(&format!("/layer/folders?folder={home}/work")).await.text;
-    assert!(inside.contains("~/work") && inside.contains("&lt;b&gt;") && !inside.contains("<b>api"), "{inside}");
+    let inside = b.get(&at("/layer/folders", &folder(&b, "work"), &[])).await.text;
+    assert!(inside.contains("~/work") && inside.contains("R&amp;D") && !inside.contains("R&D"), "{inside}");
+    #[cfg(unix)]
     std::os::unix::fs::symlink("/etc", b.dir.join("home/out")).unwrap();
     assert!(!b.get("/layer/folders").await.text.contains("home/out"));
     // A folder that does not exist gets the same reply as a folder that is not for the browser.
     let mut replies = Vec::new();
     for path in ["/etc", "/no-such-folder", &format!("{home}/.ssh"), &format!("{home}/.."), &format!("{home}/out")] {
-        let reply = b.get(&format!("/layer/folders?folder={path}")).await;
+        let reply = b.get(&at("/layer/folders", path, &[])).await;
         assert_eq!(reply.status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
         replies.push(reply.text);
         let fields = [("name", "X"), ("folder", path), ("autonomy", "Off")];
@@ -127,7 +134,7 @@ async fn a_new_project_links_its_folder_and_makes_the_first_commit() {
     let dir = folder(&b, "Public API");
     std::fs::write(format!("{dir}/main.rs"), "fn main() {}\n").unwrap();
     std::fs::write(format!("{dir}/.env"), "KEY=1\n").unwrap();
-    let address = |path: &str| format!("{path}?folder={}&autonomy=Automatic", dir.replace(' ', "%20"));
+    let address = |page: &str| at(page, &dir, &[("autonomy", "Automatic")]);
     let form = b.get(&address("/layer/project-new")).await.text;
     assert!(form.contains("value=\"Public API\"") && form.contains("Initialize repository"), "{form}");
     assert!(form.contains("no look of a human"), "{form}");
