@@ -16,6 +16,7 @@ use kartaro_core::*;
 use tokio_stream::StreamExt;
 use tower::ServiceExt;
 
+mod agents;
 mod board;
 mod card;
 mod code;

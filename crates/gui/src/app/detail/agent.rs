@@ -144,7 +144,8 @@ impl KartaroApp {
     pub(super) fn conversation_section(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = d.conversation.as_ref()?;
         let reference = d.task.reference.clone();
-        let talk = self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == s.id && t.running()).map(|t| t.id);
+        let talk =
+            self.talks.iter().map(|t| t.read(cx)).find(|t| t.data.session.id == s.id && t.running()).map(|t| t.id);
         let terminal = self.conversation_terminal(s.id, cx).or(talk);
         let conversation = s.id;
         let in_main = self.main_app().is_some_and(|m| m.read(cx).conversation_terminal(conversation, cx).is_some());

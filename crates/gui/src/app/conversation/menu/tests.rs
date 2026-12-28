@@ -6,31 +6,7 @@ use gpui_component::input::{InputEvent, TextareaState};
 use kartaro_core::{AgentSession, SessionOwner};
 use serde_json::json;
 
-use super::*;
-
-fn commands(names: &[&str]) -> Vec<Command> {
-    names.iter().map(|n| Command { name: (*n).into(), ..Command::default() }).collect()
-}
-
-#[test]
-fn names_that_start_with_the_word_come_first() {
-    let list = commands(&["review", "pr-review", "Release", "compact"]);
-    let labels = |word| matches(&list, word).into_iter().map(|i| i.label).collect::<Vec<_>>();
-    assert_eq!(labels("RE"), ["/review", "/Release", "/pr-review"]);
-    assert_eq!(labels(""), ["/review", "/pr-review", "/Release", "/compact"]);
-    assert!(labels("none").is_empty());
-}
-
-#[test]
-fn the_menu_is_only_for_the_first_word_of_a_command() {
-    assert_eq!(command_word("/", 1), Some(""));
-    assert_eq!(command_word("/com", 4), Some("com"));
-    assert_eq!(command_word("/com now", 2), Some("com"));
-    assert_eq!(command_word("/com now", 5), None);
-    assert_eq!(command_word("/com\nnow", 6), None);
-    assert_eq!(command_word("say /com", 8), None);
-    assert_eq!(command_word("", 0), None);
-}
+use crate::app::conversation::Conversation;
 
 /// A conversation in a window, with the focus in its field and the count of the sent messages.
 pub(in crate::app::conversation) fn talk(

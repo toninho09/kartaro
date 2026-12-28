@@ -30,7 +30,7 @@ pub(crate) fn inbox(page: &Page) -> Result<Html, Error> {
 }
 
 /// The text of an empty list.
-fn nothing(mark: &str, title: &str, text: &str) -> Html {
+pub(crate) fn nothing(mark: &str, title: &str, text: &str) -> Html {
     html! { div.nothing { (icon(mark)) strong { (title) } p.muted { (text) } } }
 }
 

@@ -235,6 +235,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-50 | 2026-12-28 | Accepted | Markdown becomes HTML from its tree, with a limit. |
 | A-51 | 2026-12-28 | Accepted | The server makes the diff, in parts and with a time limit for its colors. |
 | A-52 | 2026-12-28 | Accepted | The long git work runs in the server, only for the code that the human saw. |
+| A-53 | 2026-12-28 | Accepted | The browser reads a conversation in parts, over one connection. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -477,3 +478,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-146 | 2026-12-27 | Accepted | A web interface next to the native GUI, first to read only. |
 | P-147 | 2026-12-27 | Accepted | The web interface always needs a token and listens only on this computer. |
 | P-148 | 2026-12-28 | Accepted | The web interface becomes the same as the GUI. |
+| P-149 | 2026-12-28 | Accepted | `kartaro serve` starts the agents of the workflows. |

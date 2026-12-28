@@ -975,3 +975,9 @@
 - **Decision** (2026-12-28): The browser gets the board, the cards, the code, the agents, the plans and the settings of the GUI, on a computer and on a phone. A phone shows one column at a time and moves a card with a menu. The terminals, the floating window, the tray icon and the global shortcut stay only in the GUI. The human writes from the browser with the same rules as in the GUI. The work goes in parts, and [web.md](../web.md) tells what works now. This changes the part "only reads" of P-146.
 - **Reason**: Request of the human (2026-12-28). HTML from the server (P-146) continues: a client in WebAssembly needs a new model for the data, and a terminal in a browser gives a shell to each person with the login.
 - **Consequence**: A change of the interface now has two places. The login is worth more, because it can approve and delete. The tunnel stays the main protection (P-147).
+
+## P-149 — `kartaro serve` starts the agents of the workflows
+
+- **Decision** (2026-12-28): `kartaro serve` runs the dispatcher for all the projects, as `kartaro work` does. A rule that opens a terminal waits for the app, and the card tells the reason. The human can start and stop an agent, answer it and talk to it from the browser. The browser cannot open a terminal.
+- **Reason**: Choice of the human (2026-12-28). With the server on a computer that is always on, the workflows continue while the GUI is closed, and the human answers from the phone.
+- **Consequence**: The server uses tokens with no window open. The pause of the agents is in the header of the board of each project. `claim_run` is one transaction, so the GUI, `kartaro work` and the server can run together.

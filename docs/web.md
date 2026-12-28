@@ -1,6 +1,6 @@
 # Web interface
 
-`kartaro serve` shows the board in a browser (P-146). You can work on the cards of the board there (P-148). Code: `crates/web`.
+`kartaro serve` shows the board in a browser (P-146). You can work on the cards and talk to the agents there (P-148). Code: `crates/web`.
 
 ## Start
 
@@ -14,7 +14,12 @@ kartaro serve
 
 `--port <n>` selects a different port. `Ctrl+C` stops the server.
 
-The server starts no agent. To run the agents of the workflows, keep the board or `kartaro work` open.
+The server also starts the agents of the workflows and of the schedules (P-149):
+
+- It starts the agents that work in the background and the ones that work in a conversation. A rule that opens a terminal waits for the app, and its card tells it.
+- The GUI and `kartaro work` can stay open. A card starts one time.
+- The pause button in the header of a board stops the new starts of its project, as in the GUI.
+- After `Ctrl+C`, the agents that run continue.
 
 ## Pages
 
@@ -24,18 +29,21 @@ The server starts no agent. To run the agents of the workflows, keep the board o
 | `/p/<key>` | The board of a project, with its visible columns (G-30). |
 | `/p/<key>/<number>` | The same board with the dialog of a card. |
 | `/files/<id>` | A file of a card. |
+| `/log/<kind>/<id>` | The end of the log of a run, a schedule or a process, as text (1 MiB at most). |
 
 The address has all that the page shows, so "Back", a reload and a link on another device show the same:
 
 | Value | Content |
 |---|---|
 | `q` | The filter, with the [search syntax](search.md). |
-| `view` | Another view in place of the board: `inbox` ("Waiting for me"), `review` ("To review"), `my-tasks`, or `filter:<name>` for a saved filter. On `/` it shows the cards of all the projects. |
+| `view` | Another view in place of the board: `inbox` ("Waiting for me"), `review` ("To review"), `my-tasks`, `agents` ("Agents"), `chats` ("Conversations" of a project), or `filter:<name>` for a saved filter. On `/` it shows the cards of all the projects. |
 | `group` | The lanes of the columns: `priority`, `owner` or `tag` (G-29). |
 | `columns` | The columns that you opened or collapsed (G-50, G-134), for example `done,archived`. |
 | `archive` | The search of the column Archived (G-92). |
 | `cards` | The number of cards of a column. A column shows 50 cards, and "Show more" adds 50. |
 | `round` | The code round of the open card. With no value, it is the last one. |
+| `talk` | The open conversation. |
+| `range` | The days of the usage in "Agents": no value for 7 days, `1` for 30 days. |
 
 The pages have the look of the GUI: the colors, the icons and the texts of the marks come from the same code (A-47). On a screen of 760 px or less, the board shows one column at a time with tabs, and the sidebar opens from the menu button.
 
@@ -77,7 +85,6 @@ It has the parts of the [task dialog](gui/task-dialog.md): the question of the a
 - An answer is only for the question that you read. When the agent asks a new one, the old form gives an error.
 - Markdown shows its HTML as text. A link opens only `http`, `https` and `mailto`. An image of another server is only a link, because the server would know that you read the card.
 - A text with more than 100 levels of quotes or lists, or a longer row of the marks of emphasis, shows as plain text (A-50).
-- The runs of the workflow and the conversation of a card are not in the browser yet ([pending.md](pending.md)).
 
 ## The code of a card
 
@@ -100,6 +107,23 @@ The dialogs, the texts and the checks are those of the GUI (`crates/app/src/{mer
 - The server refuses the merge, the push or the queue when the branch has other commits than the dialog showed (A-52). Read the new code, then try again.
 - One merge, push or revert of a card runs at one time.
 - `Ctrl+C` stops the checks of the server, and it waits 10 seconds at most for git. A stopped check merges nothing.
+
+## Agents and conversations
+
+The views, the texts and the actions are those of the [GUI](gui/agents.md) (`crates/app/src/{work,talks,completion,conversation}.rs`). These parts are different (A-53):
+
+| Part | In the browser |
+|---|---|
+| Start an agent on a card | "Run agent…" in the menu of the card. It has the modes "Conversation (ACP)" and "Headless". A terminal opens only in the app. |
+| A conversation | It takes the place of the board, and its address has `talk`. A conversation of a project shows next to the list. |
+| A long conversation | The page has the last 100 parts. "Show earlier messages" adds more. The content of a tool call loads when you open it. |
+| `Enter` in the message | It sends the message, and `Shift+Enter` makes a new line. On a phone, `Enter` makes a new line. |
+| The log of a run | "Log" opens it in a new tab. |
+| Notifications | A message on the page. "Turn on notifications" in the sidebar also sends them to the system while the page does not show. The kinds are those of [the GUI](gui/system.md). |
+
+- The agent works on the computer of the board. A closed browser does not stop it.
+- The browser gives notifications only on `localhost` or with `https`, and only while a page is open. Telegram, Slack and ntfy work without a page ([external alerts](gui/settings.md)).
+- A start needs an agent of the config, in a mode that the browser has. The server refuses each other name, because Kartaro runs it as a program.
 
 ## Access from another computer
 
@@ -138,14 +162,20 @@ The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tu
 | `crates/web/src/{code,highlight}.rs` | The code panel, the line notes, the colors of the code. |
 | `crates/web/src/git.rs` | The dialogs and the writes of the merge, the request, the revert and the queue. |
 | `crates/web/src/jobs.rs` | The work that takes long, on its own thread. |
+| `crates/web/src/live.rs` | The steps of the dispatcher, the notifications and the files of the open conversations, on their own threads. |
+| `crates/web/src/agents.rs` | "Agents", the runs of a card, the marks of the cards, the starts and the logs. |
+| `crates/web/src/{talk,chats}.rs` | One conversation with its requests, and the conversations of a project. |
 | `crates/web/src/layer.rs` | The menus and the dialogs that have no address, `GET /layer/<name>`. |
 | `crates/web/src/command.rs` | What a command of the palette does in the browser. |
 | `crates/web/assets/app.js` | The code for the browser: dialogs, menus, keys, drag, selection, toasts, tabs. It has no build step. |
+| `crates/web/assets/talk.js` | The messages of a conversation, and the notifications. |
 | `crates/web/assets/` | The CSS, the icons, htmx, its extension for events and idiomorph. They are in the binary. `scripts/web-icons.py <name>` adds an icon. |
 
 - The content comes from `kartaro-app` (`Board`, `sections`, `comment_text`) and from `Service`. The crate has no business rule.
 - A write goes through `Edit` of `kartaro-app`, which also records Undo. The reply is JSON with the toast or the error (A-48). The browser sends one write after the other, then the page reads its address again.
 - `/events` also sends `reply`: the end of a long work. The login that started it gets the full reply, and the other ones only the name of the work.
+- `/events` sends `talk` with the ID of a conversation when its file has new text. The page then asks for the parts that are newer than its last number. The server keeps the last 8 conversations in memory. One connection has all the events, because a browser opens only six.
+- `/events` sends `notice` for a notification. The server looks for them only while a page is open, and the first look gives no old ones.
 - The cursor and the selection are only in the browser. `app.js` marks them again at each new page.
 - `/events` sends one `change` for each new event of the board (server-sent events). The page then reads its address again, and idiomorph changes only the parts of `#app` that are different.
 - Idiomorph also changes the content of the element with the focus. `app.js` tells it which fields have a text of the human. Do not use its option `ignoreActiveValue`: it stops the change of all that is in the element with the focus, for example of a dialog.

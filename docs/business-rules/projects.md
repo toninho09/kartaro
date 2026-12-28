@@ -54,7 +54,7 @@ A schedule creates a card or runs an agent at set times (P-47). `crates/core/src
 A local time that does not exist (daylight saving time) moves forward. A local time that occurs two times starts one time.
 
 **Start**
-- The dispatcher of the board and of `kartaro work` starts the schedules. When neither runs, nothing starts.
+- The dispatcher of the board, of `kartaro work` and of `kartaro serve` starts the schedules. When none of them runs, nothing starts.
 - `fire_due` checks the time and saves the next time in one transaction. Two processes cannot start the same time.
 - More than 5 minutes late: with "Start late" (`catch_up`), the schedule starts one time, for all the missed times. Without it, the start is `skipped`.
 - A card of an earlier start is not in `done` or `archived`, or the last agent still works: the start is `skipped`, unless the schedule permits an overlap (`overlap`). A deleted card counts as finished. A second agent of the same schedule does not go in the queue.

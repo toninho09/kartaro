@@ -159,7 +159,7 @@ impl KartaroApp {
             issues: self.palette.as_ref().is_some_and(|palette| palette.issues),
             native: true,
             terminals: self.terminals.iter().map(|t| t.read(cx)).map(|t| (t.id, t.title.to_string())).collect(),
-            talks: self.talks.iter().map(|t| t.read(cx)).map(|t| (t.id, t.title.to_string())).collect(),
+            talks: self.talks.iter().map(|t| t.read(cx)).map(|t| (t.id, t.data.title.to_string())).collect(),
         };
         let text = self.palette.as_ref().map(|p| p.input.read(cx).value().to_string()).unwrap_or_default();
         let mut items = context.items(&text);

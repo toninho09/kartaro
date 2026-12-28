@@ -1,6 +1,8 @@
 //! The dialog of a card, over its board. A property saves at once. The texts save with "Save": the browser keeps
 //! a text that is not saved, also when the page loads again.
 
+use std::path::Path;
+
 use kartaro_app::marks::{self, Names};
 use kartaro_app::reviewers;
 use kartaro_app::text::plain_title;
@@ -11,6 +13,7 @@ use serde_json::json;
 
 use crate::activity;
 use crate::address;
+use crate::agents::{self, Agents};
 use crate::code;
 use crate::command::Run;
 use crate::git::{self, Branches};
@@ -23,7 +26,7 @@ use crate::ui::{avatar, icon, menu_row, priority_bars, status_class, status_icon
 const FORM: &str = "card-form";
 
 /// The title of the document and the dialog.
-pub(crate) fn dialog(page: &Page, reference: &str) -> Result<(String, Html), Error> {
+pub(crate) fn dialog(page: &Page, agents: &Agents, home: &Path, reference: &str) -> Result<(String, Html), Error> {
     let d = page.svc.task_detail(reference)?;
     let t = &d.task;
     let card = t.reference.as_str();
@@ -55,6 +58,7 @@ pub(crate) fn dialog(page: &Page, reference: &str) -> Result<(String, Html), Err
                 (texts(&d, &links))
                 (activity::attachments(&d))
                 (properties(page, &d))
+                (agents::sections(page, &d, agents, home))
                 (git::sections(page.svc, t, d.plan.as_ref().map(|p| p.id), &branches))
                 (activity::section(&d, &links, page.now))
             }

@@ -31,6 +31,7 @@ use crate::terminal::{self, TerminalEvent, TerminalSession};
 use crate::theme;
 use crate::theme::px;
 use kartaro_app::agents::RunTarget;
+use kartaro_app::talks::TalkState;
 
 /// The width of the terminal dialogs.
 const DIALOG_W: f32 = 400.;
@@ -178,10 +179,10 @@ impl KartaroApp {
             .map(|t| t.read(cx))
             .filter(|s| self.terminal_state(s, cx) == TerminalState::Bell)
             .map(|s| Bell { id: s.id, title: s.title.to_string(), home: s.home.clone() })
-            .chain(self.talks.iter().map(|t| t.read(cx)).filter(|t| t.needs_human()).map(|t| Bell {
+            .chain(self.talks.iter().map(|t| t.read(cx)).filter(|t| t.data.needs_human()).map(|t| Bell {
                 id: t.id,
-                title: t.title.clone(),
-                home: t.project.clone(),
+                title: t.data.title.clone(),
+                home: t.data.project.clone(),
             }))
             .collect()
     }
@@ -195,7 +196,7 @@ impl KartaroApp {
     fn show_home(&mut self, id: u64, cx: &mut Context<Self>) {
         let home = match (self.terminal(id, cx), self.talk(id, cx)) {
             (Some(session), _) => session.read(cx).home.clone(),
-            (_, Some(talk)) => talk.read(cx).project.clone(),
+            (_, Some(talk)) => talk.read(cx).data.project.clone(),
             _ => return,
         };
         if self.lists_terminal(home.as_deref()) {
@@ -605,12 +606,12 @@ impl KartaroApp {
         for talk in &self.talks {
             let t = talk.read(cx);
             // The conversations with no card are on their own page (G-160).
-            if t.chat() || !self.lists_terminal(t.project.as_deref()) {
+            if t.data.is_chat() || !self.lists_terminal(t.data.project.as_deref()) {
                 continue;
             }
             let (id, state) = (t.id, t.state());
-            let (title, tip) = (t.title.clone(), t.state_text());
-            let project = t.project.clone().filter(|_| self.current.is_none());
+            let (title, tip) = (t.data.title.clone(), t.data.state_text());
+            let project = t.data.project.clone().filter(|_| self.current.is_none());
             let open = self.main_terminal(cx) == Some(id);
             let mark = state_icon(state, ("talk-state", id), cx);
             let project = project.and_then(|k| self.projects.iter().find(|p| p.key == k));
@@ -666,9 +667,12 @@ impl KartaroApp {
                             .flex_1()
                             .min_w_0()
                             .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(title))
-                            .child(div().text_xs().text_color(muted).child(
-                                self.talk(id, cx).map_or("The terminal rang the bell.", |t| t.read(cx).state_text()),
-                            )),
+                            .child(
+                                div().text_xs().text_color(muted).child(
+                                    self.talk(id, cx)
+                                        .map_or("The terminal rang the bell.", |t| t.read(cx).data.state_text()),
+                                ),
+                            ),
                     )
                     .child(Button::new(("bell-open", id)).label("Open").small().on_click(
                         cx.listener(move |this, _: &ClickEvent, window, cx| this.show_terminal(id, window, cx)),
@@ -780,7 +784,7 @@ impl KartaroApp {
             let t = t.read(cx);
             tabs.push(DetailTab::Terminal(t.id));
             let icon = state_icon(t.state(), ("detail-tab-state", t.id), cx);
-            items.push(Tab::new().label(t.title.clone()).prefix(icon));
+            items.push(Tab::new().label(t.data.title.clone()).prefix(icon));
         }
         let selected = tabs.iter().position(|t| Some(*t) == current).unwrap_or(0);
         let runnable = super::detail::can_run(&d.task);
@@ -856,6 +860,18 @@ pub(super) enum TerminalState {
     Working,
     /// No output for 5 s.
     Idle,
+}
+
+impl From<TalkState> for TerminalState {
+    fn from(state: TalkState) -> Self {
+        match state {
+            TalkState::Ended => Self::Exited(0),
+            TalkState::Asks => Self::Asks,
+            TalkState::Waits => Self::Bell,
+            TalkState::Working => Self::Working,
+            TalkState::Idle => Self::Idle,
+        }
+    }
 }
 
 /// The steps of an animated icon. Each step draws the window again, so an animation at the full frame

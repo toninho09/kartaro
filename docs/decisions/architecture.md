@@ -363,3 +363,10 @@
 - **Decision**: A merge, a push and a revert run on a thread of the server (`crates/web/src/jobs.rs`). The reply of the write comes at once, and the end comes as an event. A write of a merge, a push or a queue has the commit of the branch that the dialog showed. The server refuses it when the branch has another commit.
 - **Reason**: A check can take some minutes. A phone closes its page before that. An agent can add commits while the human reads the dialog.
 - **Consequence**: The GUI does not compare the commits of a merge, because its dialog reads them in the same process. The work ends with the server.
+
+## A-53: The browser reads a conversation in parts, over one connection
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: `/events` tells the page that a conversation has new text, and the page asks for the parts after its last number. The server keeps the messages of the last 8 conversations in memory, and it looks at their files 4 times a second only while a page is open. The state, the requests and the field of a conversation are normal page content. `router` starts no agent: only `kartaro serve` does.
+- **Reason**: A browser opens six connections to one address without `https`, so a second stream for each conversation blocks the tabs. The text of an agent changes many times a second, and a new page for each change is slow and moves the cursor of the human.
+- **Consequence**: New text shows about 0.3 s after the agent writes it. After a restart of the server, the page reads the conversation again.

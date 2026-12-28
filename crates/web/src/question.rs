@@ -15,7 +15,17 @@ pub(crate) fn form(reference: &str, c: &Comment, place: &str, links: &Links) -> 
         form.answer id={ "answer-" (place) "-" (id) } data-post="/do/answer" {
             input type="hidden" name="card" value=(reference);
             input type="hidden" name="question" value=(id);
-            @for (i, q) in c.questions.iter().enumerate() {
+            (fields(&c.questions, &[], &format!("answer:{id}"), links))
+            p { button.button.primary { (icon("check")) "Send answer" } }
+        }
+    }
+}
+
+/// The options and the field of each question. `other` tells the questions that accept another answer: no value is
+/// yes. `draft` starts the key of the texts that the human did not send.
+pub(crate) fn fields(questions: &[Question], other: &[bool], draft: &str, links: &Links) -> Html {
+    html! {
+            @for (i, q) in questions.iter().enumerate() {
                 fieldset {
                     legend { (title(q, links)) }
                     @for (j, option) in q.options.iter().enumerate() {
@@ -30,12 +40,13 @@ pub(crate) fn form(reference: &str, c: &Comment, place: &str, links: &Links) -> 
                             }
                         }
                     }
-                    input name={ "other-" (i) } placeholder="Other answer…" aria-label="Other answer" autocomplete="off"
-                        data-draft={ "answer:" (id) ":" (i) };
+                    @if q.options.is_empty() || other.get(i).copied().unwrap_or(true) {
+                        @let label = if q.options.is_empty() { "Your answer" } else { "Other answer" };
+                        input name={ "other-" (i) } placeholder={ (label) "…" } aria-label=(label) autocomplete="off"
+                            data-draft={ (draft) ":" (i) };
+                    }
                 }
             }
-            p { button.button.primary { (icon("check")) "Send answer" } }
-        }
     }
 }
 
@@ -57,29 +68,43 @@ pub(crate) fn answers(questions: &[Question], fields: &[(String, String)]) -> Re
     questions.iter().enumerate().map(read).collect()
 }
 
-/// An answered question: the options, with a mark on the selected ones.
+/// An answered question of a card.
 pub(crate) fn answered(project: &str, c: &Comment, answer: Option<&Comment>, links: &Links) -> Html {
+    let own = |i: usize| answer.and_then(|a| a.answers.get(i));
+    // The human can keep the answer for the later tasks (P-43).
+    let keep = |q: &Question, own: &Answer| {
+        let note = json!({ "project": project, "text": answer_note(q, own) });
+        html! {
+            button.button.quiet type="button" title="All the agents of the project read it"
+                data-post="/do/note" data-values=(note.to_string()) { (icon("book-open")) "Save to memory" }
+        }
+    };
     html! {
         @for (i, q) in c.questions.iter().enumerate() {
-            @let own = answer.and_then(|a| a.answers.get(i));
-            div.answered {
-                (title(q, links))
-                p.line {
-                    @for option in &q.options {
-                        @let chosen = own.is_some_and(|a| a.selected.contains(&option.label));
-                        span.choice.chosen[chosen] { @if chosen { (icon("check")) } (option.label) }
-                    }
-                    @if let Some(other) = own.and_then(|a| a.other.as_ref()) {
-                        span.choice.chosen { (icon("check")) (other) }
-                    }
-                }
-                // The human can keep the answer for the later tasks (P-43).
-                @if let Some(own) = own {
-                    @let note = json!({ "project": project, "text": answer_note(q, own) });
-                    button.button.quiet type="button" title="All the agents of the project read it"
-                        data-post="/do/note" data-values=(note.to_string()) { (icon("book-open")) "Save to memory" }
-                }
+            div.answered { (chosen(q, own(i), links)) @if let Some(own) = own(i) { (keep(q, own)) } }
+        }
+    }
+}
+
+/// The answered questions of a conversation.
+pub(crate) fn with_answers<'a>(
+    questions: &[Question],
+    answer: impl Fn(usize) -> Option<&'a Answer>,
+    links: &Links,
+) -> Html {
+    html! { @for (i, q) in questions.iter().enumerate() { div.answered { (chosen(q, answer(i), links)) } } }
+}
+
+/// The options of a question, with a mark on the selected ones.
+fn chosen(q: &Question, own: Option<&Answer>, links: &Links) -> Html {
+    html! {
+        (title(q, links))
+        p.line {
+            @for option in &q.options {
+                @let chosen = own.is_some_and(|a| a.selected.contains(&option.label));
+                span.choice.chosen[chosen] { @if chosen { (icon("check")) } (option.label) }
             }
+            @if let Some(other) = own.and_then(|a| a.other.as_ref()) { span.choice.chosen { (icon("check")) (other) } }
         }
     }
 }

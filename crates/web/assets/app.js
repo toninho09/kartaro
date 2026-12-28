@@ -13,6 +13,7 @@
 //   data-clear                           a form that is empty after it is sent.
 //   data-stay                            the menu stays open after the click.
 //   data-files                           a field that gets a file from a paste or a drop.
+//   data-menu-of="#menu"                 the menu with the values for the text of the field.
 "use strict";
 
 const $ = (query, root = document) => root.querySelector(query);
@@ -111,7 +112,8 @@ function show(result) {
   if (result.card) cursor = result.card;
   if (result.layer) openLayer(result.layer);
   const open = $(".card-dialog");
-  if (result.open) go(result.open);
+  // The new address comes first: a change of the board in this moment reads the page of the address.
+  if (result.open) visit(result.open);
   // The link "Close" reads the board.
   else if (result.close && open?.dataset.card === result.close) closeDialog(open);
   else refresh();
@@ -823,6 +825,7 @@ const actions = {
   clear: clearSelection,
   select: toggleSelected,
   copy: text => copy(text, text),
+  "copy-prompt": text => copy(text, "the prompt"),
   "copy-page": async url => {
     const reply = await ask(url);
     if (reply?.ok) copy($("pre", new DOMParser().parseFromString(await reply.text(), "text/html")).textContent, "the card");
@@ -999,7 +1002,7 @@ document.addEventListener("input", event => {
   if (field.form?.matches(".note-form")) keepNote(field.form);
   else if (field.closest(".card-dialog")) paintCard();
   if (list) loadRows(field, list);
-  if (field.id === "filter") suggest(field);
+  if (field.dataset?.menuOf) suggest(field);
 });
 
 /** Marks one row of a list with a cursor. */
@@ -1035,49 +1038,65 @@ function moveRow(selector, down) {
   rows[next]?.scrollIntoView({ block: "nearest" });
 }
 
-/** The values for the term at the caret of the filter. */
+/** The line of the caret, and the text around it. */
+function lineOf(field) {
+  const { value, selectionStart: caret } = field;
+  const start = caret ? value.lastIndexOf("\n", caret - 1) + 1 : 0;
+  const end = value.indexOf("\n", caret) < 0 ? value.length : value.indexOf("\n", caret);
+  return { head: value.slice(0, start), before: value.slice(start, caret), after: value.slice(caret, end), tail: value.slice(end) };
+}
+
+const menuOf = field => (field.dataset?.menuOf ? $(field.dataset.menuOf) : null);
+const hideMenu = list => list?.matches(":popover-open") && list.hidePopover();
+
+/** The values for the text at the caret: a term of the filter, a command or a file. */
 async function suggest(field) {
-  const list = $("#suggestions");
-  const caret = field.selectionStart;
+  const list = menuOf(field);
   const text = field.value;
-  const rows = document.activeElement === field ? await rowsOf(list.dataset.source, text.slice(0, caret), { after: text.slice(caret) }) : "";
+  const { head, before, after } = lineOf(field);
+  const isMessage = field.matches("textarea");
+  // Most of a message has no menu.
+  if (isMessage && !(head === "" && before.startsWith("/")) && !before.includes("@")) return hideMenu(list);
+  const rows = document.activeElement === field ? await rowsOf(list.dataset.source, before, { after, first: head === "" }) : "";
   if (field.value !== text) return;
   list.innerHTML = rows;
-  list.firstElementChild?.setAttribute("data-active", "");
-  if (!rows.trim()) return list.matches(":popover-open") && list.hidePopover();
-  const box = field.closest(".search").getBoundingClientRect();
+  $(".menu-item", list)?.setAttribute("data-active", "");
+  if (!$(".menu-item", list)) return hideMenu(list);
+  const box = (field.closest(".search") ?? field).getBoundingClientRect();
   list.style.left = `${box.left}px`;
-  list.style.top = `${box.bottom + 4}px`;
+  // The field of a message is at the end of the page, so its menu is above it.
+  if (isMessage) list.style.bottom = `${innerHeight - box.top + 4}px`;
+  else list.style.top = `${box.bottom + 4}px`;
   if (!list.matches(":popover-open")) list.showPopover();
 }
 
+/** Puts the text of a row of the menu in the line of the caret. */
 function useSuggestion(row) {
-  const field = $("#filter");
-  const { before, after } = row.dataset;
-  field.value = before + after;
-  field.setSelectionRange(before.length, before.length);
+  const field = $(`[data-menu-of="#${row.closest(".menu").id}"]`);
+  const { head, tail } = lineOf(field);
+  const start = head + row.dataset.before;
+  field.value = start + row.dataset.after + tail;
+  field.setSelectionRange(start.length, start.length);
   field.focus();
-  $("#suggestions").hidePopover();
+  hideMenu(menuOf(field));
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
 document.addEventListener("mousedown", event => {
-  const row = event.target.closest?.("#suggestions .menu-item");
+  const row = event.target.closest?.(".menu .menu-item[data-before]");
   if (!row) return;
   event.preventDefault();
   useSuggestion(row);
 });
-document.addEventListener("focusout", event => {
-  const list = $("#suggestions");
-  if (event.target.id === "filter" && list?.matches(":popover-open")) list.hidePopover();
-});
+document.addEventListener("focusout", event => hideMenu(menuOf(event.target)));
 
 // ---- Keys
 /** The keys of a field with a list. `true`: the list used the key. */
 function listKey(event) {
   const field = event.target;
-  const suggestions = field.id === "filter" && $("#suggestions:popover-open");
-  const rows = suggestions ? "#suggestions .menu-item" : field.dataset?.list ? "#palette-list .menu-item" : null;
+  const menu = menuOf(field);
+  const suggestions = menu?.matches(":popover-open");
+  const rows = suggestions ? `${field.dataset.menuOf} .menu-item` : field.dataset?.list ? "#palette-list .menu-item" : null;
   if (rows && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
     moveRow(rows, event.key === "ArrowDown" ? 1 : -1);
     return true;
@@ -1089,7 +1108,9 @@ function listKey(event) {
     return true;
   }
   if (suggestions && event.key === "Escape") {
-    suggestions.hidePopover();
+    const leave = $("[data-leave]", menu);
+    if (leave) useSuggestion(leave);
+    else hideMenu(menu);
     return true;
   }
   if (field.dataset?.find && event.key === "Enter") {

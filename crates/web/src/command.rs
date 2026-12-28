@@ -6,7 +6,7 @@ use maud::{Html, html};
 use serde_json::{Value, json};
 
 use crate::actions::card_address;
-use crate::address::{self, INBOX, MY_TASKS, Params, REVIEW};
+use crate::address::{self, AGENTS, CHATS, INBOX, MY_TASKS, Params, REVIEW};
 
 /// The action of a control.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,15 +73,17 @@ pub(crate) fn of(cmd: &Cmd, context: &Context) -> Option<Run> {
         Cmd::Theme(theme) => Run::Post("/do/theme", json!({ "theme": theme_label(*theme) })),
         Cmd::Help => Run::Layer("/layer/help".into()),
         Cmd::Undo => Run::Post("/do/undo", json!({})),
+        Cmd::Agents => Run::Go(Params::view(AGENTS).href(&home)),
+        Cmd::Chats => Run::Go(Params::view(CHATS).href(&address::project(project?))),
+        Cmd::RunAgent(bin, mode) => {
+            Run::Post("/do/run-agent", json!({ "card": card?, "agent": bin, "mode": mode.as_str() }))
+        }
         Cmd::ProjectSettings
-        | Cmd::Agents
         | Cmd::Guide
-        | Cmd::RunAgent(..)
         | Cmd::Terminal(_)
         | Cmd::NewTerminal
         | Cmd::Plan
         | Cmd::Plans
-        | Cmd::Chats
         | Cmd::Schedules
         | Cmd::NewSchedule
         | Cmd::Costs

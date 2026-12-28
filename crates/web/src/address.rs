@@ -13,13 +13,17 @@ pub(crate) const MY_TASKS: &str = "my-tasks";
 pub(crate) const INBOX: &str = "inbox";
 /// The value of `view` for "To review".
 pub(crate) const REVIEW: &str = "review";
+/// The value of `view` for "Agents".
+pub(crate) const AGENTS: &str = "agents";
+/// The value of `view` for "Conversations".
+pub(crate) const CHATS: &str = "chats";
 /// The start of the value of `view` for a saved filter. Its name follows.
 const FILTER: &str = "filter:";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Params {
-    /// "Waiting for me", "To review", "My tasks" or a saved filter. Empty = the board.
+    /// "Waiting for me", "To review", "My tasks", "Agents", "Conversations" or a saved filter. Empty = the board.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub view: String,
     /// The view under the dialog of a card is of all the projects.
@@ -40,6 +44,12 @@ pub(crate) struct Params {
     /// The number of cards of a column.
     #[serde(skip_serializing_if = "first_cards")]
     pub cards: usize,
+    /// The conversation that shows in place of the board, by the ID of its session.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub talk: i64,
+    /// The days of the usage in "Agents": the index in `USAGE_DAYS`.
+    #[serde(skip_serializing_if = "is_first")]
+    pub range: usize,
     /// The code round of the open card. 0 = the newest one, also when a new one comes.
     #[serde(skip_serializing_if = "is_zero")]
     pub round: i64,
@@ -58,6 +68,8 @@ impl Default for Params {
             columns: String::new(),
             archive: String::new(),
             cards: CARDS,
+            talk: 0,
+            range: 0,
             round: 0,
             part: String::new(),
         }
@@ -68,8 +80,12 @@ fn first_cards(cards: &usize) -> bool {
     *cards == CARDS
 }
 
-fn is_zero(round: &i64) -> bool {
-    *round == 0
+fn is_zero(id: &i64) -> bool {
+    *id == 0
+}
+
+fn is_first(range: &usize) -> bool {
+    *range == 0
 }
 
 impl Params {
@@ -83,7 +99,7 @@ impl Params {
         Self { view: format!("{FILTER}{name}"), ..Self::default() }
     }
 
-    /// The page of a view: `INBOX`, `REVIEW` or `MY_TASKS`.
+    /// The page of a view: `INBOX`, `REVIEW`, `MY_TASKS`, `AGENTS` or `CHATS`.
     pub(crate) fn view(name: &str) -> Self {
         Self { view: name.into(), ..Self::default() }
     }

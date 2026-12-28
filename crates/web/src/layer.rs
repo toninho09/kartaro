@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 
 use crate::actions::{card_address, column_action, column_action_name};
 use crate::address::{self, Params};
+use crate::agents::with_agents;
 use crate::card_actions::MEMBER;
 use crate::command::{self, Run};
 use crate::markdown::{Links, render};
@@ -96,7 +97,7 @@ fn project(svc: &Service, key: &str) -> Result<Option<Project>, Error> {
 }
 
 /// A dialog with a title, a form and its buttons. The browser sends the form to `path`.
-fn form_dialog(title: &str, path: &str, body: &Html, buttons: &Html) -> Html {
+pub(crate) fn form_dialog(title: &str, path: &str, body: &Html, buttons: &Html) -> Html {
     html! {
         dialog.dialog.small data-modal aria-label=(title) {
             form data-post=(path) {
@@ -113,7 +114,7 @@ pub(crate) fn close_button() -> Html {
 }
 
 /// The question before a change that Undo does not revert.
-fn confirm(heading: &str, note: &str, button: &str, danger: bool, run: (&str, &Value)) -> Html {
+pub(crate) fn confirm(heading: &str, note: &str, button: &str, danger: bool, run: (&str, &Value)) -> Html {
     let (path, values) = run;
     html! {
         dialog.dialog.confirm data-modal role="alertdialog" aria-label=(heading) {
@@ -181,6 +182,7 @@ async fn card_menu(State(app): Shared, Extension(who): Who, Query(q): Query<Valu
                 (menu_row("copy", "Copy reference", &script("copy")))
                 (menu_row("file-text", "Copy as Markdown", &markdown))
                 (menu_row("check", "Select", &script("select")))
+                (menu_row("bot", "Run agent…", &Run::Layer(crate::agents::menu_address(card))))
                 details {
                     summary.menu-item { (icon("circle-dot")) span.name { "Move to" } (icon("chevron-down")) }
                     @for s in Status::ALL.into_iter().filter(|s| *s != t.status) {
@@ -375,6 +377,7 @@ async fn palette_list(State(app): Shared, Extension(who): Who, Query(q): Query<V
 
 /// The commands and the cards that match the text (G-132).
 fn palette_rows(svc: &Service, config: &Config, q: &Values) -> Result<Html, Error> {
+    let config = &with_agents(config);
     let projects = svc.list_projects()?;
     let project = project(svc, &q.project)?;
     // The card can be deleted since the page showed it.
@@ -437,9 +440,6 @@ async fn suggestions(
     .await
 }
 
-/// The keys of the views that the web interface does not have yet.
-const LATER: [&str; 1] = ["a"];
-
 async fn help(State(app): Shared, Extension(who): Who) -> Response {
     page(app, who, |_, _| {
         let keys = |row: &shortcuts::Row| match row.web {
@@ -447,7 +447,7 @@ async fn help(State(app): Shared, Extension(who): Who) -> Response {
             Web::Keys(keys) => keys,
             Web::No => &[],
         };
-        let shown = |row: &&shortcuts::Row| !keys(row).is_empty() && !LATER.contains(&row.keys[0]);
+        let shown = |row: &&shortcuts::Row| !keys(row).is_empty();
         Ok(html! {
             dialog.dialog.small data-modal aria-label="Keyboard shortcuts" {
                 header { h2.name { "Keyboard shortcuts" } (close_button()) }
@@ -531,61 +531,118 @@ async fn agent(State(app): Shared, Extension(who): Who, Query(q): Query<Values>)
     page(app, who, move |svc, config| {
         let t = svc.task(&q.card)?;
         let saved = t.agent.unwrap_or_default();
-        let choice = match &q.agent {
-            None => saved,
-            Some(value) => match value.strip_prefix(MEMBER) {
-                Some(id) => AgentChoice { member: id.parse().ok(), ..Default::default() },
-                None if *value == saved.agent && saved.member.is_none() => saved,
-                None => AgentChoice::of(value.as_str()),
-            },
-        };
-        let (team, members) = (svc.team(&t.project)?, svc.all_members()?);
-        let names = Names { config, members: &members };
-        let takes = |option| !choice.agent.is_empty() && config.takes(&choice.agent, option, None);
-        let list = |what: &str| address::with("/layer/agent-list", &[("name", what), ("project", &t.project), ("agent", &choice.agent)]);
-        let field = |what: &str, label: &str, value: &str, hint: &str| {
-            html! {
-                label for={ "agent-" (what) } { (label) }
-                input id={ "agent-" (what) } name=(what) value=(value) placeholder=(hint) list={ (what) "-names" } autocomplete="off";
-                datalist id={ (what) "-names" } data-fill=(list(what)) {}
-            }
-        };
+        let choice = q.agent.as_deref().map_or_else(|| saved.clone(), |value| Choice::read(value, &saved));
+        let reload = address::with("/layer/agent", &[("card", &t.reference)]);
         let body = html! {
             input type="hidden" name="card" value=(t.reference);
-            label for="agent" { "Agent" }
-            select #agent name="agent" data-reload=(address::with("/layer/agent", &[("card", &t.reference)])) {
-                option value="" { "By the workflow" }
-                @if !team.is_empty() {
-                    optgroup label="Team" {
-                        @for m in &team {
-                            option value={ (MEMBER) (m.id) } selected[choice.member == Some(m.id)] { (names.agent("", Some(m.id))) }
-                        }
-                    }
-                }
-                optgroup label="Agents" {
-                    @for (label, bin) in agents::options(config, &choice.agent) {
-                        option value=(bin) selected[choice.member.is_none() && bin == choice.agent] { (label) }
-                    }
-                }
-            }
-            @if takes(AgentOption::Profile) { (field("profile", "Profile", &choice.profile, "No profile")) }
-            @if takes(AgentOption::Model) { (field("model", "Model", &choice.model, "Default")) }
-            @if takes(AgentOption::Effort) {
-                label for="agent-effort" { "Effort" }
-                select #agent-effort name="effort" {
-                    option value="" { "Default" }
-                    @for effort in session::efforts(&choice.agent) {
-                        option value=(effort) selected[*effort == choice.effort] { (effort) }
-                    }
-                }
-            }
-            @if let Some(m) = team.iter().find(|m| choice.member == Some(m.id)) {
-                p.muted { (names.cli(&m.choice.agent)) " " (m.choice.options()) }
-            }
+            (agent_fields(svc, &with_agents(config), &t.project, &choice, &reload, Some("By the workflow"))?)
         };
-        Ok(form_dialog(&format!("Agent of {}", t.reference), "/do/agent", &body, &html! { button.button.primary { "Save" } }))
+        Ok(form_dialog(
+            &format!("Agent of {}", t.reference),
+            "/do/agent",
+            &body,
+            &html! { button.button.primary { "Save" } },
+        ))
     })
     .await
+}
+
+/// The fields of `agent_fields`.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Choice {
+    /// The CLI, or `MEMBER` and the ID of a member.
+    agent: String,
+    profile: String,
+    model: String,
+    effort: String,
+}
+
+impl Choice {
+    /// The choice after a change of the field "Agent". The options of `saved` stay for its own agent.
+    pub(crate) fn read(value: &str, saved: &AgentChoice) -> AgentChoice {
+        match value.strip_prefix(MEMBER) {
+            Some(id) => AgentChoice { member: id.parse().ok(), ..Default::default() },
+            None if value == saved.agent && saved.member.is_none() => saved.clone(),
+            None => AgentChoice::of(value),
+        }
+    }
+
+    /// The choice of the human. `current` is the agent that the card has already. Another name must be one of the
+    /// agents of the config, because Kartaro runs it as a program.
+    pub(crate) fn check(self, config: &Config, current: &str) -> Result<AgentChoice, Error> {
+        if let Some(id) = self.agent.strip_prefix(MEMBER) {
+            let id = id.parse().map_err(|_| Error::Invalid("unknown member".into()))?;
+            return Ok(AgentChoice { member: Some(id), ..Default::default() });
+        }
+        if !agents::options(config, current).iter().any(|(_, bin)| *bin == self.agent) {
+            return Err(Error::Invalid(format!("unknown agent '{}'", self.agent)));
+        }
+        let text = |text: String| text.trim().to_string();
+        let (profile, model, effort) = (text(self.profile), text(self.model), text(self.effort));
+        Ok(AgentChoice { agent: self.agent, profile, model, effort, member: None })
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.agent.is_empty()
+    }
+}
+
+/// The fields for an agent, with the options that its CLI has. `reload` gives the dialog again for another agent.
+/// `none` is the name of the choice of no agent.
+pub(crate) fn agent_fields(
+    svc: &Service,
+    config: &Config,
+    project: &str,
+    choice: &AgentChoice,
+    reload: &str,
+    none: Option<&str>,
+) -> Result<Html, Error> {
+    let (team, members) = (svc.team(project)?, svc.all_members()?);
+    let names = Names { config, members: &members };
+    let takes = |option| !choice.agent.is_empty() && config.takes(&choice.agent, option, None);
+    let list = |what: &str| {
+        address::with("/layer/agent-list", &[("name", what), ("project", project), ("agent", &choice.agent)])
+    };
+    let field = |what: &str, label: &str, value: &str, hint: &str| {
+        html! {
+            label for={ "agent-" (what) } { (label) }
+            input id={ "agent-" (what) } name=(what) value=(value) placeholder=(hint) list={ (what) "-names" } autocomplete="off";
+            datalist id={ (what) "-names" } data-fill=(list(what)) {}
+        }
+    };
+    Ok(html! {
+        label for="agent" { "Agent" }
+        select #agent name="agent" data-reload=(reload) {
+            @if let Some(none) = none { option value="" { (none) } }
+            @if !team.is_empty() {
+                optgroup label="Team" {
+                    @for m in &team {
+                        option value={ (MEMBER) (m.id) } selected[choice.member == Some(m.id)] { (names.agent("", Some(m.id))) }
+                    }
+                }
+            }
+            optgroup label="Agents" {
+                @for (label, bin) in agents::options(config, &choice.agent) {
+                    option value=(bin) selected[choice.member.is_none() && bin == choice.agent] { (label) }
+                }
+            }
+        }
+        @if takes(AgentOption::Profile) { (field("profile", "Profile", &choice.profile, "No profile")) }
+        @if takes(AgentOption::Model) { (field("model", "Model", &choice.model, "Default")) }
+        @if takes(AgentOption::Effort) {
+            label for="agent-effort" { "Effort" }
+            select #agent-effort name="effort" {
+                option value="" { "Default" }
+                @for effort in session::efforts(&choice.agent) {
+                    option value=(effort) selected[*effort == choice.effort] { (effort) }
+                }
+            }
+        }
+        @if let Some(m) = team.iter().find(|m| choice.member == Some(m.id)) {
+            p.muted { (names.cli(&m.choice.agent)) " " (m.choice.options()) }
+        }
+    })
 }
 
 /// The names that the CLI of an agent knows. The read starts the CLI, so the server keeps the names.

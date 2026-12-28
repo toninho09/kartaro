@@ -2,7 +2,7 @@
 // node scripts/web-check.mjs <kartaro binary> [folder for the screenshots]
 // It needs Node 22 and Chrome or Chromium. CHROME gives another program. KEEP=1 keeps the temporary folder.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -148,7 +148,7 @@ async function openTab() {
   return { send, js, size, shot, key, go, click, drag, type, problems };
 }
 
-const text = 'document.body.innerText';
+const text = 'document.body?.innerText ?? ""';
 const cards = 'document.querySelectorAll(".card").length';
 const inColumn = (number, status) => `!!document.querySelector("#col-${status} a[href^='/p/api/${number}']")`;
 
@@ -486,14 +486,14 @@ async function code({ js, go, size, shot, key, click, type }, url) {
   check("the round of the note stays", await js(`document.querySelector(".code").dataset.round === "1" && ${editor}?.value === "Why seven?"`));
   await click(".note-form .primary");
   const saved = 'document.querySelector(".diff .line-note")';
-  check("the note is under its line", await until(() => js(`${saved}?.innerText.includes("Why seven?") && ${saved}.closest("tr").previousElementSibling.innerText.includes("b5 = 7")`)), await js(`${saved}?.closest("tr").previousElementSibling.innerText`));
-  check("the editor is closed", await js(`!${editor}`));
+  check("the editor is closed", await until(() => js(`!${editor}`)));
   check("the activity has the note", await until(async () => (await js('document.querySelector(".card-dialog > .scroll").innerText')).includes("Why seven?")));
   check("the page shows the new round", await until(() => js('document.querySelector(".code").dataset.round === "2"')), await js("location.href"));
 
   // The menu of the open notes goes to the round of the note.
   await js('document.querySelector("[popovertarget=open-notes]").click(); document.querySelector("[data-goto]").click()');
   check("an open note shows its round", await until(() => js(`document.querySelector(".code").dataset.round === "1" && !!${saved}?.checkVisibility()`)));
+  check("the note is under its line", await until(() => js(`${saved}?.innerText.includes("Why seven?") && ${saved}.closest("tr").previousElementSibling.innerText.includes("b5 = 7")`)), await js(`${saved}?.closest("tr").previousElementSibling.innerText`));
 
   // Many lines.
   const select = (file, from, to) => js(`{ const code = n => document.querySelector('.file-diff[data-path="${file}"] td.n[data-side=new][data-n="' + n + '"]').parentElement.querySelector(".code-line");
@@ -676,6 +676,224 @@ async function merges({ js, go, shot, key, click, type }, url) {
   await go(`${url}/p/api/1`);
 }
 
+/** A program that talks ACP. The first word of the message selects what it does. It costs nothing. */
+const AGENT = String.raw`
+import { createInterface } from "node:readline";
+const say = message => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+const update = value => say({ method: "session/update", params: { sessionId: "s", update: value } });
+const chunk = text => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const tool = (id, status, more) => update({ sessionUpdate: "tool_call", toolCallId: id, title: "Tool " + id, kind: "read", status, ...more });
+let turn = null;
+const end = reason => { say({ id: turn, result: { stopReason: reason } }); turn = null; };
+if (process.argv[2] === "headless") {
+  console.log("\u001b[32mworks headless\u001b[0m");
+  await sleep(1500);
+  process.exit(0);
+}
+for await (const line of createInterface({ input: process.stdin })) {
+  const { id, method, params, result } = JSON.parse(line);
+  if (method === "initialize") say({ id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+  else if (method === "session/new" || method === "session/load") {
+    say({ id, result: { sessionId: "s" } });
+    update({ sessionUpdate: "available_commands_update", availableCommands: [{ name: "compact", description: "Make it short" }] });
+  } else if (method === "session/cancel") end("cancelled");
+  else if (method === "session/prompt") {
+    turn = id;
+    const text = params.prompt.map(part => part.text ?? "").join(" ");
+    if (text.includes("stream")) (async () => {
+      for (let n = 1; n <= 60; n++) { chunk("line " + n + "\n\n"); await sleep(40); }
+      end("end_turn");
+    })();
+    else if (text.includes("permit")) say({ id: "p1", method: "session/request_permission", params: { sessionId: "s", toolCall: { toolCallId: "t9", title: "touch <b>x</b>" }, options: [{ optionId: "yes", name: "Allow", kind: "allow_once" }, { optionId: "no", name: "Deny", kind: "reject_once" }] } });
+    else if (text.includes("choose")) say({ id: "e1", method: "elicitation/create", params: { mode: "form", message: "Which color?", requestedSchema: { properties: { q0: { type: "string", title: "Color", oneOf: [{ const: "r", title: "Red" }, { const: "b", title: "Blue" }] } } } } });
+    else if (text.includes("change")) (async () => {
+      tool("a", "completed", {}); tool("b", "completed", {});
+      const content = [{ type: "diff", path: "x.txt", oldText: "old\n", newText: "new\n" }];
+      tool("c", "in_progress", { kind: "edit", content });
+      await sleep(1200);
+      tool("c", "completed", { kind: "edit", content });
+      chunk("Changed"); end("end_turn");
+    })();
+    else if (text.includes("wait")) chunk("I wait");
+    else { chunk("hello **human** <img src=x onerror=\"document.title='hacked'\">"); end("end_turn"); }
+  } else if (id === "p1" || id === "e1") { chunk("got " + JSON.stringify(result)); end("end_turn"); }
+}
+`;
+
+/** The conversations, the page "Agents" and the runs that the server starts. */
+async function agents({ js, go, size, shot, key, click, type }, url) {
+  const program = join(dir, "agent.mjs");
+  writeFileSync(program, AGENT);
+  const command = JSON.stringify(`${process.execPath} ${program}`);
+  const old = existsSync(join(env.KARTARO_HOME, "config.toml")) ? readFileSync(join(env.KARTARO_HOME, "config.toml"), "utf8") : "";
+  // Only the conversation of `claude` can ask with a form. Its commands start the same program.
+  const commands = ["fake", "claude"].map(name => `[agent_commands.${name}]\nacp = ${command}\nheadless = ${command.slice(0, -1)} headless {prompt}"\n`);
+  const gui = old.includes("[gui]\n") ? old.replace("[gui]\n", '[gui]\ntalk_detail = "changes"\n') : `${old}\n[gui]\ntalk_detail = "changes"\n`;
+  writeFileSync(join(env.KARTARO_HOME, "config.toml"), `custom_agent = "fake"\ndefault_agent = "fake"\n${gui}\n${commands.join("\n")}`);
+  const messages = 'document.querySelector(".messages").innerText';
+  const says = (part, ms = 8000) => until(async () => (await js(`document.querySelector(".messages")?.innerText ?? ""`)).includes(part), ms);
+  const status = part => until(async () => (await js('document.querySelector(".talk [role=status]")?.innerText ?? ""')).includes(part), 8000);
+  const field = 'document.querySelector(".message-form textarea")';
+  const send = async value => {
+    await until(() => js(`!!${field}`));
+    await js(`${field}.focus()`);
+    await type(value);
+    await key("Enter", 13);
+  };
+  const toast = part => until(async () => (await js('document.querySelector("#toasts").innerText')).includes(part), 8000);
+
+  await size(1400, 860);
+  await go(`${url}/p/api?view=chats`);
+  check("a project has no conversation", (await js(text)).includes("No conversations yet"));
+  await click(".chat-list > .button");
+  await until(() => js('!!document.querySelector("#layer #chat-text")'));
+  await js('document.querySelector("#chat-text").focus()');
+  await type("Say hello");
+  check("the new conversation has the agent of the config", (await js('document.querySelector("#layer #agent").value')) === "fake", await js('document.querySelector("#layer dialog").innerText'));
+  await js('{ const a = document.querySelector("#layer #agent"); a.value = "fake"; a.dispatchEvent(new Event("change", { bubbles: true })); }');
+  await settled();
+  check("another agent keeps the message", (await js('document.querySelector("#chat-text").value')) === "Say hello");
+  await shot("chat-new");
+  await click("#layer footer .primary");
+  check("the conversation starts", (await says("hello human")) && (await status("Idle")), await js(text));
+  check("a message of an agent has no HTML", (await js('document.title !== "hacked" && !document.querySelector(".messages img")')) && (await js(messages)).includes("<img"));
+  check("the list has the conversation", await js('document.querySelectorAll(".chat-list .chat.active").length === 1'));
+
+  // The text comes while the human types.
+  await send("stream");
+  await says("line 5");
+  await js(`${field}.focus()`);
+  await type("My next text");
+  await js("window.same = document.querySelector('.messages')");
+  cli("comment", "api#20", "During the text");
+  check("the text comes in parts", (await js(messages)).includes("line 5") && !(await js(messages)).includes("line 60"));
+  check("the end of the text shows", await says("line 60"));
+  check("the field keeps its text and its focus", await js(`${field}.value === "My next text" && document.activeElement === ${field} && window.same === document.querySelector(".messages")`));
+  check("the messages stay at their end", await js('(() => { const box = document.querySelector(".messages"); return box.scrollHeight - box.scrollTop - box.clientHeight < 60 && box.scrollTop > 0; })()'));
+  await status("Idle");
+  await shot("chat");
+  await js(`${field}.value = ""; ${field}.dispatchEvent(new Event("input", { bubbles: true }))`);
+
+  // The tool calls.
+  await send("change it");
+  check("the diff of a change is open", await until(() => js('document.querySelector(".tool[data-diff]")?.open && !!document.querySelector(".tool[data-diff] .tool-body").innerText.includes("new")')));
+  await js('document.querySelector(".tool[data-diff] summary").click()');
+  await says("Changed");
+  await settled();
+  check("a closed diff stays closed", await js('!document.querySelector(".tool[data-diff]").open'));
+  check("the other tool calls are one line", await js('document.querySelector(".messages details.group summary").innerText.includes("2 files")'), await js(messages));
+  await js('document.querySelector(".messages details.group summary").click()');
+  await settled();
+  check("a group opens", (await js(messages)).includes("Tool a"));
+
+  // The requests of the agent.
+  await send("permit me");
+  check("a permission shows", await until(() => js('document.querySelector(".requests")?.innerText.includes("touch <b>x</b>")')));
+  check("the state asks for the human", await js('document.querySelector(".talk").dataset.busy !== undefined && document.querySelectorAll(".requests button").length === 2'));
+  check("the end of the messages stays above the permission", await js('(() => { const box = document.querySelector(".messages"); return box.scrollHeight - box.scrollTop - box.clientHeight < 60; })()'));
+  await shot("chat-permission");
+  await click(".requests .primary");
+  check("the agent gets the permission", await says('"optionId":"yes"'));
+  await status("Idle");
+  const talk = await js('document.querySelector(".talk").dataset.talk');
+  await js('post("/do/chat", { project: "api", agent: "claude", text: "choose one" })');
+  await until(() => js('!!document.querySelector(".requests input[type=radio]")'));
+  await js('document.querySelectorAll(".requests input[type=radio]")[1].click()');
+  cli("comment", "api#20", "During the question");
+  await settled();
+  check("a selected answer stays", await js('document.querySelectorAll(".requests input[type=radio]")[1].checked'));
+  await click(".requests .primary");
+  check("the agent gets the answer", await says('"q0":"b"'), await js(messages));
+  await status("Idle");
+  await go(`${url}/p/api?view=chats&talk=${talk}`);
+  await says("line 60");
+
+  // The menus of the field.
+  await js(`${field}.focus()`);
+  await type("/com");
+  check("the commands show", await until(() => js('document.querySelector("#talk-menu").matches(":popover-open") && document.querySelector("#talk-menu").innerText.includes("/compact")')));
+  await shot("chat-menu");
+  await key("Enter", 13);
+  check("Enter uses the command", (await js(`${field}.value`)) === "/compact ", await js(`${field}.value`));
+  await js(`${field}.value = "one\\nsee "; ${field}.setSelectionRange(8, 8)`);
+  writeFileSync(join(repo, "read-me.md"), "");
+  await type("@read");
+  await until(() => js('document.querySelector("#talk-menu").matches(":popover-open")'));
+  await key("Tab", 9);
+  check("a file goes in its line", (await js(`${field}.value`)) === "one\nsee @read-me.md ", JSON.stringify(await js(`${field}.value`)));
+  await js(`${field}.value = ""; ${field}.dispatchEvent(new Event("input", { bubbles: true }))`);
+
+  // The end of a turn, a notification on another page, the end of the conversation.
+  await send("wait for me");
+  await says("I wait");
+  await status("Working");
+  await js('[...document.querySelectorAll(".message-form button")].find(b => b.innerText === "Stop turn").click()');
+  check("the human stops the turn", await status("Idle"));
+  await send("permit me again");
+  await until(() => js('!!document.querySelector(".requests .primary")'));
+  await click(".requests .primary");
+  await status("Idle");
+  await go(`${url}/p/api`);
+  await settled();
+  await js(`post("/do/talk-send", { talk: ${talk}, text: "permit me" })`);
+  check("another page tells that the agent asks", await toast("permission"), await js('document.querySelector("#toasts").innerText'));
+  check("the conversation waits for the human", await until(() => js('document.querySelector("#sidebar").innerText.includes("Agents")')));
+  await go(`${url}/?view=agents`);
+  check("the page of the agents shows it", await until(async () => /needs attention/i.test(await js(text))), await js(text));
+  await shot("agents");
+  await size(390, 780);
+  await shot("agents-phone");
+  await go(`${url}/p/api?view=chats&talk=${talk}`);
+  await says("line 60");
+  check("the conversation fits on a phone", await js("document.documentElement.scrollWidth === 390 && document.querySelector('.message-form').getBoundingClientRect().bottom <= 780"), await js("document.documentElement.scrollWidth"));
+  await shot("chat-phone");
+  await size(1400, 860);
+  await click(".requests button:not(.primary)");
+  await status("Idle");
+  await js('[...document.querySelectorAll(".talk > header button")].find(b => b.innerText === "End conversation").click()');
+  check("the conversation ends", await status("ended"));
+  await send("hello again");
+  check("a message starts it again", (await status("Idle")) && (await until(async () => (await js(messages)).split("hello human").length === 3)), await js(messages));
+  await js('[...document.querySelectorAll(".talk > header button")].find(b => b.innerText === "End conversation").click()');
+  await status("ended");
+
+  // The agent of a card.
+  await go(`${url}/p/api`);
+  await settled();
+  const item = label => `[...document.querySelectorAll("#layer .menu-item")].find(i => i.innerText.includes("${label}"))`;
+  await js('document.querySelector(\'li[data-card="api#20"] [data-menu]\').click()');
+  await until(() => js(`!!${item("Run agent")}`));
+  await js(`${item("Run agent")}.click()`);
+  await until(() => js(`!!${item("fake")}`));
+  const items = await js('[...document.querySelectorAll("#layer .menu-item")].map(i => i.innerText.trim()).join()');
+  check("a card has no agent in a terminal", items.includes("fake in a conversation") && !items.includes("terminal") && !items.includes("in Kartaro"), items);
+  await js(`${item("fake in a conversation")}.click()`);
+  check("the agent of a card opens its conversation", (await until(() => js('new URLSearchParams(location.search).has("talk")'))) && (await says("Changed")) && (await status("message")), await js(text));
+  await go(`${url}/p/api/20`);
+  check("the card shows its conversation", await until(() => js('document.querySelector(".card-dialog").innerText.includes("Show conversation")')), await js('document.querySelector(".card-dialog").innerText'));
+  await js('[...document.querySelectorAll(".card-dialog h3")].find(h => h.innerText.match(/conversation/i)).scrollIntoView()');
+  await shot("card-conversation");
+
+  // The server starts the agents of a workflow.
+  const other = join(dir, "bot");
+  mkdirSync(other);
+  execFileSync("git", ["init", "-q"], { cwd: other });
+  execFileSync(bin, ["project", "add", "bot", "--name", "Bot"], { env, cwd: other });
+  cli("add", "-p", "bot", "Work with no human");
+  const db = new DatabaseSync(join(env.KARTARO_HOME, "kartaro.db"));
+  const rule = { enabled: true, agent: "fake", mode: "headless" };
+  db.prepare("UPDATE projects SET workflow = ? WHERE key = 'bot'").run(JSON.stringify({ work: rule }));
+  db.close();
+  await go(`${url}/p/bot?view=agents`);
+  check("the server starts the agent of a workflow", await until(async () => (await js(text)).includes("works headless"), 15000), await js(text));
+  await shot("agents-run");
+  await go(`${url}/p/bot/1`);
+  check("the card shows its run", await until(async () => /Workflow[\s\S]*work by/i.test(await js('document.querySelector(".card-dialog").innerText'))), await js('document.querySelector(".card-dialog").innerText'));
+  await js('[...document.querySelectorAll(".card-dialog h3")].find(h => h.innerText.match(/workflow/i)).scrollIntoView()');
+  await shot("card-run");
+}
+
 async function run() {
   execFileSync("git", ["init", "-q"], { cwd: repo });
   cli("project", "add", "api", "--name", "The API");
@@ -793,8 +1011,10 @@ async function run() {
   await dialogs(tab, url);
   await code(tab, url);
   await merges(tab, url);
+  await agents(tab, url);
 
   // A phone.
+  await go(`${url}/p/api/1`);
   await size(390, 780);
   await shot("card-phone");
   await go(`${url}/p/api`);

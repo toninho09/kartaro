@@ -34,7 +34,7 @@ pub(crate) use acp::chat_choice;
 pub use acp::{continue_chat, exec_talk, exec_talk_with, start_chat, start_talk};
 pub use alerts::exec_alerts;
 pub use exec::{exec, exec_schedule, stop_grace};
-pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
+pub use logs::{last_output, last_output_in, log_path, plain_text, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
 pub use merges::exec_merges;
 use merges::{approve_cards, merge_stem, next_merge, next_plan_merge};

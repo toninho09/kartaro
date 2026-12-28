@@ -164,7 +164,7 @@ impl KartaroApp {
         let Some(project) = self.current else { return };
         let page = if let Some(id) = self.terminal_open {
             match self.talk(id, cx) {
-                Some(talk) => ProjectPage::Talk(talk.read(cx).session.id),
+                Some(talk) => ProjectPage::Talk(talk.read(cx).data.session.id),
                 None => ProjectPage::Terminal(id),
             }
         } else if let Some(page) = &self.plan_page {

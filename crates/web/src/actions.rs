@@ -21,6 +21,7 @@ use kartaro_core::{Actor, Error, NewTask, Service, Status, TaskUpdate, parse_pri
 use serde::{Deserialize, Serialize};
 
 use crate::address::{self, Params};
+use crate::agents::with_agents;
 use crate::{App, Browser, Shared, THEME};
 
 pub(crate) fn routes() -> Router<Arc<App>> {
@@ -133,6 +134,11 @@ impl Human<'_> {
 
     pub(crate) fn config(&self) -> Result<Config, Error> {
         config::read(self.home).map_err(Error::Invalid)
+    }
+
+    /// The config, with the agent CLIs that this computer has.
+    pub(crate) fn agents_config(&self) -> Result<Config, Error> {
+        self.config().map(|config| with_agents(&config))
     }
 
     /// Changes `config.toml`. The changes of the other processes stay.

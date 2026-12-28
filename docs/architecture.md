@@ -150,10 +150,10 @@ The runs of Codex and Antigravity CLI did not use "Skip permissions".
 ```
 
 - `kartaro` with no command opens the GUI.
-- `kartaro serve` is one more process that opens the same database. It serves the web interface on `127.0.0.1` (P-146).
+- `kartaro serve` is one more process that opens the same database. It serves the web interface on `127.0.0.1` (P-146), and it runs the dispatcher (P-149).
 - Each agent CLI starts its own `kartaro mcp` process. In the sandbox, this process only relays to `kartaro mcp-serve` (M-41).
 - There is no permanent server process. The GUI can be closed. Agents still work.
-- Each step of the dispatcher, in the GUI or in `kartaro work`, collects the external alerts and starts `kartaro alert-exec` when one is due. The step does not wait for the command. With the GUI and `kartaro work` closed, no alert goes out.
+- Each step of the dispatcher, in the GUI, in `kartaro work` or in `kartaro serve`, collects the external alerts and starts `kartaro alert-exec` when one is due. The step does not wait for the command. With the three closed, no alert goes out.
 - Set `KARTARO_HOME` to use a different data folder.
 
 ## IPC
@@ -223,7 +223,7 @@ SQLite changes `PRAGMA data_version` when another connection commits. The check 
 - **Web**: `watch_database` sends the number of the last event to each open page, and the page reads its content again.
 - **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and wait for a change until the answer comes or the timeout ends. Other tools of the same server keep working.
 
-- **Dispatcher** (the GUI and `kartaro work`): an error in one part of a step, for example in one project, does not stop the other parts (A-30). One step after a change, at most one each second. Without a change, `Dispatcher::pause` gives the time to the next step: 5 s while an agent works or a card waits for one, else the time of the next schedule, 60 s at most. The GUI looks at this time each 5 s.
+- **Dispatcher** (the GUI, `kartaro work` and `kartaro serve`): an error in one part of a step, for example in one project, does not stop the other parts (A-30). One step after a change, at most one each second. Without a change, `Dispatcher::pause` gives the time to the next step: 5 s while an agent works or a card waits for one, else the time of the next schedule, 60 s at most. The GUI looks at this time each 5 s.
 
 ## Concurrency
 

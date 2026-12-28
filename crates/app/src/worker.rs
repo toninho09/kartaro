@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use kartaro_core::config::Config;
+use kartaro_core::config::{Config, RunMode};
 use kartaro_core::conflicts::{Conflicts, Detector};
 use kartaro_core::dispatch::{self, Dispatcher, TerminalStart, Tick};
 use kartaro_core::journal::{self, OrLog};
@@ -14,6 +14,9 @@ use kartaro_core::{AgentSession, Error, Service, platform};
 
 /// The longest time between two calls of `watch_database`.
 const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// Why a card waits in a process with no terminals.
+pub const NEEDS_APP: &str = "The agent of this card opens in a terminal. Open the Kartaro app to start it";
 
 /// Waits for the changes of the database on its own thread (A-24), so an idle board uses no CPU.
 /// Calls `changed` for a change and for each `HEARTBEAT`, until `changed` returns `false`.
@@ -67,6 +70,7 @@ pub struct Worker {
     svc: Service,
     home: PathBuf,
     dispatcher: Dispatcher,
+    terminals: bool,
     version: i64,
     /// The time of the next step when the database does not change (`Dispatcher::pause`).
     next: Option<Instant>,
@@ -87,12 +91,14 @@ pub struct StepResult {
 }
 
 impl Worker {
-    /// `home` is the data folder, `exe` the program that the agents start for their tools.
-    pub fn new(db: &Path, home: PathBuf, exe: PathBuf) -> Result<Self, Error> {
+    /// `home` is the data folder, `exe` the program that the agents start for their tools. Without `terminals`,
+    /// the runs that need a terminal in Kartaro wait for a process that has them.
+    pub fn new(db: &Path, home: PathBuf, exe: PathBuf, terminals: bool) -> Result<Self, Error> {
         Ok(Self {
             svc: Service::open(db)?,
-            dispatcher: Dispatcher::new(home.clone(), exe, true, None),
+            dispatcher: Dispatcher::new(home.clone(), exe, terminals, None),
             home,
+            terminals,
             version: -1,
             next: None,
             detector: Detector::default(),
@@ -129,7 +135,9 @@ impl Worker {
                     }
                     for c in queue {
                         close.extend(c.open_conversation().cloned());
-                        if let Some(reason) = c.blocked {
+                        let app = !self.terminals && config.run_mode(&c.choice, c.mode) == RunMode::Kartaro;
+                        let reason = c.blocked.or_else(|| app.then(|| NEEDS_APP.to_string()));
+                        if let Some(reason) = reason {
                             queue_order.push(c.task_id);
                             waiting.insert(c.task_id, reason);
                         }

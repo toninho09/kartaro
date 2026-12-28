@@ -6,7 +6,6 @@ mod mentions;
 mod menu;
 mod view;
 
-use kartaro_core::alert::notice;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -14,11 +13,11 @@ use gpui::prelude::*;
 use gpui::{Context, Entity, ListAlignment, ListState, Task, WeakEntity, Window};
 use gpui_component::WindowExt;
 use gpui_component::input::TextareaState;
+use kartaro_core::AcpRequestKind;
 use kartaro_core::acp;
 use kartaro_core::config::{NotificationKind, TalkDetail};
 use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{AcpRequest, AcpRequestKind};
-use kartaro_core::{AgentSession, SessionOwner, Status, db};
+use kartaro_core::{AgentSession, SessionOwner, db};
 
 use super::KartaroApp;
 use super::plan::PlanTab;
@@ -26,6 +25,8 @@ use super::question::AnswerForm;
 use super::terminals::TerminalState;
 use crate::theme::px;
 use kartaro_app::conversation::{self as events, Log};
+use kartaro_app::notices::Notice;
+use kartaro_app::talks::Talk;
 
 /// The time between two reads of the event file of a conversation that shows.
 const READ: Duration = Duration::from_millis(150);
@@ -34,16 +35,7 @@ const READ: Duration = Duration::from_millis(150);
 pub(in crate::app) struct Conversation {
     /// The ID in the window. It comes from the same counter as the ID of a terminal.
     pub id: u64,
-    pub session: AgentSession,
-    pub title: String,
-    pub reference: Option<String>,
-    pub project: Option<String>,
-    status: Option<Status>,
-    /// The human answered the question of the card after the end of the turn, so the agent did not get
-    /// the answer (G-169).
-    late_answer: bool,
-    /// The messages, the permission requests and the questions that are open.
-    requests: Vec<AcpRequest>,
+    pub data: Talk,
     /// The forms of the open questions. They stay, so the text that the human typed stays too.
     forms: Vec<Entity<AnswerForm>>,
     app: WeakEntity<KartaroApp>,
@@ -73,13 +65,7 @@ impl Conversation {
         list.set_follow_mode(gpui::FollowMode::Tail);
         Self {
             id,
-            title: session.agent.clone(),
-            session,
-            reference: None,
-            project: None,
-            status: None,
-            late_answer: false,
-            requests: Vec::new(),
+            data: Talk::new(session),
             forms: Vec::new(),
             app,
             visible: false,
@@ -150,55 +136,11 @@ impl Conversation {
     }
 
     pub fn running(&self) -> bool {
-        self.session.running
+        self.data.session.running
     }
 
     pub fn state(&self) -> TerminalState {
-        if !self.running() {
-            TerminalState::Exited(0)
-        } else if self.requests.iter().any(AcpRequest::waits) {
-            TerminalState::Asks
-        } else if self.session.turn != "idle" {
-            TerminalState::Working
-        } else if self.waits() {
-            TerminalState::Bell
-        } else {
-            TerminalState::Idle
-        }
-    }
-
-    /// `true` when the turn ended and the card is not finished. A question of the card and the draft of
-    /// a plan have their own items in "Waiting for me".
-    fn waits(&self) -> bool {
-        self.status.is_some_and(notice::card_waits_for_message)
-    }
-
-    pub fn state_text(&self) -> &'static str {
-        match self.state() {
-            TerminalState::Exited(_) => "The conversation ended",
-            TerminalState::Asks if acp::questions(&self.requests).next().is_some() => "Asks a question",
-            TerminalState::Asks => notice::PERMISSION_TEXT,
-            TerminalState::Bell if self.late_answer => "Your answer came late. Send a message to continue",
-            TerminalState::Bell => notice::MESSAGE_TEXT,
-            TerminalState::Working => "Working",
-            TerminalState::Idle => "Idle",
-        }
-    }
-
-    pub fn needs_human(&self) -> bool {
-        matches!(self.state(), TerminalState::Asks | TerminalState::Bell)
-    }
-
-    pub fn plan(&self) -> Option<i64> {
-        match self.session.owner {
-            SessionOwner::Plan(id) => Some(id),
-            _ => None,
-        }
-    }
-
-    /// `true` for a conversation of a project with no card (P-89).
-    pub fn chat(&self) -> bool {
-        matches!(self.session.owner, SessionOwner::Chat(_))
+        self.data.state().into()
     }
 
     /// The field of the next message.
@@ -226,43 +168,25 @@ impl KartaroApp {
     pub(super) fn reload_talks(&mut self, cx: &mut Context<Self>) {
         let Some(open) = self.svc.open_talks().or_log("read.open_talks") else { return };
         for s in &open {
-            if !self.talks.iter().any(|t| t.read(cx).session.id == s.id) {
+            if !self.talks.iter().any(|t| t.read(cx).data.session.id == s.id) {
                 self.add_talk(s.clone(), cx);
             }
         }
         for talk in self.talks.clone() {
-            let id = talk.read(cx).session.id;
+            let id = talk.read(cx).data.session.id;
             let session = match open.iter().find(|s| s.id == id) {
                 Some(s) => Some(s.clone()),
                 None => journal::found("read.session", self.svc.session(id)),
             };
             let Some(session) = session else { continue };
             let detail = self.config.gui.talk_detail;
-            let requests = self.svc.acp_requests(id).or_log("read.acp_requests").unwrap_or_default();
-            let (reference, project, status) = self.talk_owner(&session);
-            let title = match (&reference, &project) {
-                _ if matches!(session.owner, SessionOwner::Chat(_)) => session.title.clone(),
-                (r, p) => {
-                    let plan = matches!(session.owner, SessionOwner::Plan(_));
-                    notice::talk_title(&session.agent, r.as_deref(), p.as_deref(), plan)
-                }
-            };
-            let (before, new, answered, text) = talk.update(cx, |t, cx| {
-                let (before, worked) = (t.needs_human(), t.state() == TerminalState::Working);
-                let asked = t.status == Some(Status::AwaitingHuman) && t.session.turn == "idle";
-                (t.session, t.requests) = (session, requests);
-                t.late_answer = (t.late_answer || asked) && status == Some(Status::Doing) && t.session.turn == "idle";
+            let notice = talk.update(cx, |t, cx| {
                 t.set_detail(detail);
-                (t.reference, t.project, t.status, t.title) = (reference, project, status, title);
                 cx.notify();
-                // The end of a turn in a chat does not wait for the human, so it only sends a notification.
-                let answered = t.chat() && worked && !t.visible && t.state() == TerminalState::Idle;
-                (before, t.needs_human(), answered, (t.title.clone(), t.state_text()))
+                t.data.read(&self.svc, session, t.visible)
             });
-            if new && !before {
-                self.notify_if(NotificationKind::ConversationWaiting, text.0, text.1.to_string());
-            } else if answered {
-                self.notify_if(NotificationKind::ConversationWaiting, text.0, "The agent answered".to_string());
+            if let Some(Notice { title, body }) = notice {
+                self.notify_if(NotificationKind::ConversationWaiting, title, body);
             }
         }
         let shown = (self.main_terminal(cx), self.dialog_terminal(cx));
@@ -270,8 +194,8 @@ impl KartaroApp {
             let t = t.read(cx);
             // An ended conversation of a project accepts a message, so its draft stays.
             // A deleted conversation has no title.
-            let draft = t.chat()
-                && !t.session.title.is_empty()
+            let draft = t.data.is_chat()
+                && !t.data.session.title.is_empty()
                 && t.input.as_ref().is_some_and(|i| !i.read(cx).value().trim().is_empty());
             t.running() || draft || shown.0 == Some(t.id) || shown.1 == Some(t.id)
         });
@@ -285,21 +209,6 @@ impl KartaroApp {
         id
     }
 
-    /// The reference, the project and the status of the card of a conversation.
-    fn talk_owner(&self, session: &AgentSession) -> (Option<String>, Option<String>, Option<Status>) {
-        let task = match session.owner {
-            SessionOwner::Task(id) => Some(id),
-            SessionOwner::Run(id) => journal::found("read.run", self.svc.run(id)).map(|r| r.task_id),
-            SessionOwner::Plan(_) | SessionOwner::Schedule(_) | SessionOwner::Chat(_) => {
-                return (None, Some(session.project.clone()), None);
-            }
-        };
-        match task.and_then(|id| self.svc.task_by_id(id).or_log("read.task_by_id").flatten()) {
-            Some(t) => (Some(t.reference), Some(t.project), Some(t.status)),
-            None => (None, None, None),
-        }
-    }
-
     pub(super) fn talk(&self, id: u64, cx: &gpui::App) -> Option<Entity<Conversation>> {
         self.talks.iter().find(|t| t.read(cx).id == id).cloned()
     }
@@ -307,12 +216,12 @@ impl KartaroApp {
     /// The conversations of the task in the task dialog.
     pub(super) fn task_talks(&self, cx: &gpui::App) -> Vec<Entity<Conversation>> {
         let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.as_str()) else { return Vec::new() };
-        self.talks.iter().filter(|t| t.read(cx).reference.as_deref() == Some(reference)).cloned().collect()
+        self.talks.iter().filter(|t| t.read(cx).data.reference.as_deref() == Some(reference)).cloned().collect()
     }
 
     /// The view of the conversation `session`. One that ended opens again to read it.
     pub(super) fn talk_of_session(&mut self, session: i64, cx: &mut Context<Self>) -> Option<u64> {
-        if let Some(t) = self.talks.iter().find(|t| t.read(cx).session.id == session) {
+        if let Some(t) = self.talks.iter().find(|t| t.read(cx).data.session.id == session) {
             return Some(t.read(cx).id);
         }
         let s = journal::found("read.session", self.svc.session(session)).filter(|s| s.acp)?;
@@ -336,11 +245,11 @@ impl KartaroApp {
 
     /// Shows the conversation in the main area. `show_terminal` calls it for the ID of a conversation.
     pub(super) fn show_talk(&mut self, talk: &Entity<Conversation>, window: &mut Window, cx: &mut Context<Self>) {
-        let (id, plan) = (talk.read(cx).id, talk.read(cx).plan());
+        let (id, plan) = (talk.read(cx).id, talk.read(cx).data.plan());
         if let Some(plan) = plan.filter(|id| self.plans.iter().any(|p| p.id == *id)) {
             return self.open_plan(plan, PlanTab::Agent, window, cx);
         }
-        let (chat, session) = (talk.read(cx).chat(), talk.read(cx).session.id);
+        let (chat, session) = (talk.read(cx).data.is_chat(), talk.read(cx).data.session.id);
         if chat {
             return self.show_chats(Some(session), window, cx);
         }
@@ -373,16 +282,20 @@ impl KartaroApp {
 
     /// The running conversation of the plan.
     pub(super) fn plan_talk(&self, plan: i64, cx: &gpui::App) -> Option<i64> {
-        self.talks.iter().map(|t| t.read(cx)).find(|t| t.plan() == Some(plan) && t.running()).map(|t| t.session.id)
+        self.talks
+            .iter()
+            .map(|t| t.read(cx))
+            .find(|t| t.data.plan() == Some(plan) && t.running())
+            .map(|t| t.data.session.id)
     }
 
     /// Sends the text of the message field.
     fn send_message(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(talk) = self.talk(id, cx) else { return };
-        let (session, input) = (talk.read(cx).session.id, talk.read(cx).input.clone());
+        let (session, input) = (talk.read(cx).data.session.id, talk.read(cx).input.clone());
         let Some(input) = input else { return };
         let text = input.read(cx).value().trim().to_string();
-        let ended = talk.read(cx).chat() && !talk.read(cx).running();
+        let ended = talk.read(cx).data.is_chat() && !talk.read(cx).running();
         let sent = !text.is_empty()
             && if ended {
                 self.continue_chat(session, &text, cx)
@@ -403,7 +316,7 @@ impl KartaroApp {
     pub(super) fn close_talk(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(talk) = self.talk(id, cx) else { return };
         if talk.read(cx).running() {
-            return self.send_talk(talk.read(cx).session.id, AcpRequestKind::Close, cx);
+            return self.send_talk(talk.read(cx).data.session.id, AcpRequestKind::Close, cx);
         }
         self.talks.retain(|t| t.read(cx).id != id);
         if self.terminal_open == Some(id) {

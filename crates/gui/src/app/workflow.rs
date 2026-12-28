@@ -1,20 +1,17 @@
 //! The workflow in the board (P-32, G-103): the dispatcher, the mark of a card and the runs in
 //! the task dialog.
 
-use kartaro_app::marks::{self, approval_text, quiet_text};
+use kartaro_app::marks::{self, approval_text};
+use kartaro_app::work::{self, CardMark};
 use kartaro_app::worker::{StepResult, Worker};
 use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString, div, px};
-use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::RunMode;
-use kartaro_core::dispatch::{self, TerminalStart};
-use kartaro_core::{
-    Actor, Error, RuleKind, Run, RunState, SessionOwner, Spent, TaskDetail, age, connect, db, now, platform,
-};
+use kartaro_core::dispatch::TerminalStart;
+use kartaro_core::{Actor, Error, RuleKind, RunState, Spent, TaskDetail, age, connect, db, now, platform};
 
 use super::windows::update_main;
 use super::{KartaroApp, section_label, tooltip_text};
@@ -24,7 +21,7 @@ use crate::theme;
 const LOOK: Duration = Duration::from_secs(1);
 
 fn new_worker() -> Result<Worker, Error> {
-    Worker::new(&db::default_db_path(), db::home_dir(), connect::kartaro_exe()?)
+    Worker::new(&db::default_db_path(), db::home_dir(), connect::kartaro_exe()?, true)
 }
 
 impl KartaroApp {
@@ -127,11 +124,6 @@ impl KartaroApp {
         self.notify_new(|n, app| n.runs(&app.config.gui, &app.runs, now()));
     }
 
-    /// For example `no activity for 20m`, for a run with no sign of work.
-    pub(super) fn quiet_text(&self, run: &Run) -> Option<String> {
-        self.flow.quiet.get(&run.id).map(|since| quiet_text(*since, now()))
-    }
-
     /// The mark of a card whose branch changes the same files as another card (P-59).
     pub(super) fn conflict_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
         let list = self.flow.conflicts.get(&task_id)?;
@@ -170,23 +162,8 @@ impl KartaroApp {
 
     /// The mark of a card: the run, or why the workflow does not start it yet.
     pub(super) fn run_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
-        let waiting = self.flow.waiting.get(&task_id);
-        let (icon, text) = match (self.runs.cards.get(&task_id), waiting) {
-            (Some(run), _) => match self.quiet_text(run) {
-                Some(quiet) => {
-                    let icon = Icon::new(Lucide::TriangleAlert).xsmall().text_color(theme::question_color());
-                    (icon, format!("Workflow: {}, {quiet}", self.names().run(run)))
-                }
-                None => (
-                    theme::mark_icon(marks::run_icon(run.state), cx).xsmall(),
-                    format!("Workflow: {}", self.names().run(run)),
-                ),
-            },
-            (None, Some(reason)) => {
-                (theme::mark_icon(marks::run_icon(RunState::Queued), cx).xsmall(), format!("Workflow: {reason}"))
-            }
-            _ => return None,
-        };
+        let CardMark { icon, text } = work::card_mark(&self.names(), &self.runs, &self.flow, task_id, now())?;
+        let icon = theme::mark_icon(icon, cx).xsmall();
         Some(
             div()
                 .id(("card-run", task_id as u64))
@@ -205,62 +182,13 @@ impl KartaroApp {
         self.write(cx, |svc| svc.send_to_agent(&Actor::Human, reference, rule, &config));
     }
 
-    /// The "Log", "Stop", "Continue" and "Start over" buttons of a run ("Try again" when the agent cannot continue). Only the `latest` run of a card can start again.
-    pub(super) fn run_buttons(&self, run: &Run, latest: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let id = run.id;
-        let mut buttons = Vec::new();
-        let log = dispatch::log_path(&db::home_dir(), id);
-        // The cleanup deletes old logs (P-53).
-        if run.mode == RunMode::Acp && run.state != RunState::Queued {
-            let button = Button::new(("run-talk", id as u64)).label("Conversation").ghost().xsmall();
-            let show = cx.listener(move |this, _, window, cx| this.show_talk_of(SessionOwner::Run(id), window, cx));
-            buttons.push(button.on_click(show).into_any_element());
-        }
-        if run.headless() && run.state != RunState::Queued && log.exists() {
-            let button = Button::new(("run-log", id as u64)).label("Log").ghost().xsmall();
-            buttons.push(button.on_click(move |_, _, cx| cx.open_with_system(&log)).into_any_element());
-        }
-        if run.state == RunState::Queued && run.resume_at.is_some() {
-            let start = cx.listener(move |this, _, _, cx| {
-                this.write(cx, |svc| svc.retry_run(&Actor::Human, id, false));
-            });
-            let button = Button::new(("run-start-now", id as u64)).label("Start now").outline().xsmall();
-            let button = button.tooltip("Do not wait for the usage limit");
-            buttons.push(button.on_click(start).into_any_element());
-        }
-        if run.state.active() {
-            let button = Button::new(("run-stop", id as u64)).label("Stop").outline().xsmall();
-            let stop = cx.listener(move |this, _, _, cx| {
-                if this.write(cx, |svc| svc.cancel_run(&Actor::Human, id)) {
-                    cx.background_spawn(async move { dispatch::stop_orphan(&db::home_dir(), id) }).detach();
-                }
-            });
-            buttons.push(button.on_click(stop).into_any_element());
-        } else if latest && matches!(run.state, RunState::Failed | RunState::Cancelled) {
-            let mut add = |key: &'static str, label: &'static str, tip: &'static str, fresh: bool| {
-                let retry = cx.listener(move |this, _, _, cx| {
-                    this.write(cx, |svc| svc.retry_run(&Actor::Human, id, fresh));
-                });
-                let button = Button::new((key, id as u64)).label(label).tooltip(tip).outline().xsmall();
-                buttons.push(button.on_click(retry).into_any_element());
-            };
-            if run.can_continue {
-                add("run-continue", "Continue", "The agent keeps its conversation", false);
-                add("run-retry", "Start over", "The agent starts with a new conversation", true);
-            } else {
-                add("run-retry", "Try again", "The agent starts with a new conversation", true);
-            }
-        }
-        buttons
-    }
-
     /// The runs of the open task, newest first, with their buttons.
     pub(super) fn runs_section(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let waiting = self.flow.waiting.get(&d.task.id);
         if d.runs.is_empty() && waiting.is_none() {
             return None;
         }
-        let (muted, now) = (cx.theme().muted_foreground, now());
+        let (muted, now, home) = (cx.theme().muted_foreground, now(), db::home_dir());
         let mut list = v_flex().gap_1p5();
         if let Some(reason) = waiting {
             let icon = theme::mark_icon(marks::run_icon(RunState::Queued), cx).xsmall();
@@ -280,7 +208,8 @@ impl KartaroApp {
                 .child(div().flex_none().text_xs().text_color(muted).child(format!("{} ago", age(run.started_at, now))))
                 .children(run.sandbox.then(|| sandbox_mark(cx)))
                 .child(div().flex_1());
-            row = row.children(self.run_buttons(run, d.is_latest_run(run.id), cx));
+            let actions = work::run_actions(&home, run, d.is_latest_run(run.id));
+            row = row.children(self.action_buttons(actions, cx));
             list = list.child(row);
             if let Some(text) = d.spent.get(&run.id).and_then(Spent::text) {
                 list = list.child(div().pl_6().text_xs().text_color(muted).child(text));

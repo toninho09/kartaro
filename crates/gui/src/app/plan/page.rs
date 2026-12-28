@@ -209,10 +209,10 @@ impl KartaroApp {
     /// The last terminal of the agent of a plan.
     pub(super) fn terminal_of_plan(&self, id: i64, cx: &gpui::App) -> Option<u64> {
         if let Some(chat) = self.chat_of_plan(id) {
-            return self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == chat).map(|t| t.id);
+            return self.talks.iter().map(|t| t.read(cx)).find(|t| t.data.session.id == chat).map(|t| t.id);
         }
         let terminals = self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.plan == Some(id)).map(|t| t.id);
-        let talks = self.talks.iter().map(|t| t.read(cx)).filter(|t| t.plan() == Some(id)).map(|t| t.id);
+        let talks = self.talks.iter().map(|t| t.read(cx)).filter(|t| t.data.plan() == Some(id)).map(|t| t.id);
         // The last one has the highest ID.
         terminals.chain(talks).max()
     }
@@ -243,7 +243,7 @@ impl KartaroApp {
     /// `true` when the agent of the plan still runs.
     fn plan_agent_runs(&self, id: i64, cx: &gpui::App) -> bool {
         if let Some(chat) = self.chat_of_plan(id) {
-            return self.talks.iter().map(|t| t.read(cx)).any(|t| t.session.id == chat && t.running());
+            return self.talks.iter().map(|t| t.read(cx)).any(|t| t.data.session.id == chat && t.running());
         }
         self.plan_talk(id, cx).is_some()
             || self.terminals.iter().any(|t| t.read(cx).plan == Some(id) && t.read(cx).running())

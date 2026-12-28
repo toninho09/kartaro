@@ -3,7 +3,7 @@
 use super::*;
 
 /// Each write, with values that work for the first card.
-const WRITES: [(&str, &[(&str, &str)]); 40] = [
+const WRITES: [(&str, &[(&str, &str)]); 54] = [
     ("/do/move", &[("cards", "api#1"), ("status", "doing")]),
     ("/do/priority", &[("cards", "api#1"), ("priority", "0")]),
     ("/do/tag", &[("cards", "api#1"), ("tag", "new"), ("on", "true")]),
@@ -29,6 +29,20 @@ const WRITES: [(&str, &[(&str, &str)]); 40] = [
     ("/do/comment-delete", &[("card", "api#1"), ("id", "1")]),
     ("/do/answer", &[("card", "api#1"), ("question", "1"), ("other-0", "x")]),
     ("/do/approve", &[("card", "api#1")]),
+    ("/do/talk-send", &[("talk", "1"), ("text", "x")]),
+    ("/do/talk-stop", &[("talk", "1")]),
+    ("/do/talk-end", &[("talk", "1")]),
+    ("/do/talk-permission", &[("request", "1"), ("option", "x")]),
+    ("/do/talk-answer", &[("talk", "1"), ("request", "1")]),
+    ("/do/talk-skip", &[("request", "1")]),
+    ("/do/talk-seen", &[("talk", "1")]),
+    ("/do/chat", &[("project", "api"), ("text", "x"), ("agent", "x")]),
+    ("/do/chat-pin", &[("talk", "1"), ("on", "true")]),
+    ("/do/chat-delete", &[("talk", "1")]),
+    ("/do/run", &[("what", "stop"), ("id", "1")]),
+    ("/do/run-agent", &[("card", "api#1"), ("agent", "x"), ("mode", "acp")]),
+    ("/do/continue", &[("card", "api#1")]),
+    ("/do/send", &[("card", "api#1"), ("rule", "work")]),
     ("/do/note", &[("project", "api"), ("text", "x")]),
     ("/do/note-accept", &[("id", "1"), ("text", "x")]),
     ("/do/note-delete", &[("id", "1")]),

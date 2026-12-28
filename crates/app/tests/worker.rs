@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use kartaro_app::worker::{Worker, watch_database};
+use kartaro_app::worker::{NEEDS_APP, Worker, watch_database};
 use kartaro_core::config::{Config, RunMode};
 use kartaro_core::*;
 
@@ -38,7 +38,7 @@ fn a_step_tells_why_the_cards_wait() {
     s.update_task(&Actor::Human, &busy.reference, up).unwrap();
     let (one, two) = (add(&mut s, "Tokens").id, add(&mut s, "Page").id);
 
-    let mut worker = Worker::new(&db, dir.clone(), "/nowhere/kartaro".into()).unwrap();
+    let mut worker = Worker::new(&db, dir.clone(), "/nowhere/kartaro".into(), true).unwrap();
     let config = Config::default();
     let step = worker.step(&config).unwrap().unwrap();
     assert!(step.errors.is_empty() && step.started.is_empty() && step.close.is_empty(), "{:?}", step.errors);
@@ -50,6 +50,27 @@ fn a_step_tells_why_the_cards_wait() {
     while worker.step(&config).unwrap().is_some() {}
     s.update_task(&Actor::Human, "api#3", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
     assert_eq!(worker.step(&config).unwrap().unwrap().flow.queue, [one]);
+    drop(worker);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The browser has no terminals, so the page tells why the card does not start.
+#[test]
+fn a_card_that_needs_a_terminal_waits_for_the_app() {
+    let dir = temp("terminal");
+    let db = dir.join("kartaro.db");
+    let mut s = Service::open(&db).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    let work = Rule { enabled: true, mode: Some(RunMode::Kartaro), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    let card = add(&mut s, "Tokens").id;
+
+    let mut worker = Worker::new(&db, dir.clone(), "/nowhere/kartaro".into(), false).unwrap();
+    let step = worker.step(&Config::default()).unwrap().unwrap();
+    assert!(step.errors.is_empty() && step.started.is_empty(), "{:?}", step.errors);
+    assert_eq!((step.flow.waiting[&card].as_str(), step.flow.queue), (NEEDS_APP, vec![card]));
+    assert!(s.task_detail("api#1").unwrap().runs.is_empty());
     drop(worker);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -72,7 +93,7 @@ fn an_error_of_one_project_does_not_stop_the_others() {
     let conn = kartaro_core::db::open(&db).unwrap();
     conn.execute("UPDATE projects SET workflow = 'bad' WHERE key = 'bad'", []).unwrap();
 
-    let mut worker = Worker::new(&db, dir.clone(), "/nowhere/kartaro".into()).unwrap();
+    let mut worker = Worker::new(&db, dir.clone(), "/nowhere/kartaro".into(), true).unwrap();
     // After an error, each step tries again, also with no change of the database.
     for _ in 0..2 {
         let step = worker.step(&Config::default()).unwrap().expect("a new try");
@@ -107,6 +128,6 @@ fn the_watch_tells_about_a_write_until_the_interface_stops() {
 fn a_bad_database_is_an_error() {
     let dir = temp("bad");
     std::fs::write(dir.join("kartaro.db"), "not a database, but some text that is long enough").unwrap();
-    assert!(Worker::new(&dir.join("kartaro.db"), dir.clone(), "kartaro".into()).is_err());
+    assert!(Worker::new(&dir.join("kartaro.db"), dir.clone(), "kartaro".into(), true).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }

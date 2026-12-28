@@ -4,6 +4,7 @@
 pub mod agents;
 pub mod board;
 pub mod commands;
+pub mod completion;
 pub mod conversation;
 pub mod copy;
 pub mod costs;
@@ -25,8 +26,10 @@ pub mod reviewers;
 pub mod runs;
 pub mod shortcuts;
 pub mod summary;
+pub mod talks;
 pub mod text;
 pub mod undo;
+pub mod work;
 pub mod worker;
 
 #[cfg(test)]

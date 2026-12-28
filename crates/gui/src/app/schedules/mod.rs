@@ -10,19 +10,15 @@ use gpui::{AnyElement, Context, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::schedule::{local_text, local_zone};
-use kartaro_core::{
-    Actor, RunState, Schedule, ScheduleAction, ScheduleRun, ScheduleState, SessionOwner, Timing, age, db, dispatch, now,
-};
+use kartaro_core::{Actor, Schedule, ScheduleAction, ScheduleRun, ScheduleState, Timing, age, now};
 
 use crate::app::palette::Cmd;
 use crate::app::{KartaroApp, Scope};
 use crate::theme;
 use crate::theme::px;
-use kartaro_app::marks;
+use kartaro_app::work::{self, ScheduleRuns};
 
 /// The runs that the history of a schedule shows.
 const HISTORY: usize = 10;
@@ -39,24 +35,12 @@ pub(super) struct SchedulesView {
     /// The schedule whose history shows.
     history: Option<i64>,
     /// The agents at work and the failed agents of all the projects.
-    pub(in crate::app) runs: Vec<ScheduleRun>,
-    /// Why the queue of each run waits, by project.
-    blocked: Vec<(String, String)>,
+    pub(in crate::app) runs: ScheduleRuns,
     calendar: calendar::Calendar,
 }
 
 pub(in crate::app) fn state_icon(state: ScheduleState, cx: &gpui::App) -> Icon {
-    let state = match state {
-        ScheduleState::Queued => RunState::Queued,
-        ScheduleState::Starting | ScheduleState::Running => RunState::Running,
-        ScheduleState::Done => RunState::Done,
-        ScheduleState::Failed => RunState::Failed,
-        ScheduleState::Cancelled => RunState::Cancelled,
-        ScheduleState::Skipped => {
-            return Icon::new(Lucide::CircleDashed).xsmall().text_color(cx.theme().muted_foreground);
-        }
-    };
-    theme::mark_icon(marks::run_icon(state), cx).xsmall()
+    theme::mark_icon(work::schedule_icon(state), cx).xsmall()
 }
 
 fn run_text(run: &ScheduleRun) -> String {
@@ -108,64 +92,12 @@ impl KartaroApp {
             })
             .collect();
         self.fill_calendar();
-        let Some(runs) = self.svc.open_schedule_runs().or_log("read.open_schedule_runs") else { return };
-        self.notify_new(|n, app| {
-            let agent = |r: &ScheduleRun| app.names().agent(&r.choice.agent, r.choice.member);
-            n.schedules(&app.svc, &app.config.gui, &runs, agent)
-        });
-        let mut waiting: Vec<String> =
-            runs.iter().filter(|r| r.state == ScheduleState::Queued).map(|r| r.project.clone()).collect();
-        waiting.dedup();
-        self.schedules.blocked = waiting
-            .into_iter()
-            .filter_map(|key| Some((key.clone(), self.svc.schedule_blocked(&key).or_log("read.schedule_blocked")??)))
-            .collect();
-        self.schedules.runs = runs;
-    }
-
-    /// The reason of a run, or why it waits.
-    pub(in crate::app) fn schedule_run_detail(&self, run: &ScheduleRun) -> Option<String> {
-        if run.state == ScheduleState::Queued {
-            return self.schedules.blocked.iter().find(|(key, _)| *key == run.project).map(|(_, text)| text.clone());
-        }
-        (!run.reason.is_empty()).then(|| run.reason.clone())
-    }
-
-    /// The "Log", "Stop" and "Run again" buttons of the agent of a schedule. `latest`: no newer run exists.
-    pub(in crate::app) fn schedule_run_buttons(
-        &self,
-        run: &ScheduleRun,
-        latest: bool,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
-        let (id, schedule) = (run.id, run.schedule_id);
-        let mut buttons = Vec::new();
-        if run.started_at.is_some() && run.mode == Some(RunMode::Acp) {
-            let button = Button::new(("schedule-talk", id as u64)).label("Conversation").ghost().xsmall();
-            let show =
-                cx.listener(move |this, _, window, cx| this.show_talk_of(SessionOwner::Schedule(id), window, cx));
-            buttons.push(button.on_click(show).into_any_element());
-        } else if run.started_at.is_some() && run.reference.is_none() {
-            let log = dispatch::schedule_log_path(&db::home_dir(), id);
-            let button = Button::new(("schedule-log", id as u64)).label("Log").ghost().xsmall();
-            buttons.push(button.on_click(move |_, _, cx| cx.open_with_system(&log)).into_any_element());
-        }
-        if run.state.active() {
-            let button = Button::new(("schedule-stop", id as u64)).label("Stop").outline().xsmall();
-            let stop = cx.listener(move |this, _, _, cx| {
-                if this.write(cx, |svc| svc.cancel_schedule_run(&Actor::Human, id)) {
-                    cx.background_spawn(async move { dispatch::stop_schedule_orphan(&db::home_dir(), id) }).detach();
-                }
+        if self.schedules.runs.read(&self.svc) {
+            self.notify_new(|n, app| {
+                let agent = |r: &ScheduleRun| app.names().agent(&r.choice.agent, r.choice.member);
+                n.schedules(&app.svc, &app.config.gui, &app.schedules.runs.list, agent)
             });
-            buttons.push(button.on_click(stop).into_any_element());
-        } else if latest && run.state == ScheduleState::Failed {
-            let button = Button::new(("schedule-again", id as u64)).label("Run again").outline().xsmall();
-            let again = cx.listener(move |this, _, _, cx| {
-                this.write(cx, |svc| svc.run_schedule_now(&Actor::Human, schedule));
-            });
-            buttons.push(button.on_click(again).into_any_element());
         }
-        buttons
     }
 
     /// The tab, in place of the board.
@@ -296,7 +228,7 @@ impl KartaroApp {
                         .child(div().flex_none().text_color(muted).child(local_text(run.created_at, &tz)))
                         .child(div().flex_1().min_w_0().truncate().child(run_text(run)))
                         .children(card)
-                        .children(self.schedule_run_buttons(run, i == 0, cx))
+                        .children(self.action_buttons(work::schedule_actions(run, i == 0), cx))
                         .into_any_element()
                 })
                 .collect();

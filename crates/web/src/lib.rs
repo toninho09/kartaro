@@ -16,17 +16,18 @@ use axum::{Extension, Router};
 use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::forge::{Client, ForgeSettings};
 use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{Error, Service};
-use tokio::sync::watch;
+use kartaro_core::{Error, Service, connect};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 
 mod actions;
 mod activity;
 mod address;
+mod agents;
 mod board;
 mod card;
 mod card_actions;
+mod chats;
 mod code;
 mod command;
 mod feed;
@@ -34,16 +35,19 @@ mod git;
 mod highlight;
 mod jobs;
 mod layer;
+mod live;
 mod login;
 mod markdown;
 mod pool;
 mod projects;
 mod question;
 mod shell;
+mod talk;
 mod theme;
 mod ui;
 
 use address::Params;
+use live::News;
 pub use login::token;
 
 /// The browser runs only the files of this server. A text of a card cannot start a script, also when a page
@@ -56,8 +60,9 @@ struct App {
     /// The data folder. It has `config.toml`.
     home: PathBuf,
     login: login::Login,
-    /// The number of the last event of the board.
-    changes: watch::Receiver<i64>,
+    live: Arc<live::Live>,
+    /// The `kartaro` binary, which starts the agents.
+    exe: PathBuf,
     jobs: jobs::Jobs,
     /// Makes the client of a git server.
     client: ClientOf,
@@ -84,39 +89,42 @@ struct Browser {
 /// Serves the board of the database `db` on this computer until `Ctrl+C`. `ready` gets the address.
 pub fn serve(db: &Path, home: &Path, port: u16, ready: impl FnOnce(SocketAddr)) -> anyhow::Result<()> {
     let (token, _) = token(home)?;
-    let app = app(db, home, token, Arc::new(Client::new))?;
+    let app = app(db, home, token, connect::kartaro_exe()?, Arc::new(Client::new))?;
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     runtime.block_on(async move {
         // Never another address (P-147): a tunnel with TLS gives the access from outside.
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await;
         let listener = listener.with_context(|| format!("cannot listen on port {port}"))?;
         ready(listener.local_addr()?);
+        // After the port: a second server on the same port ends and starts no agent.
+        let agents = app.live.start_agents(db, app.exe.clone())?;
         let served = axum::serve(listener, routes(app.clone())).into_future();
         tokio::select! {
             end = served => end?,
             stop = tokio::signal::ctrl_c() => stop?,
         }
-        app.jobs.end().await;
+        tokio::join!(app.jobs.end(), app.live.end(agents));
         Ok(())
     })
 }
 
 /// The pages of the server. `token` is the secret of the login.
 pub fn router(db: &Path, home: &Path, token: String) -> Result<Router, Error> {
-    router_with(db, home, token, Arc::new(Client::new))
+    router_with(db, home, token, connect::kartaro_exe()?, Arc::new(Client::new))
 }
 
-/// `router` with another client for the git servers.
-pub fn router_with(db: &Path, home: &Path, token: String, client: ClientOf) -> Result<Router, Error> {
-    Ok(routes(app(db, home, token, client)?))
+/// `router` with another program for the agents and another client for the git servers.
+pub fn router_with(db: &Path, home: &Path, token: String, exe: PathBuf, client: ClientOf) -> Result<Router, Error> {
+    Ok(routes(app(db, home, token, exe, client)?))
 }
 
-fn app(db: &Path, home: &Path, token: String, client: ClientOf) -> Result<Arc<App>, Error> {
+fn app(db: &Path, home: &Path, token: String, exe: PathBuf, client: ClientOf) -> Result<Arc<App>, Error> {
     Ok(Arc::new(App {
         pool: pool::Pool::new(db.to_path_buf())?,
         home: home.to_path_buf(),
         login: login::Login::new(token),
-        changes: watch_events(db)?,
+        live: live::Live::new(db, home)?,
+        exe,
         jobs: jobs::Jobs::new(),
         client,
         lists: Mutex::default(),
@@ -132,6 +140,9 @@ fn routes(app: Arc<App>) -> Router {
         .route("/login", post(login::login))
         .route("/assets/{file}", get(asset))
         .merge(actions::routes())
+        .merge(agents::routes())
+        .merge(chats::routes())
+        .merge(talk::routes())
         .merge(card_actions::routes())
         .merge(code::routes())
         .merge(git::routes())
@@ -139,20 +150,6 @@ fn routes(app: Arc<App>) -> Router {
         .fallback(async || problem(StatusCode::NOT_FOUND, "This page does not exist."))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app)
-}
-
-/// Sends the number of the last event after each change of the database.
-fn watch_events(db: &Path) -> Result<watch::Receiver<i64>, Error> {
-    let svc = Service::open(db)?;
-    let (sender, receiver) = watch::channel(svc.last_seq()?);
-    kartaro_app::worker::watch_database(db.to_path_buf(), move || {
-        if let Some(seq) = svc.last_seq().or_log("read.last_seq") {
-            sender.send_if_modified(|old| std::mem::replace(old, seq) != seq);
-        }
-        // The server ended.
-        !sender.is_closed()
-    });
-    Ok(receiver)
 }
 
 /// `true` when the page that sends the request comes from this server. Another port of the same host is the same
@@ -224,7 +221,8 @@ type Who = Extension<Browser>;
 
 /// "All projects", or a view of the cards of all the projects.
 async fn all_projects(State(app): Shared, Extension(who): Who, Query(params): Query<Params>) -> Response {
-    page(app, who, move |svc, config| board::page(svc, config, params, None, |_| Ok(None))).await
+    let live = app.live.clone();
+    page(app, who, move |svc, config| board::page(svc, config, &live, params, None, |_, _| Ok(None))).await
 }
 
 async fn project(
@@ -233,7 +231,8 @@ async fn project(
     UrlPath(key): UrlPath<String>,
     Query(params): Query<Params>,
 ) -> Response {
-    page(app, who, move |svc, config| board::page(svc, config, params, Some(&key), |_| Ok(None))).await
+    let live = app.live.clone();
+    page(app, who, move |svc, config| board::page(svc, config, &live, params, Some(&key), |_, _| Ok(None))).await
 }
 
 /// The dialog of a card, over its board.
@@ -243,10 +242,13 @@ async fn card(
     UrlPath((key, number)): UrlPath<(String, i64)>,
     Query(params): Query<Params>,
 ) -> Response {
+    let live = app.live.clone();
     page(app, who, move |svc, config| {
         let reference = format!("{key}#{number}");
         let under = (!params.all).then_some(key.as_str());
-        board::page(svc, config, params, under, |page| card::dialog(page, &reference).map(Some))
+        board::page(svc, config, &live, params, under, |page, agents| {
+            card::dialog(page, agents, &live.home, &reference).map(Some)
+        })
     })
     .await
 }
@@ -254,11 +256,16 @@ async fn card(
 /// One `change` for each change of the board. The first one comes at once: the board can change between the
 /// read of the page and this connection, also when the browser connects again.
 async fn events(State(app): Shared, Extension(who): Extension<Browser>) -> impl IntoResponse {
-    let changes = WatchStream::new(app.changes.clone());
-    let changes = changes.map(|seq| Event::default().event("change").data(seq.to_string()));
+    let changes = WatchStream::new(app.live.changes());
+    let changes = changes.map(|(seq, flow)| Event::default().event("change").data(format!("{seq}.{flow}")));
     let news = BroadcastStream::new(app.jobs.news()).filter_map(Result::ok);
     let news = news.map(move |news| Event::default().event("reply").data(news.text(who.session.id)));
-    Sse::new(changes.merge(news).map(Ok::<_, std::convert::Infallible>)).keep_alive(KeepAlive::default())
+    let live = BroadcastStream::new(app.live.news()).filter_map(Result::ok).filter_map(|news| match news {
+        News::Notice(notice) => Some(Event::default().event("notice").data(notice.text())),
+        News::Talk(id) => Some(Event::default().event("talk").data(id.to_string())),
+    });
+    let all = changes.merge(news).merge(live);
+    Sse::new(all.map(Ok::<_, std::convert::Infallible>)).keep_alive(KeepAlive::default())
 }
 
 async fn asset(UrlPath(file): UrlPath<String>) -> Response {
@@ -267,6 +274,7 @@ async fn asset(UrlPath(file): UrlPath<String>) -> Response {
         "sse.js" => ("text/javascript", include_bytes!("../assets/sse.min.js")),
         "morph.js" => ("text/javascript", include_bytes!("../assets/morph.min.js")),
         "app.js" => ("text/javascript", include_bytes!("../assets/app.js")),
+        "talk.js" => ("text/javascript", include_bytes!("../assets/talk.js")),
         "style.css" => ("text/css", include_bytes!("../assets/style.css")),
         "theme.css" => ("text/css", theme::CSS.as_bytes()),
         "icons.svg" => ("image/svg+xml", ui::ICONS.as_bytes()),

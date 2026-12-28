@@ -12,7 +12,7 @@ use maud::{DOCTYPE, Html, html};
 use serde_json::json;
 
 use crate::actions::card_address;
-use crate::address::{self, INBOX, MY_TASKS, Params, REVIEW};
+use crate::address::{self, AGENTS, CHATS, INBOX, MY_TASKS, Params, REVIEW};
 use crate::command::Run;
 use crate::ui::{all_mark, asset, count_pill, icon, menu_row, project_mark};
 
@@ -35,6 +35,8 @@ pub(crate) struct Page<'a> {
     /// The notes that wait for the human, of all the projects.
     pub notes: Vec<Note>,
     pub now: i64,
+    /// The number of agents at work, and `true` when a run failed.
+    pub at_work: (usize, bool),
 }
 
 /// The parts of a page that are not the same on each page.
@@ -68,6 +70,7 @@ impl<'a> Page<'a> {
                 INBOX => Some(Scope::Inbox),
                 REVIEW => Some(Scope::Review),
                 MY_TASKS => Some(Scope::MyTasks),
+                AGENTS => Some(Scope::Agents),
                 _ => board,
             },
         };
@@ -85,6 +88,7 @@ impl<'a> Page<'a> {
             overview: Overview::default(),
             notes: svc.pending_notes().or_log("read.pending_notes").unwrap_or_default(),
             now: now(),
+            at_work: (0, false),
         };
         let mut overview = Overview::default();
         // The read of the board gives the error of a filter. The other parts of `overview` are correct.
@@ -108,7 +112,9 @@ impl<'a> Page<'a> {
 
     /// The project whose board the page shows. `None`: another view.
     pub(crate) fn board_project(&self) -> Option<&Project> {
-        self.project.as_ref().filter(|_| matches!(self.scope, Some(Scope::Project(_))))
+        let is_board =
+            matches!(self.scope, Some(Scope::Project(_))) && self.params.view != CHATS && self.params.talk == 0;
+        self.project.as_ref().filter(|_| is_board)
     }
 
     /// The address of the view, without its values.
@@ -200,6 +206,11 @@ impl<'a> Page<'a> {
                 @if let Some(p) = project {
                     @let board = self.board_project().is_some();
                     (nav_item(&self.path(), icon("kanban"), "Board", p.open_tasks.max(0) as usize, None, board))
+                    @let chats = self.svc.chats(&p.key).or_log("read.chats").unwrap_or_default();
+                    div.with-dot[chats.iter().any(|s| s.unread)] title=[chats.iter().any(|s| s.unread).then_some("New messages")] {
+                        (nav_item(&self.href(&Params::view(CHATS)), icon(Cmd::Chats.icon()), "Conversations", 0, None,
+                            self.params.view == CHATS))
+                    }
                     hr;
                 }
                 @let own = |p: &&Project| project.is_none_or(|own| own.id == p.id);
@@ -215,10 +226,18 @@ impl<'a> Page<'a> {
                             self.scope == Some(scope)))
                     }
                 }
+                // A failed run waits for the human.
+                @let (at_work, failed) = self.at_work;
+                div.failed[failed] data-key="a" title=[failed.then_some("An agent failed")] {
+                    (nav_item(&self.href(&Params::view(AGENTS)), icon(Cmd::Agents.icon()), "Agents", at_work,
+                        palette::status_color(Status::Doing), self.scope == Some(Scope::Agents)))
+                }
                 @if !self.config.gui.views.is_empty() {
                     h2.section { "Filters" }
                     @for (i, view) in self.config.gui.views.iter().enumerate() { (self.saved_filter(i, &view.name)) }
                 }
+                // The script shows it while the browser did not ask the human yet.
+                button.button.quiet #notify type="button" data-own hidden data-run="notify" { (icon("bell")) "Turn on notifications" }
             }
         }
     }
@@ -357,6 +376,7 @@ fn document(title: &str, theme: ThemeChoice, body: Html) -> Html {
                 script src=(asset!("sse.js")) defer {}
                 script src=(asset!("morph.js")) defer {}
                 script src=(asset!("app.js")) defer {}
+                script src=(asset!("talk.js")) defer {}
             }
             (body)
         }

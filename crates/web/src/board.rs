@@ -7,7 +7,6 @@ use kartaro_app::commands::Cmd;
 use kartaro_app::edit::ColumnAction;
 use kartaro_app::marks::{self, Names};
 use kartaro_app::palette;
-use kartaro_app::runs::Runs;
 use kartaro_app::text::{format_number, plain_title, progress_text};
 use kartaro_core::config::Config;
 use kartaro_core::journal::OrLog;
@@ -15,12 +14,16 @@ use kartaro_core::{Error, HUMAN, Member, RequestOf, Service, Spent, Status, Task
 use maud::{Html, html};
 use serde_json::json;
 
-use crate::address::{self, CARDS, GROUPS, Params};
+use crate::address::{self, AGENTS, CARDS, CHATS, GROUPS, Params};
+use crate::agents::{self, Agents};
+use crate::chats;
 use crate::command::Run;
 use crate::feed;
 use crate::git::Branches;
+use crate::live::Live;
 use crate::projects;
 use crate::shell::{Page, Parts};
+use crate::talk;
 use crate::theme;
 use crate::ui::{avatar, colored, count_pill, icon, menu_row, priority_bars, status_class, status_icon};
 
@@ -28,22 +31,18 @@ use crate::ui::{avatar, colored, count_pill, icon, menu_row, priority_bars, stat
 const CARD_TAGS: usize = 2;
 
 /// What the page knows about the cards and is not in `Task`.
-struct Marks {
-    runs: Runs,
+struct Marks<'a> {
+    agents: &'a Agents,
     branches: Branches,
     costs: HashMap<i64, Spent>,
-    members: Vec<Member>,
 }
 
-impl Marks {
-    fn read(svc: &Service) -> Self {
-        let mut runs = Runs::default();
-        runs.read(svc);
+impl<'a> Marks<'a> {
+    fn read(svc: &Service, agents: &'a Agents) -> Self {
         Self {
-            runs,
+            agents,
             branches: Branches::read(svc),
             costs: svc.card_costs().or_log("read.card_costs").unwrap_or_default(),
-            members: svc.all_members().or_log("read.members").unwrap_or_default(),
         }
     }
 }
@@ -53,12 +52,19 @@ impl Marks {
 pub(crate) fn page(
     svc: &Service,
     config: &Config,
+    live: &Live,
     params: Params,
     key: Option<&str>,
-    dialog: impl FnOnce(&Page) -> Result<Option<(String, Html)>, Error>,
+    dialog: impl FnOnce(&Page, &Agents) -> Result<Option<(String, Html)>, Error>,
 ) -> Result<Html, Error> {
-    let page = Page::new(svc, config, params, key)?;
-    let dialog = dialog(&page)?;
+    let mut page = Page::new(svc, config, params, key)?;
+    let mut agents = Agents::read(svc, live);
+    page.at_work = agents.count(&page, live);
+    let dialog = dialog(&page, &agents)?;
+    if let Some((heading, content)) = work(&page, &mut agents, live)? {
+        let (title, dialog) = dialog.map_or((heading.1.clone(), None), |(title, html)| (title, Some(html)));
+        return Ok(page.html(Parts { title, heading, content, dialog, ..Default::default() }));
+    }
     if page.scope.is_none() {
         return Ok(projects::page(&page, dialog));
     }
@@ -69,7 +75,7 @@ pub(crate) fn page(
         Err(Error::Invalid(e)) => Some(e),
         Err(e) => return Err(e),
     };
-    let marks = Marks::read(svc);
+    let marks = Marks::read(svc, &agents);
     let columns = match key {
         Some(key) => config.gui.columns_for(key),
         None => Status::ALL.to_vec(),
@@ -87,7 +93,7 @@ pub(crate) fn page(
     let hidden = Status::ALL.into_iter().filter(|s| !columns.contains(s));
     let feed = match page.scope {
         Some(Scope::Inbox) => Some(feed::inbox(&page)?),
-        Some(Scope::Review) => Some(feed::review(&page, &board, &marks.runs, &marks.branches)),
+        Some(Scope::Review) => Some(feed::review(&page, &board, &agents.runs, &marks.branches)),
         _ => None,
     };
     let content = html! {
@@ -106,9 +112,23 @@ pub(crate) fn page(
         }
         }
     };
-    let tools = tools(&page, columns_count(&board), &marks.members);
+    let tools = tools(&page, columns_count(&board), &agents.members);
     let (title, dialog) = dialog.map_or((name, None), |(title, html)| (title, Some(html)));
     Ok(page.html(Parts { title, heading, tools, content, dialog }))
+}
+
+/// The icon and the name of a view.
+type Heading = (&'static str, String);
+
+/// The agents, a conversation or the conversations of a project, in place of the board.
+fn work(page: &Page, agents: &mut Agents, live: &Live) -> Result<Option<(Heading, Html)>, Error> {
+    let heading = |cmd: &Cmd, name: &str| (cmd.icon(), name.to_string());
+    Ok(match (page.params.view.as_str(), page.params.talk) {
+        (AGENTS, _) => Some((heading(&Cmd::Agents, "Agents"), agents.page(page, live))),
+        (CHATS, _) => Some((heading(&Cmd::Chats, "Conversations"), chats::content(page, live, &agents.members)?)),
+        (_, 0) => None,
+        (_, id) => Some((heading(&Cmd::Chats, "Conversation"), talk::content(page, live, id)?.1)),
+    })
 }
 
 /// The terms of the filter. A click removes one.
@@ -138,7 +158,7 @@ fn tools(page: &Page, shown: usize, members: &[Member]) -> Html {
         form.filter method="get" action=(page.path()) role="search" hx-trigger="input delay:300ms, submit" {
             label.search {
                 (icon("search"))
-                input #filter type="search" name="q" value=(q) placeholder="Filter: tag:x status:todo priority:<=P1"
+                input #filter type="search" data-menu-of="#suggestions" name="q" value=(q) placeholder="Filter: tag:x status:todo priority:<=P1"
                     aria-label="Filter the cards" title="Filter the cards (/)" autocomplete="off";
             }
             @for (name, value) in page.params.others("q") { input type="hidden" name=(name) value=(value); }
@@ -366,8 +386,8 @@ fn cards(page: &Page, tasks: &[Task], marks: &Marks) -> Html {
 /// One card: ID and priority, the title, then tags and the owner.
 fn card(page: &Page, t: &Task, marks: &Marks) -> Html {
     let waits = marks::waits_text(t);
-    let run = marks.runs.cards.get(&t.id);
-    let names = Names { config: page.config, members: &marks.members };
+    let run = marks.agents.runs.cards.get(&t.id);
+    let names = Names { config: page.config, members: &marks.agents.members };
     let cost = marks.costs.get(&t.id).and_then(|spent| Some((spent.cost_text()?, spent.text()?)));
     let doing = t.status == Status::Doing;
     html! {
@@ -376,6 +396,7 @@ fn card(page: &Page, t: &Task, marks: &Marks) -> Html {
                 @if page.overview.unread.contains(&t.id) { span.unread title="Changed by an agent" {} }
                 @if let Some(waits) = &waits { span title=(waits) { (icon("link")) } }
                 span.reference { (t.reference) }
+                @if marks.agents.flow.next.contains(&t.id) { span.pill title="Next card for the agents" { "Next" } }
                 @if let Some((cost, text)) = cost { span title={ "Agents: " (text) } { (cost) } }
                 @if let Some(p) = t.priority { (priority_bars(p)) }
                 button.icon-button.more type="button" title="Actions of the card" data-menu
@@ -391,9 +412,7 @@ fn card(page: &Page, t: &Task, marks: &Marks) -> Html {
                 @if !doing { (counted("list-checks", steps(t), "Steps")) }
                 (queue(t, marks))
                 (request(t, marks))
-                @if let Some(run) = run {
-                    span title={ "Workflow: " (names.run(run)) } { (colored(marks::run_icon(run.state))) }
-                }
+                (agents::card_marks(page, marks.agents, t.id))
                 (no_signal(t, page.now))
                 @if !doing { (in_column(t, page.now)) }
                 @if let Some((name, cli)) = names.of_card(t, run) {
@@ -463,8 +482,8 @@ fn code_stat(added: u32, removed: u32, checked: bool) -> Html {
 
 /// The approvals of the reviewer agents (P-124, G-138).
 fn approval(t: &Task, marks: &Marks, names: &Names) -> Html {
-    let progress = marks.runs.progress.get(&t.id);
-    let agents = marks.runs.approvals.get(&t.id);
+    let progress = marks.agents.runs.progress.get(&t.id);
+    let agents = marks.agents.runs.approvals.get(&t.id);
     html! {
         @if let Some(list) = progress {
             @let lines: Vec<String> = list.iter().map(|r| names.reviewer(r)).collect();
@@ -479,7 +498,7 @@ fn approval(t: &Task, marks: &Marks, names: &Names) -> Html {
 }
 
 fn queue(t: &Task, marks: &Marks) -> Html {
-    let queue = &marks.runs.merge_queue;
+    let queue = &marks.agents.runs.merge_queue;
     html! {
         @if let Some(q) = queue.iter().find(|q| q.task_id == t.id) {
             @let color = if q.reason.is_empty() { palette::ACCENT } else { palette::DANGER };

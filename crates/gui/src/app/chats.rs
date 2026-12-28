@@ -154,7 +154,7 @@ impl KartaroApp {
     pub(super) fn chat_talk(&self, cx: &gpui::App) -> Option<u64> {
         let hidden = self.terminal_open.is_some() || self.plan_page.is_some() || !self.chats_open();
         let shown = self.chats.shown.filter(|_| !hidden)?;
-        self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == shown).map(|t| t.id)
+        self.talks.iter().map(|t| t.read(cx)).find(|t| t.data.session.id == shown).map(|t| t.id)
     }
 
     /// Starts the agent with the first message. After an error, the text stays in the field.
@@ -216,7 +216,7 @@ impl KartaroApp {
 
     fn delete_chat(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.write(cx, |svc| svc.delete_chat(&Actor::Human, id)) {
-            self.talks.retain(|t| t.read(cx).session.id != id);
+            self.talks.retain(|t| t.read(cx).data.session.id != id);
             self.reload_chats();
             self.notice("Deleted the conversation", cx);
         }
@@ -243,7 +243,7 @@ impl KartaroApp {
         let content = match talk {
             Some(talk) => {
                 let top = self.talk_header(&talk, cx).flex_none().px_4().py_1p5();
-                let plan = self.render_chat_plan(talk.read(cx).session.id, cx);
+                let plan = self.render_chat_plan(talk.read(cx).data.session.id, cx);
                 v_flex()
                     .size_full()
                     .child(top)
@@ -308,9 +308,9 @@ impl KartaroApp {
 
     fn render_chat_row(&self, s: &AgentSession, cx: &mut Context<Self>) -> AnyElement {
         let (id, key, running, pinned) = (s.id, s.id as u64, s.running, s.pinned);
-        let talk = self.talks.iter().map(|t| t.read(cx)).find(|t| t.session.id == id && t.running());
+        let talk = self.talks.iter().map(|t| t.read(cx)).find(|t| t.data.session.id == id && t.running());
         let (state, text) = match talk {
-            Some(talk) => (talk.state(), talk.state_text()),
+            Some(talk) => (talk.state(), talk.data.state_text()),
             None if running => (TerminalState::Working, "Working"),
             None => (TerminalState::Exited(0), "Ended"),
         };

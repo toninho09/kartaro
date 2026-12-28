@@ -9,12 +9,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Form, Router};
 use kartaro_app::text::{attachment_markdown, one_line, split_list};
-use kartaro_app::{agents, review, reviewers};
-use kartaro_core::{Actor, AgentChoice, Error, MAX_ATTACHMENT_BYTES, Status, Step, TaskUpdate, open_question};
+use kartaro_app::{review, reviewers};
+use kartaro_core::{Actor, Error, MAX_ATTACHMENT_BYTES, Status, Step, TaskUpdate, open_question};
 use serde::Deserialize;
 
-use crate::actions::{Human, Reply, celebrates, reviewed, write};
+use crate::actions::{Reply, celebrates, reviewed, write};
 use crate::git;
+use crate::layer::Choice;
 use crate::markdown::is_image;
 use crate::question::answers;
 use crate::{App, Browser, Shared, problem};
@@ -142,44 +143,22 @@ pub(crate) const MEMBER: &str = "member:";
 #[derive(Deserialize)]
 struct Agent {
     card: String,
-    /// A CLI, or `member:3`. Empty = the workflow decides.
-    agent: String,
-    #[serde(default)]
-    profile: String,
-    #[serde(default)]
-    model: String,
-    #[serde(default)]
-    effort: String,
+    #[serde(flatten)]
+    choice: Choice,
 }
 
 async fn agent(State(app): Shared, Extension(who): Who, Form(form): Form<Agent>) -> Response {
     write(app, who, move |h| {
-        let choice = if form.agent.is_empty() {
+        let choice = if form.choice.is_empty() {
             None
-        } else if let Some(id) = form.agent.strip_prefix(MEMBER) {
-            let id = id.parse().map_err(|_| Error::Invalid("unknown member".into()))?;
-            Some(AgentChoice { member: Some(id), ..Default::default() })
         } else {
-            known_agent(h, &form.card, &form.agent)?;
-            Some(AgentChoice {
-                agent: form.agent,
-                profile: form.profile.trim().into(),
-                model: form.model.trim().into(),
-                effort: form.effort.trim().into(),
-                member: None,
-            })
+            let current = h.svc.task(&form.card)?.agent.map(|a| a.agent).unwrap_or_default();
+            Some(form.choice.check(&h.config()?, &current)?)
         };
         h.edit().update(&form.card, TaskUpdate { agent: Some(choice), ..Default::default() })?;
         Ok(Reply::default())
     })
     .await
-}
-
-/// Refuses a name that is not one of the agents of the config: Kartaro runs it as a program.
-fn known_agent(h: &Human, card: &str, agent: &str) -> Result<(), Error> {
-    let current = h.svc.task(card)?.agent.map(|a| a.agent).unwrap_or_default();
-    let known = agents::options(&h.config()?, &current).iter().any(|(_, bin)| bin == agent);
-    known.then_some(()).ok_or_else(|| Error::Invalid(format!("unknown agent '{agent}'")))
 }
 
 #[derive(Deserialize)]
