@@ -42,6 +42,42 @@ A new crate needs `[lints] workspace = true`. A new test file with helper functi
 
 `make` with no target lists all targets (`test-core`, `test-mcp`, `test-cli`, `build`, `run`, `seed`, `perf`, ...).
 `make test-cli` runs only the tests of the CLI (`-p kartaro`). It builds the binary, thus the GUI.
+The test targets run some test binaries at the same time (`scripts/test.sh`, T-30). `make test JOBS=1` runs them one after the other.
+
+Each test target has two filters. Use them together for the shortest loop:
+
+| Command | It runs |
+|---|---|
+| `make test-core FILE=merge` | `crates/core/tests/merge.rs`. Cargo builds only this test file. |
+| `make test-core FILE="merge revert"` | Two test files. |
+| `make test-core FILE=unit` | The tests in `crates/core/src/`. |
+| `make test-core TEST=squash` | The core tests with `squash` in their name. |
+| `make test-core FILE=merge TEST=squash` | The same, in one test file. |
+
+The target fails when no test agrees with the filters.
+
+### Fast development loop
+
+1. Write the code. Run `cargo check -q -p kartaro-core` to see only the build errors.
+2. Run the one test of your change: `make test-core FILE=merge TEST=squash`.
+3. Run the file of your area: `make test-core FILE=merge`.
+4. Run the target of the crate: `make test-core`.
+5. Run `make check` one time, before you finish.
+
+Times after a change in `crates/core/src/service.rs`, build included (Mac with 8 cores, 2026-12-28, approximate):
+
+| Command | Time |
+|---|---|
+| `make test-core FILE=merge TEST=squash` | 5 s |
+| `make lint` | 6 s |
+| `make test-mcp FILE=mcp` | 8 s |
+| `make test-cli FILE=cli` | 17 s |
+| `make check` | 70 s |
+
+- Give `FILE` when you know the file. With `TEST` alone, cargo builds all the test files of the crate.
+- Test a rule in `core` when you can. A CLI test also builds the GUI.
+- `make test-gui` takes about 9 s after a change in the GUI. Its first run took 3 minutes, because it built GPUI.
+- To add a test, use an existing file in `tests/`. Each new file is one more binary to build and link.
 Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your real board.
 
 ## CI (GitHub Actions)
@@ -69,7 +105,7 @@ A push of a `v*` tag publishes the release. Do these steps for each version:
    gh run list --workflow release.yml -L 1
    ```
 
-   This step is necessary when the branch changes `release.yml`, `packaging/`, `scripts/package-linux.sh`, the toolchain or the dependencies. For other changes it is optional, because the run of the tag does the same build and publishes only when all the builds pass.
+   This step is necessary when the branch changes `release.yml`, `packaging/`, `scripts/package-linux.sh`, `scripts/package-macos.sh`, the toolchain or the dependencies. For other changes it is optional, because the run of the tag does the same build and publishes only when all the builds pass.
 4. Merge the pull request. If `landingpage/` changed, the merge also publishes the page, so do the next step immediately.
 5. Put the tag on the commit of the merge. The tag must agree with the version in `Cargo.toml`, else the build fails:
 
@@ -79,12 +115,18 @@ A push of a `v*` tag publishes the release. Do these steps for each version:
    git push origin v<version>
    ```
 
-6. When the run ends, look at the files in [Releases](https://github.com/toninho09/kartaro/releases): macOS, Linux, the AppImage, the `.zip` and the installer of Windows, the `.sha256` files and the `PKGBUILD`.
-7. Update Homebrew (T-16): in `toninho09/homebrew-tap`, open a pull request that changes `url` and `sha256` in `Formula/kartaro.rb`. The value is in the `.sha256` file of the macOS archive.
+6. When the run ends, look at the files in [Releases](https://github.com/toninho09/kartaro/releases): macOS (the archive, `Kartaro.app` in the `.zip` file and `kartaro.rb`), Linux, the AppImage, the `.zip` and the installer of Windows, the `.sha256` files and the `PKGBUILD`.
+7. Update Homebrew (T-28): in `toninho09/homebrew-tap`, open a pull request that copies `kartaro.rb` of the release to `Casks/kartaro.rb`. The file has the new `version` and `sha256`. The first time, also delete `Formula/kartaro.rb`.
 
 ## Linux packages
 
 `scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo > .SRCINFO`, then commit and push the two files.
+
+## macOS app bundle and Homebrew cask
+
+`scripts/package-macos.sh <binary> <out> [build-info]` makes the macOS files of a release (T-28): the archive, `Kartaro.app` in a `.zip` file, and the cask `kartaro.rb` from the template `packaging/homebrew/kartaro.rb`. `release.yml` runs it after the release build. The bundle has `packaging/macos/Info.plist` (bundle identifier `com.toninho09.kartaro`) and an icon that `sips` and `iconutil` make from `packaging/linux/kartaro.png`. The binary keeps the ad hoc signature of the linker. The app has no Apple signature, so the cask has a `postflight_steps` block that removes the quarantine flag. Homebrew `main` refuses `postflight` (style rule `Cask/InstallSteps`).
+
+To test the cask before a release, make a copy with `url "file:///tmp/kartaro-dist/<zip>"` in place of the `https` URL, put the copy in the `Casks/` folder of a tap, then run `brew style <tap>/kartaro`, `brew audit --cask --strict <tap>/kartaro` and `brew install --cask <tap>/kartaro`. `brew audit` alone does not run the style rules of a tap. Homebrew 7 refuses a cask given by a path.
 
 ## Windows installer
 
@@ -106,6 +148,8 @@ A push of a `v*` tag publishes the release. Do these steps for each version:
 | `crates/web/tests/web/` | The web interface with real requests: the login, the origin of a write, the headers, the escaped text, the events. |
 | `scripts/web-check.mjs` | The web interface in a real Chrome (`make web-check`): the live changes, the filter, the drag, the keys, the forms, the dialog, the settings, the phone. It needs Node 22 and is not in `make check`. `KEEP=1` keeps its data folder. `ONLY="settings phone"` runs only these parts, so three runs at the same time do all the parts faster: `board writes dialogs`, `code merges` and `agents project settings phone`. |
 | `crates/cli/tests/cli.rs` | Each CLI command on a temporary data folder: `project add/link/list/rename/archive/delete`, `add`, `list`, `move`, `done`, `comment`, `log`, `export`, the default project of a linked repo, and the errors. |
+
+Do not use a fixed `sleep` to wait for a result: wait for the condition, with a limit. `crates/core/tests/common/mod.rs` has `next_second`, for a rule that compares times in seconds. `crates/cli/tests/common/mod.rs` has the shell functions of a fake agent that talks to `kartaro mcp` (T-29).
 
 ## Manual runs without touching your data
 

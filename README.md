@@ -374,7 +374,7 @@ The agents connect with MCP over stdio. `kartaro connect` registers the server i
 **1. Install**
 
 ```sh
-brew install toninho09/tap/kartaro      # macOS on Apple silicon
+brew install --cask toninho09/tap/kartaro      # macOS on Apple silicon
 ```
 
 On Linux, or without Homebrew: a binary from the [releases](https://github.com/toninho09/kartaro/releases), an AppImage, an Arch package, or from source. On Windows: the installer (`kartaro-<version>-x86_64-setup.exe`) from the same page, or the `.zip` file. The steps are in the guide, [1. Install](docs/guide.md#1-install).

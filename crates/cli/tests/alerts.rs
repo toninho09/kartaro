@@ -3,6 +3,8 @@
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -10,6 +12,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use common::{CALL, REPLY};
 use kartaro_core::config::{self, AlertKind, AlertWhen, Config, RunMode};
 use kartaro_core::secrets::{self, Secret};
 use kartaro_core::{
@@ -17,13 +20,7 @@ use kartaro_core::{
 };
 
 /// The headless agent. The prompt selects what it does.
-const HEADLESS_AGENT: &str = r#"#!/bin/sh
-call() {
-  { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}}' \
-    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; sleep 2; } | "$KARTARO_BIN" mcp
-}
-case "$1" in
+const HEADLESS_AGENT: &str = r#"case "$1" in
   Question*)
     call update_task '{"id":"api#1","status":"doing"}'
     call ask_human '{"id":"api#1","questions":[{"question":"Which database?"}],"timeout_s":1}' ;;
@@ -144,7 +141,7 @@ fn work_with_no_board_sends_each_alert_to_each_destination_one_time() {
 
     let (url, requests) = server();
     let headless = dir.join("headless.sh");
-    std::fs::write(&headless, HEADLESS_AGENT).unwrap();
+    std::fs::write(&headless, format!("#!/bin/sh\n{REPLY}{CALL}{HEADLESS_AGENT}")).unwrap();
     kartaro_core::platform::make_executable(&headless).unwrap();
     let acp = dir.join("acp.sh");
     std::fs::write(&acp, ACP_AGENT).unwrap();

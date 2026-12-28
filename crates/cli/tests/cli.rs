@@ -3,6 +3,9 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
+use common::{CALL, REPLY};
 use kartaro_core::config::RunMode;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -399,13 +402,7 @@ fn restore_lists_the_backups_and_puts_one_back() {
 }
 
 /// The headless agent of the workflow test. It talks to `kartaro mcp` as a real agent does.
-const FAKE_AGENT: &str = r#"#!/bin/sh
-call() {
-  { printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}}' \
-    '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-    "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; sleep 1; } | "$KARTARO_BIN" mcp
-}
-case "$1" in
+const FAKE_AGENT: &str = r#"case "$1" in
   Hang*) cat /proc/$$/winpid > "$KARTARO_HOME/pid" 2> /dev/null || echo $$ > "$KARTARO_HOME/pid"; sleep 60 ;;
   Review*)
     if [ -f "$KARTARO_HOME/reviewed" ]; then verdict=approve; else verdict=changes; touch "$KARTARO_HOME/reviewed"; fi
@@ -423,7 +420,7 @@ fn work_runs_the_author_and_the_reviewer() {
 
     let home = Home::new("work");
     let agent = home.dir.join("fake.sh");
-    std::fs::write(&agent, FAKE_AGENT).unwrap();
+    std::fs::write(&agent, format!("#!/bin/sh\n{REPLY}{CALL}{FAKE_AGENT}")).unwrap();
     kartaro_core::platform::make_executable(&agent).unwrap();
     std::fs::write(
         home.dir.join("config.toml"),

@@ -11,7 +11,8 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 |---|---|
 | All checks (run before you finish) | `make check` |
 | Format | `make fmt` |
-| Fast tests while you work on core, the shared code, MCP, the web or the CLI | `make test-core`, `make test-app`, `make test-mcp`, `make test-web`, `make test-cli` |
+| Fast tests while you work on one crate | `make test-core`, `make test-app` (the shared code), `make test-mcp`, `make test-web`, `make test-cli`, `make test-gui` |
+| One test file, or one test | `make test-core FILE=merge`, `make test-core FILE=merge TEST=squash` (`FILE=unit`: the tests in `src/`) |
 | Line coverage (all the crates but the GUI, ≥ 90% for each file) | `make coverage` |
 | Check the dependencies (run after you change one) | `make deny` |
 | Build the binary | `make build` |
@@ -24,6 +25,8 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | List all targets | `make` |
 
 `make test-core`, `make test-app`, `make test-mcp` and `make test-web` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
+
+While you work, run only the test of your change, with `FILE` and `TEST` (about 5 s, build included). Then run the file, then the crate. `make check` takes about 70 s: run it one time, at the end. Tips and times: `docs/development.md`, "Fast development loop".
 
 ## Context budget
 
@@ -59,6 +62,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/config.rs` | `config.toml`. `config/gui.rs` has the `[gui]` section, `config/agents.rs` the agent CLIs. `prompts.rs` has the default prompts. |
 | `crates/web/src/` | The web interface of `kartaro serve` (P-146, P-148). `lib.rs` has the server and the routes, `login.rs` the token, `shell.rs` the frame of the pages, `address.rs` the values of an address, `theme.rs` the CSS of the colors, `ui.rs` the small elements. `board.rs`, `feed.rs`, `card.rs` and `projects.rs` are the pages, `actions.rs` and `card_actions.rs` the writes, `layer.rs` the menus, `code.rs` the code panel, `git.rs` the merge, the request and the revert, `jobs.rs` the long work, `agents.rs`, `talk.rs` and `chats.rs` the agents and their conversations, `plans.rs`, `draft.rs`, `chart.rs`, `schedules.rs`, `costs.rs`, `issues.rs` and `away.rs` the pages of a project, `settings.rs` and `settings/` the settings, `setup.rs` the new project and the choice of a folder, `guide.rs` "Getting started", `live.rs` the dispatcher and the news for the pages, `assets/app.js` and `assets/talk.js` the code of the browser. See `docs/web.md`. |
 | `crates/cli/src/main.rs` | CLI commands. `args.rs` has their arguments, `watch.rs` has `kartaro watch`. |
+| `packaging/`, `scripts/package-*.sh` | The files of a release for each OS: the archives, the AppImage, the Windows installer, `Kartaro.app` and the Homebrew cask (`docs/development.md`). |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Plan with an agent: the draft of the cards. |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs, to continue an agent. |
 | `crates/core/src/models.rs` | The models and the profiles that the agent CLIs know. |
@@ -70,6 +74,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/quota.rs`, `conflicts.rs` | The usage limit of an agent CLI. The conflicts between the cards. |
 | `crates/core/src/doctor.rs` | The checks of `kartaro doctor`. |
 | `crates/core/src/watch.rs` | The wait for a change of the database. |
+| `crates/core/src/lock.rs` | The lock files of the processes. Use `LockFile`, not a `File` with a lock. |
 | `crates/core/src/platform/`, `crates/gui/src/platform/` | All the code for one operating system. |
 | `crates/core/src/gui_client.rs` | One request to the GUI socket. |
 | `crates/core/src/acp.rs`, `service_acp.rs`, `dispatch/acp.rs` | The conversations with an agent through ACP. `crates/gui/src/app/conversation/` is their view. |

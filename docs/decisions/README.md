@@ -447,7 +447,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-13 | 2026-12-21 | Accepted | A `v*` tag builds the macOS arm64 binary and publishes a GitHub Release (`release.yml`). |
 | T-14 | 2026-12-21 | Accepted | The check and release workflows also run on Linux x86_64 (`ubuntu-24.04`). |
 | T-15 | 2026-12-21 | Accepted | Linux packages: desktop file, AppImage and `PKGBUILD` for the AUR. |
-| T-16 | 2026-12-21 | Accepted | Homebrew formula in `toninho09/homebrew-tap`. |
+| T-16 | 2026-12-21 | Changed | Homebrew formula in `toninho09/homebrew-tap`. Replaced by T-28. |
 | T-17 | 2026-12-22 | Accepted | More Clippy rules and `cargo-deny`. |
 | T-18 | 2026-12-22 | Accepted | Screenshots on Linux with the pixels of the X server. |
 | T-19 | 2026-12-22 | Accepted | Small docs by area and a context budget for the agents. |
@@ -459,6 +459,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | T-25 | 2026-12-25 | Accepted | Toolchain `stable` (Rust 1.101 or later). |
 | T-26 | 2026-12-27 | Accepted | The landing page opens in English and shows the features of 0.7.0. |
 | T-27 | 2026-12-27 | Accepted | `make deny` ignores the report `RUSTSEC-2026-0724` of `zbus` 5. |
+| T-28 | 2026-12-27 | Accepted | The macOS release has `Kartaro.app` in a `.zip` file and a Homebrew cask. The cask replaces the formula and removes the quarantine flag. |
 | P-122 | 2026-12-26 | Accepted | A project can have 8 reviewers; all of them must approve. |
 | P-123 | 2026-12-26 | Accepted | The reviewers work in sequence; only the approval that completes the round permits the merge. |
 | P-124 | 2026-12-26 | Accepted | Parallel reviewers share the folder; `review_task` takes the number of the run. |

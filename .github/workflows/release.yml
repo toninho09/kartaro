@@ -1,6 +1,7 @@
 # Builds the release binary for macOS arm64 (T-13), Linux x86_64 (T-14) and Windows x86_64 (experimental, A-28).
-# A push of a `v*` tag publishes a GitHub Release with the archives, the AppImage, the Windows installer, their
-# checksums and the PKGBUILD. A manual run only builds the files (workflow artifacts).
+# A push of a `v*` tag publishes a GitHub Release with the archives, Kartaro.app for macOS in a zip file,
+# the AppImage, the Windows installer, their checksums, the PKGBUILD and the Homebrew cask file.
+# A manual run only builds the files (workflow artifacts).
 name: release
 
 on:
@@ -103,24 +104,23 @@ jobs:
             scripts/package-linux.sh "$binary" dist BUILD-INFO.txt
             exit
           fi
-          package="kartaro-$version-$TARGET"
-          mkdir "dist/$package"
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            cp "$binary.exe" README.md LICENSE-MIT LICENSE-APACHE BUILD-INFO.txt "dist/$package/"
-            cd dist
-            7z a -tzip "$package.zip" "$package" >/dev/null
-            sha256sum "$package.zip" > "$package.zip.sha256"
-            # The installer (T-22). The runner has Inno Setup 6. Git Bash must not change the `/` options to paths.
-            MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Q "/DVersion=$version" \
-              "/DSource=$(cygpath -w "$PWD/$package")" "/DOutput=$(cygpath -w "$PWD")" \
-              "$(cygpath -w "$PWD/../packaging/windows/kartaro.iss")"
-            sha256sum "kartaro-$version-x86_64-setup.exe" > "kartaro-$version-x86_64-setup.exe.sha256"
+          # macOS: the archive, Kartaro.app in a zip file and the cask file for the tap (T-28).
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            scripts/package-macos.sh "$binary" dist BUILD-INFO.txt
             exit
           fi
-          cp "$binary" README.md LICENSE-MIT LICENSE-APACHE BUILD-INFO.txt "dist/$package/"
-          tar -czf "dist/$package.tar.gz" -C dist "$package"
+          # Windows: the archive and the installer (T-22).
+          package="kartaro-$version-$TARGET"
+          mkdir "dist/$package"
+          cp "$binary.exe" README.md LICENSE-MIT LICENSE-APACHE BUILD-INFO.txt "dist/$package/"
           cd dist
-          shasum -a 256 "$package.tar.gz" > "$package.tar.gz.sha256"
+          7z a -tzip "$package.zip" "$package" >/dev/null
+          sha256sum "$package.zip" > "$package.zip.sha256"
+          # The runner has Inno Setup 6. Git Bash must not change the `/` options to paths.
+          MSYS_NO_PATHCONV=1 "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" /Q "/DVersion=$version" \
+            "/DSource=$(cygpath -w "$PWD/$package")" "/DOutput=$(cygpath -w "$PWD")" \
+            "$(cygpath -w "$PWD/../packaging/windows/kartaro.iss")"
+          sha256sum "kartaro-$version-x86_64-setup.exe" > "kartaro-$version-x86_64-setup.exe.sha256"
 
       - name: Install, run and remove with the Windows installer
         if: runner.os == 'Windows'
@@ -150,6 +150,7 @@ jobs:
             dist/*.AppImage
             dist/*.sha256
             dist/PKGBUILD
+            dist/kartaro.rb
           if-no-files-found: error
           retention-days: 14
 

@@ -5,13 +5,14 @@
 //! has the merge commit for this time, then its branch again. A lock file in `merges/` tells the
 //! dispatcher about it, also after a crash.
 
-use std::fs::{File, OpenOptions, TryLockError};
+use std::fs::OpenOptions;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::check::{self, CheckOutcome};
 use crate::journal::{self, OrLog};
+use crate::lock::{self, LockFile};
 use crate::merge::{self, MergeCheck, MergeKind, Merged};
 use crate::repo::run as git;
 use crate::{CardBranch, CheckCommand, Error, ProjectSandbox, worktree};
@@ -122,13 +123,12 @@ fn lock_path(home: &Path, reference: &str) -> PathBuf {
 
 /// `true` while a merge of the card works. An agent must not start in the worktree.
 pub fn working(home: &Path, reference: &str) -> bool {
-    let Ok(file) = File::open(lock_path(home, reference)) else { return false };
-    matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock))
+    lock::held(&lock_path(home, reference))
 }
 
 /// The lock of one merge. The file has the folder to restore, or no text.
 struct Lock {
-    file: File,
+    file: LockFile,
     home: PathBuf,
     name: String,
 }
@@ -139,6 +139,7 @@ impl Lock {
         std::fs::create_dir_all(folder(home)).map_err(io)?;
         let path = lock_path(home, reference);
         let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path).map_err(io)?;
+        let file = LockFile::new(file);
         // `working` can hold the shared lock for a moment.
         for _ in 0..20 {
             if file.try_lock().is_ok() {
@@ -287,6 +288,7 @@ pub(crate) fn recover(home: &Path) {
         let Some(file) = OpenOptions::new().read(true).write(true).open(&path).or_log("merge.recover") else {
             continue;
         };
+        let file = LockFile::new(file);
         if file.try_lock().is_ok() {
             Lock { file, home: home.into(), name: String::new() }.recover().or_log("merge.recover");
         }
