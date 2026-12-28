@@ -16,7 +16,7 @@ brew install --cask toninho09/tap/kartaro
 
 The cask installs `Kartaro.app` in `/Applications`, so the app is in Launchpad, Spotlight and the Dock like the other apps. It also links the command `kartaro` in `$(brew --prefix)/bin`. The cask is in [homebrew-tap](https://github.com/toninho09/homebrew-tap).
 
-The app has no Apple signature (T-28). macOS marks the download with the quarantine flag and stops a quarantined app that has no Apple signature. The cask removes the flag after each install and upgrade, so no other step is necessary. Homebrew 7 prints a warning that `postflight` is deprecated. The warning has no effect on the install.
+The app has no Apple signature (T-28). macOS marks the download with the quarantine flag and stops a quarantined app that has no Apple signature. The cask removes the flag after each install and upgrade, so no other step is necessary.
 
 If you have the old formula, do this one time:
 

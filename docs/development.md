@@ -88,9 +88,9 @@ A push of a `v*` tag publishes the release. Do these steps for each version:
 
 ## macOS app bundle and Homebrew cask
 
-`scripts/package-macos.sh <binary> <out> [build-info]` makes the macOS files of a release (T-28): the archive, `Kartaro.app` in a `.zip` file, and the cask `kartaro.rb` from the template `packaging/homebrew/kartaro.rb`. `release.yml` runs it after the release build. The bundle has `packaging/macos/Info.plist` (bundle identifier `com.toninho09.kartaro`) and an icon that `sips` and `iconutil` make from `packaging/linux/kartaro.png`. The binary keeps the ad hoc signature of the linker. The app has no Apple signature, so the cask has a `postflight` block that removes the quarantine flag.
+`scripts/package-macos.sh <binary> <out> [build-info]` makes the macOS files of a release (T-28): the archive, `Kartaro.app` in a `.zip` file, and the cask `kartaro.rb` from the template `packaging/homebrew/kartaro.rb`. `release.yml` runs it after the release build. The bundle has `packaging/macos/Info.plist` (bundle identifier `com.toninho09.kartaro`) and an icon that `sips` and `iconutil` make from `packaging/linux/kartaro.png`. The binary keeps the ad hoc signature of the linker. The app has no Apple signature, so the cask has a `postflight_steps` block that removes the quarantine flag. Homebrew `main` refuses `postflight` (style rule `Cask/InstallSteps`).
 
-To test the cask before a release, make a copy with `url "file:///tmp/kartaro-dist/<zip>"` in place of the `https` URL, put the copy in the `Casks/` folder of a tap, then run `brew audit --cask --strict <tap>/kartaro` and `brew install --cask <tap>/kartaro`. Homebrew 7 refuses a cask given by a path.
+To test the cask before a release, make a copy with `url "file:///tmp/kartaro-dist/<zip>"` in place of the `https` URL, put the copy in the `Casks/` folder of a tap, then run `brew style <tap>/kartaro`, `brew audit --cask --strict <tap>/kartaro` and `brew install --cask <tap>/kartaro`. `brew audit` alone does not run the style rules of a tap. Homebrew 7 refuses a cask given by a path.
 
 ## Windows installer
 
