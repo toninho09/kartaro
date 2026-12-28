@@ -55,7 +55,7 @@ pub use service::{
     MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MAX_USE_FOR_CHARS,
     MEMORY_RULE, Member, MemberDraft, MemberNote, MemberUses, MergeOrder, Note, NoteAction, NoteChange, OldBranch,
     PlanRevert, QueuedAlert, QueuedMerge, RequestOf, RequestStart, ReviewHistory, ReviewNote, ReviewerWarning,
-    SendResult, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note, memory_text, review_note,
+    SendResult, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note, guess_mime, memory_text, review_note,
 };
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};

@@ -5,6 +5,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 const [binary, out] = process.argv.slice(2);
 if (!binary) throw new Error("usage: node scripts/web-check.mjs <kartaro binary> [folder for the screenshots]");
@@ -26,6 +27,9 @@ function check(name, ok, more = "") {
 
 const cli = (...args) => execFileSync(bin, args, { env, cwd: repo, encoding: "utf8" }).trim();
 const sleep = ms => new Promise(done => setTimeout(done, ms));
+
+/** htmx has more work some ms after a new page shows, for example the focus. */
+const settled = () => sleep(250);
 
 async function until(test, ms = 5000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(30)) {
@@ -310,8 +314,16 @@ async function dialogs({ js, go, size, shot, key, click, type }, url) {
   check("a changed title can be saved", await until(dirty));
   cli("comment", "api#9", "A comment during the edit");
   check("the comment shows", await shows("A comment during the edit"));
+  await settled();
   const typed = `document.querySelector('${title}').value.endsWith(" and more")`;
   check("the text and its focus stay", (await js(typed)) && (await js('document.activeElement.name === "title"')));
+  await js('document.querySelector("#reply").focus()');
+  await type("A reply");
+  cli("comment", "api#9", "A comment during the reply");
+  check("the next comment shows", await shows("A comment during the reply"));
+  await settled();
+  check("the reply and its focus stay", await js('document.activeElement.id === "reply" && document.activeElement.value === "A reply"'));
+  await js('{ const i = document.querySelector("#reply"); i.value = ""; i.dispatchEvent(new Event("input", { bubbles: true })); i.blur() }');
   await key("Escape", 27);
   await until(() => js('!document.querySelector(".card-dialog")'));
   await open(9, "todo");
@@ -421,6 +433,249 @@ async function dialogs({ js, go, size, shot, key, click, type }, url) {
   await go(`${url}/p/api/1`);
 }
 
+const git = (...args) => execFileSync("git", ["-c", "user.name=Tester", "-c", "user.email=t@example.com", ...args], { cwd: repo, encoding: "utf8" });
+
+/** The code of a card: the diff, the line notes, the rounds. */
+async function code({ js, go, size, shot, key, click, type }, url) {
+  const write = (name, text) => writeFileSync(join(repo, name), text);
+  const commit = subject => (git("add", "-A"), git("commit", "-qm", subject));
+  const lines = (count, text) => Array.from({ length: count }, (_, i) => `let ${text}${i + 1} = ${i + 1};\n`).join("");
+  git("checkout", "-qb", "base");
+  write("main.rs", lines(90, "a"));
+  commit("First");
+  git("checkout", "-qb", "feat");
+  write("main.rs", lines(90, "a").replaceAll(/let a(\d) = \d;/g, "let b$1 = 7;"));
+  commit("Change the first lines");
+  write("new.rs", lines(70, "n"));
+  for (let i = 0; i < 4; i++) write(`z${i}.txt`, "a line\n".repeat(700));
+  writeFileSync(join(repo, "icon.png"), Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPj/HwADAgH/p9wY4AAAAABJRU5ErkJggg==", "base64"));
+  commit("Add files");
+  const send = () => cli("code", "api#11", "--branch", "feat", "--base", "base");
+  send();
+
+  await size(1400, 860);
+  const files = 'document.querySelectorAll(".file-diff").length';
+  const open = async (address = `${url}/p/api/11`) => {
+    await go(address);
+    await until(async () => (await js(files)) > 0);
+    await sleep(400); // The first change of the server.
+  };
+  await open();
+  check("the diff shows", (await js(files)) >= 1, await js(files));
+  const width = await js('document.querySelector(".file-diff td.n").getBoundingClientRect().width');
+  check("the numbers are narrow", width < 60, width);
+  check("the code has colors", await js('!!document.querySelector(".code-line .s-keyword")'));
+  await shot("code");
+
+  // A note, with changes of the board while the human writes.
+  const line = (file, n, side = "new") => `.file-diff[data-path="${file}"] td.n[data-side=${side}][data-n="${n}"]`;
+  const editor = 'document.querySelector(".diff .note-form textarea")';
+  await click(line("main.rs", 5));
+  check("a click on a number opens a note", await until(() => js(`!!${editor} && document.activeElement === ${editor}`)));
+  await type("Why seven?");
+  cli("comment", "api#11", "Another comment");
+  await until(async () => (await js(text)).includes("Another comment"));
+  await settled();
+  check("a change keeps the note", await js(`${editor}?.value === "Why seven?" && document.activeElement === ${editor}`), await js(`${editor}?.value`));
+  await open(await js("location.href"));
+  check("a reload keeps the note", await until(() => js(`${editor}?.value === "Why seven?"`)), await js(`${editor}?.value`));
+  write("new.rs", lines(75, "n"));
+  commit("More lines");
+  send();
+  check("a new round is in the menu", await until(async () => (await js('document.querySelector("#code-rounds").textContent')).includes("Round 2")));
+  check("the round of the note stays", await js(`document.querySelector(".code").dataset.round === "1" && ${editor}?.value === "Why seven?"`));
+  await click(".note-form .primary");
+  const saved = 'document.querySelector(".diff .line-note")';
+  check("the note is under its line", await until(() => js(`${saved}?.innerText.includes("Why seven?") && ${saved}.closest("tr").previousElementSibling.innerText.includes("b5 = 7")`)), await js(`${saved}?.closest("tr").previousElementSibling.innerText`));
+  check("the editor is closed", await js(`!${editor}`));
+  check("the activity has the note", await until(async () => (await js('document.querySelector(".card-dialog > .scroll").innerText')).includes("Why seven?")));
+  check("the page shows the new round", await until(() => js('document.querySelector(".code").dataset.round === "2"')), await js("location.href"));
+
+  // The menu of the open notes goes to the round of the note.
+  await js('document.querySelector("[popovertarget=open-notes]").click(); document.querySelector("[data-goto]").click()');
+  check("an open note shows its round", await until(() => js(`document.querySelector(".code").dataset.round === "1" && !!${saved}?.checkVisibility()`)));
+
+  // Many lines.
+  const select = (file, from, to) => js(`{ const code = n => document.querySelector('.file-diff[data-path="${file}"] td.n[data-side=new][data-n="' + n + '"]').parentElement.querySelector(".code-line");
+    getSelection().setBaseAndExtent(code(${from}), 0, code(${to}), code(${to}).childNodes.length); }`);
+  await select("new.rs", 3, 6);
+  await click(line("new.rs", 6));
+  check("a note for many lines", await until(async () => (await js('document.querySelector(".diff .lines-text")?.textContent')) === "Lines 3-6"), await js('document.querySelector(".diff .lines-text")?.textContent'));
+  check("the lines have a mark", (await js('document.querySelectorAll(".diff .picked").length')) === 4);
+  await click(".note-form [data-run=cancel-note]");
+  check("Cancel closes the note", await js(`!${editor} && !document.querySelector(".picked")`));
+  await select("new.rs", 1, 60);
+  await js(`document.querySelector('${line("new.rs", 60)}').click()`);
+  check("too many lines give a message", await until(async () => (await js('document.querySelector("#toasts").innerText')).includes("Select at most 50 lines")));
+  await js("getSelection().removeAllRanges()");
+
+  // Split, the viewed files and the next files.
+  await click("[data-run=split][data-value=true]");
+  check("Split shows two sides", await until(() => js('!!document.querySelector("table.split")')));
+  check("the note is in Split too", await until(() => js(`!!${saved}`)));
+  await shot("code-split", "light");
+  await click(line("main.rs", 2, "old"));
+  check("a note on the old side", await until(() => js('document.querySelector(".diff [name=side]")?.value === "old"')), await js('document.querySelector(".diff [name=side]")?.value'));
+  await click(".note-form [data-run=cancel-note]");
+  await click("[data-run=split][data-value='']");
+  await until(() => js('document.querySelector("table") && !document.querySelector("table.split")'));
+  await js(`document.querySelector('[data-viewed="main.rs"]').click()`);
+  check("a viewed file folds", await js('!document.querySelector(`.file-diff[data-path="main.rs"]`).open && document.querySelector("#viewed-count").textContent === "1"'));
+  cli("comment", "api#11", "One more comment");
+  await until(async () => (await js(text)).includes("One more comment"));
+  check("a change keeps the viewed files", await js('document.querySelector("#viewed-count").textContent === "1"'));
+  await js(`document.querySelector('.code-file[data-path="new.rs"]').click()`);
+  const onTop = file => js(`(() => { const f = document.querySelector('.file-diff[data-path="${file}"]'); return !!f && Math.abs(f.getBoundingClientRect().top - document.querySelector(".diff").getBoundingClientRect().top) < 60; })()`);
+  check("a click on a file shows it", await until(() => onTop("new.rs")));
+
+  check("the last files are not there", await js('!!document.querySelector(".more-files") && !document.querySelector(`.file-diff[data-path="z3.txt"]`)'));
+  await js(`document.querySelector('.code-file[data-path="z3.txt"]').click()`);
+  check("a click reads the files before it", await until(() => onTop("z3.txt")) && (await js(files)) === 6, await js(files));
+
+  // An image, over the dialog.
+  await js('document.querySelector(".code-file[data-layer]").click()');
+  check("an image shows large", await until(() => js('document.querySelector(".large-image[open] img")?.complete')));
+  await key("Escape", 27);
+  check("Escape closes only the image", await until(() => js('!document.querySelector(".large-image") && !!document.querySelector(".card-dialog[open]")')));
+
+  // The panel hides, also after a reload.
+  const hidden = '!document.querySelector(".code").checkVisibility()';
+  await click(".code-toggle");
+  check("the button hides the code", await js(hidden));
+  await go(`${url}/p/api/11`);
+  check("the choice stays", await until(() => js(hidden)));
+  await click(".code-toggle");
+  check("the button shows the code", await until(async () => (await js(files)) > 0));
+
+  // A phone: two tabs.
+  await size(390, 780);
+  await go(`${url}/p/api/11`);
+  check("a phone shows the card first", await until(() => js(`${hidden} && document.querySelector("[name=title]").checkVisibility()`)));
+  await click(".card-tabs [data-value=code]");
+  check("a phone shows the code", await until(async () => (await js(files)) > 0));
+  check("the code fits on a phone", await js("document.documentElement.scrollWidth === 390 && document.querySelector('.diff').scrollWidth <= 390"), await js("document.querySelector('.diff').scrollWidth"));
+  await shot("code-phone");
+  await size(1400, 860);
+  await go(`${url}/p/api/1`);
+}
+
+/** Each card gets a branch from `base` with one new file, as from an agent, and goes to Review. */
+function branches(...cards) {
+  git("checkout", "-q", "base");
+  const db = new DatabaseSync(join(env.KARTARO_HOME, "kartaro.db"));
+  for (const card of cards) {
+    git("checkout", "-qb", `work-${card}`);
+    writeFileSync(join(repo, `work-${card}.txt`), "a line\n");
+    git("add", "-A");
+    git("commit", "-qm", `Work ${card}`);
+    git("checkout", "-q", "base");
+    db.prepare("INSERT INTO runs (task_id, rule, entry, agent, mode, prompt, state, created_at, started_at, ended_at, branch) SELECT id, 'work', 1, 'claude', 'headless', 'x', 'done', 1, 1, 1, ? FROM tasks WHERE number = ?").run(`work-${card}`, card);
+    cli("move", `api#${card}`, "review");
+  }
+  db.close();
+}
+
+/** The merge, its check, the queue and the revert. */
+async function merges({ js, go, shot, key, click, type }, url) {
+  const toast = part => until(async () => (await js('document.querySelector("#toasts").innerText')).includes(part), 10000);
+  const shows = part => until(async () => (await js('document.querySelector("#layer dialog")?.innerText ?? ""')).includes(part));
+  const message = 'document.querySelector("#layer [name=message]")';
+  const master = git("rev-parse", "base").trim();
+  git("config", "user.name", "Tester");
+  git("config", "user.email", "t@example.com");
+  branches(12, 13, 14);
+
+  await go(`${url}/p/api/12`);
+  await settled();
+  await key("A", 65, 8);
+  check("the approval opens the merge", (await shows("Approve and merge")) && (await js('document.querySelector("#layer dialog").matches(":modal")')));
+  await js('{ const target = document.querySelector("#layer [name=target]"); target.value = "base"; target.dispatchEvent(new Event("change", { bubbles: true })); }');
+  check("the merge has no conflict", await shows("No conflict. 1 commit, 1 file"), await js('document.querySelector("#layer dialog").innerText'));
+  await click("#layer .kinds .button:has([value=squash])");
+  await js(`${message}.focus(); ${message}.select()`);
+  await type("My message");
+  const kept = `${message}.value === "My message" && document.activeElement === ${message} && document.querySelector("#layer [value=squash]").checked && document.querySelector("#layer [name=target]").value === "base"`;
+  check("the choices of the merge are ready", await js(kept));
+
+  // The branch and the target change while the dialog is open.
+  writeFileSync(join(repo, "work-12.txt"), "another line\n");
+  git("add", "-A");
+  git("commit", "-qm", "The same file");
+  cli("comment", "api#20", "A change");
+  check("a new conflict shows", (await shows("Conflict with base in 1 file")) && (await shows("Ask the agent to fix")));
+  check("the choices stay during a change", await js(kept));
+  await shot("merge-conflict");
+  git("reset", "-q", "--hard", master);
+  cli("comment", "api#20", "Another change");
+  check("the conflict goes away", await shows("Add to queue"));
+
+  // The check fails, then the human merges anyway and closes the dialog.
+  cli("project", "check", "api", "sleep 1.2; echo it is broken; exit 3");
+  check("the dialog knows the check", await shows("The check runs before the merge, in a new folder"));
+  await click("#layer footer .primary");
+  check("the check shows its time", (await shows("Checking the merged code… 0 s")) && (await shows("Checking the merged code… 1 s")));
+  await shot("merge-check");
+  check("the failed check shows", (await shows("it is broken")) && (await shows("Merge anyway")));
+  check("the message stays after the check", await js(`${message}.value === "My message"`));
+  await shot("merge-failed");
+  await click("#layer [value=force]");
+  await shows("Stop the check");
+  await key("Escape", 27);
+  await key("Escape", 27);
+  check("the dialogs close during the merge", await until(() => js('!document.querySelector("dialog[open]")')));
+  await js("document.querySelector(\"#sidebar a[href*='view=review']\").click()");
+  check("the end of the merge shows on another page", await toast("Merged api#12 into base"));
+  check("the merge is in git", git("log", "-1", "--format=%s", "base").trim() === "My message" && isIn(12, "done"), git("log", "-3", "--oneline", "base"));
+
+  // Stop.
+  cli("project", "check", "api", "sleep 30");
+  await go(`${url}/p/api?view=review`);
+  await settled();
+  await click("li[data-card='api#13'] [data-post='/do/approve']");
+  await shows("The check runs before the merge, in a new folder");
+  await click("#layer footer .primary");
+  check("the check can stop", await shows("Stop the check"));
+  await click("#layer footer [data-post='/do/stop']");
+  check("the check stops", (await toast("Stopped the check. api#13 did not merge.")) && (await shows("Add to queue")) && isIn(13, "review"));
+  await key("Escape", 27);
+  await until(() => js('!document.querySelector("dialog")'));
+
+  // The queue of the selected cards.
+  await go(`${url}/p/api`);
+  await settled();
+  const merge = '!!document.querySelector("#selected-merge")?.checkVisibility()';
+  const select = card => js(`document.querySelector("li[data-card='api#${card}'] .cover").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }))`);
+  await select(20);
+  check("a card with no branch cannot merge", !(await js(merge)) && (await js("document.body.classList.contains('selecting')")));
+  await select(13);
+  await select(14);
+  check("cards with a branch can merge", await js(merge));
+  await click("#selected-merge");
+  check("the queue shows its cards", (await shows("Approve and merge 2 cards")) && (await shows("1 card not in Review with a branch: left out")));
+  await shot("merge-queue");
+  await click("#layer footer .primary");
+  check("the cards go in the queue", (await toast("Added 2 cards to the merge queue")) && (await until(() => js(`!!document.querySelector("li[data-card='api#13'] [title^='Merge queue: number']")`))));
+  check("the selection is empty", await until(() => js("!document.body.classList.contains('selecting')")));
+  await go(`${url}/p/api/13`);
+  await settled();
+  await click(".card-dialog [data-post='/do/unqueue']");
+  check("a card leaves the queue", await until(() => js(`!document.querySelector("[data-post='/do/unqueue']")`)));
+
+  // The revert.
+  await go(`${url}/p/api/12`);
+  await settled();
+  await click(".card-dialog footer [data-layer^='/layer/revert']");
+  await shows("Reason (optional)");
+  await js('document.querySelector("#layer [name=reason]").focus()');
+  await type("It is slow");
+  await shot("revert");
+  await click("#layer footer .primary");
+  check("the card is reverted", (await toast("Reverted api#12 in base")) && (await until(() => js('!document.querySelector("#layer dialog")'))) && git("log", "-1", "--format=%s", "base").startsWith("Revert"));
+  check("the reason is on the card", await until(async () => (await js(text)).includes("It is slow")));
+  cli("project", "check", "api", "");
+  await go(`${url}/p/api/1`);
+}
+
 async function run() {
   execFileSync("git", ["init", "-q"], { cwd: repo });
   cli("project", "add", "api", "--name", "The API");
@@ -476,6 +731,7 @@ async function run() {
   await js('document.querySelector("#filter").value = "number 1 and more"');
   cli("add", "-p", "api", "A new number 1");
   check("a change keeps the filter", await until(async () => (await js(cards)) === 13), await js(cards));
+  await settled();
   check("the text in a field and its focus stay", await js('document.activeElement.id === "filter" && document.activeElement.value === "number 1 and more"'));
   for (let i = 0; i < 4; i++) cli("move", "api#4", i % 2 ? "todo" : "doing");
   cli("move", "api#4", "review");
@@ -486,6 +742,16 @@ async function run() {
   await sleep(200);
   await js("document.activeElement.blur(); history.back()");
   check("Back also changes the text of the filter", await until(() => js('document.querySelector("#filter").value === "number 1" && new URLSearchParams(location.search).get("q") === "number 1"')), await js('[document.querySelector("#filter").value, location.search].join()'));
+  await query("number 1");
+  await until(async () => (await js(cards)) === 13 && (await js("location.search")).includes("1"));
+  // A click on a card before the search starts.
+  await query("number 2");
+  await js("document.querySelector(\"a.cover[href^='/p/api/4']\").click()");
+  await until(() => js('document.querySelector("dialog")?.open'));
+  await sleep(600);
+  check("a late search does not close a card", await js('document.querySelector("dialog")?.matches(":modal") && location.pathname === "/p/api/4"'));
+  await key("Escape", 27);
+  check("the search starts after the card closes", await until(() => js('!document.querySelector("dialog") && new URLSearchParams(location.search).get("q") === "number 2"')), await js("location.href"));
   await query("number 1");
   await until(async () => (await js(cards)) === 13 && (await js("location.search")).includes("1"));
 
@@ -525,6 +791,8 @@ async function run() {
 
   await writes(tab, url);
   await dialogs(tab, url);
+  await code(tab, url);
+  await merges(tab, url);
 
   // A phone.
   await size(390, 780);

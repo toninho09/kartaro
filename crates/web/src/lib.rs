@@ -14,11 +14,12 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
 use kartaro_core::config::{self, Config, ThemeChoice};
+use kartaro_core::forge::{Client, ForgeSettings};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{Error, Service};
 use tokio::sync::watch;
 use tokio_stream::StreamExt;
-use tokio_stream::wrappers::WatchStream;
+use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 
 mod actions;
 mod activity;
@@ -26,8 +27,12 @@ mod address;
 mod board;
 mod card;
 mod card_actions;
+mod code;
 mod command;
 mod feed;
+mod git;
+mod highlight;
+mod jobs;
 mod layer;
 mod login;
 mod markdown;
@@ -53,11 +58,17 @@ struct App {
     login: login::Login,
     /// The number of the last event of the board.
     changes: watch::Receiver<i64>,
+    jobs: jobs::Jobs,
+    /// Makes the client of a git server.
+    client: ClientOf,
     /// The profiles and the models that a CLI knows, by the kind of the list, the CLI and the project.
     lists: Mutex<HashMap<(String, String, String), Vec<String>>>,
 }
 
 type Shared = State<Arc<App>>;
+
+/// `Client::new`. A test gives a false server.
+pub type ClientOf = Arc<dyn Fn(&ForgeSettings) -> Result<Client, Error> + Send + Sync>;
 
 /// The cookie of the theme. Each browser has its own.
 const THEME: &str = "kartaro_theme";
@@ -70,31 +81,50 @@ struct Browser {
     theme: Option<ThemeChoice>,
 }
 
-/// Serves the board of the database `db` on this computer until the process ends. `ready` gets the address.
+/// Serves the board of the database `db` on this computer until `Ctrl+C`. `ready` gets the address.
 pub fn serve(db: &Path, home: &Path, port: u16, ready: impl FnOnce(SocketAddr)) -> anyhow::Result<()> {
     let (token, _) = token(home)?;
-    let router = router(db, home, token)?;
+    let app = app(db, home, token, Arc::new(Client::new))?;
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     runtime.block_on(async move {
         // Never another address (P-147): a tunnel with TLS gives the access from outside.
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await;
         let listener = listener.with_context(|| format!("cannot listen on port {port}"))?;
         ready(listener.local_addr()?);
-        Ok(axum::serve(listener, router).await?)
+        let served = axum::serve(listener, routes(app.clone())).into_future();
+        tokio::select! {
+            end = served => end?,
+            stop = tokio::signal::ctrl_c() => stop?,
+        }
+        app.jobs.end().await;
+        Ok(())
     })
 }
 
 /// The pages of the server. `token` is the secret of the login.
 pub fn router(db: &Path, home: &Path, token: String) -> Result<Router, Error> {
-    let app = App {
+    router_with(db, home, token, Arc::new(Client::new))
+}
+
+/// `router` with another client for the git servers.
+pub fn router_with(db: &Path, home: &Path, token: String, client: ClientOf) -> Result<Router, Error> {
+    Ok(routes(app(db, home, token, client)?))
+}
+
+fn app(db: &Path, home: &Path, token: String, client: ClientOf) -> Result<Arc<App>, Error> {
+    Ok(Arc::new(App {
         pool: pool::Pool::new(db.to_path_buf())?,
         home: home.to_path_buf(),
         login: login::Login::new(token),
         changes: watch_events(db)?,
+        jobs: jobs::Jobs::new(),
+        client,
         lists: Mutex::default(),
-    };
-    let app = Arc::new(app);
-    Ok(Router::new()
+    }))
+}
+
+fn routes(app: Arc<App>) -> Router {
+    Router::new()
         .route("/", get(all_projects))
         .route("/p/{key}", get(project))
         .route("/p/{key}/{number}", get(card))
@@ -103,10 +133,12 @@ pub fn router(db: &Path, home: &Path, token: String) -> Result<Router, Error> {
         .route("/assets/{file}", get(asset))
         .merge(actions::routes())
         .merge(card_actions::routes())
+        .merge(code::routes())
+        .merge(git::routes())
         .merge(layer::routes())
         .fallback(async || problem(StatusCode::NOT_FOUND, "This page does not exist."))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
-        .with_state(app))
+        .with_state(app)
 }
 
 /// Sends the number of the last event after each change of the database.
@@ -221,11 +253,12 @@ async fn card(
 
 /// One `change` for each change of the board. The first one comes at once: the board can change between the
 /// read of the page and this connection, also when the browser connects again.
-async fn events(State(app): Shared) -> impl IntoResponse {
+async fn events(State(app): Shared, Extension(who): Extension<Browser>) -> impl IntoResponse {
     let changes = WatchStream::new(app.changes.clone());
-    let events =
-        changes.map(|seq| Ok::<_, std::convert::Infallible>(Event::default().event("change").data(seq.to_string())));
-    Sse::new(events).keep_alive(KeepAlive::default())
+    let changes = changes.map(|seq| Event::default().event("change").data(seq.to_string()));
+    let news = BroadcastStream::new(app.jobs.news()).filter_map(Result::ok);
+    let news = news.map(move |news| Event::default().event("reply").data(news.text(who.session.id)));
+    Sse::new(changes.merge(news).map(Ok::<_, std::convert::Infallible>)).keep_alive(KeepAlive::default())
 }
 
 async fn asset(UrlPath(file): UrlPath<String>) -> Response {

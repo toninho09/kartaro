@@ -170,12 +170,12 @@ async fn the_review_approves_or_sends_the_card_back() {
     b.refused("/do/comment", &[("card", "api#1"), ("comment", "x"), ("action", "changes")]).await;
     b.refused("/do/approve", &[("card", "api#1")]).await;
 
-    // Kartaro does not merge from the browser, so the human must know it.
+    // A card with a branch needs the choices of the merge. This project has no repository.
     branch(&b, 2);
     let reply = b.done("/do/approve", &[("card", "api#2")]).await;
     assert_eq!(b.s.task("api#2").unwrap().status, Status::Review);
-    let layer = b.get(reply["layer"].as_str().unwrap()).await.text;
-    assert!(layer.contains("kartaro/api-2") && layer.contains("Approve without merge"), "{layer}");
+    let layer = b.get(reply["layer"].as_str().unwrap()).await;
+    assert_eq!(layer.status, StatusCode::UNPROCESSABLE_ENTITY, "{}", layer.text);
     let reply = b.done("/do/approve", &[("card", "api#2"), ("no_merge", "true")]).await;
     assert_eq!((b.s.task("api#2").unwrap().status, reply["close"].as_str()), (Status::Done, Some("api#2")));
     assert!(b.get("/?view=review").await.text.contains("Nothing to review"));

@@ -6,13 +6,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kartaro_core::check::CheckOutcome;
-use kartaro_core::forge::{Client, ForgeKind, ForgeSettings, NewRequest};
+use kartaro_core::forge::{CiState, Client, ForgeKind, ForgeSettings, NewRequest, RequestState, ReviewState};
 use kartaro_core::journal::OrLog;
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::request::{self, OpenRequest, Opened};
-use kartaro_core::{Error, RequestOf, RequestStart, Service, merge_check};
+use kartaro_core::{CardRequest, Error, RequestOf, RequestStart, Service, dispatch, merge_check};
 
 use crate::merge::repo_of;
+use crate::summary::{Mark, Summary, clean};
 
 /// The request that the human writes, with its start values.
 #[derive(Clone, Debug)]
@@ -110,6 +111,70 @@ impl RequestDraft {
         merge::preview_card(&self.repo, &self.start.card, target)
     }
 
+    /// The label of the button that sends it. `false`: the request is new.
+    pub fn action(&self) -> String {
+        match self.start.open {
+            Some(_) => "Push changes".into(),
+            None => format!("Approve and open {}", self.start.settings.short_name()),
+        }
+    }
+
+    /// The title of the dialog.
+    pub fn heading(&self) -> String {
+        match self.start.open {
+            Some(_) => format!("Push changes to the {}", self.start.settings.short_name()),
+            None => self.action(),
+        }
+    }
+
+    /// Who sees the request.
+    pub fn note(&self) -> String {
+        let (path, host) = (&self.start.settings.path, &self.start.settings.host);
+        format!("Kartaro pushes to {path} on {host}. People see the title, the text and the commits there.")
+    }
+
+    /// The state of the request, for the human. `default_branch` is from `details`. `preview` is `None` while git
+    /// calculates.
+    pub fn summary(
+        &self,
+        target: &str,
+        default_branch: Option<&str>,
+        preview: Option<&Result<Preview, String>>,
+        failed: Option<&CheckOutcome>,
+    ) -> Summary {
+        let mut s = Summary::default();
+        let name = self.start.settings.short_name();
+        match preview {
+            None => s.state(Mark::Wait, "Calculating the changes…"),
+            Some(Err(e)) => s.state(Mark::Bad, e),
+            Some(Ok(p)) if self.pushed(p) => s.state(
+                Mark::Good,
+                format!("The server has this code already. The card goes to Done after the merge of the {name}."),
+            ),
+            Some(Ok(p)) if p.merged => {
+                s.state(Mark::Good, format!("{target} already has all the code of this branch."));
+            }
+            // The server shows a conflict too, but the check needs the merged code.
+            Some(Ok(p)) if !p.conflicts.is_empty() => {
+                s.conflict = true;
+                let files = p.conflicts.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
+                s.state(Mark::Bad, format!("Conflict with {target}: {files}"));
+            }
+            Some(Ok(p)) => {
+                s.ready = true;
+                s.state(Mark::Good, clean(p.commits, p.files, p.added, p.removed));
+            }
+        }
+        if let Some(outcome) = failed {
+            s.failed(format!("The merged code fails: {}. Kartaro pushed nothing.", outcome.summary()), outcome);
+        }
+        if !self.start.closes.is_empty() && default_branch.is_some_and(|b| b != target) {
+            let text = format!("{target} is not the default branch, so the merge can leave the issue open.");
+            s.state(Mark::Warning, text);
+        }
+        s
+    }
+
     /// The server already has the last commit.
     pub fn pushed(&self, preview: &Preview) -> bool {
         self.start.open.as_ref().is_some_and(|q| q.pushed == preview.branch_commit)
@@ -165,5 +230,38 @@ impl Order {
             Some(_) => {}
         }
         request::open(&client(&self.open.settings)?, &self.open).map(Sent::Opened)
+    }
+}
+
+/// `true` when the agent can repair a problem of the request.
+pub fn has_problem(q: &CardRequest) -> bool {
+    let problem = q.conflict || q.ci == CiState::Failed || q.review == ReviewState::Changes;
+    problem && q.state != RequestState::Merged
+}
+
+/// The problems of a request on its server, for the agent of the card.
+pub struct Problems {
+    settings: ForgeSettings,
+    repo: Option<PathBuf>,
+    request: CardRequest,
+}
+
+impl Problems {
+    pub fn new(svc: &Service, request: CardRequest) -> Result<Self, Error> {
+        let (settings, repo) = (svc.forge(&request.project)?, svc.repo_path(&request.project)?);
+        // The project can have another server now.
+        let settings = ForgeSettings { host: request.host.clone(), path: request.path.clone(), ..settings };
+        Ok(Self { settings, repo, request })
+    }
+
+    /// Gets the comments and the logs. `None`: the server has no open problem now. `Service::return_request`
+    /// sends the text to the agent. `client` is `Client::new`; a test gives a false server.
+    pub fn read(&self, client: impl FnOnce(&ForgeSettings) -> Result<Client, Error>) -> Result<Option<String>, Error> {
+        let client = client(&self.settings)?;
+        let text = request::feedback(&client, &client.request(self.request.number)?, &self.request.target, false);
+        if let (Some(_), Some(repo)) = (&text, &self.repo) {
+            dispatch::update_from_server(repo, &self.request);
+        }
+        Ok(text)
     }
 }

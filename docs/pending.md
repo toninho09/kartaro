@@ -38,7 +38,6 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 Open points of the web interface (P-146, P-148).
 
-- The code rounds, the line notes, the merge, the pull request and the revert in the browser. "Approve" of a card with a branch does not merge it. **missing**.
 - The plans, the schedules, the costs, the issues and the settings in the browser. `kartaro serve` starts no agent. **missing**.
 - The conversations of the agents (ACP) in the browser. `crates/app/src/conversation.rs` reads them. The terminals stay in the GUI. **missing**.
 - Notifications in the browser, and the choice of a folder for a new project. **missing**.

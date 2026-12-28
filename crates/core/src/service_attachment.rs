@@ -92,7 +92,7 @@ pub(super) fn unique_file_name(name: &str) -> String {
 }
 
 /// The MIME type from the file extension. Unknown types give `application/octet-stream`.
-pub(crate) fn guess_mime(name: &str) -> String {
+pub fn guess_mime(name: &str) -> String {
     let ext = Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
     let mime = match ext.as_str() {
         "png" => "image/png",

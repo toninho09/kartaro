@@ -634,6 +634,23 @@ impl KartaroApp {
                         this.open_request(kartaro_core::RequestOf::Card(id), window, cx);
                     }
                 }
+                // The dialogs of the git work of the first cards that can have them.
+                "merge" => {
+                    let id = this.runs.branches.keys().min().copied();
+                    if let Some(t) = id.and_then(|id| this.svc.task_by_id(id).ok().flatten()) {
+                        this.open_merge(&t.reference, window, cx);
+                    }
+                }
+                "revert" => {
+                    let done = this.board.columns[Status::Done.index()].iter().map(|t| t.reference.clone());
+                    if let Some(card) = done.collect::<Vec<_>>().iter().find(|r| this.svc.can_revert(r).is_ok()) {
+                        this.open_revert(card, window, cx);
+                    }
+                }
+                "queue" => {
+                    this.selection = this.runs.branches.keys().copied().collect();
+                    this.open_queue_dialog(window, cx);
+                }
                 "schedules" => this.show_schedules(cx),
                 "costs" => this.show_costs(cx),
                 "chats" => this.show_chats(None, window, cx),

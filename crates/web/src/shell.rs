@@ -24,6 +24,8 @@ pub(crate) struct Page<'a> {
     pub svc: &'a Service,
     pub config: &'a Config,
     pub params: Params,
+    /// The round and the part of the code of the open card.
+    pub code: (i64, String),
     pub projects: Vec<Project>,
     /// `None` = all the projects.
     pub project: Option<Project>,
@@ -71,10 +73,12 @@ impl<'a> Page<'a> {
         };
         // Only the address of a card needs it, and `key` has it now.
         params.all = false;
+        let code = (std::mem::take(&mut params.round), std::mem::take(&mut params.part));
         let mut page = Self {
             svc,
             config,
             params,
+            code,
             projects: svc.list_projects()?,
             project,
             scope,
@@ -119,7 +123,12 @@ impl<'a> Page<'a> {
 
     /// The address of a card over this view.
     pub(crate) fn card(&self, reference: &str) -> String {
-        card_address(reference, &Params { all: self.project.is_none(), ..self.params.clone() })
+        self.code_address(reference, 0, "")
+    }
+
+    /// The address of a part of the code of a card over this view.
+    pub(crate) fn code_address(&self, reference: &str, round: i64, part: &str) -> String {
+        card_address(reference, &Params { all: self.project.is_none(), ..self.params.with_code(round, part) })
     }
 
     /// The address of a layer that reads the cards of this view.
@@ -249,6 +258,10 @@ impl<'a> Page<'a> {
                             (menu_row("flag", &label, &Run::Post("/do/priority", json!({ "priority": p }))))
                         }
                     }
+                }
+                // The script shows it when a selected card can go in the merge queue.
+                button.button #selected-merge type="button" data-selection data-layer="/layer/queue" hidden {
+                    (icon("git-merge")) "Merge"
                 }
                 button.button.danger type="button" data-selection data-layer="/layer/delete" { "Delete" }
                 button.icon-button type="button" data-run="clear" title="Clear selection (Esc)" { (icon("x")) }

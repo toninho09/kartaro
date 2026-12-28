@@ -12,8 +12,8 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_app::merge::{MergeChoice, MergeOf, MergeStart, Targets, fix_plan};
-use kartaro_app::text::count;
+use kartaro_app::merge::{KINDS, MergeChoice, MergeOf, MergeStart, MergeState, Targets, fix_plan};
+use kartaro_app::summary::{Line, Mark, Summary};
 use kartaro_core::check::CheckOutcome;
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::merge::{MergeKind, Preview};
@@ -26,8 +26,6 @@ use crate::theme;
 use crate::theme::px;
 
 const MERGE_W: f32 = 520.;
-/// The conflict files that the dialog shows.
-const CONFLICTS_SHOWN: usize = 8;
 
 /// The state of the merge dialog.
 pub(super) struct MergeForm {
@@ -54,6 +52,55 @@ pub(super) struct MergeForm {
     busy: bool,
     /// The number of the last calculation. An older result is not shown.
     seq: u64,
+}
+
+/// The state of the git work in a dialog. `output` scrolls the output of a failed check.
+pub(super) fn summary_box(summary: &Summary, output: Option<&ScrollHandle>, cx: &gpui::App) -> AnyElement {
+    let lines = summary.lines.iter().map(|line| summary_line(line, output, cx));
+    let shade = cx.theme().muted.opacity(0.5);
+    v_flex().gap_1().p_3().rounded(cx.theme().radius).bg(shade).children(lines).into_any_element()
+}
+
+fn summary_line(line: &Line, output: Option<&ScrollHandle>, cx: &gpui::App) -> AnyElement {
+    let muted = cx.theme().muted_foreground;
+    let state = |icon: Icon, color: gpui::Hsla, text: String| {
+        h_flex()
+            .gap_2()
+            .items_start()
+            .child(icon.small().flex_none().text_color(color))
+            .child(div().flex_1().min_w_0().text_sm().child(text))
+            .into_any_element()
+    };
+    let small = |text: &String| div().text_xs().text_color(muted).child(text.clone()).pl_6();
+    match line {
+        Line::State(mark, text) => {
+            let (icon, color): (Icon, _) = match mark {
+                Mark::Wait => (Lucide::Clock.into(), muted),
+                Mark::Good => (IconName::CircleCheck.into(), theme::hex(theme::GREEN)),
+                Mark::Bad => (IconName::TriangleAlert.into(), cx.theme().danger),
+                Mark::Warning => (IconName::TriangleAlert.into(), theme::question_color()),
+                Mark::OtherCard { real: true } => (Lucide::GitCompare.into(), theme::question_color()),
+                Mark::OtherCard { real: false } => (Lucide::GitCompare.into(), muted),
+            };
+            state(icon, color, text.clone())
+        }
+        Line::Working(text, secs) => state(Lucide::Clock.into(), muted, format!("{text} {secs} s")),
+        Line::File(text) => small(text).truncate().into_any_element(),
+        Line::Detail(text) => small(text).into_any_element(),
+        Line::Next(text) => small(text).pt_1().into_any_element(),
+        Line::Output(text) => div()
+            .id("git-output")
+            .max_h(px(220.))
+            .overflow_y_scroll()
+            .when_some(output, |d, output| d.track_scroll(output))
+            .p_2()
+            .rounded(cx.theme().radius)
+            .bg(cx.theme().background)
+            .text_xs()
+            .font_family(cx.theme().mono_font_family.clone())
+            .child(SharedString::from(text.clone()))
+            .into_any_element(),
+    }
 }
 
 /// A button with a menu. Each option has a label and a value.
@@ -368,7 +415,6 @@ impl KartaroApp {
         }
         let Some(form) = &self.merge_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
-        let danger = cx.theme().danger;
         let small = |text: String| div().text_xs().text_color(muted).child(text);
 
         let options = form.targets.all.iter().map(|b| (b.clone(), b.clone())).collect();
@@ -395,8 +441,7 @@ impl KartaroApp {
             .child(Icon::new(IconName::ArrowRight).xsmall().text_color(muted))
             .child(target);
 
-        let kinds = [("Merge commit", MergeKind::Merge), ("Squash", MergeKind::Squash)];
-        let kind = h_flex().gap_1p5().children(kinds.into_iter().enumerate().map(|(i, (label, kind))| {
+        let kind = h_flex().gap_1p5().children(KINDS.into_iter().enumerate().map(|(i, (kind, label, _))| {
             let picked = form.kind == kind;
             Button::new(("merge-kind", i))
                 .label(label)
@@ -410,109 +455,27 @@ impl KartaroApp {
                     }
                 }))
         }));
-        let kind_text = match form.kind {
-            MergeKind::Merge => "Keeps the commits of the branch and adds a merge commit.",
-            MergeKind::Squash => "Puts all the changes in one commit.",
-        };
+        let kind_text = KINDS.iter().find(|(kind, ..)| *kind == form.kind).map_or("", |(_, _, text)| *text);
 
-        let line = |icon: Icon, color: gpui::Hsla, text: SharedString| {
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(icon.small().flex_none().text_color(color))
-                .child(div().flex_1().min_w_0().text_sm().child(text))
-        };
-        let green = theme::hex(theme::GREEN);
-        let mut summary = v_flex().gap_1().p_3().rounded(cx.theme().radius).bg(cx.theme().muted.opacity(0.5));
-        let mut ready = false;
-        let mut conflict = false;
         let is_plan = matches!(form.start.of, MergeOf::Plan(_));
-        let next = match (is_plan, form.start.changes_rule) {
-            (false, true) => "The card can go back to Todo, and the workflow starts the agent.",
-            (false, false) => "The card can go back to Todo, but the stage \"Changes\" is off: no agent starts.",
-            (true, true) => "A new card in the plan can fix it, and the workflow starts the agent.",
-            (true, false) => "A new card in the plan can fix it, but the stage \"Author\" is off: no agent starts.",
-        };
-        match &form.preview {
-            None => summary = summary.child(line(Lucide::Clock.into(), muted, "Calculating the merge…".into())),
-            Some(Err(e)) => summary = summary.child(line(IconName::TriangleAlert.into(), danger, e.clone().into())),
-            Some(Ok(p)) if !p.conflicts.is_empty() => {
-                conflict = true;
-                let text = format!("Conflict with {} in {}", form.target, count(p.conflicts.len(), "file"));
-                summary = summary.child(line(IconName::TriangleAlert.into(), danger, text.into()));
-                for file in p.conflicts.iter().take(CONFLICTS_SHOWN) {
-                    summary = summary.child(small(file.clone()).pl_6().truncate());
-                }
-                if p.conflicts.len() > CONFLICTS_SHOWN {
-                    let more = p.conflicts.len() - CONFLICTS_SHOWN;
-                    summary = summary.child(small(format!("and {more} more")).pl_6());
-                }
-                summary = summary.child(small(format!("Nothing changed. {next}")).pl_6().pt_1());
-            }
-            Some(Ok(p)) if p.merged => {
-                ready = true;
-                let text = format!("{} already has all the code of this branch.", form.target);
-                summary = summary.child(line(IconName::CircleCheck.into(), green, text.into()));
-            }
-            Some(Ok(p)) => {
-                ready = true;
-                let text = format!(
-                    "No conflict. {}, {}, +{} −{}",
-                    count(p.commits, "commit"),
-                    count(p.files, "file"),
-                    p.added,
-                    p.removed
-                );
-                summary = summary.child(line(IconName::CircleCheck.into(), green, text.into()));
-            }
-        }
-        if let Some(outcome) = &form.failed {
-            let text = format!("The merged code fails: {}. {} did not change.", outcome.summary(), form.target);
-            summary = summary.child(line(IconName::TriangleAlert.into(), danger, text.into()));
-            if !outcome.tail.is_empty() {
-                let output = div()
-                    .id("merge-output")
-                    .max_h(px(220.))
-                    .overflow_y_scroll()
-                    .track_scroll(&form.output)
-                    .p_2()
-                    .rounded(cx.theme().radius)
-                    .bg(cx.theme().background)
-                    .text_xs()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .child(SharedString::from(outcome.tail.clone()));
-                summary = summary.child(output);
-            }
-            summary = summary.child(small(next.into()).pl_6().pt_1());
-        } else if form.busy && form.start.checks {
-            let text = format!("Checking the merged code… {} s", form.started.elapsed().as_secs());
-            summary = summary.child(line(Lucide::Clock.into(), muted, text.into()));
-            let text = "You can close this dialog. The check and the merge continue.";
-            summary = summary.child(small(text.into()).pl_6());
-        } else if form.start.checks
-            && ready
-            && !form.preview.as_ref().is_some_and(|p| p.as_ref().is_ok_and(|p| p.merged))
-        {
-            let text = if form.targets.new_folder {
-                "The check runs before the merge, in a new folder: the worktree is not usable. The build starts from zero."
-            } else {
-                "The check of the project runs on the merged code before the merge."
-            };
-            summary = summary.child(small(text.into()).pl_6());
-        }
         // The other card gets the conflict after this merge (P-59).
         let conflicts = match form.start.of {
-            MergeOf::Card(id) => self.flow.conflicts.get(&id),
-            MergeOf::Plan(_) => None,
+            MergeOf::Card(id) => self.flow.conflicts.get(&id).map_or(&[][..], Vec::as_slice),
+            MergeOf::Plan(_) => &[],
         };
-        for c in conflicts.into_iter().flatten() {
-            let color = if c.real { theme::question_color() } else { muted };
-            summary = summary.child(line(Lucide::GitCompare.into(), color, c.text().into()));
-        }
-        let other_base = form.targets.base.as_ref().filter(|b| **b != form.target).map(|base| {
-            let text = format!("New worktrees start at {base}. The cards that wait for this one do not start yet.");
-            line(IconName::TriangleAlert.into(), theme::question_color(), text.into())
-        });
+        let state = MergeState {
+            targets: &form.targets,
+            target: &form.target,
+            preview: form.preview.as_ref(),
+            failed: form.failed.as_ref(),
+            busy: form.busy.then(|| form.started.elapsed().as_secs()),
+            conflicts,
+        };
+        let state = form.start.summary(&state);
+        let (ready, conflict) = (state.ready, state.conflict);
+        let summary = summary_box(&state, Some(&form.output), cx);
+        let other_base = form.targets.other_base(&form.target);
+        let other_base = other_base.map(|text| summary_line(&Line::State(Mark::Warning, text), None, cx));
 
         let delete = Checkbox::new("merge-delete").label("Delete the branch").checked(form.delete_branch).on_click(
             cx.listener(|this, on: &bool, _, cx| {

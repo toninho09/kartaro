@@ -40,6 +40,12 @@ pub(crate) struct Params {
     /// The number of cards of a column.
     #[serde(skip_serializing_if = "first_cards")]
     pub cards: usize,
+    /// The code round of the open card. 0 = the newest one, also when a new one comes.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub round: i64,
+    /// The part of the round: `since`, or the index of a commit. Empty = all.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub part: String,
 }
 
 impl Default for Params {
@@ -52,6 +58,8 @@ impl Default for Params {
             columns: String::new(),
             archive: String::new(),
             cards: CARDS,
+            round: 0,
+            part: String::new(),
         }
     }
 }
@@ -60,7 +68,16 @@ fn first_cards(cards: &usize) -> bool {
     *cards == CARDS
 }
 
+fn is_zero(round: &i64) -> bool {
+    *round == 0
+}
+
 impl Params {
+    /// The same view with a part of the code of the open card. `(0, "")` = the first part that a card shows.
+    pub(crate) fn with_code(&self, round: i64, part: &str) -> Self {
+        Self { round, part: part.into(), ..self.clone() }
+    }
+
     /// The page of a saved filter.
     pub(crate) fn filter(name: &str) -> Self {
         Self { view: format!("{FILTER}{name}"), ..Self::default() }

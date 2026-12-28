@@ -3,7 +3,7 @@
 use super::*;
 
 /// Each write, with values that work for the first card.
-const WRITES: [(&str, &[(&str, &str)]); 30] = [
+const WRITES: [(&str, &[(&str, &str)]); 40] = [
     ("/do/move", &[("cards", "api#1"), ("status", "doing")]),
     ("/do/priority", &[("cards", "api#1"), ("priority", "0")]),
     ("/do/tag", &[("cards", "api#1"), ("tag", "new"), ("on", "true")]),
@@ -34,6 +34,16 @@ const WRITES: [(&str, &[(&str, &str)]); 30] = [
     ("/do/note-delete", &[("id", "1")]),
     ("/do/attach?card=api%231&name=x.txt", &[]),
     ("/do/file-delete", &[("card", "api#1"), ("id", "1")]),
+    ("/do/line-note", &[("card", "api#1"), ("round", "1"), ("path", "a"), ("start_side", "new"), ("start", "1")]),
+    ("/do/note-resolve", &[("card", "api#1"), ("id", "1"), ("resolved", "true")]),
+    ("/do/merge", &[("card", "api#1"), ("target", "main"), ("kind", "merge"), ("action", "merge")]),
+    ("/do/request", &[("card", "api#1"), ("target", "main"), ("title", "x"), ("action", "send")]),
+    ("/do/revert", &[("card", "api#1"), ("message", "x")]),
+    ("/do/queue", &[("orders", "api#1=x"), ("target", "main"), ("kind", "merge")]),
+    ("/do/unqueue", &[("card", "api#1")]),
+    ("/do/stop", &[("job", "merge api#1")]),
+    ("/do/request-refresh", &[("id", "1")]),
+    ("/do/request-fix", &[("id", "1")]),
 ];
 
 #[tokio::test]

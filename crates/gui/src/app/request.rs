@@ -12,19 +12,17 @@ use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::check::CheckOutcome;
-use kartaro_core::forge::{CiState, Client, ForgeKind, ForgeSettings, RequestState, ReviewState};
+use kartaro_core::forge::{Client, ForgeKind};
 use kartaro_core::journal::OrLog;
 use kartaro_core::merge::Preview;
-use kartaro_core::{Actor, CardRequest, RequestOf, db, dispatch, request};
+use kartaro_core::{Actor, CardRequest, RequestOf, db};
 
 use super::dialogs::DialogSpec;
-use super::merge::option_menu;
+use super::merge::{option_menu, summary_box};
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::theme;
-use crate::theme::px;
 use kartaro_app::marks;
-use kartaro_app::request::{RequestChoice, RequestDraft, Sent};
-use kartaro_app::text::count;
+use kartaro_app::request::{Problems, RequestChoice, RequestDraft, Sent, has_problem};
 
 const REQUEST_W: f32 = 600.;
 
@@ -49,13 +47,6 @@ pub(super) struct RequestForm {
     preview: Option<Result<Preview, String>>,
     failed: Option<CheckOutcome>,
     busy: bool,
-}
-
-impl RequestForm {
-    /// The server already has the last commit.
-    fn pushed(&self) -> bool {
-        matches!(&self.preview, Some(Ok(p)) if self.request.pushed(p))
-    }
 }
 
 impl KartaroApp {
@@ -88,12 +79,7 @@ impl KartaroApp {
         let spec = DialogSpec {
             width: REQUEST_W,
             title: |app, _, _| {
-                let form = app.request_form.as_ref();
-                let name = form.map_or("PR", |f| f.request.start.settings.short_name());
-                let text = match form {
-                    Some(f) if f.request.start.open.is_some() => format!("Push changes to the {name}"),
-                    _ => format!("Approve and open {name}"),
-                };
+                let text = app.request_form.as_ref().map(|f| f.request.heading()).unwrap_or_default();
                 div().child(SharedString::from(text)).into_any_element()
             },
             body: |app, _, cx| app.render_request(cx),
@@ -226,16 +212,7 @@ impl KartaroApp {
         }
         let Some(form) = &self.request_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
-        let danger = cx.theme().danger;
         let mono = cx.theme().mono_font_family.clone();
-        let name = form.request.start.settings.short_name();
-        let line = |icon: Icon, color: gpui::Hsla, text: String| {
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(icon.small().flex_none().text_color(color))
-                .child(div().flex_1().min_w_0().text_sm().child(text))
-        };
         let target = if form.request.start.open.is_some() {
             div().text_sm().font_family(mono.clone()).child(form.target.clone()).into_any_element()
         } else {
@@ -258,59 +235,18 @@ impl KartaroApp {
         let branches = h_flex()
             .gap_2()
             .flex_wrap()
-            .child(div().text_sm().font_family(mono.clone()).child(form.request.start.branch.clone()))
+            .child(div().text_sm().font_family(mono).child(form.request.start.branch.clone()))
             .child(Icon::new(IconName::ArrowRight).xsmall().text_color(muted))
             .child(target);
 
-        let green = theme::hex(theme::GREEN);
-        let mut summary = v_flex().gap_1().p_3().rounded(cx.theme().radius).bg(cx.theme().muted.opacity(0.5));
-        let mut ready = false;
-        match &form.preview {
-            None => summary = summary.child(line(Lucide::Clock.into(), muted, "Calculating the changes…".into())),
-            Some(Err(e)) => summary = summary.child(line(IconName::TriangleAlert.into(), danger, e.clone())),
-            Some(Ok(_)) if form.pushed() => {
-                let text =
-                    format!("The server has this code already. The card goes to Done after the merge of the {name}.");
-                summary = summary.child(line(IconName::CircleCheck.into(), green, text));
-            }
-            Some(Ok(p)) if p.merged => {
-                let text = format!("{} already has all the code of this branch.", form.target);
-                summary = summary.child(line(IconName::CircleCheck.into(), green, text));
-            }
-            Some(Ok(p)) => {
-                // The server shows a conflict too, but the check needs the merged code.
-                ready = p.conflicts.is_empty();
-                let (icon, color, text) = if ready {
-                    let (commits, files) = (count(p.commits, "commit"), count(p.files, "file"));
-                    let text = format!("No conflict. {commits}, {files}, +{} −{}", p.added, p.removed);
-                    (IconName::CircleCheck, green, text)
-                } else {
-                    let files = p.conflicts.iter().take(8).cloned().collect::<Vec<_>>().join(", ");
-                    (IconName::TriangleAlert, danger, format!("Conflict with {}: {files}", form.target))
-                };
-                summary = summary.child(line(icon.into(), color, text));
-            }
-        }
-        if let Some(outcome) = &form.failed {
-            let text = format!("The merged code fails: {}. Kartaro pushed nothing.", outcome.summary());
-            summary = summary.child(line(IconName::TriangleAlert.into(), danger, text)).child(
-                div()
-                    .id("request-output")
-                    .max_h(px(200.))
-                    .overflow_y_scroll()
-                    .p_2()
-                    .rounded(cx.theme().radius)
-                    .bg(cx.theme().background)
-                    .text_xs()
-                    .font_family(mono)
-                    .child(outcome.tail.clone()),
-            );
-        }
-        let other_target = form.default_branch.as_ref().is_some_and(|b| *b != form.target);
-        if !form.request.start.closes.is_empty() && other_target {
-            let text = format!("{} is not the default branch, so the merge can leave the issue open.", form.target);
-            summary = summary.child(line(IconName::TriangleAlert.into(), theme::question_color(), text));
-        }
+        let state = form.request.summary(
+            &form.target,
+            form.default_branch.as_deref(),
+            form.preview.as_ref(),
+            form.failed.as_ref(),
+        );
+        let ready = state.ready;
+        let summary = summary_box(&state, None, cx);
 
         let busy = form.busy;
         let cancel = Button::new("request-cancel")
@@ -334,11 +270,7 @@ impl KartaroApp {
                 .small()
                 .on_click(cx.listener(|this, _, window, cx| this.send_request(true, window, cx)))
         });
-        let label = match (busy, form.request.start.open.is_some()) {
-            (true, _) => "Working…".to_string(),
-            (_, true) => "Push changes".into(),
-            _ => format!("Approve and open {name}"),
-        };
+        let label = if busy { "Working…".to_string() } else { form.request.action() };
         let run = Button::new("request-run")
             .label(label)
             .icon(Lucide::GitPullRequest)
@@ -377,10 +309,7 @@ impl KartaroApp {
             .child(branches)
             .child(summary)
             .children(fields)
-            .child(div().text_xs().text_color(muted).child(format!(
-                "Kartaro pushes to {} on {}. People see the title, the text and the commits there.",
-                form.request.start.settings.path, form.request.start.settings.host
-            )))
+            .child(div().text_xs().text_color(muted).child(form.request.note()))
             .child(h_flex().gap_2().child(div().flex_1()).child(cancel).children(stop).children(anyway).child(run))
             .into_any_element()
     }
@@ -432,11 +361,9 @@ impl KartaroApp {
                 this.write(cx, |svc| svc.refresh_requests(&project));
             },
         ));
-        let problem = q.state != RequestState::Merged
-            && (q.conflict || q.ci == CiState::Failed || q.review == ReviewState::Changes);
         let sending = self.sending_requests.contains(&q.id);
         let item = q.clone();
-        let send = problem.then(|| {
+        let send = has_problem(&q).then(|| {
             Button::new("request-send")
                 .label(if sending { "Sending…" } else { "Send to agent" })
                 .icon(IconName::Bot)
@@ -461,23 +388,14 @@ impl KartaroApp {
 
     /// Gets the comments and the logs, then sends the card back to its agent.
     fn send_problems(&mut self, q: CardRequest, cx: &mut Context<Self>) {
-        let found = self.svc.forge(&q.project).and_then(|s| Ok((s, self.svc.repo_path(&q.project)?)));
-        let (settings, repo) = match found {
-            Ok(found) => found,
+        let (id, reference) = (q.id, q.reference.clone());
+        let problems = match Problems::new(&self.svc, q) {
+            Ok(problems) => problems,
             Err(e) => return self.error(e.to_string(), cx),
         };
-        let settings = ForgeSettings { host: q.host.clone(), path: q.path.clone(), ..settings };
-        self.sending_requests.insert(q.id);
+        self.sending_requests.insert(id);
         cx.notify();
-        let (id, reference) = (q.id, q.reference.clone());
-        let work = cx.background_executor().spawn(async move {
-            let client = Client::new(&settings)?;
-            let text = request::feedback(&client, &client.request(q.number)?, &q.target, false);
-            if let (Some(_), Some(repo)) = (&text, repo) {
-                dispatch::update_from_server(&repo, &q);
-            }
-            Ok::<_, kartaro_core::Error>(text)
-        });
+        let work = cx.background_executor().spawn(async move { problems.read(Client::new) });
         cx.spawn(async move |this, cx| {
             let result = work.await;
             let _ = this.update(cx, |this, cx| {

@@ -233,6 +233,8 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-48 | 2026-12-28 | Accepted | The browser sends each write to one address and reads the page again. |
 | A-49 | 2026-12-28 | Accepted | The browser saves a property at once and keeps the texts that are not saved. |
 | A-50 | 2026-12-28 | Accepted | Markdown becomes HTML from its tree, with a limit. |
+| A-51 | 2026-12-28 | Accepted | The server makes the diff, in parts and with a time limit for its colors. |
+| A-52 | 2026-12-28 | Accepted | The long git work runs in the server, only for the code that the human saw. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

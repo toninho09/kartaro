@@ -8,6 +8,8 @@ use std::sync::LazyLock;
 use kartaro_app::palette;
 use kartaro_core::PROJECT_COLORS;
 
+use crate::highlight;
+
 /// The file `theme.css`.
 pub(crate) static CSS: LazyLock<String> = LazyLock::new(css);
 
@@ -24,11 +26,12 @@ fn colors() -> BTreeSet<u32> {
 
 fn css() -> String {
     let file: serde_json::Value = serde_json::from_str(palette::THEMES).unwrap_or_default();
-    let theme = |dark: bool| {
+    let part = |dark: bool, pointer: &str| {
         let mode = if dark { "dark" } else { "light" };
         let mut themes = file["themes"].as_array().into_iter().flatten();
-        themes.find(|t| t["mode"] == mode).and_then(|t| t["colors"].as_object())
+        themes.find(|t| t["mode"] == mode).and_then(|t| t.pointer(pointer)?.as_object())
     };
+    let theme = |dark| part(dark, "/colors");
     let mut css = String::from(":root {\n");
     if let (Some(light), Some(dark)) = (theme(false), theme(true)) {
         for (key, on_light) in light {
@@ -46,6 +49,22 @@ fn css() -> String {
             text(false),
             text(true)
         );
+    }
+    let syntax = "/highlight/syntax";
+    if let (Some(light), Some(dark)) = (part(false, syntax), part(true, syntax)) {
+        for name in highlight::NAMES {
+            let _ = write!(css, ".{} {{", highlight::class(name));
+            if let (Some(on_light), Some(on_dark)) = (light[name]["color"].as_str(), dark[name]["color"].as_str()) {
+                let _ = write!(css, " color: light-dark({on_light}, {on_dark});");
+            }
+            if let Some(style) = light[name]["font_style"].as_str() {
+                let _ = write!(css, " font-style: {style};");
+            }
+            if let Some(weight) = light[name]["font_weight"].as_u64() {
+                let _ = write!(css, " font-weight: {weight};");
+            }
+            css += " }\n";
+        }
     }
     css
 }
@@ -71,5 +90,12 @@ mod tests {
             assert!(CSS.contains(&format!(".{} {{", class(Some(color)))), "{color:06x}");
         }
         assert!(CSS.contains(&format!(".{} {{", class(None))));
+        // The names of the code are the ones of the theme.
+        let file: serde_json::Value = serde_json::from_str(palette::THEMES).unwrap();
+        let names: BTreeSet<&str> =
+            file["themes"][0]["highlight"]["syntax"].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(names, highlight::NAMES.into_iter().collect());
+        assert!(CSS.contains(".s-keyword { color: light-dark(#7c3aed, #c4a7ff); }"));
+        assert!(CSS.contains(".s-emphasis-strong { font-weight: 700; }"));
     }
 }

@@ -46,10 +46,14 @@ fn random() -> Result<String, Error> {
 pub(crate) struct Login {
     token: String,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
+    /// The number of the next login.
+    next: AtomicU64,
 }
 
 /// A browser with a login.
 pub(crate) struct Session {
+    /// The number of the login in this process.
+    pub id: u64,
     start: Instant,
     /// The changes that Undo reverts. Each login has its own.
     undo: Mutex<UndoStack>,
@@ -80,7 +84,7 @@ pub(crate) fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> 
 
 impl Login {
     pub(crate) fn new(token: String) -> Self {
-        Self { token, sessions: Mutex::default() }
+        Self { token, sessions: Mutex::default(), next: AtomicU64::new(0) }
     }
 
     /// The login of the request.
@@ -95,7 +99,8 @@ impl Login {
             return Ok(None);
         }
         let id = random()?;
-        let session = Session { start: Instant::now(), undo: Mutex::default(), batches: AtomicU64::new(0) };
+        let number = self.next.fetch_add(1, Ordering::Relaxed);
+        let session = Session { id: number, start: Instant::now(), undo: Mutex::default(), batches: AtomicU64::new(0) };
         let mut sessions = lock(&self.sessions);
         sessions.retain(|_, session| session.is_valid());
         sessions.insert(id.clone(), Arc::new(session));

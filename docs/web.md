@@ -35,6 +35,7 @@ The address has all that the page shows, so "Back", a reload and a link on anoth
 | `columns` | The columns that you opened or collapsed (G-50, G-134), for example `done,archived`. |
 | `archive` | The search of the column Archived (G-92). |
 | `cards` | The number of cards of a column. A column shows 50 cards, and "Show more" adds 50. |
+| `round` | The code round of the open card. With no value, it is the last one. |
 
 The pages have the look of the GUI: the colors, the icons and the texts of the marks come from the same code (A-47). On a screen of 760 px or less, the board shows one column at a time with tabs, and the sidebar opens from the menu button.
 
@@ -70,13 +71,35 @@ It has the parts of the [task dialog](gui/task-dialog.md): the question of the a
 | A property, a step, a reviewer | It saves at once and has Undo. The GUI saves the steps with "Save". |
 | Title, description, tags, "Waits on", parent | "Save" writes only the fields that you changed. "Discard" removes your changes. A closed card keeps them in the tab. |
 | Files | A paste or a drop on the description or the reply, or "Attach". "Open" opens an image in a new tab. The browser downloads each other type. |
-| "Approve" of a card with a branch | A question tells the branch. "Approve without merge" moves the card to Done. Merge the branch in the GUI. |
+| "Approve" of a card with a branch | It opens the dialog of the merge, or of the pull request (see below). |
 
 - "Waiting for me" has the open questions with their form, and the notes that the agents suggest for the memory. "To review" has "Request changes" and "Approve" for each card.
 - An answer is only for the question that you read. When the agent asks a new one, the old form gives an error.
 - Markdown shows its HTML as text. A link opens only `http`, `https` and `mailto`. An image of another server is only a link, because the server would know that you read the card.
 - A text with more than 100 levels of quotes or lists, or a longer row of the marks of emphasis, shows as plain text (A-50).
-- The runs of the workflow, the code and the conversation of a card are not in the browser yet ([pending.md](pending.md)).
+- The runs of the workflow and the conversation of a card are not in the browser yet ([pending.md](pending.md)).
+
+## The code of a card
+
+The panel has the rounds, the commits and the files of the [task dialog](gui/task-dialog.md). These parts are different (A-51):
+
+| Part | In the browser |
+|---|---|
+| Unified or split | The choice is for one browser. A phone shows only the unified diff. |
+| Large rounds | The page has the files of the first 1,500 lines. The next files load when you come near them. |
+| A note on a line | Click the number of the line, or drag over some numbers (50 lines at most). The browser keeps a note that you did not send. |
+| "Viewed" of a file | The page keeps it until a reload. |
+| Colors of the code | A page uses one second at most for them. The files after that show with no color. |
+
+## Merge, pull request and revert
+
+The dialogs, the texts and the checks are those of the GUI (`crates/app/src/{merge,request,revert,queue,summary}.rs`).
+
+- The work runs in the server. A closed dialog or browser does not stop it, and "Stop the check" does. Its message comes to each page of your login.
+- The dialog reads the branch again after each change of the board. Your texts stay.
+- The server refuses the merge, the push or the queue when the branch has other commits than the dialog showed (A-52). Read the new code, then try again.
+- One merge, push or revert of a card runs at one time.
+- `Ctrl+C` stops the checks of the server, and it waits 10 seconds at most for git. A stopped check merges nothing.
 
 ## Access from another computer
 
@@ -112,6 +135,9 @@ The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tu
 | `crates/web/src/{card,question,activity}.rs` | The dialog of a card, the form of a question, the activity and the files. |
 | `crates/web/src/markdown.rs` | Markdown to HTML. |
 | `crates/web/src/{actions,card_actions}.rs` | The writes, `POST /do/<action>`. `card_actions.rs` has the ones of the dialog of a card, and the files. |
+| `crates/web/src/{code,highlight}.rs` | The code panel, the line notes, the colors of the code. |
+| `crates/web/src/git.rs` | The dialogs and the writes of the merge, the request, the revert and the queue. |
+| `crates/web/src/jobs.rs` | The work that takes long, on its own thread. |
 | `crates/web/src/layer.rs` | The menus and the dialogs that have no address, `GET /layer/<name>`. |
 | `crates/web/src/command.rs` | What a command of the palette does in the browser. |
 | `crates/web/assets/app.js` | The code for the browser: dialogs, menus, keys, drag, selection, toasts, tabs. It has no build step. |
@@ -119,6 +145,7 @@ The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tu
 
 - The content comes from `kartaro-app` (`Board`, `sections`, `comment_text`) and from `Service`. The crate has no business rule.
 - A write goes through `Edit` of `kartaro-app`, which also records Undo. The reply is JSON with the toast or the error (A-48). The browser sends one write after the other, then the page reads its address again.
+- `/events` also sends `reply`: the end of a long work. The login that started it gets the full reply, and the other ones only the name of the work.
 - The cursor and the selection are only in the browser. `app.js` marks them again at each new page.
 - `/events` sends one `change` for each new event of the board (server-sent events). The page then reads its address again, and idiomorph changes only the parts of `#app` that are different.
 - Idiomorph also changes the content of the element with the focus. `app.js` tells it which fields have a text of the human. Do not use its option `ignoreActiveValue`: it stops the change of all that is in the element with the focus, for example of a dialog.

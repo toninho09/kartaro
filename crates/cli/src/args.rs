@@ -215,7 +215,7 @@ pub(super) enum Cmd {
         #[arg(short, long)]
         project: Option<String>,
     },
-    /// Show the board in a browser, to read only. Runs until Ctrl+C.
+    /// Show the board in a browser. Runs until Ctrl+C.
     Serve {
         /// The port on this computer. 0 selects a free one.
         #[arg(long, default_value_t = 4780)]

@@ -54,7 +54,6 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/layer/comment-delete", get(comment_delete))
         .route("/layer/file-delete", get(file_delete))
         .route("/layer/note", get(note))
-        .route("/layer/approve", get(approve))
         .route("/layer/agent", get(agent))
         .route("/layer/agent-list", get(agent_list))
         .route("/layer/preview", post(preview))
@@ -109,7 +108,7 @@ fn form_dialog(title: &str, path: &str, body: &Html, buttons: &Html) -> Html {
     }
 }
 
-fn close_button() -> Html {
+pub(crate) fn close_button() -> Html {
     html! { button.icon-button type="button" data-close title="Close" { (icon("x")) } }
 }
 
@@ -513,18 +512,6 @@ async fn note(State(app): Shared, Extension(who): Who, Query(q): Query<Values>) 
         let own = svc.pending_notes()?.into_iter().find(|n| n.id == q.id);
         let own = own.ok_or_else(|| Error::NotFound("The note does not wait for you now.".into()))?;
         Ok(text_dialog("Edit and accept the note", "/do/note-accept", "", own.id, &own.body))
-    })
-    .await
-}
-
-/// The question for a card with a branch. The web interface cannot merge yet.
-async fn approve(State(app): Shared, Extension(who): Who, Query(q): Query<Values>) -> Response {
-    page(app, who, move |svc, _| {
-        let id = svc.task(&q.card)?.id;
-        let branch = svc.review_branches()?.remove(&id).map(|b| b.branch).unwrap_or_default();
-        let note = format!("Kartaro does not merge the branch {branch} from the browser. Merge it in the app, or approve the card without a merge.");
-        let values = json!({ "card": q.card, "no_merge": true });
-        Ok(confirm(&format!("Approve {}?", q.card), &note, "Approve without merge", false, ("/do/approve", &values)))
     })
     .await
 }

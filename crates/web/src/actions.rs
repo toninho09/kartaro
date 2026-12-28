@@ -64,15 +64,34 @@ pub(crate) struct Reply {
     /// The text that goes in the field that sent a file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub insert: Option<String>,
+    /// The long work that ended (`jobs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    /// The long work has its result, so its dialog closes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub done: bool,
+    /// The check failed. The dialog of the work shows it. With no dialog, it is a message.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<String>,
+    /// The dialog that sent the write stays open.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub stay: bool,
     /// The human finished the last card in Review.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub celebrate: bool,
 }
 
 impl Reply {
+    pub(crate) fn toast(text: String) -> Self {
+        Self { toast: Some(text), ..Default::default() }
+    }
+
+    pub(crate) fn text(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
     fn into_response(self, status: StatusCode) -> Response {
-        let text = serde_json::to_string(&self).unwrap_or_default();
-        (status, [(header::CONTENT_TYPE, "application/json")], text).into_response()
+        (status, [(header::CONTENT_TYPE, "application/json")], self.text()).into_response()
     }
 }
 
@@ -82,7 +101,7 @@ pub(crate) struct Human<'a> {
     undo: &'a mut UndoStack,
     batch: u64,
     /// The data folder.
-    home: &'a Path,
+    pub home: &'a Path,
 }
 
 impl Human<'_> {
@@ -131,13 +150,24 @@ pub(crate) async fn write(
     browser: Browser,
     f: impl FnOnce(&mut Human) -> Result<Reply, Error> + Send + 'static,
 ) -> Response {
-    let work = tokio::task::spawn_blocking(move || {
-        let mut undo = browser.session.undo();
-        let batch = browser.session.batch();
-        app.pool.write(|svc| f(&mut Human { svc, undo: &mut undo, batch, home: &app.home }))
-    });
+    answer(move || change(&app, &browser, f)).await
+}
+
+/// Runs a write on this thread.
+pub(crate) fn change(
+    app: &App,
+    browser: &Browser,
+    f: impl FnOnce(&mut Human) -> Result<Reply, Error>,
+) -> Result<Reply, Error> {
+    let mut undo = browser.session.undo();
+    let batch = browser.session.batch();
+    app.pool.write(|svc| f(&mut Human { svc, undo: &mut undo, batch, home: &app.home }))
+}
+
+/// Runs `work` on a thread that can block, and makes the reply from its result.
+pub(crate) async fn answer(work: impl FnOnce() -> Result<Reply, Error> + Send + 'static) -> Response {
     let failed = |status, e: String| Reply { error: Some(e), ..Default::default() }.into_response(status);
-    match work.await {
+    match tokio::task::spawn_blocking(work).await {
         Ok(Ok(reply)) => reply.into_response(StatusCode::OK),
         Ok(Err(e @ Error::NotFound(_))) => failed(StatusCode::NOT_FOUND, e.to_string()),
         Ok(Err(e @ Error::Db(_))) => {
@@ -189,7 +219,7 @@ async fn move_cards(State(app): Shared, Extension(who): Who, Form(form): Form<Mo
                 e.place(card, status, anchors.get(project).copied()).map(|_| ())
             })?,
         };
-        reply.celebrate = celebrates(h, reviewed)?;
+        reply.celebrate = celebrates(h.svc, h.home, reviewed)?;
         reply.card = cards.into_iter().next();
         Ok(reply)
     })
@@ -203,9 +233,11 @@ pub(crate) fn reviewed(svc: &Service, cards: &[String], status: Status) -> Optio
 }
 
 /// `true` when no card of the project stays in Review after the move of the card of `reviewed`.
-pub(crate) fn celebrates(h: &Human, reviewed: Option<i64>) -> Result<bool, Error> {
+pub(crate) fn celebrates(svc: &Service, home: &Path, reviewed: Option<i64>) -> Result<bool, Error> {
     match reviewed {
-        Some(project) if h.svc.count_tasks(Some(project), "status:review")? == 0 => Ok(h.config()?.gui.celebrations),
+        Some(project) if svc.count_tasks(Some(project), "status:review")? == 0 => {
+            Ok(config::read(home).map_err(Error::Invalid)?.gui.celebrations)
+        }
         _ => Ok(false),
     }
 }

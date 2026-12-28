@@ -1,6 +1,9 @@
 use std::sync::atomic::AtomicBool;
 
-use kartaro_app::merge::{MergeChoice, MergeOf, MergeStart, fix_plan};
+use kartaro_app::merge::{MergeChoice, MergeOf, MergeStart, MergeState, fix_plan};
+use kartaro_app::summary::{Line, Mark, Summary};
+use kartaro_core::check::CheckOutcome;
+use kartaro_core::conflicts::Conflict;
 use kartaro_core::merge::MergeKind;
 use kartaro_core::merge_check::Outcome;
 
@@ -8,6 +11,16 @@ use super::*;
 
 fn choice(start: &MergeStart, target: &str, force: bool) -> MergeChoice {
     MergeChoice { target: target.into(), kind: MergeKind::Merge, message: start.message.clone(), force }
+}
+
+/// The state of the merge into `main`, with what git knows now.
+fn summary(start: &MergeStart, failed: Option<&CheckOutcome>, busy: Option<u64>, conflicts: &[Conflict]) -> Summary {
+    let (targets, preview) = (start.targets(), start.preview("main").map_err(|e| e.to_string()));
+    start.summary(&MergeState { targets: &targets, target: "main", preview: Some(&preview), failed, busy, conflicts })
+}
+
+fn good(text: &str) -> Line {
+    Line::State(Mark::Good, text.into())
 }
 
 /// Runs the merge with the settings of now.
@@ -33,8 +46,21 @@ fn a_card_merges_and_goes_to_done() {
     let preview = start.preview("main").unwrap();
     assert_eq!((preview.commits, preview.files, preview.conflicts.len()), (1, 1, 0));
 
+    let s = summary(&start, None, None, &[]);
+    assert_eq!((s.lines, s.ready), (vec![good("No conflict. 1 commit, 1 file, +1 −0")], true));
+    assert_eq!((targets.other_base("main"), targets.other_base("dev").is_some()), (None, true));
+    let other = Conflict { reference: "api#7".into(), files: vec!["f".into()], real: true };
+    let s = summary(&start, None, None, &[other]);
+    assert_eq!(s.lines[1], Line::State(Mark::OtherCard { real: true }, "Conflicts with api#7: f".into()));
+    let state =
+        MergeState { targets: &targets, target: "main", preview: None, failed: None, busy: None, conflicts: &[] };
+    let s = start.summary(&state);
+    assert_eq!((s.lines, s.ready), (vec![Line::State(Mark::Wait, "Calculating the merge…".into())], false));
+
     let Outcome::Merged(merged) = run(&b, &start, false, false).unwrap() else { panic!("no merge") };
     assert_eq!(b.status("api#1"), Status::Review);
+    let s = summary(&start, None, None, &[]);
+    assert_eq!(s.lines, [good("main already has all the code of this branch.")]);
     start.finish(&mut b.s, &merged, true).unwrap();
     assert_eq!(b.status("api#1"), Status::Done);
     assert_eq!(git(&b.repo, &["rev-parse", "main"]), merged.commit);
@@ -52,9 +78,19 @@ fn a_failed_or_stopped_check_changes_nothing() {
     let main = git(&b.repo, &["rev-parse", "main"]);
     let start = MergeStart::card(&b.s, "api#1").unwrap().unwrap();
     assert!(start.checks);
+    assert!(matches!(&summary(&start, None, None, &[]).lines[1], Line::Detail(t) if t.starts_with("The check")));
+    let working = summary(&start, None, Some(7), &[]);
+    assert_eq!(working.lines[1], Line::Working("Checking the merged code…".into(), 7));
     let Outcome::Failed(outcome) = run(&b, &start, false, false).unwrap() else { panic!("no failure") };
     let text = start.problem("main", Some(&outcome), &[]);
     assert!(text.contains("this card") && text.contains("broken"), "{text}");
+    // The human can merge after a failed check.
+    let s = summary(&start, Some(&outcome), None, &[]);
+    assert!(
+        s.ready && matches!(&s.lines[1], Line::State(Mark::Bad, t) if t.ends_with("main did not change.")),
+        "{s:?}"
+    );
+    assert!(matches!(&s.lines[2], Line::Output(t) if t.contains("broken")) && matches!(s.lines[3], Line::Next(_)));
     assert_eq!(git(&b.repo, &["rev-parse", "main"]), main);
     b.s.set_check(&Actor::Human, "api", "sleep 20", 30).unwrap();
     assert!(matches!(run(&b, &start, false, true).unwrap(), Outcome::Stopped));
@@ -80,6 +116,9 @@ fn a_conflict_gives_a_text_for_the_agent() {
     let start = MergeStart::card(&b.s, "api#1").unwrap().unwrap();
     let conflicts = start.preview("main").unwrap().conflicts;
     assert_eq!(conflicts, ["a"]);
+    let s = summary(&start, None, None, &[]);
+    assert!(s.conflict && !s.ready);
+    assert_eq!(s.lines[..2], [Line::State(Mark::Bad, "Conflict with main in 1 file".into()), Line::File("a".into())]);
     let text = start.problem("main", None, &conflicts);
     assert!(text.contains("this card") && text.contains("main"), "{text}");
     assert!(run(&b, &start, false, false).is_err());

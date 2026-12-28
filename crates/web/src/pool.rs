@@ -1,7 +1,7 @@
 //! The connections to the database. Each read has a connection of its own, so a slow page does not stop the
 //! other pages. All the writes use one connection.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use kartaro_core::{Error, Service};
@@ -19,6 +19,10 @@ impl Pool {
     pub(crate) fn new(db: PathBuf) -> Result<Self, Error> {
         let (first, writer) = (Service::open(&db)?, Service::open(&db)?);
         Ok(Self { db, free: Mutex::new(vec![first]), writer: Mutex::new(writer) })
+    }
+
+    pub(crate) fn db(&self) -> &Path {
+        &self.db
     }
 
     /// Runs `read` with a connection. It blocks the thread.

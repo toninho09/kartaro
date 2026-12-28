@@ -6,10 +6,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kartaro_core::check::CheckOutcome;
+use kartaro_core::conflicts::Conflict;
 use kartaro_core::journal::OrLog;
 use kartaro_core::merge::{self, MergeKind, MergePrefs, Merged, Preview};
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::{Actor, CardBranch, CheckCommand, Concurrency, Error, RuleKind, Service, Task};
+
+use crate::summary::{Line, Mark, Summary, clean};
+use crate::text::count;
+
+/// The types of a merge, with their label and their text.
+pub const KINDS: [(MergeKind, &str, &str); 2] = [
+    (MergeKind::Merge, "Merge commit", "Keeps the commits of the branch and adds a merge commit."),
+    (MergeKind::Squash, "Squash", "Puts all the changes in one commit."),
+];
 
 /// The part of the goal of a plan in the commit message.
 const PLAN_TITLE_CHARS: usize = 72;
@@ -65,6 +75,21 @@ pub struct Targets {
     pub base: Option<String>,
     /// The check needs a new folder, because the worktree of the card is not usable.
     pub new_folder: bool,
+}
+
+/// What the dialog of a merge knows now.
+#[derive(Clone, Copy, Debug)]
+pub struct MergeState<'a> {
+    pub targets: &'a Targets,
+    pub target: &'a str,
+    /// `None` while git calculates.
+    pub preview: Option<&'a Result<Preview, String>>,
+    /// The check of the merged code failed.
+    pub failed: Option<&'a CheckOutcome>,
+    /// The seconds since the merge started. `None`: it does not work.
+    pub busy: Option<u64>,
+    /// The other cards that change the same files (P-59).
+    pub conflicts: &'a [Conflict],
 }
 
 /// The choices of the human.
@@ -148,6 +173,52 @@ impl MergeStart {
         merge::preview_card(&self.repo, &self.card, target)
     }
 
+    /// The state of the merge, for the human.
+    pub fn summary(&self, state: &MergeState) -> Summary {
+        let mut s = Summary::default();
+        let target = state.target;
+        let is_plan = matches!(self.of, MergeOf::Plan(_));
+        let next = match (is_plan, self.changes_rule) {
+            (false, true) => "The card can go back to Todo, and the workflow starts the agent.",
+            (false, false) => "The card can go back to Todo, but the stage \"Changes\" is off: no agent starts.",
+            (true, true) => "A new card in the plan can fix it, and the workflow starts the agent.",
+            (true, false) => "A new card in the plan can fix it, but the stage \"Author\" is off: no agent starts.",
+        };
+        let mut merged = false;
+        match state.preview {
+            None => s.state(Mark::Wait, "Calculating the merge…"),
+            Some(Err(e)) => s.state(Mark::Bad, e),
+            Some(Ok(p)) if !p.conflicts.is_empty() => {
+                s.conflict(format!("Conflict with {target} in {}", count(p.conflicts.len(), "file")), &p.conflicts);
+                s.lines.push(Line::Next(format!("Nothing changed. {next}")));
+            }
+            Some(Ok(p)) => {
+                (s.ready, merged) = (true, p.merged);
+                let already = || format!("{target} already has all the code of this branch.");
+                s.state(Mark::Good, if merged { already() } else { clean(p.commits, p.files, p.added, p.removed) });
+            }
+        }
+        if let Some(outcome) = state.failed {
+            s.failed(format!("The merged code fails: {}. {target} did not change.", outcome.summary()), outcome);
+            s.lines.push(Line::Next(next.into()));
+        } else if let Some(secs) = state.busy.filter(|_| self.checks) {
+            s.lines.push(Line::Working("Checking the merged code…".into(), secs));
+            s.lines.push(Line::Detail("You can close this dialog. The check and the merge continue.".into()));
+        } else if self.checks && s.ready && !merged {
+            let text = if state.targets.new_folder {
+                "The check runs before the merge, in a new folder: the worktree is not usable. The build starts from zero."
+            } else {
+                "The check of the project runs on the merged code before the merge."
+            };
+            s.lines.push(Line::Detail(text.into()));
+        }
+        // The other card gets the conflict after this merge.
+        for c in state.conflicts {
+            s.state(Mark::OtherCard { real: c.real }, c.text());
+        }
+        s
+    }
+
     /// The merge with the settings of now. An error when the branch cannot merge now.
     pub fn request(&self, svc: &Service, home: &Path, choice: MergeChoice) -> Result<Request, Error> {
         self.allowed(svc)?;
@@ -190,6 +261,14 @@ impl MergeStart {
             Some(outcome) => merge_check::comment(owner, target, outcome),
             None => merge::conflict_comment(owner, target, conflicts),
         }
+    }
+}
+
+impl Targets {
+    /// The warning about a target that is not the start of the new worktrees.
+    pub fn other_base(&self, target: &str) -> Option<String> {
+        let base = self.base.as_ref().filter(|base| *base != target)?;
+        Some(format!("New worktrees start at {base}. The cards that wait for this one do not start yet."))
     }
 }
 

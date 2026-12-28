@@ -11,7 +11,9 @@ use serde_json::json;
 
 use crate::activity;
 use crate::address;
+use crate::code;
 use crate::command::Run;
+use crate::git::{self, Branches};
 use crate::markdown::{Links, render};
 use crate::question;
 use crate::shell::Page;
@@ -30,16 +32,19 @@ pub(crate) fn dialog(page: &Page, reference: &str) -> Result<(String, Html), Err
     let open = open_question(t.status, &d.comment_list);
     // The script marks the card as seen. The value lets it try one time for each state of the board.
     let unread = if page.overview.unread.contains(&t.id) { Some(page.svc.last_seq()?) } else { None };
+    let panel = code::panel(page, &d);
+    let branches = Branches::read(page.svc);
     let html = html! {
         // `app.js` opens it over the page. Escape follows the link "Close". Each card has its own ID, so the
         // text of one card does not go to the next one.
-        dialog.dialog.card-dialog id={ "dialog-" (t.id) } data-modal autofocus tabindex="-1" data-card=(card) data-status=(t.status.as_str())
+        dialog.dialog.card-dialog.with-code[panel.is_some()] id={ "dialog-" (t.id) } data-modal tabindex="-1" data-card=(card) data-status=(t.status.as_str())
             data-unread=[unread] aria-label={ (card) " " (t.title) } {
             header {
                 span.status.(status_class(t.status)) { (status_icon(t.status)) (t.status.label()) }
                 span.mono.muted { (card) }
                 span.muted.name { (project_name(page, &t.project)) }
                 span.space {}
+                (code::toggle(&d, page.code.0))
                 button.icon-button type="button" title="More" data-layer=(address::with("/layer/card", &[("card", card)])) {
                     (icon("ellipsis"))
                 }
@@ -50,9 +55,11 @@ pub(crate) fn dialog(page: &Page, reference: &str) -> Result<(String, Html), Err
                 (texts(&d, &links))
                 (activity::attachments(&d))
                 (properties(page, &d))
+                (git::sections(page.svc, t, d.plan.as_ref().map(|p| p.id), &branches))
                 (activity::section(&d, &links, page.now))
             }
-            (footer(page, &d))
+            @if let Some(panel) = panel { (panel) }
+            (footer(page, &d, &branches))
         }
     };
     Ok((format!("{card} {}", plain_title(&t.title)), html))
@@ -297,10 +304,12 @@ fn subtasks(page: &Page, d: &TaskDetail) -> Html {
 }
 
 /// The reply box and the actions. They do not scroll (G-121).
-fn footer(page: &Page, d: &TaskDetail) -> Html {
+fn footer(page: &Page, d: &TaskDetail, branches: &Branches) -> Html {
     let t = &d.task;
     let card = t.reference.as_str();
     let review = t.status == Status::Review;
+    let approve = branches.approve(t);
+    let can_revert = t.status == Status::Done && page.svc.can_revert(card).is_ok();
     html! {
         footer.reply {
             p.unsaved {
@@ -322,18 +331,18 @@ fn footer(page: &Page, d: &TaskDetail) -> Html {
                         button.button name="action" value="changes" title="Request changes (Shift+R)" {
                             (icon("message-square")) "Request changes"
                         }
-                        button.button.primary type="button" title={ (approve_text(page, d)) " (Shift+A)" } data-approve
+                        button.button.primary type="button" title={ (approve) " (Shift+A)" }
                             data-post="/do/approve" data-values=(json!({ "card": card }).to_string()) {
-                            (icon("check")) "Approve"
+                            (icon("check")) (approve)
+                        }
+                    }
+                    @if can_revert {
+                        button.button type="button" data-layer=(address::with("/layer/revert", &[("card", card)])) {
+                            (icon("undo-2")) "Revert…"
                         }
                     }
                 }
             }
         }
     }
-}
-
-fn approve_text(page: &Page, d: &TaskDetail) -> &'static str {
-    let branches = page.svc.review_branches().or_log("read.review_branches").unwrap_or_default();
-    if branches.contains_key(&d.task.id) { "The card has a branch" } else { "Approve" }
 }

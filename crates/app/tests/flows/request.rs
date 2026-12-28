@@ -3,7 +3,8 @@
 use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::AtomicBool;
 
-use kartaro_app::request::{RequestChoice, RequestDraft, Sent};
+use kartaro_app::request::{Problems, RequestChoice, RequestDraft, Sent, has_problem};
+use kartaro_app::summary::{Line, Mark};
 use kartaro_core::forge::{Client, Delivery, ForgeKind, ForgeSettings};
 
 use super::*;
@@ -30,6 +31,8 @@ fn bench(name: &str) -> Bench {
         "#!/bin/sh\ncd '{}'\ncase \"$3 $4\" in\n\
          POST*) cat > body; echo '{{\"iid\":5,\"web_url\":\"https://x/5\"}}';;\n\
          *source_branch=*) echo '[]';;\n\
+         *merge_requests/5/discussions*) cat notes;;\n\
+         *merge_requests/5) cat mr;;\n\
          *) echo '{{\"message\":\"404\"}}'; echo 'HTTP 404' >&2; exit 1;;\nesac\n",
         b.dir.display()
     );
@@ -66,6 +69,15 @@ fn a_card_goes_to_the_server() {
     assert_eq!(details.body, "The description\n\nThe template");
     let preview = draft.preview("main").unwrap();
     assert!(preview.conflicts.is_empty() && !draft.pushed(&preview));
+    assert_eq!((draft.action(), draft.heading()), ("Approve and open MR".into(), "Approve and open MR".into()));
+    assert!(draft.note().starts_with("Kartaro pushes to group/api on git.acme.com."));
+    let read = Ok(preview.clone());
+    let s = draft.summary("main", Some("main"), Some(&read), None);
+    assert_eq!(
+        (s.lines, s.ready),
+        (vec![Line::State(Mark::Good, "No conflict. 1 commit, 1 file, +1 −0".into())], true)
+    );
+    assert!(!draft.summary("main", None, None, None).ready);
 
     assert_eq!(send(&b, &draft, " ", false, false).unwrap_err().to_string(), "Write a title.");
     let Sent::Opened(opened) = send(&b, &draft, " Title ", false, false).unwrap() else { panic!("not opened") };
@@ -77,6 +89,32 @@ fn a_card_goes_to_the_server() {
     let draft = RequestDraft::new(&b.s, of).unwrap();
     assert!(draft.start.open.is_some() && draft.pushed(&preview));
     assert_eq!(draft.details().target, "main");
+    assert_eq!((draft.action(), draft.heading()), ("Push changes".into(), "Push changes to the MR".into()));
+    let s = draft.summary("main", None, Some(&read), None);
+    assert!(!s.ready && matches!(&s.lines[0], Line::State(Mark::Good, t) if t.starts_with("The server has this code")));
+}
+
+#[test]
+fn the_agent_gets_the_problems_of_the_server() {
+    let mut b = bench("request-problems");
+    let of = RequestOf::Card(b.s.task("api#1").unwrap().id);
+    let draft = RequestDraft::new(&b.s, of).unwrap();
+    let Sent::Opened(opened) = send(&b, &draft, "T", false, false).unwrap() else { panic!("not opened") };
+    b.s.save_request(&Actor::Human, of, "main", true, &opened).unwrap();
+    let mut request = b.s.requests().unwrap().into_values().next().unwrap();
+    assert!(!has_problem(&request));
+    request.conflict = true;
+    assert!(has_problem(&request));
+    let problems = Problems::new(&b.s, request).unwrap();
+    let read = || problems.read(|settings| Client::with_program(settings, b.dir.join("glab")));
+    // The server gives an error.
+    assert!(read().is_err());
+    std::fs::write(b.dir.join("notes"), "[]").unwrap();
+    std::fs::write(b.dir.join("mr"), r#"{"state":"opened","web_url":"https://x/5"}"#).unwrap();
+    assert_eq!(read().unwrap(), None);
+    std::fs::write(b.dir.join("mr"), r#"{"state":"opened","web_url":"https://x/5","has_conflicts":true}"#).unwrap();
+    let text = read().unwrap().unwrap();
+    assert!(text.contains("https://x/5") && text.contains("conflict with `main`"), "{text}");
 }
 
 #[test]

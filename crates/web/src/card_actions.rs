@@ -14,7 +14,7 @@ use kartaro_core::{Actor, AgentChoice, Error, MAX_ATTACHMENT_BYTES, Status, Step
 use serde::Deserialize;
 
 use crate::actions::{Human, Reply, celebrates, reviewed, write};
-use crate::address;
+use crate::git;
 use crate::markdown::is_image;
 use crate::question::answers;
 use crate::{App, Browser, Shared, problem};
@@ -225,7 +225,7 @@ async fn comment(State(app): Shared, Extension(who): Who, Form(form): Form<NewCo
         let left = reviewed(h.svc, std::slice::from_ref(&form.card), Status::Todo);
         let up = TaskUpdate { status: Some(Status::Todo), comment, ..Default::default() };
         h.edit().change_status(&form.card, up)?;
-        Ok(Reply { celebrate: celebrates(h, left)?, ..Default::default() })
+        Ok(Reply { celebrate: celebrates(h.svc, h.home, left)?, ..Default::default() })
     })
     .await
 }
@@ -272,7 +272,7 @@ async fn answer(State(app): Shared, Extension(who): Who, Form(fields): Form<Vec<
 #[derive(Deserialize)]
 struct Approve {
     card: String,
-    /// The human knows that Kartaro does not merge the branch of the card.
+    /// The branch of the card stays as it is.
     #[serde(default)]
     no_merge: bool,
 }
@@ -283,13 +283,14 @@ async fn approve(State(app): Shared, Extension(who): Who, Form(form): Form<Appro
         if t.status != Status::Review {
             return Err(Error::Invalid(format!("{} is not in Review.", t.reference)));
         }
-        if !form.no_merge && h.svc.review_branches()?.contains_key(&t.id) {
-            let layer = Some(address::with("/layer/approve", &[("card", &t.reference)]));
-            return Ok(Reply { layer, ..Default::default() });
+        if !form.no_merge
+            && let Some(layer) = git::approval(h.svc, &t)?
+        {
+            return Ok(Reply { layer: Some(layer), ..Default::default() });
         }
         let left = reviewed(h.svc, std::slice::from_ref(&t.reference), Status::Done);
         h.edit().change_status(&t.reference, TaskUpdate { status: Some(Status::Done), ..Default::default() })?;
-        Ok(Reply { celebrate: celebrates(h, left)?, close: Some(t.reference), ..Default::default() })
+        Ok(Reply { celebrate: celebrates(h.svc, h.home, left)?, close: Some(t.reference), ..Default::default() })
     })
     .await
 }
@@ -379,15 +380,18 @@ async fn file(State(app): Shared, UrlPath(id): UrlPath<i64>) -> Response {
     match tokio::task::spawn_blocking(read).await {
         Ok(Ok((file, bytes))) => {
             let shows = is_image(&file.mime);
-            let kind = if shows { file.mime.as_str() } else { "application/octet-stream" };
-            let place = if shows { "inline" } else { "attachment" };
-            let place = format!("{place}; filename*=UTF-8''{}", encoded(&file.name));
-            let value = |text: &str| HeaderValue::from_str(text).unwrap_or(HeaderValue::from_static(""));
-            ([(header::CONTENT_TYPE, value(kind)), (header::CONTENT_DISPOSITION, value(&place))], bytes).into_response()
+            content(&file.name, if shows { &file.mime } else { "application/octet-stream" }, shows, bytes)
         }
         Ok(Err(Error::NotFound(e))) => problem(StatusCode::NOT_FOUND, &e),
         _ => problem(StatusCode::INTERNAL_SERVER_ERROR, "Kartaro cannot read the file."),
     }
+}
+
+/// The reply with a file. With `inline` the browser can show it as a page of its own, else it only downloads it.
+pub(crate) fn content(name: &str, kind: &str, inline: bool, bytes: Vec<u8>) -> Response {
+    let place = format!("{}; filename*=UTF-8''{}", if inline { "inline" } else { "attachment" }, encoded(name));
+    let value = |text: &str| HeaderValue::from_str(text).unwrap_or(HeaderValue::from_static(""));
+    ([(header::CONTENT_TYPE, value(kind)), (header::CONTENT_DISPOSITION, value(&place))], bytes).into_response()
 }
 
 /// A name for a header (RFC 5987).

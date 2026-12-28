@@ -11,15 +11,14 @@ use kartaro_app::runs::Runs;
 use kartaro_app::text::{format_number, plain_title, progress_text};
 use kartaro_core::config::Config;
 use kartaro_core::journal::OrLog;
-use kartaro_core::{
-    CardRequest, Error, HUMAN, Member, RequestOf, Service, Spent, Status, Task, age, filter, lease_expired,
-};
+use kartaro_core::{Error, HUMAN, Member, RequestOf, Service, Spent, Status, Task, age, filter, lease_expired};
 use maud::{Html, html};
 use serde_json::json;
 
 use crate::address::{self, CARDS, GROUPS, Params};
 use crate::command::Run;
 use crate::feed;
+use crate::git::Branches;
 use crate::projects;
 use crate::shell::{Page, Parts};
 use crate::theme;
@@ -31,7 +30,7 @@ const CARD_TAGS: usize = 2;
 /// What the page knows about the cards and is not in `Task`.
 struct Marks {
     runs: Runs,
-    requests: HashMap<RequestOf, CardRequest>,
+    branches: Branches,
     costs: HashMap<i64, Spent>,
     members: Vec<Member>,
 }
@@ -42,7 +41,7 @@ impl Marks {
         runs.read(svc);
         Self {
             runs,
-            requests: svc.requests().or_log("read.requests").unwrap_or_default(),
+            branches: Branches::read(svc),
             costs: svc.card_costs().or_log("read.card_costs").unwrap_or_default(),
             members: svc.all_members().or_log("read.members").unwrap_or_default(),
         }
@@ -88,7 +87,7 @@ pub(crate) fn page(
     let hidden = Status::ALL.into_iter().filter(|s| !columns.contains(s));
     let feed = match page.scope {
         Some(Scope::Inbox) => Some(feed::inbox(&page)?),
-        Some(Scope::Review) => Some(feed::review(&page, &board, &marks.runs)),
+        Some(Scope::Review) => Some(feed::review(&page, &board, &marks.runs, &marks.branches)),
         _ => None,
     };
     let content = html! {
@@ -347,7 +346,8 @@ fn cards(page: &Page, tasks: &[Task], marks: &Marks) -> Html {
             @let own = rows.len().min(left);
             @if let Some(name) = name && own > 0 { li.lane { span.name { (name) } (count_pill(rows.len(), None)) } }
             @for t in rows.iter().take(own).filter_map(|row| tasks.get(*row)) {
-                li id={ "card-" (t.id) "-" (lane) } data-card=(t.reference) data-context draggable="true" {
+                li id={ "card-" (t.id) "-" (lane) } data-card=(t.reference) data-context draggable="true"
+                    data-can-queue[marks.branches.can_queue(t)] {
                     (card(page, t, marks))
                 }
             }
@@ -490,7 +490,7 @@ fn queue(t: &Task, marks: &Marks) -> Html {
 
 fn request(t: &Task, marks: &Marks) -> Html {
     html! {
-        @if let Some(q) = marks.requests.get(&RequestOf::Card(t.id)) {
+        @if let Some(q) = marks.branches.requests.get(&RequestOf::Card(t.id)) {
             @let number = marks::request_number(q);
             span.fact.tone.(theme::class(marks::request_color(q)))
                 title={ (marks::request_kind(q)) " " (number) ": " (q.text()) } { (icon("git-pull-request")) (number) }

@@ -349,3 +349,17 @@
 - **Decision**: The web interface reads a text with the crate `markdown` (it was in `Cargo.lock` through GPUI Component) and writes the HTML of each known node. It does not use the HTML of the crate. HTML in a text shows as text. A text with a line of more than 100 marks of quotes and lists, or with a longer row of `*`, `_` or `~`, shows as plain text.
 - **Reason**: The text comes from agents and from issues. The time of the parser grows with the square of the levels: 16 KB of `>` took 0.9 s, and the drop of its tree used all the stack and stopped the server.
 - **Consequence**: One text cannot stop the server. A normal text never has 100 levels.
+
+## A-51: The server makes the diff, in parts and with a time limit for its colors
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: `crates/app/src/diff.rs` reads the patches of the core, and `crates/web` writes the HTML of the lines. The colors come from `tree-sitter-highlight` with the grammars of the GUI, in parts of 32 KiB, for one second at most for a page. A page has the files of the first 1,500 lines and reads the next ones on scroll. The server makes the quote of a line note from the round, not from the browser.
+- **Reason**: The patch reader of the GUI is a part of GPUI Component. The time of the colors grows with the square of the levels of the code, and the library does not stop when the caller asks. The code comes from agents.
+- **Consequence**: Some files of a very large round show with no color. A part that starts in the middle of a long comment can have wrong colors.
+
+## A-52: The long git work runs in the server, only for the code that the human saw
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: A merge, a push and a revert run on a thread of the server (`crates/web/src/jobs.rs`). The reply of the write comes at once, and the end comes as an event. A write of a merge, a push or a queue has the commit of the branch that the dialog showed. The server refuses it when the branch has another commit.
+- **Reason**: A check can take some minutes. A phone closes its page before that. An agent can add commits while the human reads the dialog.
+- **Consequence**: The GUI does not compare the commits of a merge, because its dialog reads them in the same process. The work ends with the server.

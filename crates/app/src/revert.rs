@@ -8,6 +8,8 @@ use kartaro_core::revert::{self, Preview, Reverted};
 use kartaro_core::{Actor, CardRevert, Error, PlanRevert, Service};
 
 use crate::merge::{plan_title, repo_of};
+use crate::summary::{Line, Mark, Summary};
+use crate::text::count;
 
 /// What a revert undoes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +40,14 @@ impl RevertOf {
         match self {
             Self::Card(c) => std::slice::from_ref(&c.commit),
             Self::Plan(_, p) => &p.commits,
+        }
+    }
+
+    /// The merges that go away.
+    pub fn merge_ids(&self) -> &[i64] {
+        match self {
+            Self::Card(c) => std::slice::from_ref(&c.merge_id),
+            Self::Plan(_, p) => &p.merge_ids,
         }
     }
 
@@ -91,6 +101,57 @@ impl RevertStart {
     /// What the revert changes. It runs git.
     pub fn preview(&self) -> Result<Preview, Error> {
         revert::preview(&self.repo, self.of.commits(), self.of.target())
+    }
+
+    /// The state of the revert, for the human. `preview` is `None` while git calculates.
+    pub fn summary(&self, preview: Option<&Result<Preview, String>>) -> Summary {
+        let mut s = Summary::default();
+        let (target, is_card) = (self.of.target(), matches!(self.of, RevertOf::Card(_)));
+        match preview {
+            None => s.state(Mark::Wait, "Calculating the revert…"),
+            Some(Err(e)) => s.state(Mark::Bad, e),
+            Some(Ok(p)) if !p.conflicts.is_empty() => {
+                s.conflict(format!("Conflict with {target} in {}", count(p.conflicts.len(), "file")), &p.conflicts);
+                s.lines.push(Line::Next("Nothing changed.".into()));
+            }
+            Some(Ok(p)) => {
+                s.ready = true;
+                let what = if is_card { "card moves" } else { "cards move" };
+                let text = if p.reverted {
+                    format!("The code is already gone from {target}. No new commit: only the {what}.")
+                } else {
+                    format!("No conflict. {}, +{} −{}", count(p.files, "file"), p.added, p.removed)
+                };
+                s.state(Mark::Good, text);
+            }
+        }
+        let others = self.of.dependents();
+        if !others.is_empty() {
+            let what = if is_card { "These cards" } else { "These cards and plans" };
+            s.state(Mark::Warning, format!("{what} can need the code, and they do not change: {}.", others.join(", ")));
+        }
+        match &self.of {
+            RevertOf::Card(card) if card.older > 0 => {
+                s.state(Mark::Warning, "Only the last merge is reverted. The code of the older merges stays.");
+            }
+            RevertOf::Card(_) => {}
+            RevertOf::Plan(_, plan) => {
+                if let Some(text) = archived_text(plan) {
+                    s.state(Mark::Warning, text);
+                }
+            }
+        }
+        s
+    }
+
+    /// What occurs after the revert.
+    pub fn note(&self) -> String {
+        let cards = match &self.of {
+            RevertOf::Card(_) => "The card goes to Backlog.".to_string(),
+            RevertOf::Plan(_, plan) => format!("All the cards of the plan ({}) go to Backlog.", plan.cards),
+        };
+        let check = if self.checks { ", and the check command does not run" } else { "" };
+        format!("{cards} Kartaro does not push{check}.")
     }
 
     /// The same revert with the data of now. An error when its merges changed: the cards can change

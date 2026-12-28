@@ -6,6 +6,7 @@
 
 mod agents;
 mod merge;
+mod queue;
 #[cfg(unix)]
 mod request;
 mod revert;

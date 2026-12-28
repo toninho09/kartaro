@@ -18,6 +18,9 @@ use tower::ServiceExt;
 
 mod board;
 mod card;
+mod code;
+#[cfg(unix)]
+mod git;
 mod writes;
 
 const TOKEN: &str = "the-token";

@@ -5,18 +5,14 @@ use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
-use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::revert::Preview;
 
 use super::dialogs::{DialogSpec, PendingDiscard};
+use super::merge::summary_box;
 use super::{KartaroApp, section_label};
-use crate::theme;
-use kartaro_app::revert::{RevertOf, RevertStart, archived_text};
-use kartaro_app::text::count;
+use kartaro_app::revert::RevertStart;
 
 const REVERT_W: f32 = 520.;
-/// The conflict files that the dialog shows.
-const CONFLICTS_SHOWN: usize = 8;
 
 /// The state of the revert dialog.
 pub(super) struct RevertForm {
@@ -149,18 +145,7 @@ impl KartaroApp {
         }
         let Some(form) = &self.revert_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
-        let danger = cx.theme().danger;
-        let warning = theme::question_color();
         let mono = cx.theme().mono_font_family.clone();
-        let small = |text: String| div().text_xs().text_color(muted).child(text);
-        let line = |icon: Icon, color: gpui::Hsla, text: String| {
-            h_flex()
-                .gap_2()
-                .items_start()
-                .child(icon.small().flex_none().text_color(color))
-                .child(div().flex_1().min_w_0().text_sm().child(text))
-        };
-
         let target = h_flex()
             .gap_2()
             .flex_wrap()
@@ -170,63 +155,9 @@ impl KartaroApp {
             .child(Icon::new(IconName::ArrowRight).xsmall().text_color(muted))
             .child(form.start.of.target().to_string());
 
-        let mut summary = v_flex().gap_1().p_3().rounded(cx.theme().radius).bg(cx.theme().muted.opacity(0.5));
-        let mut ready = false;
-        match &form.preview {
-            None => summary = summary.child(line(Lucide::Clock.into(), muted, "Calculating the revert…".into())),
-            Some(Err(e)) => summary = summary.child(line(IconName::TriangleAlert.into(), danger, e.clone())),
-            Some(Ok(p)) if !p.conflicts.is_empty() => {
-                let text = format!("Conflict with {} in {}", form.start.of.target(), count(p.conflicts.len(), "file"));
-                summary = summary.child(line(IconName::TriangleAlert.into(), danger, text));
-                for file in p.conflicts.iter().take(CONFLICTS_SHOWN) {
-                    summary = summary.child(small(file.clone()).pl_6().truncate());
-                }
-                if p.conflicts.len() > CONFLICTS_SHOWN {
-                    let more = p.conflicts.len() - CONFLICTS_SHOWN;
-                    summary = summary.child(small(format!("and {more} more")).pl_6());
-                }
-                summary = summary.child(small("Nothing changed.".into()).pl_6().pt_1());
-            }
-            Some(Ok(p)) => {
-                ready = true;
-                let text = if p.reverted {
-                    let what = if matches!(form.start.of, RevertOf::Card(_)) { "card moves" } else { "cards move" };
-                    format!("The code is already gone from {}. No new commit: only the {what}.", form.start.of.target())
-                } else {
-                    format!("No conflict. {}, +{} −{}", count(p.files, "file"), p.added, p.removed)
-                };
-                summary = summary.child(line(IconName::CircleCheck.into(), theme::hex(theme::GREEN), text));
-            }
-        }
-        if !form.start.of.dependents().is_empty() {
-            let what = if matches!(form.start.of, RevertOf::Card(_)) { "These cards" } else { "These cards and plans" };
-            let text =
-                format!("{what} can need the code, and they do not change: {}.", form.start.of.dependents().join(", "));
-            summary = summary.child(line(IconName::TriangleAlert.into(), warning, text));
-        }
-        if let RevertOf::Card(card) = &form.start.of
-            && card.older > 0
-        {
-            let text = "Only the last merge is reverted. The code of the older merges stays.";
-            summary = summary.child(line(IconName::TriangleAlert.into(), warning, text.into()));
-        }
-
-        if let RevertOf::Plan(_, plan) = &form.start.of
-            && let Some(text) = archived_text(plan)
-        {
-            summary = summary.child(line(IconName::TriangleAlert.into(), warning, text));
-        }
-
-        let cards = match &form.start.of {
-            RevertOf::Card(_) => "The card goes to Backlog.".to_string(),
-            RevertOf::Plan(_, plan) => format!("All the cards of the plan ({}) go to Backlog.", plan.cards),
-        };
-        let push = if form.start.checks {
-            "Kartaro does not push, and the check command does not run."
-        } else {
-            "Kartaro does not push."
-        };
-        let after = format!("{cards} {push}");
+        let state = form.start.summary(form.preview.as_ref());
+        let ready = state.ready;
+        let summary = summary_box(&state, None, cx);
         let busy = self.reverting.contains(&form.start.name);
         let field = |label: &'static str, state: &Entity<TextareaState>, cx: &mut Context<Self>| {
             v_flex().gap_1p5().child(section_label(label, cx)).child(Textarea::new(state))
@@ -259,7 +190,7 @@ impl KartaroApp {
             .child(summary)
             .child(message)
             .child(reason)
-            .child(div().text_xs().text_color(muted).child(after))
+            .child(div().text_xs().text_color(muted).child(form.start.note()))
             .child(h_flex().gap_2().child(div().flex_1()).child(cancel).child(run))
             .into_any_element()
     }

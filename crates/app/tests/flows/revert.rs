@@ -2,6 +2,7 @@ use std::sync::atomic::AtomicBool;
 
 use kartaro_app::merge::{MergeChoice, MergeStart};
 use kartaro_app::revert::{RevertOf, RevertStart, archived_text};
+use kartaro_app::summary::{Line, Mark};
 use kartaro_core::merge::MergeKind;
 use kartaro_core::merge_check::Outcome;
 
@@ -30,6 +31,11 @@ fn a_card_reverts_and_goes_to_backlog() {
     assert!(!start.checks && start.of.dependents().is_empty() && start.message.contains("Title"));
     let preview = start.preview().unwrap();
     assert_eq!((preview.files, preview.conflicts.len(), preview.reverted), (1, 0, false));
+    let s = start.summary(Some(&Ok(preview)));
+    assert_eq!((s.lines, s.ready), (vec![Line::State(Mark::Good, "No conflict. 1 file, +0 −1".into())], true));
+    let s = start.summary(Some(&Err("no branch".into())));
+    assert_eq!((s.lines, s.ready), (vec![Line::State(Mark::Bad, "no branch".into())], false));
+    assert!(!start.summary(None).ready && start.note().starts_with("The card goes to Backlog."));
 
     let start = start.read_again(&b.s).unwrap();
     // The worktree of the card still has the branch open.

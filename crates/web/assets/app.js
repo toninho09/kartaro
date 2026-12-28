@@ -37,8 +37,17 @@ Idiomorph.defaults.callbacks.beforeAttributeUpdated = (name, element) => {
   if (name === "open") return false;
   return !((name === "value" || name === "checked") && keptFields.has(element));
 };
-const go = url => htmx.ajax("GET", url, { source: document.body, target: "#app", select: "#app > *", swap: "morph:innerHTML" });
+const go = url => (leftSearch = true) && htmx.ajax("GET", url, { source: document.body, target: "#app", select: "#app > *", swap: "morph:innerHTML" });
 const refresh = () => htmx.trigger("#live", "changed");
+
+/** Goes to an address as a click on its link. htmx prepares the links of a new page some ms after it shows, so a
+ * click on one of them before that loads the full page. */
+function visit(address) {
+  closeMenus();
+  closeLayer();
+  history.pushState(history.state, "", address);
+  go(address);
+}
 
 // ---- Toasts
 function toast(text, error) {
@@ -89,18 +98,23 @@ async function deliver(path, options) {
   } catch {
     result = { error: problem(text) };
   }
+  if (path === "/do/theme") location.reload();
+  else show(result);
+  return reply.ok ? result : null;
+}
+
+/** Shows the result of a write, or of a long work of the server. */
+function show(result) {
   if (result.toast) toast(result.toast);
   if (result.error) toast(result.error, true);
   if (result.celebrate) celebrate();
   if (result.card) cursor = result.card;
   if (result.layer) openLayer(result.layer);
   const open = $(".card-dialog");
-  if (path === "/do/theme") location.reload();
-  else if (result.open) go(result.open);
+  if (result.open) go(result.open);
   // The link "Close" reads the board.
   else if (result.close && open?.dataset.card === result.close) closeDialog(open);
   else refresh();
-  return reply.ok ? result : null;
 }
 
 /** The values of a control, with the selected cards when it is for them. */
@@ -111,6 +125,7 @@ function values(control) {
 
 // ---- Layers: a menu or a dialog that is not in the address
 let layerNumber = 0;
+let layerRead = 0;
 
 function closeLayer() {
   layerNumber += 1;
@@ -128,7 +143,7 @@ async function openLayer(url, at) {
   const layer = $("#layer");
   layer.innerHTML = text;
   htmx.process(layer);
-  $$("[data-draft]", layer).forEach(field => (field.value ||= sessionStorage.getItem(field.dataset.draft) ?? ""));
+  $$("[data-draft]", layer).forEach(field => (field.value = sessionStorage.getItem(field.dataset.draft) ?? field.value));
   $$("[data-fill]", layer).forEach(async list => (list.innerHTML = await rowsOf(list.dataset.fill, "")));
   const dialog = $("dialog", layer);
   if (dialog) {
@@ -147,6 +162,52 @@ async function openLayer(url, at) {
   $("a, button", menu)?.focus({ focusVisible: false });
 }
 
+/** Reads the dialog again after a change of the board, or for another target. The texts of the human stay. A dialog with
+ * work that did not end waits for the message of the server, except with `force`. The message can be `lost`. */
+async function readLayer(force, lost) {
+  const dialog = $("#layer dialog[data-live]");
+  if (!dialog || (dialog.dataset.busy !== undefined && !force)) return;
+  const url = new URL(dialog.dataset.live, location.origin);
+  const target = $("[name=target]", dialog)?.value;
+  if (target) url.searchParams.set("target", target);
+  const read = (layerRead += 1);
+  const reply = await ask(url);
+  if (!reply) return;
+  const text = await reply.text();
+  // The human closed the dialog, or a newer read started.
+  if (read !== layerRead || !dialog.isConnected) return;
+  if (reply.ok) return Idiomorph.morph(dialog, text, { morphStyle: "outerHTML" });
+  // The work ended in this moment. Its message comes.
+  if (dialog.dataset.busy !== undefined && !lost) return;
+  dialog.close();
+  toast(problem(text), true);
+}
+
+/** The end of a long work: a merge, a push or a revert. */
+function onWork(event) {
+  const result = JSON.parse(event.data);
+  const dialog = $("#layer dialog[data-job]");
+  const isOpen = dialog?.dataset.job === result.job;
+  if (isOpen && result.done) dialog.close();
+  else if (isOpen) {
+    delete dialog.dataset.busy;
+    readLayer();
+  } else if (result.failed) result.error = result.failed;
+  show(result);
+}
+
+const onChange = () => readLayer();
+
+// A new connection can have lost a message.
+document.addEventListener("htmx:sseOpen", event => {
+  const { source } = event.detail;
+  source.addEventListener("reply", onWork);
+  source.addEventListener("change", onChange);
+  readLayer(true, true);
+});
+
+setInterval(() => $$("#layer [data-seconds]").forEach(text => (text.textContent = Number(text.textContent) + 1)), 1000);
+
 const closeMenus = () => $$(":popover-open:not(#toasts)").forEach(menu => menu.hidePopover());
 
 /** Opens the layer of a control, at the pointer or under the control. */
@@ -159,13 +220,18 @@ function openControl(control, point) {
 }
 
 // ---- Dialogs. The server puts the dialog of a card in the page. Only the browser can open it over the page.
-const openDialogs = () => $$("#app dialog[data-modal]:not([open])").forEach(dialog => dialog.showModal());
+// Do not use `autofocus` in `#app`: htmx gives the focus to it after each new page, also while the human types.
+const openDialogs = () => $$("#app dialog[data-modal]:not([open])").forEach(dialog => {
+  dialog.showModal();
+  dialog.focus();
+});
 
 /** Closes a dialog. The dialog of a card follows its link "Close", so the address changes too. */
 function closeDialog(dialog) {
   const close = $("a[data-close]", dialog);
-  if (close) close.click();
-  else dialog.close();
+  if (!close) return dialog.close();
+  visit(close.href);
+  searchAgain();
 }
 
 document.addEventListener("cancel", event => {
@@ -204,7 +270,10 @@ function paintCard() {
   restoreDrafts();
   const dialog = $(".card-dialog");
   const card = dialog?.dataset.card ?? null;
-  if (card !== shownCard) editing = null;
+  if (card !== shownCard) {
+    editing = null;
+    root.removeAttribute("data-code-tab");
+  }
   shownCard = card;
   if (!dialog) return;
   dialog.toggleAttribute("data-dirty", changedFields($("#card-form")).length > 0);
@@ -212,6 +281,7 @@ function paintCard() {
   const box = text.closest(".description");
   box.toggleAttribute("data-drafted", isChanged(text));
   box.toggleAttribute("data-editing", editing ?? (isChanged(text) || !text.defaultValue.trim()));
+  paintCode();
   if (focusReply) $("#reply").focus();
   focusReply = false;
   // The human sees the changes of the agents now. One try for each state of the board.
@@ -224,11 +294,295 @@ function paintCard() {
 
 document.addEventListener("visibilitychange", paintCard);
 
+// ---- The code of a card. The page has the notes, and the diff comes one time for each part of a round.
+const root = document.documentElement;
+const saved = name => localStorage.getItem(`kartaro-${name}`) ?? "";
+/** Keeps a choice of this browser. The style sheet reads it from the document. */
+function choose(name, value) {
+  if (value) localStorage.setItem(`kartaro-${name}`, value);
+  else localStorage.removeItem(`kartaro-${name}`);
+  root.toggleAttribute(`data-${name}`, Boolean(value));
+}
+["split", "code-hidden", "files-hidden"].forEach(name => root.toggleAttribute(`data-${name}`, Boolean(saved(name))));
+if (saved("side")) root.style.setProperty("--side", saved("side"));
+
+/** The files that the human saw, as "round path". Only for this page. */
+const viewed = new Set();
+/** The note that shows after its round is there. */
+let goal = null;
+/** The editor of a note keeps its round in the address, also when a new round comes. */
+let pinned = false;
+
+const noteDraft = () => `note:${shownCard}`;
+const codeBox = () => $(".card-dialog .diff");
+const isAll = () => $(".code")?.dataset.part === "";
+const isPhone = () => matchMedia("(max-width: 760px)").matches;
+
+/** Shows the code of the open card. */
+async function paintCode() {
+  const box = codeBox();
+  // A hidden panel reads nothing.
+  if (!box?.checkVisibility()) return;
+  const split = Boolean(saved("split")) && !isPhone();
+  if (box.shown !== split) {
+    box.shown = split;
+    box.textContent = "Reading the code…";
+    if (!(await readFiles(box, `${box.dataset.diff}&split=${split}`, split, () => box.replaceChildren()))) return;
+    openDraft();
+  }
+  paintViewed(box);
+  paintNotes(box);
+  if (goal) goToNote(box);
+}
+
+/** Adds the next files. `false`: another mode or part replaced them. */
+async function readFiles(box, url, split, ready) {
+  const reply = await ask(url);
+  const text = reply ? await reply.text() : "";
+  if (box.shown !== split || !box.isConnected) return false;
+  ready();
+  if (!reply?.ok) {
+    box.shown = null;
+    const line = document.createElement("p");
+    line.className = "empty error";
+    line.textContent = reply ? problem(text) : "Kartaro does not answer.";
+    box.append(line);
+    return false;
+  }
+  box.insertAdjacentHTML("beforeend", text);
+  const more = $(".more-files", box);
+  if (more) nextFiles.observe(more);
+  return true;
+}
+
+async function readMore(more) {
+  const box = more.closest(".diff");
+  if (!box || more.dataset.reading) return;
+  more.dataset.reading = "true";
+  if (!(await readFiles(box, more.dataset.more, box.shown, () => more.remove()))) return;
+  paintViewed(box);
+  paintNotes(box);
+}
+
+const nextFiles = new IntersectionObserver(entries => {
+  entries.filter(entry => entry.isIntersecting).forEach(entry => {
+    nextFiles.unobserve(entry.target);
+    readMore(entry.target);
+  });
+}, { rootMargin: "1200px" });
+
+const filesOf = (box, path) => $$(".file-diff", box).filter(file => file.dataset.path === path);
+
+/** The parts of a file. It reads the files before it when they are not there. */
+async function findFiles(box, path) {
+  for (;;) {
+    const files = filesOf(box, path);
+    const more = $(".more-files", box);
+    if (files.length || !more) return files;
+    if (more.dataset.reading) await new Promise(done => setTimeout(done, 100));
+    else await readMore(more);
+  }
+}
+
+async function showFile(path) {
+  const [file] = await findFiles(codeBox(), path);
+  if (!file) return;
+  file.open = true;
+  file.scrollIntoView({ block: "start" });
+}
+
+const viewedKey = path => `${$(".code").dataset.round} ${path}`;
+
+function paintViewed(box) {
+  for (const file of $$(".file-diff", box)) {
+    const seenFile = viewed.has(viewedKey(file.dataset.path));
+    $("[data-viewed]", file).checked = seenFile;
+    // A viewed file folds to its header one time. The human can open it again.
+    if (seenFile && !file.folded) file.open = false;
+    file.folded = seenFile;
+  }
+  const rows = $$(".code-file");
+  rows.forEach(row => row.toggleAttribute("data-seen", viewed.has(viewedKey(row.dataset.path))));
+  $("#viewed-count").textContent = rows.filter(row => row.hasAttribute("data-seen")).length;
+}
+
+const lineCell = (files, side, line) => {
+  for (const file of files) {
+    const cell = $(`td.n[data-side="${side}"][data-n="${CSS.escape(line)}"]`, file);
+    if (cell) return cell;
+  }
+  return null;
+};
+
+function noteRow(cell, content, name) {
+  const row = document.createElement("tr");
+  row.className = "note-row";
+  row.dataset.note = name;
+  const place = row.insertCell();
+  place.colSpan = cell.closest("table").matches(".split") ? 4 : 3;
+  place.append(content);
+  // The notes of one line stay in their order.
+  let last = cell.parentElement;
+  while (last.nextElementSibling?.matches(".note-row:not([data-note=new])")) last = last.nextElementSibling;
+  last.after(row);
+  return row;
+}
+
+/** Puts the notes of the page under their lines. A note that did not change stays. */
+function paintNotes(box) {
+  const notes = new Map($$(".code-notes > .line-note").map(note => [note.dataset.note, note]));
+  for (const row of $$(".note-row:not([data-note=new])", box)) {
+    const note = notes.get(row.dataset.note);
+    if (note?.outerHTML === row.source) notes.delete(row.dataset.note);
+    else row.remove();
+  }
+  for (const [name, note] of notes) {
+    const { path, side, line } = note.dataset;
+    const cell = lineCell(filesOf(box, path), side, line);
+    if (cell) noteRow(cell, note.cloneNode(true), name).source = note.outerHTML;
+  }
+}
+
+async function goToNote(box) {
+  const note = $(`.code-notes > [data-note="${goal}"]`);
+  // The page of the other round comes later.
+  if (!note) return;
+  goal = null;
+  await findFiles(box, note.dataset.path);
+  const row = $(`.note-row[data-note="${note.dataset.note}"]`, box);
+  if (!row) return;
+  row.closest("details").open = true;
+  row.scrollIntoView({ block: "center" });
+}
+
+// The editor of a note. The lines are the two ends of the note: { side, line }.
+const rowOf = node => (node?.nodeType === Node.TEXT_NODE ? node.parentElement : node)?.closest?.(".file-diff tr:not(.hunk, .note-row)");
+
+/** The number of a line that gets the note. "Split" has the side under the pointer. */
+function cellOf(node) {
+  const row = rowOf(node);
+  if (!row) return null;
+  const cells = $$("td.n", row);
+  if (!row.closest("table").matches(".split")) return cells.findLast(cell => cell.dataset.n);
+  const cell = (node.nodeType === Node.TEXT_NODE ? node.parentElement : node).closest("td");
+  const own = cells.find(n => n === cell || n.nextElementSibling === cell);
+  return own?.dataset.n ? own : null;
+}
+
+/** The lines of the selected text, when `cell` is in the same file. */
+function selectedCells(cell) {
+  const text = getSelection();
+  if (text.isCollapsed || !text.rangeCount) return [cell, cell];
+  const range = text.getRangeAt(0);
+  const start = cellOf(range.startContainer);
+  let end = cellOf(range.endContainer);
+  // A selection that ends before the first letter of a line does not have this line.
+  if (end && range.endOffset === 0 && rowOf(range.endContainer) !== rowOf(range.startContainer)) {
+    const before = rowOf(range.endContainer).previousElementSibling;
+    end = before && $$("td.n", before).findLast(n => n.dataset.n && (!end.closest(".split") || n.dataset.side === end.dataset.side));
+  }
+  const file = cell.closest(".file-diff");
+  if (!start || !end || start.closest(".file-diff") !== file || end.closest(".file-diff") !== file) return [cell, cell];
+  const rows = $$("tr", file);
+  const at = rows.indexOf(rowOf(cell));
+  return at < rows.indexOf(rowOf(start)) || at > rows.indexOf(rowOf(end)) ? [cell, cell] : [start, end];
+}
+
+function openNote(start, end, text) {
+  const file = start.closest(".file-diff");
+  const rows = $$("tr", file).filter(row => rowOf(row));
+  const own = rows.slice(rows.indexOf(rowOf(start)), rows.indexOf(rowOf(end)) + 1);
+  if (own.length > 50) return toast("Select at most 50 lines for one note.", true);
+  // A note with a text moves to the new lines.
+  const old = $(".diff .note-form textarea")?.value;
+  removeNote();
+  const form = $(".code-notes template").content.firstElementChild.cloneNode(true);
+  const fields = { path: file.dataset.path, start_side: start.dataset.side, start: start.dataset.n, side: end.dataset.side, line: end.dataset.n };
+  Object.entries(fields).forEach(([name, value]) => (form.elements[name].value = value));
+  $(".lines-text", form).textContent = start === end ? `Line ${fields.line}` : `Lines ${fields.start}-${fields.line}`;
+  form.elements.body.value = text ?? old ?? "";
+  own.forEach(row => row.classList.add("picked"));
+  noteRow(end, form, "new");
+  getSelection().removeAllRanges();
+  // The round stays when a new one comes.
+  const address = new URL(location.href);
+  if (!address.searchParams.get("round")) {
+    pinned = true;
+    address.searchParams.set("round", $(".code").dataset.round);
+    history.replaceState(history.state, "", address);
+  }
+  keepNote(form);
+  return form.elements.body;
+}
+
+const keepNote = form => sessionStorage.setItem(noteDraft(), JSON.stringify({ ...Object.fromEntries(new FormData(form)), round: $(".code").dataset.round, pinned }));
+
+function removeNote() {
+  $$(".diff .picked").forEach(row => row.classList.remove("picked"));
+  $(".diff [data-note=new]")?.remove();
+}
+
+function closeNote() {
+  removeNote();
+  sessionStorage.removeItem(noteDraft());
+  if (!pinned) return;
+  pinned = false;
+  const address = new URL(location.href);
+  address.searchParams.delete("round");
+  history.replaceState(history.state, "", address);
+  refresh();
+}
+
+/** Opens the editor again after a reload or after the human saw another round. */
+async function openDraft() {
+  const draft = JSON.parse(sessionStorage.getItem(noteDraft()) ?? "null");
+  if (!draft || !isAll() || draft.round !== $(".code").dataset.round) return;
+  const files = await findFiles(codeBox(), draft.path);
+  const [start, end] = [lineCell(files, draft.start_side, draft.start), lineCell(files, draft.side, draft.line)];
+  if (!start || !end || $(".diff .note-form")) return;
+  pinned = draft.pinned;
+  openNote(start, end, draft.body);
+}
+
+// One button for all the lines: it is on the line under the pointer.
+const plus = document.createElement("button");
+plus.type = "button";
+plus.className = "add-note";
+plus.title = "Add a note";
+plus.textContent = "+";
+document.addEventListener("mouseover", event => {
+  const cell = event.target !== plus && isAll() && cellOf(event.target);
+  if (cell) cell.append(plus);
+});
+document.addEventListener("mousedown", event => {
+  // The click keeps the selected text.
+  if (event.target === plus) event.preventDefault();
+  const cell = event.target.closest?.(".split td");
+  // A selection in "Split" has only the text of its side.
+  if (cell) cell.closest("table").dataset.pick = cell.cellIndex < 2 ? "old" : "new";
+});
+document.addEventListener("click", event => {
+  const cell = event.target.closest?.(".file-diff td.n[data-n]");
+  if (cell && isAll()) openNote(...selectedCells(cellOf(cell)))?.focus();
+});
+
+// The line between the two sides of the dialog.
+document.addEventListener("pointerdown", event => {
+  if (event.target.dataset?.divider === undefined) return;
+  const dialog = event.target.closest("dialog").getBoundingClientRect();
+  const move = own => root.style.setProperty("--side", `${Math.round(Math.max(360, Math.min(900, dialog.width - 380, own.clientX - dialog.left)))}px`);
+  event.target.setPointerCapture(event.pointerId);
+  event.target.addEventListener("pointermove", move);
+  event.target.addEventListener("pointerup", () => {
+    event.target.removeEventListener("pointermove", move);
+    localStorage.setItem("kartaro-side", root.style.getPropertyValue("--side"));
+  }, { once: true });
+});
+
 /** Opens the card of a list. */
 function openCard(item) {
   const address = $(".cover", item).href;
-  history.pushState(history.state, "", address);
-  go(address);
+  visit(address);
 }
 
 /** The card in Review that the keys change: the open card, or the card with the cursor. */
@@ -298,6 +652,7 @@ document.addEventListener("drop", event => {
 });
 
 document.addEventListener("change", event => {
+  if (event.target.matches("#layer [data-live] [name=target]")) return readLayer();
   const field = event.target;
   if (field.dataset?.attach !== undefined) {
     attach([...field.files]);
@@ -327,6 +682,8 @@ function paint() {
     card.toggleAttribute("data-selected", selection.has(card.dataset.card));
   }
   document.body.classList.toggle("selecting", selection.size > 0);
+  const merge = $("#selected-merge");
+  if (merge) merge.hidden = !$("li[data-selected][data-can-queue]");
   const text = $("#selected");
   if (text) text.textContent = `${selection.size} selected`;
 }
@@ -493,6 +850,21 @@ const actions = {
     shown.innerHTML = await reply.text();
     htmx.process(shown);
   },
+  code: () => {
+    choose("code-hidden", saved("code-hidden") ? "" : "true");
+    paintCode();
+  },
+  tab: value => {
+    root.toggleAttribute("data-code-tab", value === "code");
+    paintCode();
+  },
+  files: () => choose("files-hidden", saved("files-hidden") ? "" : "true"),
+  split: value => {
+    choose("split", value);
+    paintCode();
+  },
+  file: showFile,
+  "cancel-note": closeNote,
   discard: () => {
     for (const field of changedFields($("#card-form"))) {
       field.value = field.defaultValue;
@@ -510,12 +882,25 @@ document.addEventListener("click", event => {
     event.stopPropagation();
     return;
   }
+  const note = event.target.closest("[data-goto]");
+  if (note) goal = note.dataset.goto;
   const tab = event.target.closest(".tabs a");
   if (tab && showColumn(tab.dataset.column)) {
     event.preventDefault();
     event.stopPropagation();
   }
 }, true);
+
+// htmx prepares the links of a new page some ms after it shows. A click before that would load the full page, and the
+// texts of its fields would go away.
+document.addEventListener("click", event => {
+  const link = event.target.closest("a[href]");
+  if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const isPage = link.origin === location.origin && !link.target && !link.hasAttribute("download") && !link.closest("[hx-boost=false]");
+  if (!isPage || link.getAttribute("href").startsWith("#")) return;
+  event.preventDefault();
+  visit(link.href);
+});
 
 document.addEventListener("click", event => {
   const control = event.target.closest("[data-post]:not(form), [data-layer], [data-run], button[data-close]");
@@ -527,9 +912,10 @@ document.addEventListener("click", event => {
     if (control.closest("[data-selection]") && path === "/do/move") clearSelection();
     post(path, sent);
   }
-  const dialog = control.closest("#layer dialog");
-  if (dialog) dialog.close();
-  if (control.dataset.stay === undefined) closeMenus();
+  if (control.dataset.stay === undefined) {
+    control.closest("#layer dialog")?.close();
+    closeMenus();
+  }
   if (run) actions[run](value);
 });
 
@@ -554,20 +940,55 @@ document.addEventListener("submit", async event => {
   form.dataset.sending = "true";
   const result = await post(form.dataset.post, { ...values(form), ...Object.fromEntries(fields) });
   delete form.dataset.sending;
+  const layer = form.closest("#layer dialog");
+  if (layer?.dataset.live && (!result || result.stay)) {
+    if (result) layer.dataset.busy = "";
+    return readLayer(true);
+  }
+  if (result && form.matches(".note-form")) closeNote();
   // With an error, the text stays.
   if (!result) return form.id === "reply-form" && $("#reply").focus();
   // The server has these texts now. A text that the human typed after the click is a new change.
   changed?.forEach(([field, text]) => (field.defaultValue = text));
   [...form.elements].forEach(field => field.dataset.draft && !(changed && isChanged(field)) && sessionStorage.removeItem(field.dataset.draft));
   if (clear !== undefined) form.reset();
-  form.closest("#layer dialog")?.close();
+  if (form.dataset.post === "/do/queue" && !result.stay) clearSelection();
+  if (!result.stay) layer?.close();
   paintCard();
 }, true);
+
+// ---- The searches of the page. A search waits for the end of the text. When the human goes to another place before
+// that, for example to a card, the search does not take them away from it. The text shows its cards later.
+const SEARCHES = "form.filter, form.archive-search";
+let leftSearch = false;
+
+document.addEventListener("htmx:confirm", event => {
+  const { elt, triggeringEvent } = event.detail;
+  // `go` tells it for its own requests: htmx can send one of them again after a refresh.
+  if (elt.id === "live" || elt === document.body) return;
+  if (!elt.matches(SEARCHES)) leftSearch = true;
+  else if (leftSearch && triggeringEvent?.type === "input") event.preventDefault();
+});
+
+/** Sends the texts that waited behind a card. */
+function searchAgain() {
+  for (const form of $$(SEARCHES).filter(form => changedFields(form).length)) {
+    leftSearch = false;
+    htmx.trigger(form, "input");
+  }
+}
 
 // ---- Fields
 document.addEventListener("input", event => {
   const field = event.target;
+  if (field.form?.matches(SEARCHES)) leftSearch = false;
   const { find, list, draft } = field.dataset ?? {};
+  // This must be known before a new paint of the dialog.
+  if (field.dataset?.viewed !== undefined) {
+    viewed[field.checked ? "add" : "delete"](viewedKey(field.dataset.viewed));
+    if (!field.checked) field.closest("details").open = true;
+    return paintViewed(codeBox());
+  }
   // The search of a menu hides the items that do not match.
   if (find) {
     const text = field.value.trim().toLowerCase();
@@ -575,7 +996,8 @@ document.addEventListener("input", event => {
   }
   if (draft && isChanged(field)) sessionStorage.setItem(draft, field.value);
   else if (draft) sessionStorage.removeItem(draft);
-  if (field.closest(".card-dialog")) paintCard();
+  if (field.form?.matches(".note-form")) keepNote(field.form);
+  else if (field.closest(".card-dialog")) paintCard();
   if (list) loadRows(field, list);
   if (field.id === "filter") suggest(field);
 });

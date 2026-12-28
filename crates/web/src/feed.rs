@@ -9,6 +9,7 @@ use maud::{Html, html};
 use serde_json::json;
 
 use crate::address;
+use crate::git::Branches;
 use crate::markdown::{Links, render};
 use crate::question;
 use crate::shell::Page;
@@ -84,23 +85,23 @@ fn note_item(page: &Page, n: &Note) -> Html {
 }
 
 /// "To review": the cards in Review, in one list.
-pub(crate) fn review(page: &Page, board: &Board, runs: &Runs) -> Html {
+pub(crate) fn review(page: &Page, board: &Board, runs: &Runs, branches: &Branches) -> Html {
     let tasks = &board.columns[Status::Review.index()];
     html! {
         div.feed.wide {
             @if tasks.is_empty() {
                 (nothing("eye", "Nothing to review", "The cards that agents finish show here."))
             }
-            ul.cards.reviews { @for t in tasks { (review_item(page, t, runs)) } }
+            ul.cards.reviews { @for t in tasks { (review_item(page, t, runs, branches)) } }
         }
     }
 }
 
-fn review_item(page: &Page, t: &Task, runs: &Runs) -> Html {
+fn review_item(page: &Page, t: &Task, runs: &Runs, branches: &Branches) -> Html {
     let agents = runs.approvals.get(&t.id).map(Vec::as_slice);
     let approval = review::approval_line(agents, runs.progress.get(&t.id).map(Vec::as_slice));
     html! {
-        li.row id={ "review-" (t.id) } data-card=(t.reference) {
+        li.row id={ "review-" (t.id) } data-card=(t.reference) data-can-queue[branches.can_queue(t)] {
             (status_icon(t.status))
             div.about {
                 h3 {
@@ -119,7 +120,7 @@ fn review_item(page: &Page, t: &Task, runs: &Runs) -> Html {
                     "Request changes"
                 }
                 button.button type="button" title="Approve (Shift+A)" data-post="/do/approve"
-                    data-values=(json!({ "card": t.reference }).to_string()) { (icon("check")) "Approve" }
+                    data-values=(json!({ "card": t.reference }).to_string()) { (icon("check")) (branches.approve(t)) }
             }
         }
     }
