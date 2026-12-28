@@ -57,6 +57,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
 | `crates/core/src/config.rs` | `config.toml`. `config/gui.rs` has the `[gui]` section, `config/agents.rs` the agent CLIs. `prompts.rs` has the default prompts. |
 | `crates/cli/src/main.rs` | CLI commands. `args.rs` has their arguments, `watch.rs` has `kartaro watch`. |
+| `packaging/`, `scripts/package-*.sh` | The files of a release for each OS: the archives, the AppImage, the Windows installer, `Kartaro.app` and the Homebrew cask (`docs/development.md`). |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Plan with an agent: the draft of the cards. |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs, to continue an agent. |
 | `crates/core/src/models.rs` | The models and the profiles that the agent CLIs know. |

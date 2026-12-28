@@ -319,7 +319,7 @@ function renderMode() {
 
 const AFTER = [["#", "connect"], ["kartaro connect"], [""], ["#", "project"], ["cd ~/code/checkout"], ["kartaro project add checkout"], [""], ["#", "open"], ["kartaro"]];
 const SETUP = {
-  mac: ["brew install toninho09/tap/kartaro"],
+  mac: ["brew install --cask toninho09/tap/kartaro"],
   linux: ["curl -fsSL https://api.github.com/repos/toninho09/kartaro/releases/latest \\", "  | grep -o 'https://.*linux-gnu.tar.gz\"' | tr -d '\"' \\", "  | xargs curl -fL | tar -xz", "mkdir -p ~/.local/bin", "mv kartaro-*-linux-gnu/kartaro ~/.local/bin/"],
   windows: [["#", "download"], ["# https://github.com/toninho09/kartaro/releases"]],
   source: ["git clone https://github.com/toninho09/kartaro", "cd kartaro", "cargo install --path crates/cli"],
