@@ -20,20 +20,22 @@ const AGENT: &str = r#"
 say() { printf '%s\n' "$1"; }
 chunk() { say "{\"method\":\"session/update\",\"params\":{\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"$1\"}}}}"; }
 end() { say "{\"id\":$1,\"result\":{\"stopReason\":\"$2\"}}"; }
+models='"configOptions":[{"id":"m","category":"model","currentValue":"a","options":[{"value":"a"},{"value":"b"},{"value":"d"},{"value":"full"}]}]'
 commands() { [ -f "${0%/*}/commands" ] && say '{"method":"session/update","params":{"update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"compact","description":"d"}]}}}'; }
 say 'this is not JSON'
 while IFS= read -r line; do
   id=${line#*\"id\":}; id=${id%%,*}
   case "$line" in *'"method":"session/new"'*|*'"method":"session/load"'*) commands ;; esac
   case "$line" in *'"method":"session/prompt"'*) printf '%s\n' "$line" >> "${0%/*}/prompts" ;; esac
+  case "$line" in *'"method":"session/set_config_option"'*) printf '%s\n' "$line" >> "${0%/*}/config" ;; esac
   case "$line" in *'"method":"session/prompt"'*) echo "${KARTARO_MEMBER-none}" >> "${0%/*}/member" ;; esac
   # The words of the context of a member must not select an action.
   case "$line" in *'You are Ana'*) line="${line%%You are Ana*}${line#*before your memory.}" ;; esac
   case "$line" in
-    *'"method":"initialize"'*) say "{\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}" ;;
-    *'"method":"session/new"'*'"--talk"'*) talk=${line#*\"--talk\",\"}; talk=${talk%%\"*}; say "{\"id\":$id,\"result\":{\"sessionId\":\"talk-1\",\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"a\"}]}}" ;;
+    *'"method":"initialize"'*) printf '%s\n' "$line" >> "${0%/*}/initialize"; say "{\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true}}}" ;;
+    *'"method":"session/new"'*'"--talk"'*) talk=${line#*\"--talk\",\"}; talk=${talk%%\"*}; say "{\"id\":$id,\"result\":{\"sessionId\":\"talk-1\",$models}}" ;;
     *'"method":"session/load"'*'"--talk"'*) talk=${line#*\"--talk\",\"}; talk=${talk%%\"*}; chunk 'an old message'; o=; [ -f "${0%/*}/load-model" ] && o="\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"z\"}]"; say "{\"id\":$id,\"result\":{$o}}" ;;
-    *'"method":"session/new"'*) say "{\"id\":$id,\"result\":{\"sessionId\":\"talk-1\",\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"a\"}]}}" ;;
+    *'"method":"session/new"'*) say "{\"id\":$id,\"result\":{\"sessionId\":\"talk-1\",$models}}" ;;
     *'"method":"session/load"'*) chunk 'an old message'; say "{\"id\":$id,\"result\":{}}" ;;
     *'"method":"session/set_config_option"'*'"value":"full"'*) say "{\"id\":$id,\"result\":{\"configOptions\":[{\"id\":\"m\",\"category\":\"model\",\"currentValue\":\"full-1\"},{\"id\":\"e\",\"category\":\"thought_level\",\"currentValue\":\"low\"}]}}" ;;
     *'"method":"session/set_config_option"'*'"value":"high"'*) say "{\"id\":$id,\"result\":{\"configOptions\":[{\"id\":\"e\",\"category\":\"thought_level\",\"currentValue\":\"high\"}]}}" ;;
@@ -91,6 +93,7 @@ impl Board {
         // Claude asks with a form, `fake` with the MCP server.
         config.agent_commands.insert("claude".into(), command.clone());
         config.agent_commands.insert("pi".into(), command.clone());
+        config.agent_commands.insert("cursor-agent".into(), command.clone());
         config.agent_commands.insert("fake".into(), command);
         let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
         svc.create_project("api", "API").unwrap();
@@ -260,14 +263,38 @@ fn the_model_goes_to_the_agent() {
     b.wait_text(id, "hello");
     b.close(id, process);
 
+    let id = b.start(&choice("d"), "hi", false).unwrap();
+    b.exec(id).join().unwrap();
+    assert!(b.events(id).contains("the agent cannot take the model d: no such model"), "{}", b.events(id));
+
+    // The list of the agent does not have the model. Kartaro does not send it.
     let id = b.start(&choice("c"), "hi", false).unwrap();
     b.exec(id).join().unwrap();
-    assert!(b.events(id).contains("the agent cannot take the model c: no such model"), "{}", b.events(id));
+    assert!(b.events(id).contains("the agent cannot take the model c: its list has a, b, d, full"), "{}", b.events(id));
+    let config = std::fs::read_to_string(b.dir.join("config")).unwrap();
+    assert!(!config.contains("\"value\":\"c\""), "{config}");
 
     let effort = AgentChoice { effort: "high".into(), ..AgentChoice::of("fake") };
     let id = b.start(&effort, "hi", false).unwrap();
     b.exec(id).join().unwrap();
     assert!(b.events(id).contains("cannot take the effort high"), "{}", b.events(id));
+}
+
+#[test]
+fn cursor_gets_the_names_of_the_models_and_a_separate_effort() {
+    let mut b = Board::new("picker");
+    let initialize = |b: &Board| std::fs::read_to_string(b.dir.join("initialize")).unwrap();
+
+    let (id, process) = b.talk_with("cursor-agent", "hi", false);
+    b.wait_text(id, "hello");
+    b.close(id, process);
+    assert!(initialize(&b).contains("\"_meta\":{\"parameterizedModelPicker\":true}"), "{}", initialize(&b));
+
+    let (id, process) = b.talk_with("fake", "hi", false);
+    b.wait_text(id, "hello");
+    b.close(id, process);
+    let last = initialize(&b).lines().last().unwrap().to_string();
+    assert!(!last.contains("parameterizedModelPicker"), "{last}");
 }
 
 /// The `setup` events of a conversation.

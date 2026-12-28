@@ -13,7 +13,7 @@ Humans use a native GUI (GPUI). Agents use MCP. Both use the same SQLite file.
 | `kartaro-mcp` | `crates/mcp` | MCP server over stdio (`rmcp`), text replies. | core |
 | `kartaro-app` | `crates/app` | What each interface for a human needs, with no user interface: the content of the views, the flows, the notices (A-45). | core |
 | `kartaro-gui` | `crates/gui` | GPUI app and notifications. On macOS also the menu bar item and the Dock badge, on Linux the tray icon. | core, app, `gpui`, `gpui-component`, `objc2-app-kit`, `ksni` |
-| `kartaro-web` | `crates/web` | The web interface of `kartaro serve` (P-146, P-148). See [web.md](web.md). | core, app, `axum`, `maud`, `markdown`, `tree-sitter-highlight` |
+| `kartaro-web` | `crates/web` | The web interface of `kartaro serve` (P-151, P-148). See [web.md](web.md). | core, app, `axum`, `maud`, `markdown`, `tree-sitter-highlight` |
 | `kartaro` | `crates/cli` | The binary. `clap` commands. | core, mcp, gui, web |
 
 `kartaro-core` has no GPUI dependency. The core and MCP tests compile without the GUI.
@@ -150,7 +150,7 @@ The runs of Codex and Antigravity CLI did not use "Skip permissions".
 ```
 
 - `kartaro` with no command opens the GUI.
-- `kartaro serve` is one more process that opens the same database. It serves the web interface on `127.0.0.1` (P-146), and it runs the dispatcher (P-149).
+- `kartaro serve` is one more process that opens the same database. It serves the web interface on `127.0.0.1` (P-151), and it runs the dispatcher (P-149).
 - Each agent CLI starts its own `kartaro mcp` process. In the sandbox, this process only relays to `kartaro mcp-serve` (M-41).
 - There is no permanent server process. The GUI can be closed. Agents still work.
 - Each step of the dispatcher, in the GUI, in `kartaro work` or in `kartaro serve`, collects the external alerts and starts `kartaro alert-exec` when one is due. The step does not wait for the command. With the three closed, no alert goes out.

@@ -243,7 +243,7 @@ fn restore(path: &Path, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Shows the board in a browser until the process stops (P-146).
+/// Shows the board in a browser until the process stops (P-151).
 fn serve(db: &Path, port: u16, show_token: bool) -> Result<()> {
     let home = db::home_dir();
     let (token, new) = kartaro_web::token(&home)?;

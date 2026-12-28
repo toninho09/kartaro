@@ -3684,7 +3684,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3700,7 +3700,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-app"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "kartaro-core",
  "rusqlite",
@@ -3710,7 +3710,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-core"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "aws-lc-rs",
  "dunce",
@@ -3730,7 +3730,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-gui"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "alacritty_terminal",
  "anyhow",
@@ -3755,7 +3755,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-mcp"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "jiff 1.1.1",
@@ -3770,7 +3770,7 @@ dependencies = [
 
 [[package]]
 name = "kartaro-web"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "anyhow",
  "axum",

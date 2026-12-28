@@ -1,4 +1,4 @@
-//! The web interface (P-146). The HTML comes from the server, and htmx puts the new parts in the page.
+//! The web interface (P-151). The HTML comes from the server, and htmx puts the new parts in the page.
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};

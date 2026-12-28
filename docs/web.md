@@ -1,6 +1,6 @@
 # Web interface
 
-`kartaro serve` shows the board in a browser (P-146). You can work on the cards and talk to the agents there (P-148). Code: `crates/web`.
+`kartaro serve` shows the board in a browser (P-151). You can work on the cards and talk to the agents there (P-148). Code: `crates/web`.
 
 ## Start
 

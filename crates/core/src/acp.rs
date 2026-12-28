@@ -192,7 +192,11 @@ impl<'a> Talk<'a> {
     fn open(&mut self, choice: &AgentChoice, old: &str, folder: &Path) -> Result<(), End> {
         let client = json!({"name": "kartaro", "title": "Kartaro", "version": env!("CARGO_PKG_VERSION")});
         self.asks = Asks::of(&choice.agent);
-        let able = if self.asks == Asks::Form { json!({"elicitation": {"form": {}}}) } else { json!({}) };
+        let mut able = if self.asks == Asks::Form { json!({"elicitation": {"form": {}}}) } else { json!({}) };
+        // Cursor has one value for each model with each effort. This flag gives the names of the models and a separate effort (P-46, P-146).
+        if choice.agent == "cursor-agent" {
+            able["_meta"] = json!({"parameterizedModelPicker": true});
+        }
         let init = json!({"protocolVersion": 1, "clientCapabilities": able, "clientInfo": client});
         let agent = self.call("initialize", init)?;
         if agent["protocolVersion"] != 1 {
@@ -241,7 +245,11 @@ impl<'a> Talk<'a> {
             let Some(at) = options.iter().position(|o| o["category"] == category) else {
                 return Err(End::Failed(format!("the agent cannot take the {name} {value}")));
             };
-            let value = full_value(&options[at]["options"], value).to_string();
+            let Some(full) = full_value(&options[at]["options"], value) else {
+                let list = values(&options[at]["options"]).join(", ");
+                return Err(End::Failed(format!("the agent cannot take the {name} {value}: its list has {list}")));
+            };
+            let value = full.to_string();
             if options[at]["currentValue"] == value {
                 continue;
             }
@@ -629,22 +637,29 @@ fn error_text(error: &Value) -> String {
     }
 }
 
-/// The value of an option with the name `name`. Junie puts the provider before the name of a model, for
-/// example `v1:12:jetbrains-ai:gpt-6`, and has the values in groups.
-fn full_value<'a>(options: &'a Value, name: &'a str) -> &'a str {
-    let list = options.as_array().into_iter().flatten();
-    let values: Vec<&str> = list
+/// The value of an option with the name `name`. `None` when the option has a list and `name` is not in it.
+/// Junie puts the provider before the name of a model, for example `v1:12:jetbrains-ai:gpt-6`, and has the values in groups.
+fn full_value<'a>(options: &'a Value, name: &'a str) -> Option<&'a str> {
+    let list = values(options);
+    if list.is_empty() || list.contains(&name) {
+        return Some(name);
+    }
+    let mut found = list.into_iter().filter(|v| v.strip_suffix(name).is_some_and(|start| start.ends_with(':')));
+    match (found.next(), found.next()) {
+        (Some(value), None) => Some(value),
+        _ => None,
+    }
+}
+
+/// The `value` of each option of a list. The options can be in groups.
+fn values(options: &Value) -> Vec<&str> {
+    options
+        .as_array()
+        .into_iter()
+        .flatten()
         .flat_map(|o| o["options"].as_array().map_or(std::slice::from_ref(o), Vec::as_slice))
         .filter_map(|o| o["value"].as_str())
-        .collect();
-    if values.contains(&name) {
-        return name;
-    }
-    let mut found = values.into_iter().filter(|v| v.strip_suffix(name).is_some_and(|start| start.ends_with(':')));
-    match (found.next(), found.next()) {
-        (Some(value), None) => value,
-        _ => name,
-    }
+        .collect()
 }
 
 /// The names in an `available_commands_update`. `None` for another update.
@@ -722,11 +737,12 @@ mod tests {
             {"group": "b", "options": [{"value": "v1:y:two"}]},
             {"value": "plain"},
         ]);
-        let value = |name| full_value(&options, name).to_string();
-        assert_eq!([value("gpt-6"), value("mix"), value("plain")], ["v1:x:gpt-6", "mix", "plain"]);
-        // Not sure, or not known: the agent gives the error.
-        assert_eq!([value("two"), value("pt-6")], ["two", "pt-6"]);
-        assert_eq!(full_value(&Value::Null, "a"), "a");
+        let value = |name| full_value(&options, name);
+        assert_eq!([value("gpt-6"), value("mix"), value("plain")], [Some("v1:x:gpt-6"), Some("mix"), Some("plain")]);
+        // Two values end with the name, or the list does not have the name: the start fails.
+        assert_eq!([value("two"), value("pt-6")], [None, None]);
+        // No list: the option takes any value.
+        assert_eq!(full_value(&Value::Null, "a"), Some("a"));
     }
 
     #[test]

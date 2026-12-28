@@ -2,7 +2,7 @@
 
 ## P-01 — Kanban for humans and agents, with a native GUI
 
-- **Date**: 2026-12-19 · **Status**: Accepted, changed in part by P-146 (a web interface next to the GUI)
+- **Date**: 2026-12-19 · **Status**: Accepted, changed in part by P-151 (a web interface next to the GUI)
 - **Decision**: Make a kanban board like [kanzo](https://github.com/emanuele-em/kanzo). Use a native GPUI GUI, not a web UI. The board is the interface between AI agents and humans.
 - **Reason**: Performance is a requirement. MCP is part of the core from the start.
 
@@ -958,11 +958,12 @@
 - **Reason**: Decision of the human (2026-12-27). The members have different work, so one reserve agent for the project is not correct for all of them.
 - **Consequence**: `team_members.reserve` has the choice. `find_reserve` in `crates/core/src/service_workflow.rs` selects the agent, for the cards and the schedules. See [business-rules/workflow.md](../business-rules/workflow.md).
 
-## P-146 — A web interface next to the native GUI
+## P-146 — Cursor CLI through ACP: the names of the models and a separate effort
 
-- **Decision** (2026-12-27): `kartaro serve` shows the projects, the board and the cards in a browser. This changes P-01: the native GUI stays the main interface. The first version only reads: it changes no card, marks no card as seen and starts no agent. The server makes the HTML in Rust (`axum`, `maud`), and htmx puts the changes in the page.
-- **Reason**: Request of the human (2026-12-27): use the board from another computer, alone, with the native GUI still in use. HTML from the server uses the Rust types directly. A client in WebAssembly needs a second model with JSON, because the core uses SQLite, git and processes.
-- **Consequence**: One binary has the two interfaces, and it needs no other file. The code that they share is in `kartaro-app` (A-45). See [web.md](../web.md).
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: In ACP, Kartaro sends `clientCapabilities._meta.parameterizedModelPicker: true` only to `cursor-agent`. Then Cursor CLI gives the names of the models and a separate option for the effort. When an option of an agent has a list and the value of the human is not in it, the start fails and the error shows the list. Kartaro does not send the value. An option with no list takes any value.
+- **Reason**: Report of a user (2026-12-28): `the agent cannot take the model glm-5p3-max: invalid params: invalid model value`. Without the flag, Cursor CLI (2026.12.23) gives one value for each model with each effort, and no option for the effort. Kartaro sent names that the agent did not know, and the error of the agent did not show the valid values.
+- **Consequence**: `Talk::open` in `crates/core/src/acp.rs` sets the flag. `full_value` returns `None` for a value that is not in a list. The flag has no test with the real Cursor CLI (`pending.md`).
 
 ## P-147 — The web interface always needs a token and listens only on this computer
 
@@ -972,8 +973,8 @@
 
 ## P-148 — The web interface becomes the same as the GUI
 
-- **Decision** (2026-12-28): The browser gets the board, the cards, the code, the agents, the plans and the settings of the GUI, on a computer and on a phone. A phone shows one column at a time and moves a card with a menu. The terminals, the floating window, the tray icon and the global shortcut stay only in the GUI. The human writes from the browser with the same rules as in the GUI. The work goes in parts, and [web.md](../web.md) tells what works now. This changes the part "only reads" of P-146.
-- **Reason**: Request of the human (2026-12-28). HTML from the server (P-146) continues: a client in WebAssembly needs a new model for the data, and a terminal in a browser gives a shell to each person with the login.
+- **Decision** (2026-12-28): The browser gets the board, the cards, the code, the agents, the plans and the settings of the GUI, on a computer and on a phone. A phone shows one column at a time and moves a card with a menu. The terminals, the floating window, the tray icon and the global shortcut stay only in the GUI. The human writes from the browser with the same rules as in the GUI. The work goes in parts, and [web.md](../web.md) tells what works now. This changes the part "only reads" of P-151.
+- **Reason**: Request of the human (2026-12-28). HTML from the server (P-151) continues: a client in WebAssembly needs a new model for the data, and a terminal in a browser gives a shell to each person with the login.
 - **Consequence**: A change of the interface now has two places. The login is worth more, because it can approve and delete. The tunnel stays the main protection (P-147).
 
 ## P-149 — `kartaro serve` starts the agents of the workflows
@@ -987,3 +988,9 @@
 - **Decision** (2026-12-28): The browser only shows the commands of the agents, the custom agent, the check and setup commands, the alert command, the shell, the sandbox and "Run without permission questions". The server refuses a write of these values. All the other settings change in the browser.
 - **Reason**: Choice of the human (2026-12-28). A person with the login could write a command that runs with the access of the human. "Run without permission questions" changes the command of an agent and removes a protection, so it follows the same rule.
 - **Consequence**: The first setup of a headless agent needs the app or `config.toml`. The names of agents, branches and folders from the browser must be ones that Kartaro knows, because it gives them to a program.
+
+## P-151 — A web interface next to the native GUI
+
+- **Decision** (2026-12-27): `kartaro serve` shows the projects, the board and the cards in a browser. This changes P-01: the native GUI stays the main interface. The first version only reads: it changes no card, marks no card as seen and starts no agent. The server makes the HTML in Rust (`axum`, `maud`), and htmx puts the changes in the page.
+- **Reason**: Request of the human (2026-12-27): use the board from another computer, alone, with the native GUI still in use. HTML from the server uses the Rust types directly. A client in WebAssembly needs a second model with JSON, because the core uses SQLite, git and processes.
+- **Consequence**: One binary has the two interfaces, and it needs no other file. The code that they share is in `kartaro-app` (A-45). See [web.md](../web.md).
