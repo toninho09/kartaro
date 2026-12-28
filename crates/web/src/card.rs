@@ -5,7 +5,6 @@ use kartaro_app::palette;
 use kartaro_core::{Comment, Error, TaskDetail, age};
 use maud::{Html, html};
 
-use crate::address;
 use crate::shell::Page;
 use crate::theme;
 use crate::ui::{avatar, icon, priority_bars, status_icon};
@@ -14,7 +13,7 @@ use crate::ui::{avatar, icon, priority_bars, status_icon};
 pub(crate) fn dialog(page: &Page, reference: &str) -> Result<(String, Html), Error> {
     let d = page.svc.task_detail(reference)?;
     let t = &d.task;
-    let close = page.params.href(&address::project(&t.project));
+    let close = page.href(&page.params);
     let html = html! {
         // `app.js` opens it over the page. Escape follows the link "Close".
         dialog #card.dialog data-modal aria-labelledby="card-title" {

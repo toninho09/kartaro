@@ -328,3 +328,10 @@
 - **Decision**: `kartaro-app` has the colors (`palette.rs`, `themes/kartaro.json`) and the names, texts and icons of the marks of a card (`marks.rs`). A color is a number, and an icon is the name of a file of Lucide. The GUI makes the types of GPUI from them, and the web makes `theme.css`. In the browser, idiomorph changes only the parts of a page that are different.
 - **Reason**: The human wants the same interface in the browser (2026-12-28). A copy of the colors and the texts becomes different with time. A replacement of the full content closed the menus and removed the text of a field at each change of the board.
 - **Consequence**: A new color or mark goes in `kartaro-app`. The layout still has two sources: GPUI and CSS.
+
+## A-48: The browser sends each write to one address and reads the page again
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: A write is `POST /do/<action>` with the fields of a form. The reply is JSON: a toast, an error, or the next address. Then the page reads its address again, as for a change of another process. The menus and the short dialogs come from `GET /layer/<name>` and stay outside of the part that changes. The Undo stack belongs to one login.
+- **Reason**: One path for all the changes: the page cannot show a state that the database does not have. A new page during a menu or a form must not close it. Two browsers must not revert the changes of each other.
+- **Consequence**: Each write costs one more read of the page. A drag moves the card at once, and the next page corrects its place.

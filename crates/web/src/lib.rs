@@ -5,23 +5,26 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context;
-use axum::Router;
 use axum::extract::{Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
-use kartaro_core::config::{self, Config};
+use axum::{Extension, Router};
+use kartaro_core::config::{self, Config, ThemeChoice};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::{Error, Service};
 use tokio::sync::watch;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::WatchStream;
 
+mod actions;
 mod address;
 mod board;
 mod card;
+mod command;
+mod layer;
 mod login;
 mod pool;
 mod projects;
@@ -47,6 +50,17 @@ struct App {
 }
 
 type Shared = State<Arc<App>>;
+
+/// The cookie of the theme. Each browser has its own.
+const THEME: &str = "kartaro_theme";
+
+/// The browser that sends a request.
+#[derive(Clone)]
+struct Browser {
+    session: Arc<login::Session>,
+    /// `None` = the theme of `config.toml`.
+    theme: Option<ThemeChoice>,
+}
 
 /// Serves the board of the database `db` on this computer until the process ends. `ready` gets the address.
 pub fn serve(db: &Path, home: &Path, port: u16, ready: impl FnOnce(SocketAddr)) -> anyhow::Result<()> {
@@ -78,6 +92,8 @@ pub fn router(db: &Path, home: &Path, token: String) -> Result<Router, Error> {
         .route("/events", get(events))
         .route("/login", post(login::login))
         .route("/assets/{file}", get(asset))
+        .merge(actions::routes())
+        .merge(layer::routes())
         .fallback(async || problem(StatusCode::NOT_FOUND, "This page does not exist."))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
         .with_state(app))
@@ -106,13 +122,17 @@ fn own_origin(headers: &HeaderMap) -> bool {
 }
 
 /// Asks for the login, refuses a write from another page, and puts the headers of the security in each reply.
-async fn guard(State(app): Shared, request: Request, next: Next) -> Response {
+async fn guard(State(app): Shared, mut request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let open = path == "/login" || path.starts_with("/assets/");
     let reads = matches!(*request.method(), Method::GET | Method::HEAD);
     let mut response = if !reads && !own_origin(request.headers()) {
         problem(StatusCode::FORBIDDEN, "The request does not come from a page of this server.")
-    } else if open || app.login.allows(request.headers()) {
+    } else if open {
+        next.run(request).await
+    } else if let Some(session) = app.login.session(request.headers()) {
+        let theme = login::cookie(request.headers(), THEME).and_then(actions::theme_of);
+        request.extensions_mut().insert(Browser { session, theme });
         next.run(request).await
     } else {
         login::ask(None)
@@ -130,20 +150,23 @@ async fn guard(State(app): Shared, request: Request, next: Next) -> Response {
 /// Runs `read` on a thread that can block, and makes the reply from its page.
 async fn page(
     app: Arc<App>,
+    browser: Browser,
     read: impl FnOnce(&Service, &Config) -> Result<maud::Html, Error> + Send + 'static,
 ) -> Response {
     let work = tokio::task::spawn_blocking(move || {
         // An error in the file is a message of the board. Here the defaults are sufficient.
-        let config = config::read(&app.home).or_log("config.load").unwrap_or_default();
+        let mut config = config::read(&app.home).or_log("config.load").unwrap_or_default();
+        config.gui.theme = browser.theme.unwrap_or(config.gui.theme);
         app.pool.read(|svc| read(svc, &config))
     });
     match work.await {
         Ok(Ok(page)) => Html(page.into_string()).into_response(),
         Ok(Err(Error::NotFound(e))) => problem(StatusCode::NOT_FOUND, &e),
-        Ok(Err(e)) => {
+        Ok(Err(e @ Error::Db(_))) => {
             journal::error("web.page", "", &e);
             problem(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())
         }
+        Ok(Err(e)) => problem(StatusCode::UNPROCESSABLE_ENTITY, &e.to_string()),
         Err(e) => {
             journal::error("web.page", "", &e);
             problem(StatusCode::INTERNAL_SERVER_ERROR, "The page has an error. The service log has more data.")
@@ -155,23 +178,33 @@ fn problem(status: StatusCode, text: &str) -> Response {
     (status, Html(shell::problem(text).into_string())).into_response()
 }
 
-async fn all_projects(State(app): Shared) -> Response {
-    page(app, projects::page).await
+type Who = Extension<Browser>;
+
+/// "All projects", or a view of the cards of all the projects.
+async fn all_projects(State(app): Shared, Extension(who): Who, Query(params): Query<Params>) -> Response {
+    page(app, who, move |svc, config| board::page(svc, config, params, None, |_| Ok(None))).await
 }
 
-async fn project(State(app): Shared, UrlPath(key): UrlPath<String>, Query(params): Query<Params>) -> Response {
-    page(app, move |svc, config| board::page(svc, config, params, &key, |_| Ok(None))).await
+async fn project(
+    State(app): Shared,
+    Extension(who): Who,
+    UrlPath(key): UrlPath<String>,
+    Query(params): Query<Params>,
+) -> Response {
+    page(app, who, move |svc, config| board::page(svc, config, params, Some(&key), |_| Ok(None))).await
 }
 
 /// The dialog of a card, over its board.
 async fn card(
     State(app): Shared,
+    Extension(who): Who,
     UrlPath((key, number)): UrlPath<(String, i64)>,
     Query(params): Query<Params>,
 ) -> Response {
-    page(app, move |svc, config| {
+    page(app, who, move |svc, config| {
         let reference = format!("{key}#{number}");
-        board::page(svc, config, params, &key, |page| card::dialog(page, &reference).map(Some))
+        let under = (!params.all).then_some(key.as_str());
+        board::page(svc, config, params, under, |page| card::dialog(page, &reference).map(Some))
     })
     .await
 }

@@ -1,8 +1,8 @@
 //! The connections to the database. Each read has a connection of its own, so a slow page does not stop the
-//! other pages.
+//! other pages. All the writes use one connection.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use kartaro_core::{Error, Service};
 
@@ -12,12 +12,13 @@ const KEPT: usize = 4;
 pub(crate) struct Pool {
     db: PathBuf,
     free: Mutex<Vec<Service>>,
+    writer: Mutex<Service>,
 }
 
 impl Pool {
     pub(crate) fn new(db: PathBuf) -> Result<Self, Error> {
-        let first = Service::open(&db)?;
-        Ok(Self { db, free: Mutex::new(vec![first]) })
+        let (first, writer) = (Service::open(&db)?, Service::open(&db)?);
+        Ok(Self { db, free: Mutex::new(vec![first]), writer: Mutex::new(writer) })
     }
 
     /// Runs `read` with a connection. It blocks the thread.
@@ -35,9 +36,19 @@ impl Pool {
         result
     }
 
-    fn free(&self) -> std::sync::MutexGuard<'_, Vec<Service>> {
-        self.free.lock().unwrap_or_else(PoisonError::into_inner)
+    /// Runs `write` after the writes before it. It blocks the thread.
+    pub(crate) fn write<T>(&self, write: impl FnOnce(&mut Service) -> T) -> T {
+        write(&mut lock(&self.writer))
     }
+
+    fn free(&self) -> MutexGuard<'_, Vec<Service>> {
+        lock(&self.free)
+    }
+}
+
+/// A panic of another request does not stop the server.
+pub(crate) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
@@ -54,6 +65,8 @@ mod tests {
         assert_eq!(pool.free().len(), 2);
         assert!(pool.read(|svc| svc.project("none")).is_err());
         assert_eq!(pool.free().len(), 2);
+        pool.write(|svc| svc.create_project("api", "API")).unwrap();
+        assert_eq!(pool.read(|svc| svc.list_projects()).unwrap().len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

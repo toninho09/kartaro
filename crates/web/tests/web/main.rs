@@ -16,6 +16,9 @@ use kartaro_core::*;
 use tokio_stream::StreamExt;
 use tower::ServiceExt;
 
+mod board;
+mod writes;
+
 const TOKEN: &str = "the-token";
 const SCRIPT: &str = "<script>alert(1)</script>";
 
@@ -92,6 +95,42 @@ impl Bench {
 
     async fn get(&self, path: &str) -> Reply {
         self.send(self.request(path)).await
+    }
+
+    fn sql(&self, sql: &str) {
+        rusqlite::Connection::open(self.dir.join("kartaro.db")).unwrap().execute_batch(sql).unwrap();
+    }
+
+    /// Sends the values of a write from a page of `origin`.
+    async fn act_from(&self, origin: Option<&str>, path: &str, values: &[(&str, &str)]) -> Reply {
+        let mut request = Request::post(path)
+            .header("cookie", &self.cookie)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .header("host", "localhost:4780");
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        let body = serde_urlencoded::to_string(values).unwrap();
+        self.send(request.body(Body::from(body)).unwrap()).await
+    }
+
+    async fn act(&self, path: &str, values: &[(&str, &str)]) -> Reply {
+        self.act_from(Some("http://localhost:4780"), path, values).await
+    }
+
+    /// A write that must work.
+    async fn done(&self, path: &str, values: &[(&str, &str)]) -> serde_json::Value {
+        let reply = self.act(path, values).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path} {values:?}: {}", reply.text);
+        serde_json::from_str(&reply.text).unwrap()
+    }
+
+    /// The error of a write that must not work.
+    async fn refused(&self, path: &str, values: &[(&str, &str)]) -> String {
+        let reply = self.act(path, values).await;
+        assert!(reply.status.is_client_error(), "{path} {values:?}: {} {}", reply.status, reply.text);
+        let value: serde_json::Value = serde_json::from_str(&reply.text).unwrap();
+        value["error"].as_str().unwrap().to_string()
     }
 
     async fn post(&self, token: &str, proto: &str) -> Reply {
@@ -229,9 +268,11 @@ async fn the_filter_and_the_columns_of_the_config() {
         b.s.update_task(&Actor::Human, &format!("api#{}", i + 3), up).unwrap();
     }
     // Archived is a strip until the human opens it.
-    assert!(!b.get("/p/api").await.text.contains("The last 10 cards."));
-    let open = b.get("/p/api?open=archived").await.text;
-    assert!(open.contains("The last 10 cards.") && open.contains("Collapse column"), "{open}");
+    assert!(!b.get("/p/api").await.text.contains("The last 10 archived cards."));
+    let open = b.get("/p/api?columns=archived").await.text;
+    assert!(open.contains("The last 10 archived cards.") && open.contains("Collapse column"), "{open}");
+    let found = b.get("/p/api?columns=archived&archive=old+1").await.text;
+    assert!(found.contains("3 of 12 archived cards match."), "{found}");
     std::fs::write(b.dir.join("config.toml"), "[gui.columns]\napi = [\"todo\"]\n").unwrap();
     let board = b.get("/p/api").await.text;
     assert!(board.contains("col-todo") && !board.contains("col-review"), "{board}");

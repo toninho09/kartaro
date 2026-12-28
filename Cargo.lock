@@ -3777,6 +3777,7 @@ dependencies = [
  "kartaro-app",
  "kartaro-core",
  "maud",
+ "rusqlite",
  "serde",
  "serde_json",
  "serde_urlencoded",

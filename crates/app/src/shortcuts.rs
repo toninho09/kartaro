@@ -44,7 +44,7 @@ pub const SECTIONS: &[Section] = &[
             Row {
                 keys: &["secondary-1", "secondary-9"],
                 text: "Open the project 1 to 9 of the switcher",
-                web: Web::Keys(&["1", "9"]),
+                web: Web::Keys(&["1 – 9"]),
             },
             row(&["shift-a"], "Approve the card in Review"),
             row(&["shift-r"], "Request changes on the card in Review"),

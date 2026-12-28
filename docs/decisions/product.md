@@ -969,3 +969,9 @@
 - **Decision** (2026-12-27): Each page needs a login with the token of `secrets.toml` (`web_token`), also on `localhost`. The server listens only on `127.0.0.1`, with no option for another address. The access from outside goes through SSH or Tailscale. The browser gets a random session, not the token.
 - **Reason**: The board starts processes on the computer of the human. The sandbox keeps the network open, so an agent can open the port, but it cannot read the data folder. A tunnel gives the encryption, and Kartaro does not have to keep certificates.
 - **Consequence**: A session ends when the server stops. The command prints the host `kartaro.localhost`, because a browser sends a cookie to all the ports of a host name. See [web.md](../web.md#security).
+
+## P-148 — The web interface becomes the same as the GUI
+
+- **Decision** (2026-12-28): The browser gets the board, the cards, the code, the agents, the plans and the settings of the GUI, on a computer and on a phone. A phone shows one column at a time and moves a card with a menu. The terminals, the floating window, the tray icon and the global shortcut stay only in the GUI. The human writes from the browser with the same rules as in the GUI. The work goes in parts, and [web.md](../web.md) tells what works now. This changes the part "only reads" of P-146.
+- **Reason**: Request of the human (2026-12-28). HTML from the server (P-146) continues: a client in WebAssembly needs a new model for the data, and a terminal in a browser gives a shell to each person with the login.
+- **Consequence**: A change of the interface now has two places. The login is worth more, because it can approve and delete. The tunnel stays the main protection (P-147).

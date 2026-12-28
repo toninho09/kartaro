@@ -36,9 +36,10 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 ## Web interface
 
-Open points of the first version (P-146).
+Open points of the web interface (P-146, P-148).
 
-- Write from the browser: move a card, comment, answer a question, approve. The flows are in `kartaro-app`. A request that writes needs a check of its origin. **missing**.
+- Change a card in its dialog, comment, answer a question, approve, merge. The board, the menus and the palette write. **missing**.
+- The plans, the schedules, the costs, the issues and the settings in the browser. `kartaro serve` starts no agent. **missing**.
 - The conversations of the agents (ACP) in the browser. `crates/app/src/conversation.rs` reads them. The terminals stay in the GUI. **missing**.
 - Markdown, the images and the code rounds on the page of a card. **missing**.
 - Notifications in the browser, and the choice of a folder for a new project. **missing**.

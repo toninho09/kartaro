@@ -230,6 +230,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-45 | 2026-12-27 | Accepted | The code that the interfaces share is in `kartaro-app`. |
 | A-46 | 2026-12-27 | Accepted | A save of `config.toml` writes only the changed values. |
 | A-47 | 2026-12-28 | Accepted | One source for the look of the two interfaces. |
+| A-48 | 2026-12-28 | Accepted | The browser sends each write to one address and reads the page again. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |
@@ -471,3 +472,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-145 | 2026-12-27 | Accepted | A member can have its own reserve agent; it comes before the one of the project. |
 | P-146 | 2026-12-27 | Accepted | A web interface next to the native GUI, first to read only. |
 | P-147 | 2026-12-27 | Accepted | The web interface always needs a token and listens only on this computer. |
+| P-148 | 2026-12-28 | Accepted | The web interface becomes the same as the GUI. |

@@ -4,6 +4,7 @@ use kartaro_app::{marks, palette};
 use kartaro_core::{HUMAN, Project, Status};
 use maud::{Html, html};
 
+use crate::command::Run;
 use crate::theme;
 
 pub(crate) const ICONS: &str = include_str!("../assets/icons.svg");
@@ -79,6 +80,24 @@ pub(crate) fn all_mark() -> Html {
     html! { span class="project-mark all" aria-hidden="true" { (icon("layers")) } }
 }
 
+/// A key of the keyboard. `style.css` writes the name of `.mod`: Ctrl, or the command key on macOS.
+pub(crate) fn key(keys: &str) -> Html {
+    let (secondary, rest) = keys.strip_prefix("secondary-").map_or((false, keys), |rest| (true, rest));
+    let (shift, rest) = rest.strip_prefix("shift-").map_or((false, rest), |rest| (true, rest));
+    let name = match rest {
+        "up" => "↑".to_string(),
+        "down" => "↓".to_string(),
+        _ if rest.contains(' ') => rest.to_string(),
+        _ => rest.chars().take(1).flat_map(char::to_uppercase).chain(rest.chars().skip(1)).collect(),
+    };
+    html! { kbd { @if secondary { span.mod {} } @if shift { "Shift+" } (name) } }
+}
+
+/// A row of a menu.
+pub(crate) fn menu_row(mark: &str, label: &str, run: &Run) -> Html {
+    run.row("menu-item", html! { (icon(mark)) span.name { (label) } })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +114,15 @@ mod tests {
         for name in kartaro_core::PROJECT_ICONS {
             assert!(icon(name).into_string().contains(name));
         }
+    }
+
+    #[test]
+    fn a_key_has_the_name_of_the_keyboard() {
+        assert_eq!(key("secondary-z").into_string(), "<kbd><span class=\"mod\"></span>Z</kbd>");
+        assert_eq!(key("shift-a").into_string(), "<kbd>Shift+A</kbd>");
+        assert_eq!(key("enter").into_string(), "<kbd>Enter</kbd>");
+        assert_eq!(key("h j k l").into_string(), "<kbd>h j k l</kbd>");
+        assert_eq!(key("up").into_string(), "<kbd>↑</kbd>");
     }
 
     #[test]

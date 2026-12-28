@@ -3,17 +3,20 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use axum::Form;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
+use kartaro_app::undo::UndoStack;
 use kartaro_core::secrets::{self, Secret};
 use kartaro_core::{Error, platform};
 use subtle::ConstantTimeEq;
 
+use crate::pool::lock;
 use crate::{App, shell};
 
 const COOKIE: &str = "kartaro_session";
@@ -42,7 +45,37 @@ fn random() -> Result<String, Error> {
 /// server of an agent. So the cookie has a random text and not the token, and it ends with this process.
 pub(crate) struct Login {
     token: String,
-    sessions: Mutex<HashMap<String, Instant>>,
+    sessions: Mutex<HashMap<String, Arc<Session>>>,
+}
+
+/// A browser with a login.
+pub(crate) struct Session {
+    start: Instant,
+    /// The changes that Undo reverts. Each login has its own.
+    undo: Mutex<UndoStack>,
+    batches: AtomicU64,
+}
+
+impl Session {
+    fn is_valid(&self) -> bool {
+        self.start.elapsed() < MAX_AGE
+    }
+
+    pub(crate) fn undo(&self) -> MutexGuard<'_, UndoStack> {
+        lock(&self.undo)
+    }
+
+    /// The number of a new batch operation (`UndoStack`).
+    pub(crate) fn batch(&self) -> u64 {
+        self.batches.fetch_add(1, Ordering::Relaxed)
+    }
+}
+
+/// The value of the cookie `name`.
+pub(crate) fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    let cookies = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok());
+    let mut pairs = cookies.flat_map(|value| value.split(';')).filter_map(|pair| pair.trim().split_once('='));
+    pairs.find(|(own, _)| *own == name).map(|(_, value)| value)
 }
 
 impl Login {
@@ -50,12 +83,10 @@ impl Login {
         Self { token, sessions: Mutex::default() }
     }
 
-    /// `true` when the request has the cookie of a login.
-    pub(crate) fn allows(&self, headers: &HeaderMap) -> bool {
-        let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        let cookies = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok());
-        let mut pairs = cookies.flat_map(|value| value.split(';')).filter_map(|pair| pair.trim().split_once('='));
-        pairs.any(|(name, id)| name == COOKIE && sessions.get(id).is_some_and(|start| start.elapsed() < MAX_AGE))
+    /// The login of the request.
+    pub(crate) fn session(&self, headers: &HeaderMap) -> Option<Arc<Session>> {
+        let session = lock(&self.sessions).get(cookie(headers, COOKIE)?).cloned();
+        session.filter(|session| session.is_valid())
     }
 
     /// Makes a session when `token` is correct.
@@ -64,9 +95,10 @@ impl Login {
             return Ok(None);
         }
         let id = random()?;
-        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
-        sessions.retain(|_, start| start.elapsed() < MAX_AGE);
-        sessions.insert(id.clone(), Instant::now());
+        let session = Session { start: Instant::now(), undo: Mutex::default(), batches: AtomicU64::new(0) };
+        let mut sessions = lock(&self.sessions);
+        sessions.retain(|_, session| session.is_valid());
+        sessions.insert(id.clone(), Arc::new(session));
         Ok(Some(id))
     }
 }

@@ -1,15 +1,19 @@
 //! The frame of each page: the document, the sidebar, the project switcher and the header.
 
 use kartaro_app::board::{Scope, View};
+use kartaro_app::commands::Cmd;
 use kartaro_app::overview::Overview;
 use kartaro_app::palette;
 use kartaro_app::projects::{Section, sections};
 use kartaro_core::config::{Config, ThemeChoice};
 use kartaro_core::{Error, Project, Service, Status, now};
 use maud::{DOCTYPE, Html, html};
+use serde_json::json;
 
-use crate::address::{self, Params};
-use crate::ui::{all_mark, asset, count_pill, icon, project_mark};
+use crate::actions::card_address;
+use crate::address::{self, MY_TASKS, Params};
+use crate::command::Run;
+use crate::ui::{all_mark, asset, count_pill, icon, menu_row, project_mark};
 
 /// htmx runs no code from the page and keeps no page in the storage of the browser.
 const HTMX: &str = r#"{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"historyCacheSize":0,"scrollIntoViewOnBoost":false}"#;
@@ -22,6 +26,7 @@ pub(crate) struct Page<'a> {
     pub projects: Vec<Project>,
     /// `None` = all the projects.
     pub project: Option<Project>,
+    /// `None` = the list of the projects.
     pub scope: Option<Scope>,
     pub overview: Overview,
     pub now: i64,
@@ -43,9 +48,22 @@ pub(crate) struct Parts {
 
 impl<'a> Page<'a> {
     /// A page of the project `key`, or of all the projects.
-    pub(crate) fn new(svc: &'a Service, config: &'a Config, params: Params, key: Option<&str>) -> Result<Self, Error> {
+    pub(crate) fn new(
+        svc: &'a Service,
+        config: &'a Config,
+        mut params: Params,
+        key: Option<&str>,
+    ) -> Result<Self, Error> {
         let project = key.map(|key| svc.project(key)).transpose()?;
-        let scope = project.as_ref().map(|p| Scope::Project(p.id));
+        let board = project.as_ref().map(|p| Scope::Project(p.id));
+        let scope = match params.filter_name() {
+            // The human can delete a filter that another page shows.
+            Some(name) => config.gui.views.iter().position(|v| v.name == name).map(Scope::View).or(board),
+            None if params.view == MY_TASKS => Some(Scope::MyTasks),
+            None => board,
+        };
+        // Only the address of a card needs it, and `key` has it now.
+        params.all = false;
         let mut page = Self {
             svc,
             config,
@@ -67,9 +85,38 @@ impl<'a> Page<'a> {
             scope: self.scope,
             project: self.project.as_ref().map(|p| p.id),
             search: &self.params.q,
-            archive_search: "",
+            archive_search: &self.params.archive,
             gui: &self.config.gui,
         }
+    }
+
+    /// The project whose board the page shows. `None`: another view.
+    pub(crate) fn board_project(&self) -> Option<&Project> {
+        self.project.as_ref().filter(|_| matches!(self.scope, Some(Scope::Project(_))))
+    }
+
+    /// The address of the view, without its values.
+    pub(crate) fn path(&self) -> String {
+        self.project.as_ref().map_or("/".into(), |p| address::project(&p.key))
+    }
+
+    /// The view with other values.
+    pub(crate) fn href(&self, params: &Params) -> String {
+        params.href(&self.path())
+    }
+
+    /// The address of a card over this view.
+    pub(crate) fn card(&self, reference: &str) -> String {
+        card_address(reference, &Params { all: self.project.is_none(), ..self.params.clone() })
+    }
+
+    /// The address of a layer that reads the cards of this view.
+    pub(crate) fn layer(&self, path: &str, query: &[(&str, &str)]) -> String {
+        let mut query = query.to_vec();
+        query.extend(self.project.as_ref().map(|p| ("project", p.key.as_str())));
+        let own = self.params.others("");
+        query.extend(own.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+        address::with(path, &query)
     }
 
     pub(crate) fn html(&self, parts: Parts) -> Html {
@@ -82,6 +129,8 @@ impl<'a> Page<'a> {
                     span.view-mark { (icon(mark)) }
                     h1 { (name) }
                     (parts.tools)
+                    button #palette-button.icon-button type="button" title="Command palette" data-card
+                        data-layer=(self.layer_of_project("/layer/palette")) { (icon("command")) }
                 }
                 (parts.content)
             }
@@ -96,12 +145,17 @@ impl<'a> Page<'a> {
                 body hx-ext="sse,morph" sse-connect="/events" hx-boost="true" hx-target="#app" hx-select="#app > *"
                     hx-swap="morph:innerHTML" hx-sync="#app:replace" {
                     // The empty address is the address of the page.
-                    div #live hidden hx-get="" hx-trigger="sse:change" hx-sync="#app:queue last" {}
+                    div #live hidden hx-get="" hx-trigger="sse:change, changed" hx-sync="#app:queue last" {}
                     div #app { (app) }
-                    div #toasts role="status" {}
+                    div #layer {}
+                    div #toasts role="status" popover="manual" {}
                 }
             },
         )
+    }
+
+    fn layer_of_project(&self, path: &str) -> String {
+        self.project.as_ref().map_or(path.to_string(), |p| address::with(path, &[("project", &p.key)]))
     }
 
     fn sidebar(&self) -> Html {
@@ -123,9 +177,60 @@ impl<'a> Page<'a> {
                 }
                 (self.switcher())
                 @if let Some(p) = project {
-                    @let board = matches!(self.scope, Some(Scope::Project(_)));
-                    (nav_item(&address::project(&p.key), icon("kanban"), "Board", p.open_tasks.max(0) as usize, None, board))
+                    @let board = self.board_project().is_some();
+                    (nav_item(&self.path(), icon("kanban"), "Board", p.open_tasks.max(0) as usize, None, board))
+                    hr;
                 }
+                div data-key="u" {
+                    (nav_item(&self.href(&Params::my_tasks()), icon(Cmd::MyTasks.icon()), "My tasks",
+                        self.overview.my_tasks_count, None, self.scope == Some(Scope::MyTasks)))
+                }
+                @if !self.config.gui.views.is_empty() {
+                    h2.section { "Filters" }
+                    @for (i, view) in self.config.gui.views.iter().enumerate() { (self.saved_filter(i, &view.name)) }
+                }
+            }
+        }
+    }
+
+    fn saved_filter(&self, i: usize, name: &str) -> Html {
+        let count = self.overview.view_counts.get(i).copied().unwrap_or(0);
+        html! {
+            div.with-menu data-context {
+                (nav_item(&self.href(&Params::filter(name)), icon(Cmd::View(i).icon()), name, count, None,
+                    self.scope == Some(Scope::View(i))))
+                button.icon-button.more type="button" title="Change the filter" data-menu
+                    data-layer=(address::with("/layer/view-menu", &[("name", name)])) { (icon("ellipsis")) }
+            }
+        }
+    }
+
+    /// The controls of the selected cards. They show in place of the other controls of the header.
+    pub(crate) fn selection(&self) -> Html {
+        html! {
+            div.selection {
+                strong #selected data-own {}
+                button.button type="button" popovertarget="selected-move" { "Move to" (icon("chevron-down")) }
+                div #selected-move.menu.under popover {
+                    @for s in Status::ALL {
+                        div data-selection {
+                            (menu_row(kartaro_app::marks::status_icon(s), s.label(),
+                                &Run::Post("/do/move", json!({ "status": s.as_str() }))))
+                        }
+                    }
+                }
+                button.button type="button" data-selection data-layer="/layer/tag" { "Tag" }
+                button.button type="button" popovertarget="selected-priority" { "Priority" (icon("chevron-down")) }
+                div #selected-priority.menu.under popover {
+                    @for p in [None, Some(0), Some(1), Some(2), Some(3)] {
+                        @let label = p.map_or("None".to_string(), |p: u8| format!("P{p}"));
+                        div data-selection {
+                            (menu_row("flag", &label, &Run::Post("/do/priority", json!({ "priority": p }))))
+                        }
+                    }
+                }
+                button.button.danger type="button" data-selection data-layer="/layer/delete" { "Delete" }
+                button.icon-button type="button" data-run="clear" title="Clear selection (Esc)" { (icon("x")) }
             }
         }
     }
