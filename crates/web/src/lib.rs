@@ -1,14 +1,13 @@
-//! The web interface (P-146). It only reads the board: it writes nothing in the database, marks no card as
-//! seen and starts no agent. The HTML comes from the server, and htmx puts the new parts in the page.
+//! The web interface (P-146). The HTML comes from the server, and htmx puts the new parts in the page.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use anyhow::Context;
 use axum::Router;
 use axum::extract::{Path as UrlPath, Query, Request, State};
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
@@ -20,9 +19,17 @@ use tokio::sync::watch;
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::WatchStream;
 
+mod address;
+mod board;
+mod card;
 mod login;
-mod pages;
+mod pool;
+mod projects;
+mod shell;
+mod theme;
+mod ui;
 
+use address::Params;
 pub use login::token;
 
 /// The browser runs only the files of this server. A text of a card cannot start a script, also when a page
@@ -31,8 +38,7 @@ const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; c
     img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
 struct App {
-    /// One connection. A page reads it on a thread that can block.
-    svc: Mutex<Service>,
+    pool: pool::Pool,
     /// The data folder. It has `config.toml`.
     home: PathBuf,
     login: login::Login,
@@ -58,17 +64,16 @@ pub fn serve(db: &Path, home: &Path, port: u16, ready: impl FnOnce(SocketAddr)) 
 
 /// The pages of the server. `token` is the secret of the login.
 pub fn router(db: &Path, home: &Path, token: String) -> Result<Router, Error> {
-    let svc = Service::open(db)?;
     let app = App {
-        svc: Mutex::new(svc),
+        pool: pool::Pool::new(db.to_path_buf())?,
         home: home.to_path_buf(),
         login: login::Login::new(token),
         changes: watch_events(db)?,
     };
     let app = Arc::new(app);
     Ok(Router::new()
-        .route("/", get(projects))
-        .route("/p/{key}", get(board))
+        .route("/", get(all_projects))
+        .route("/p/{key}", get(project))
         .route("/p/{key}/{number}", get(card))
         .route("/events", get(events))
         .route("/login", post(login::login))
@@ -92,16 +97,31 @@ fn watch_events(db: &Path) -> Result<watch::Receiver<i64>, Error> {
     Ok(receiver)
 }
 
-/// Asks for the login, and puts the headers of the security in each reply.
+/// `true` when the page that sends the request comes from this server. Another port of the same host is the same
+/// site for a cookie with `SameSite=Strict`, and an agent can open a server there. So a write also needs this.
+fn own_origin(headers: &HeaderMap) -> bool {
+    let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let origin = text(header::ORIGIN).and_then(|origin| origin.split_once("://")).map(|(_, host)| host);
+    origin.is_some_and(|origin| text(header::HOST).is_some_and(|host| host.eq_ignore_ascii_case(origin)))
+}
+
+/// Asks for the login, refuses a write from another page, and puts the headers of the security in each reply.
 async fn guard(State(app): Shared, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let open = path == "/login" || path.starts_with("/assets/");
-    let mut response =
-        if open || app.login.allows(request.headers()) { next.run(request).await } else { login::ask(None) };
+    let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+    let mut response = if !reads && !own_origin(request.headers()) {
+        problem(StatusCode::FORBIDDEN, "The request does not come from a page of this server.")
+    } else if open || app.login.allows(request.headers()) {
+        next.run(request).await
+    } else {
+        login::ask(None)
+    };
     let headers = response.headers_mut();
     headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(POLICY));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    // Not `no-referrer`: with it, a browser sends `Origin: null` with a form, and `own_origin` refuses the form.
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     // The browser must not keep the cards after the login ends.
     headers.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
     response
@@ -115,7 +135,7 @@ async fn page(
     let work = tokio::task::spawn_blocking(move || {
         // An error in the file is a message of the board. Here the defaults are sufficient.
         let config = config::read(&app.home).or_log("config.load").unwrap_or_default();
-        read(&app.svc.lock().unwrap_or_else(PoisonError::into_inner), &config)
+        app.pool.read(|svc| read(svc, &config))
     });
     match work.await {
         Ok(Ok(page)) => Html(page.into_string()).into_response(),
@@ -132,25 +152,28 @@ async fn page(
 }
 
 fn problem(status: StatusCode, text: &str) -> Response {
-    (status, Html(pages::problem(text).into_string())).into_response()
+    (status, Html(shell::problem(text).into_string())).into_response()
 }
 
-async fn projects(State(app): Shared) -> Response {
-    page(app, pages::projects).await
+async fn all_projects(State(app): Shared) -> Response {
+    page(app, projects::page).await
 }
 
-#[derive(serde::Deserialize)]
-struct Filter {
-    #[serde(default)]
-    q: String,
+async fn project(State(app): Shared, UrlPath(key): UrlPath<String>, Query(params): Query<Params>) -> Response {
+    page(app, move |svc, config| board::page(svc, config, params, &key, |_| Ok(None))).await
 }
 
-async fn board(State(app): Shared, UrlPath(key): UrlPath<String>, Query(filter): Query<Filter>) -> Response {
-    page(app, move |svc, config| pages::board(svc, config, &key, &filter.q)).await
-}
-
-async fn card(State(app): Shared, UrlPath((key, number)): UrlPath<(String, i64)>) -> Response {
-    page(app, move |svc, _| pages::card(svc, &format!("{key}#{number}"))).await
+/// The dialog of a card, over its board.
+async fn card(
+    State(app): Shared,
+    UrlPath((key, number)): UrlPath<(String, i64)>,
+    Query(params): Query<Params>,
+) -> Response {
+    page(app, move |svc, config| {
+        let reference = format!("{key}#{number}");
+        board::page(svc, config, params, &key, |page| card::dialog(page, &reference).map(Some))
+    })
+    .await
 }
 
 /// One `change` for each change of the board. The first one comes at once: the board can change between the
@@ -166,7 +189,11 @@ async fn asset(UrlPath(file): UrlPath<String>) -> Response {
     let (kind, content): (_, &'static [u8]) = match file.as_str() {
         "htmx.js" => ("text/javascript", include_bytes!("../assets/htmx.min.js")),
         "sse.js" => ("text/javascript", include_bytes!("../assets/sse.min.js")),
+        "morph.js" => ("text/javascript", include_bytes!("../assets/morph.min.js")),
+        "app.js" => ("text/javascript", include_bytes!("../assets/app.js")),
         "style.css" => ("text/css", include_bytes!("../assets/style.css")),
+        "theme.css" => ("text/css", theme::CSS.as_bytes()),
+        "icons.svg" => ("image/svg+xml", ui::ICONS.as_bytes()),
         "icon.png" => ("image/png", include_bytes!("../../gui/assets/icon.png")),
         _ => return problem(StatusCode::NOT_FOUND, "This file does not exist."),
     };

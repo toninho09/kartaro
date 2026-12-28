@@ -219,7 +219,7 @@ impl KartaroApp {
                     }),
             )
             .children(self.shows_member(plan, item).then(|| {
-                let name = self.active_member(item.member).map(|_| self.agent_name("", item.member));
+                let name = self.active_member(item.member).map(|_| self.names().agent("", item.member));
                 let name = div().text_sm().child(name.unwrap_or_else(|| "No member".into()));
                 let content = v_flex().gap_1().child(name).children(self.archived_member_note(item, cx));
                 section("Member", content.into_any_element(), cx)
@@ -281,12 +281,12 @@ impl KartaroApp {
     fn render_plan_member(&self, plan: &Plan, i: usize, item: &PlanItem, cx: &mut Context<Self>) -> AnyElement {
         let current = self.active_member(item.member).map(|m| m.id);
         let label = match current {
-            Some(id) => self.agent_name("", Some(id)),
+            Some(id) => self.names().agent("", Some(id)),
             None => "No member".into(),
         };
         let mut options = vec![("No member".to_string(), None)];
         let team = self.team_of(&plan.project);
-        options.extend(team.iter().map(|m| (self.agent_name("", Some(m.id)), Some(m.id))));
+        options.extend(team.iter().map(|m| (self.names().agent("", Some(m.id)), Some(m.id))));
         let app = cx.entity().downgrade();
         let button = Button::new("plan-member")
             .child(

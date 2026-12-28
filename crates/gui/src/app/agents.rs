@@ -17,10 +17,10 @@ use kartaro_core::{
 };
 
 use super::terminals::TerminalState;
-use super::workflow::run_icon;
 use super::{KartaroApp, Scope, count_pill, owner_chip, tooltip_text};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::marks;
 
 /// The time between two reads of the last output lines.
 const OUTPUT: Duration = Duration::from_secs(1);
@@ -289,7 +289,7 @@ impl KartaroApp {
             let row = Row {
                 id: format!("agent-terminal-{id}").into(),
                 icon: super::terminals::state_icon(state, ("agent-terminal-state", id), cx),
-                member: self.member_label(&agent, s.member),
+                member: self.names().member_and_cli(&agent, s.member),
                 agent,
                 reference,
                 title,
@@ -317,7 +317,7 @@ impl KartaroApp {
                 id: format!("agent-talk-{id}").into(),
                 icon: super::terminals::state_icon(t.state(), ("agent-talk-state", id), cx),
                 agent: t.session.agent.clone(),
-                member: self.member_label(&t.session.agent, t.session.member),
+                member: self.names().member_and_cli(&t.session.agent, t.session.member),
                 reference: t.reference.clone(),
                 title: if t.chat() { t.title.clone() } else { String::new() },
                 project: t.project.clone().unwrap_or_default(),
@@ -337,9 +337,9 @@ impl KartaroApp {
             shown.extend(reference.clone());
             working.push(Row {
                 id: format!("agent-headless-{}", a.pid).into(),
-                icon: run_icon(RunState::Running, cx).into_any_element(),
+                icon: theme::mark_icon(marks::run_icon(RunState::Running), cx).xsmall().into_any_element(),
                 agent: a.agent.clone(),
-                member: self.member_label(&a.agent, a.member),
+                member: self.names().member_and_cli(&a.agent, a.member),
                 title: card.map(|t| t.title.clone()).unwrap_or_default(),
                 reference,
                 project,
@@ -355,7 +355,7 @@ impl KartaroApp {
             let expired = t.lease_at.filter(|l| lease_expired(*l, now));
             working.push(Row {
                 id: format!("agent-task-{}", t.id).into(),
-                icon: run_icon(RunState::Running, cx).into_any_element(),
+                icon: theme::mark_icon(marks::run_icon(RunState::Running), cx).xsmall().into_any_element(),
                 agent: t.owner.clone().unwrap_or_default(),
                 member: None,
                 reference: Some(t.reference.clone()),
@@ -374,7 +374,7 @@ impl KartaroApp {
         }
         let cards = self.agents_view.queue.iter().filter(|(t, _)| self.in_view(&t.project)).map(|(t, reason)| Row {
             id: format!("agent-queue-{}", t.id).into(),
-            icon: run_icon(RunState::Queued, cx).into_any_element(),
+            icon: theme::mark_icon(marks::run_icon(RunState::Queued), cx).xsmall().into_any_element(),
             agent: String::new(),
             member: None,
             reference: Some(t.reference.clone()),
@@ -521,11 +521,11 @@ impl KartaroApp {
             id: format!("agent-run-{}", run.id).into(),
             icon: div()
                 .id(("agent-run-state", run.id as u64))
-                .tooltip(tooltip_text(self.run_text(run)))
-                .child(run_icon(run.state, cx))
+                .tooltip(tooltip_text(self.names().run(run)))
+                .child(theme::mark_icon(marks::run_icon(run.state), cx).xsmall())
                 .into_any_element(),
             agent: run.choice.agent.clone(),
-            member: self.member_label(&run.choice.agent, run.choice.member),
+            member: self.names().member_and_cli(&run.choice.agent, run.choice.member),
             reference: Some(run.reference.clone()),
             title: self.agents_view.titles.get(&run.reference).cloned().unwrap_or_default(),
             project: run.project.clone(),
@@ -547,7 +547,7 @@ impl KartaroApp {
             id: format!("agent-schedule-{}", run.id).into(),
             icon: super::schedules::state_icon(run.state, cx).into_any_element(),
             agent: run.choice.agent.clone(),
-            member: self.member_label(&run.choice.agent, run.choice.member),
+            member: self.names().member_and_cli(&run.choice.agent, run.choice.member),
             reference: None,
             title: run.name.clone(),
             project: run.project.clone(),

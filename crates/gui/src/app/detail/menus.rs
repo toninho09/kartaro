@@ -69,7 +69,7 @@ pub(in crate::app) fn priority_menu(
 
 /// The icon of a status in a menu. A menu item draws its icon in the text color, thus it has no status color.
 fn status_menu_icon(status: Status) -> Icon {
-    Icon::new(theme::status_icon_name(status))
+    theme::lucide(kartaro_app::marks::status_icon(status))
 }
 
 /// The items of a card menu: "Copy reference", "Copy as Markdown", "Open in floating window",

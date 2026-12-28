@@ -365,7 +365,7 @@ impl KartaroApp {
             let row = h_flex()
                 .gap_2()
                 .py_1p5()
-                .child(name_cell(self.agent_label(bin)))
+                .child(name_cell(self.names().cli(bin)))
                 .child(div().flex_1().min_w_0().when(takes, |d| d.child(picker.clone())).when(!takes, |d| {
                     d.child(hint("Write {agent}, {model} or {effort} in its command to select them.", cx))
                 }))

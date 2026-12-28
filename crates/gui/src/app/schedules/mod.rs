@@ -19,10 +19,10 @@ use kartaro_core::{
 };
 
 use crate::app::palette::Cmd;
-use crate::app::workflow::run_icon;
 use crate::app::{KartaroApp, Scope};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::marks;
 
 /// The runs that the history of a schedule shows.
 const HISTORY: usize = 10;
@@ -56,7 +56,7 @@ pub(in crate::app) fn state_icon(state: ScheduleState, cx: &gpui::App) -> Icon {
             return Icon::new(Lucide::CircleDashed).xsmall().text_color(cx.theme().muted_foreground);
         }
     };
-    run_icon(state, cx)
+    theme::mark_icon(marks::run_icon(state), cx).xsmall()
 }
 
 fn run_text(run: &ScheduleRun) -> String {
@@ -110,7 +110,7 @@ impl KartaroApp {
         self.fill_calendar();
         let Some(runs) = self.svc.open_schedule_runs().or_log("read.open_schedule_runs") else { return };
         self.notify_new(|n, app| {
-            let agent = |r: &ScheduleRun| app.agent_name(&r.choice.agent, r.choice.member);
+            let agent = |r: &ScheduleRun| app.names().agent(&r.choice.agent, r.choice.member);
             n.schedules(&app.svc, &app.config.gui, &runs, agent)
         });
         let mut waiting: Vec<String> =
@@ -234,7 +234,7 @@ impl KartaroApp {
     fn schedule_member(&self, id: i64) -> Option<(String, String)> {
         let (schedule, _) = self.schedules.list.iter().find(|(s, _)| s.id == id)?;
         let choice = schedule.draft.action.choice();
-        self.member_label(&choice.agent, choice.member)
+        self.names().member_and_cli(&choice.agent, choice.member)
     }
 
     /// When the schedules start.
@@ -256,7 +256,7 @@ impl KartaroApp {
                 None => format!("Card: {}", card.title),
             },
             ScheduleAction::Agent { choice, .. } if choice.member.is_some() => {
-                format!("Agent: {}", self.agent_name(&choice.agent, choice.member))
+                format!("Agent: {}", self.names().agent(&choice.agent, choice.member))
             }
             ScheduleAction::Agent { choice, .. } if choice.agent.is_empty() => "Agent: the default agent".into(),
             ScheduleAction::Agent { choice, .. } => format!("Agent: {}", choice.text()),

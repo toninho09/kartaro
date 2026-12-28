@@ -321,3 +321,10 @@
 - **Decision**: `config::save_changes(dir, base, mine)` takes a lock (`config.lock`), reads the file again, puts in it the values that differ between `base` and `mine`, and writes it. `base` is the config at the last read or write of the caller. A table changes key by key. A list is one value. The GUI uses this function for each save.
 - **Reason**: The GUI wrote all the file from its memory. With a web interface next to it, or an editor, the last write removed the changes of the other one.
 - **Consequence**: Two interfaces can change different values at the same time. For the same value, the last write wins. The GUI does not apply a change of another process before its next start. A file with an error stops the save: before, the GUI replaced the file.
+
+## A-47: One source for the look of the two interfaces
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: `kartaro-app` has the colors (`palette.rs`, `themes/kartaro.json`) and the names, texts and icons of the marks of a card (`marks.rs`). A color is a number, and an icon is the name of a file of Lucide. The GUI makes the types of GPUI from them, and the web makes `theme.css`. In the browser, idiomorph changes only the parts of a page that are different.
+- **Reason**: The human wants the same interface in the browser (2026-12-28). A copy of the colors and the texts becomes different with time. A replacement of the full content closed the menus and removed the text of a field at each change of the board.
+- **Consequence**: A new color or mark goes in `kartaro-app`. The layout still has two sources: GPUI and CSS.

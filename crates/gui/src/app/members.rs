@@ -7,6 +7,7 @@ use gpui::{AnyElement, Div, SharedString, div};
 use gpui_component::button::Button;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex};
+use kartaro_app::marks::Names;
 use kartaro_core::filter::{clear_members, selected_members, toggle_member};
 use kartaro_core::journal::OrLog;
 use kartaro_core::{AgentChoice, Member, Task, Workflow};
@@ -95,34 +96,15 @@ impl KartaroApp {
         }))
     }
 
-    /// The name of an agent in the UI. `bin` is the CLI that works; with the reserve agent, it is not the CLI
-    /// of the member. For example `Ana · Claude Code`.
-    pub(super) fn agent_name(&self, bin: &str, member: Option<i64>) -> String {
-        match member.and_then(|id| self.member_of(id)) {
-            Some(member) => {
-                let bin = if bin.is_empty() { &member.choice.agent } else { bin };
-                format!("{} · {}", member.name, self.agent_label(bin))
-            }
-            None => self.agent_label(bin),
-        }
-    }
-
-    /// The name of the member and the name of the CLI that works, for a place that shows them apart.
-    pub(super) fn member_label(&self, bin: &str, member: Option<i64>) -> Option<(String, String)> {
-        let member = self.member_of(member?)?;
-        let bin = if bin.is_empty() { &member.choice.agent } else { bin };
-        Some((member.name.clone(), self.agent_label(bin)))
+    /// The names of the agents and the members.
+    pub(super) fn names(&self) -> Names<'_> {
+        Names { config: &self.config, members: &self.members }
     }
 
     /// The mark of the member of a card: the member of its run, else the member of the card. The tooltip has
     /// the CLI that works.
     pub(super) fn member_mark(&self, t: &Task, base: &str, cx: &gpui::App) -> Option<AnyElement> {
-        let run = self.runs.cards.get(&t.id).filter(|r| r.choice.member.is_some());
-        let (bin, member) = match run {
-            Some(run) => (run.choice.agent.as_str(), run.choice.member),
-            None => ("", t.agent.as_ref().and_then(|choice| choice.member)),
-        };
-        let (name, cli) = self.member_label(bin, member)?;
+        let (name, cli) = self.names().of_card(t, self.runs.cards.get(&t.id))?;
         let tooltip = format!("{name} · {cli}");
         let chip = pill(name.into(), cx.theme().muted_foreground, cx).max_w(px(96.));
         let id = SharedString::from(format!("card-member-{base}"));

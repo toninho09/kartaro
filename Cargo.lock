@@ -3778,6 +3778,8 @@ dependencies = [
  "kartaro-core",
  "maud",
  "serde",
+ "serde_json",
+ "serde_urlencoded",
  "subtle",
  "tokio",
  "tokio-stream",

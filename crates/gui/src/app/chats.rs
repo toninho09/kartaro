@@ -317,7 +317,7 @@ impl KartaroApp {
         let mark = chat_icon(state, text, key, cx);
         let theme = cx.theme();
         let (muted, hover, active) = (theme.muted_foreground, theme.accent, self.chats.shown == Some(id));
-        let note = format!("{} · {}", self.agent_name(&s.agent, s.member), age(s.created_at, now()));
+        let note = format!("{} · {}", self.names().agent(&s.agent, s.member), age(s.created_at, now()));
         let app = cx.weak_entity();
         h_flex()
             .id(("chat-row", key))

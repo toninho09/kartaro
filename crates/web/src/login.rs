@@ -14,7 +14,7 @@ use kartaro_core::secrets::{self, Secret};
 use kartaro_core::{Error, platform};
 use subtle::ConstantTimeEq;
 
-use crate::{App, pages};
+use crate::{App, shell};
 
 const COOKIE: &str = "kartaro_session";
 const DAY: u64 = 24 * 60 * 60;
@@ -73,7 +73,7 @@ impl Login {
 
 /// The page of the login. htmx loads the full page again when its request gets this reply.
 pub(crate) fn ask(error: Option<&str>) -> Response {
-    let page = Html(pages::login(error).into_string());
+    let page = Html(shell::login(error).into_string());
     (StatusCode::UNAUTHORIZED, [("hx-refresh", "true")], page).into_response()
 }
 

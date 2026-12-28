@@ -343,7 +343,7 @@ impl Conversation {
         let agent = &self.session.agent;
         let name = self
             .app
-            .read_with(cx, |app, _| app.agent_name(agent, self.session.member))
+            .read_with(cx, |app, _| app.names().agent(agent, self.session.member))
             .unwrap_or_else(|_| agent.clone());
         // Each item starts with its separator, so a narrow window breaks the line between two items.
         let item = |text: String| div().child(format!("· {text}"));

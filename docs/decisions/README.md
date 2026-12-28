@@ -229,6 +229,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-44 | 2026-12-27 | Accepted | The human can block programs in the sandbox. |
 | A-45 | 2026-12-27 | Accepted | The code that the interfaces share is in `kartaro-app`. |
 | A-46 | 2026-12-27 | Accepted | A save of `config.toml` writes only the changed values. |
+| A-47 | 2026-12-28 | Accepted | One source for the look of the two interfaces. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

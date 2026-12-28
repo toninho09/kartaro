@@ -9,9 +9,9 @@ use kartaro_core::{Status, Task, age, now};
 
 use super::KartaroApp;
 use super::agents::{Row, agent_row};
-use crate::app::workflow::approved_count;
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::marks;
 
 /// The size of the code of a card and the result of its check, for example `+24 −6 · check passed`.
 fn code_text(t: &Task) -> String {
@@ -103,7 +103,7 @@ impl KartaroApp {
                 (format!("Approved by {names}"), theme::text_color(theme::hex(theme::GREEN), cx))
             }
             (None, Some(list)) => {
-                (format!("{} of {} approved", approved_count(list), list.len()), cx.theme().muted_foreground)
+                (format!("{} of {} approved", marks::approved_count(list), list.len()), cx.theme().muted_foreground)
             }
             (None, None) => return None,
         };

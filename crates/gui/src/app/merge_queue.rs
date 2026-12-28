@@ -8,9 +8,10 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::{ActiveTheme, Disableable, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::marks::queue_text;
 use kartaro_core::journal::OrLog;
 use kartaro_core::merge::{self, MergeKind};
-use kartaro_core::{Actor, MergeOrder, QueuedMerge, Status};
+use kartaro_core::{Actor, MergeOrder, Status};
 
 use super::dialogs::DialogSpec;
 use super::merge::option_menu;
@@ -38,19 +39,6 @@ pub(super) struct QueueForm {
     target: String,
     kind: MergeKind,
     delete_branch: bool,
-}
-
-/// Why a queued card waits, for the mark and the task dialog.
-fn queue_text(queue: &[QueuedMerge], q: &QueuedMerge) -> String {
-    if !q.reason.is_empty() {
-        return format!("Not merged: {}", q.reason);
-    }
-    if q.working {
-        return format!("Merging into {}…", q.order.target);
-    }
-    let waits = |o: &&QueuedMerge| o.project == q.project && o.reason.is_empty();
-    let place = queue.iter().filter(waits).position(|o| o.id == q.id).unwrap_or(0) + 1;
-    format!("Merge queue: number {place}, into {}", q.order.target)
 }
 
 impl KartaroApp {
@@ -291,33 +279,4 @@ type Branches = (Vec<String>, Option<String>, Vec<(String, Option<String>)>);
 fn read_branches(repo: &Path, branches: &[String]) -> Branches {
     let commits = branches.iter().map(|b| (b.clone(), merge::branch_commit(repo, b))).collect();
     (merge::targets(repo), merge::current_branch(repo), commits)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_text_has_the_place_in_the_queue_of_the_project() {
-        let q = |id, project: &str, working, reason: &str| QueuedMerge {
-            id,
-            task_id: id,
-            reference: format!("{project}#{id}"),
-            project: project.into(),
-            order: MergeOrder {
-                target: "main".into(),
-                kind: MergeKind::Merge,
-                message: "m".into(),
-                delete_branch: true,
-                branch_commit: "c".into(),
-            },
-            working,
-            reason: reason.into(),
-            approved_by: String::new(),
-        };
-        let queue = [q(1, "api", true, ""), q(2, "web", false, ""), q(3, "api", false, "x"), q(4, "api", false, "")];
-        let text: Vec<_> = queue.iter().map(|q| queue_text(&queue, q)).collect();
-        let place = |n| format!("Merge queue: number {n}, into main");
-        assert_eq!(text, ["Merging into main…".to_string(), place(1), "Not merged: x".into(), place(2)]);
-    }
 }

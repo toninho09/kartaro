@@ -350,7 +350,7 @@ impl KartaroApp {
         if self.config.proposed_headless(&agent).is_some() {
             text += &format!(
                 " Kartaro can permit file changes, all git commands and its own tools for {}, in all the projects.",
-                self.agent_label(&agent)
+                self.names().cli(&agent)
             );
             buttons = buttons.child(Button::new("permit-headless").label("Permit").outline().small().on_click(
                 cx.listener(move |this, _, window, cx| {
@@ -417,7 +417,7 @@ impl KartaroApp {
             }
             when.extend(route.priority.map(|p| format!("P{p}")));
             let cards = form.route_cards.get(i).copied().unwrap_or(0);
-            let mut agent = self.agent_name(&route.choice.agent, route.choice.member);
+            let mut agent = self.names().agent(&route.choice.agent, route.choice.member);
             if !route.choice.options().is_empty() {
                 agent += &format!(" · {}", route.choice.options());
             }
@@ -508,18 +508,13 @@ impl KartaroApp {
     /// The agent of a stage: its profile, or the name of the CLI.
     pub(super) fn choice_label(&self, choice: &AgentChoice) -> String {
         if choice.member.is_some() {
-            return self.agent_name(&choice.agent, choice.member);
+            return self.names().agent(&choice.agent, choice.member);
         }
         match (choice.agent.is_empty(), choice.profile.is_empty()) {
-            (true, _) => self.agent_label(&self.config.default_agent()),
-            (_, true) => self.agent_label(&choice.agent),
-            _ => format!("{} · {}", self.agent_label(&choice.agent), choice.profile),
+            (true, _) => self.names().cli(&self.config.default_agent()),
+            (_, true) => self.names().cli(&choice.agent),
+            _ => format!("{} · {}", self.names().cli(&choice.agent), choice.profile),
         }
-    }
-
-    /// The name of an agent in the UI.
-    pub(in crate::app) fn agent_label(&self, bin: &str) -> String {
-        self.config.all_agents().into_iter().find(|(b, _)| b == bin).map_or(bin.to_string(), |(_, name)| name)
     }
 
     /// The options of the selected stage.

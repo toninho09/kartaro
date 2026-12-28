@@ -20,6 +20,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Update the doc screenshots | `make docs-shots` (`ONLY="board task-dark"` makes only those; name the images that your change affects) |
 | Test on Windows from Linux (VM) | `docs/windows-vm.md` |
 | Make a release (only when the user asks) | `docs/development.md`, "Make a release" |
+| Check the web interface in a real Chrome | `make web-check` (`OUT_WEB=<folder>` saves screenshots) |
 | List all targets | `make` |
 
 `make test-core`, `make test-app`, `make test-mcp` and `make test-web` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
@@ -54,9 +55,9 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/gui/src/app/windows.rs` | The extra board windows, and what they share with the main window. |
 | `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `switcher` (the project switcher), `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `review` (list "To review"), `revert` (revert dialog), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `chats` (conversations of a project), `guide` ("Getting started"), `answer_window` (small window of the menu bar item). |
 | `crates/gui/src/app/{detail,board}/` | Parts of the task dialog (`agent`, `attachments`, `new_card`, `fields`, `menus`, `text`) and of the board (`card`, `column`, `lanes`). |
-| `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
+| `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. The colors are in `crates/app/src/palette.rs` and `crates/app/themes/kartaro.json`, for the two interfaces. |
 | `crates/core/src/config.rs` | `config.toml`. `config/gui.rs` has the `[gui]` section, `config/agents.rs` the agent CLIs. `prompts.rs` has the default prompts. |
-| `crates/web/src/` | The web interface of `kartaro serve`, to read only (P-146). `lib.rs` has the server and the routes, `login.rs` the token, `pages.rs` the HTML. See `docs/web.md`. |
+| `crates/web/src/` | The web interface of `kartaro serve`, to read only (P-146). `lib.rs` has the server and the routes, `login.rs` the token, `shell.rs` the frame of the pages, `address.rs` the values of an address, `theme.rs` the CSS of the colors, `ui.rs` the small elements. `board.rs`, `card.rs` and `projects.rs` are the pages, `assets/app.js` the code of the browser. See `docs/web.md`. |
 | `crates/cli/src/main.rs` | CLI commands. `args.rs` has their arguments, `watch.rs` has `kartaro watch`. |
 | `crates/core/src/plan.rs`, `service_plan.rs` | Plan with an agent: the draft of the cards. |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs, to continue an agent. |

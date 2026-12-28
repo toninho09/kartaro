@@ -97,6 +97,8 @@ impl Bench {
     async fn post(&self, token: &str, proto: &str) -> Reply {
         let request = Request::post("/login")
             .header("content-type", "application/x-www-form-urlencoded")
+            .header("host", "localhost")
+            .header("origin", "http://localhost")
             .header("x-forwarded-proto", proto);
         self.send(request.body(Body::from(format!("token={token}"))).unwrap()).await
     }
@@ -147,7 +149,16 @@ async fn each_reply_has_the_headers_of_the_security() {
         assert_eq!(reply.header("x-content-type-options"), "nosniff");
     }
     assert_eq!(b.get("/p/api").await.header("cache-control"), "no-store");
-    for (file, kind) in [("htmx.js", "text/javascript"), ("sse.js", "text/javascript"), ("style.css", "text/css")] {
+    let script = "text/javascript";
+    for (file, kind) in [
+        ("htmx.js", script),
+        ("sse.js", script),
+        ("morph.js", script),
+        ("app.js", script),
+        ("style.css", "text/css"),
+        ("theme.css", "text/css"),
+        ("icons.svg", "image/svg+xml"),
+    ] {
         let reply = b.get(&format!("/assets/{file}")).await;
         assert_eq!((reply.status, reply.header("content-type")), (StatusCode::OK, kind));
     }
@@ -172,15 +183,20 @@ async fn the_pages_show_the_board_and_write_nothing() {
     assert_eq!(unread.len(), 1);
 
     let home = b.get("/").await.text;
-    assert!(home.contains("The API") && home.contains("2 open cards") && home.contains("1 question"), "{home}");
+    assert!(home.contains("The API") && home.contains("2 open cards") && home.contains("Waiting for me"), "{home}");
+    // The policy of the page forbids them.
+    assert!(!home.contains("style=") && !home.contains("onclick"), "{home}");
     let board = b.get("/p/api").await.text;
     assert!(board.contains("Second") && board.contains("Awaiting human") && board.contains("/p/api/1"), "{board}");
-    assert!(board.contains("P1") && board.contains("t&lt;b&gt;") && board.contains("2 comments"), "{board}");
+    assert!(board.contains("Priority P1") && board.contains("t&lt;b&gt;"), "{board}");
+    assert!(board.contains("Changed by an agent") && !board.contains("<dialog"), "{board}");
     let card = b.get("/p/api/1").await.text;
-    for text in ["Login", "Text", "✓ First", "Note", "Which color?", "Work log", "claude"] {
+    // The board is behind the dialog of the card.
+    for text in ["Login", "Text", "First", "Note", "Which color?", "Work log", "claude", "<dialog", "Second"] {
         assert!(card.contains(text), "{text}: {card}");
     }
-    // The title of the page, the title, the next step, the description, the step, the comment and the log line.
+    // The title of the page, the title on the board and in the dialog, the description, the step, the comment
+    // and the log line.
     assert_eq!(card.matches("&lt;script&gt;alert(1)&lt;/script&gt;").count(), 7, "{card}");
     assert!(!card.contains(SCRIPT) && !board.contains(SCRIPT));
 
@@ -212,10 +228,13 @@ async fn the_filter_and_the_columns_of_the_config() {
         let up = TaskUpdate { status: Some(Status::Archived), ..Default::default() };
         b.s.update_task(&Actor::Human, &format!("api#{}", i + 3), up).unwrap();
     }
-    assert!(b.get("/p/api").await.text.contains("The last 10 cards."));
+    // Archived is a strip until the human opens it.
+    assert!(!b.get("/p/api").await.text.contains("The last 10 cards."));
+    let open = b.get("/p/api?open=archived").await.text;
+    assert!(open.contains("The last 10 cards.") && open.contains("Collapse column"), "{open}");
     std::fs::write(b.dir.join("config.toml"), "[gui.columns]\napi = [\"todo\"]\n").unwrap();
     let board = b.get("/p/api").await.text;
-    assert!(board.contains("class=\"todo\"") && !board.contains("class=\"archived\""), "{board}");
+    assert!(board.contains("col-todo") && !board.contains("col-review"), "{board}");
 }
 
 #[tokio::test]
@@ -260,4 +279,44 @@ fn the_server_makes_its_token_one_time() {
     let error = kartaro_web::serve(&dir.join("kartaro.db"), &dir, at.port(), |_| ()).unwrap_err().to_string();
     assert!(error.contains(&at.port().to_string()), "{error}");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn only_a_page_of_this_server_can_write() {
+    let b = Bench::login("origin").await;
+    let post = |host: &str, origin: Option<&str>| {
+        let mut request = Request::post("/login")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .header("cookie", &b.cookie)
+            .header("host", host);
+        if let Some(origin) = origin {
+            request = request.header("origin", origin);
+        }
+        b.send(request.body(Body::from(format!("token={TOKEN}"))).unwrap())
+    };
+    let host = "kartaro.localhost:4780";
+    for origin in ["http://kartaro.localhost:4780", "https://KARTARO.localhost:4780"] {
+        assert_eq!(post(host, Some(origin)).await.status, StatusCode::SEE_OTHER, "{origin}");
+    }
+    // Another port is the same site for a cookie. An agent can open a server there.
+    let others = ["http://kartaro.localhost:3000", "http://kartaro.localhost", "http://evil.test", "null", ""];
+    for origin in others.map(Some).into_iter().chain([None]) {
+        let reply = post(host, origin).await;
+        assert_eq!((reply.status, reply.header("set-cookie")), (StatusCode::FORBIDDEN, ""), "{origin:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_column_shows_its_cards_in_parts() {
+    let mut b = Bench::login("parts").await;
+    for i in 0..60 {
+        b.card(&format!("Card {i}"));
+    }
+    let count = |text: &str| text.matches("class=\"cover\"").count();
+    let first = b.get("/p/api").await.text;
+    assert_eq!(count(&first), 50);
+    assert!(first.contains("/p/api?cards=100") && first.contains("Show more (11)"), "{first}");
+    let all = b.get("/p/api?cards=100").await.text;
+    assert_eq!(count(&all), 61);
+    assert!(!all.contains("Show more"));
 }

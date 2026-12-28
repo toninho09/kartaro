@@ -22,6 +22,7 @@ use super::merge::option_menu;
 use super::{KartaroApp, section_label, tooltip_text};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::marks;
 use kartaro_app::request::{RequestChoice, RequestDraft, Sent};
 use kartaro_app::text::count;
 
@@ -57,11 +58,6 @@ impl RequestForm {
     }
 }
 
-/// `!12` on GitLab, `#12` on GitHub.
-fn number(q: &CardRequest, short: &str) -> String {
-    format!("{short} {}{}", if short == "MR" { "!" } else { "#" }, q.number)
-}
-
 impl KartaroApp {
     /// "PR" or "MR" when the project merges on its git server.
     pub(super) fn request_name(&self, project: &str) -> Option<&'static str> {
@@ -70,15 +66,8 @@ impl KartaroApp {
 
     /// The label of "Approve" for a card.
     pub(super) fn approve_label(&self, project: &str, task_id: i64) -> SharedString {
-        if !self.runs.branches.contains_key(&task_id) {
-            return "Approve".into();
-        }
-        let open = self.requests.get(&RequestOf::Card(task_id)).is_some_and(|q| q.state == RequestState::Open);
-        match self.request_name(project) {
-            Some(_) if open => "Push changes…".into(),
-            Some(name) => format!("Approve and open {name}…").into(),
-            None => "Approve and merge…".into(),
-        }
+        let branch = self.runs.branches.contains_key(&task_id);
+        marks::approve_label(branch, self.request_name(project), self.requests.get(&RequestOf::Card(task_id))).into()
     }
 
     /// Reads the requests that the board shows. A new problem sends a notification.
@@ -406,26 +395,17 @@ impl KartaroApp {
     /// The mark of a card with a request.
     pub(super) fn request_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
         let q = self.request_of(task_id, None)?;
-        let name = if q.url.contains("/merge_requests/") { "MR" } else { "PR" };
-        let bad = q.state == RequestState::Closed
-            || (q.state == RequestState::Open
-                && (q.conflict || q.ci == CiState::Failed || q.review == ReviewState::Changes));
-        let color = match q.state {
-            _ if bad => theme::question_color(),
-            RequestState::Merged => theme::hex(theme::GREEN),
-            _ if q.review == ReviewState::Approved => theme::hex(theme::GREEN),
-            _ => cx.theme().muted_foreground,
-        };
-        let label = number(q, name);
+        let color = marks::request_color(q).map_or(cx.theme().muted_foreground, theme::hex);
+        let (kind, number) = (marks::request_kind(q), marks::request_number(q));
         let mark = h_flex()
             .id(("card-request", task_id as u64))
             .flex_none()
             .gap_1()
             .text_xs()
             .text_color(color)
-            .tooltip(tooltip_text(format!("{label}: {}", q.text())))
+            .tooltip(tooltip_text(format!("{kind} {number}: {}", q.text())))
             .child(Icon::new(Lucide::GitPullRequest).xsmall())
-            .child(label.trim_start_matches("MR ").trim_start_matches("PR ").to_string());
+            .child(number);
         Some(mark.into_any_element())
     }
 
@@ -437,7 +417,7 @@ impl KartaroApp {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let q = self.request_of(task_id, plan)?.clone();
-        let short = if q.url.contains("/merge_requests/") { "MR" } else { "PR" };
+        let short = marks::request_kind(&q);
         let name = if short == "MR" { "Merge request" } else { "Pull request" };
         let muted = cx.theme().muted_foreground;
         let (url, project) = (q.url.clone(), q.project.clone());
@@ -472,7 +452,7 @@ impl KartaroApp {
             .flex_wrap()
             .text_sm()
             .child(Icon::new(Lucide::GitPullRequest).xsmall().text_color(muted))
-            .child(div().flex_1().min_w_0().child(format!("{} · {}", number(&q, short), q.text())))
+            .child(div().flex_1().min_w_0().child(format!("{short} {} · {}", marks::request_number(&q), q.text())))
             .children(send)
             .child(refresh)
             .child(open);

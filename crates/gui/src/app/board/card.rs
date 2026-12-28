@@ -405,19 +405,7 @@ pub(super) fn card(
                                     ]),
                             )
                         })
-                        .when(t.waiting, |d| {
-                            let mut parts = Vec::new();
-                            if !t.waits_on.is_empty() {
-                                parts.push(format!("Waits on {}", t.waits_on.join(", ")));
-                            }
-                            if !t.waits_on_plans.is_empty() {
-                                parts.push(format!("Waits on {}", t.plans_text()));
-                            }
-                            if t.children.0 < t.children.1 {
-                                parts.push("Waits on its subtasks".to_string());
-                            }
-                            let waits =
-                                if parts.is_empty() { "Waits on another task".to_string() } else { parts.join(". ") };
+                        .when_some(waits_text(t), |d, waits| {
                             d.child(
                                 div()
                                     .id(waiting_id)

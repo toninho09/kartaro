@@ -1,4 +1,4 @@
-/* The colors are the colors of the app: crates/gui/themes/kartaro.json and crates/gui/src/theme.rs. */
+/* The colors are the colors of the app: crates/app/themes/kartaro.json and crates/app/src/palette.rs. */
 @font-face { font-family: "Sofia Sans"; src: url(assets/fonts/sofia-sans.woff2) format("woff2"); font-weight: 1 1000; font-display: swap; }
 @font-face { font-family: "Sofia Sans Extra Condensed"; src: url(assets/fonts/sofia-sans-extra-condensed.woff2) format("woff2"); font-weight: 1 1000; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url(assets/fonts/jetbrains-mono.woff2) format("woff2"); font-weight: 100 800; font-display: swap; }

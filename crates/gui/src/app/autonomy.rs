@@ -87,7 +87,7 @@ impl KartaroApp {
 
     /// The names of agents, for example `Claude Code and Codex`.
     pub(super) fn agent_names(&self, bins: &[String]) -> String {
-        bins.iter().map(|bin| self.agent_label(bin)).collect::<Vec<_>>().join(" and ")
+        bins.iter().map(|bin| self.names().cli(bin)).collect::<Vec<_>>().join(" and ")
     }
 
     /// Permits all the commands of `bins`, in all the projects (P-79).

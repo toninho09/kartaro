@@ -1,6 +1,7 @@
 //! The workflow in the board (P-32, G-103): the dispatcher, the mark of a card and the runs in
 //! the task dialog.
 
+use kartaro_app::marks::{self, approval_text, quiet_text};
 use kartaro_app::worker::{StepResult, Worker};
 use std::time::Duration;
 
@@ -12,8 +13,7 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
 use kartaro_core::dispatch::{self, TerminalStart};
 use kartaro_core::{
-    Actor, Error, ReviewerProgress, ReviewerState, RuleKind, Run, RunState, SessionOwner, Spent, TaskDetail, age,
-    connect, db, now, platform,
+    Actor, Error, RuleKind, Run, RunState, SessionOwner, Spent, TaskDetail, age, connect, db, now, platform,
 };
 
 use super::windows::update_main;
@@ -23,68 +23,11 @@ use crate::theme;
 /// The shortest time between two steps. It collects the writes that come together.
 const LOOK: Duration = Duration::from_secs(1);
 
-/// The reviewers that approved the present round.
-pub(super) fn approved_count(reviewers: &[ReviewerProgress]) -> usize {
-    reviewers.iter().filter(|r| r.state == ReviewerState::Approved).count()
-}
-
-fn reviewer_icon(state: ReviewerState, cx: &gpui::App) -> Icon {
-    let run = match state {
-        ReviewerState::ToDo => RunState::Queued,
-        ReviewerState::Working => RunState::Running,
-        ReviewerState::Approved => RunState::Done,
-        ReviewerState::Changes => {
-            return Icon::new(Lucide::MessageSquare).xsmall().text_color(theme::question_color());
-        }
-        ReviewerState::Failed => RunState::Failed,
-    };
-    run_icon(run, cx)
-}
-
-pub(super) fn run_icon(state: RunState, cx: &gpui::App) -> Icon {
-    let (icon, color) = match state {
-        RunState::Queued => (Lucide::Clock, cx.theme().muted_foreground),
-        RunState::Starting | RunState::Running => {
-            (Lucide::LoaderCircle, theme::status_color(kartaro_core::Status::Doing, cx))
-        }
-        RunState::Waiting => (Lucide::Clock, theme::question_color()),
-        RunState::Done => (Lucide::CircleCheck, theme::hex(theme::GREEN)),
-        RunState::Failed => (Lucide::TriangleAlert, cx.theme().danger),
-        RunState::Cancelled => (Lucide::CircleX, cx.theme().muted_foreground),
-    };
-    Icon::new(icon).xsmall().text_color(color)
-}
-
 fn new_worker() -> Result<Worker, Error> {
     Worker::new(&db::default_db_path(), db::home_dir(), connect::kartaro_exe()?)
 }
 
 impl KartaroApp {
-    /// The label of a run, for example `review by claude: running`. A member shows with its CLI.
-    pub(super) fn run_text(&self, run: &Run) -> String {
-        let agent = match run.choice.member {
-            Some(_) => self.agent_name(&run.choice.agent, run.choice.member),
-            None => run.choice.text(),
-        };
-        let mut text = format!("{} by {}: {}", run.rule.as_str(), agent, run.state.as_str());
-        if let Some(verdict) = run.verdict {
-            text += &format!(" ({})", verdict.as_str());
-        }
-        if !run.reason.is_empty() {
-            text += &format!(" ({})", run.reason);
-        }
-        text
-    }
-
-    /// For example `Reviewer (Ana · Claude Code): approved`.
-    fn reviewer_text(&self, r: &ReviewerProgress) -> String {
-        let agent = match r.member {
-            Some(_) => self.agent_name(&r.agent, r.member),
-            None => r.agent.clone(),
-        };
-        format!("{} ({agent}): {}", r.name, r.state.text())
-    }
-
     /// Starts the loop of the dispatcher. `changes` has a message for each change of the database and
     /// each few seconds (`watch_database`).
     pub(super) fn start_dispatcher(&self, changes: async_channel::Receiver<()>, cx: &mut Context<Self>) {
@@ -186,7 +129,7 @@ impl KartaroApp {
 
     /// For example `no activity for 20m`, for a run with no sign of work.
     pub(super) fn quiet_text(&self, run: &Run) -> Option<String> {
-        self.flow.quiet.get(&run.id).map(|since| format!("no activity for {}", age(*since, now())))
+        self.flow.quiet.get(&run.id).map(|since| quiet_text(*since, now()))
     }
 
     /// The mark of a card whose branch changes the same files as another card (P-59).
@@ -205,21 +148,15 @@ impl KartaroApp {
     pub(super) fn approval_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
         let progress = self.runs.progress.get(&task_id);
         let count = progress.map(|list| {
-            let lines = list.iter().map(|r| self.reviewer_text(r));
+            let lines = list.iter().map(|r| self.names().reviewer(r));
             let tip = lines.collect::<Vec<_>>().join("\n");
-            let text = format!("{}/{}", approved_count(list), list.len());
+            let text = format!("{}/{}", marks::approved_count(list), list.len());
             let color = cx.theme().muted_foreground;
             let mark = div().id(("card-reviewers", task_id as u64)).flex_none().text_xs().text_color(color);
             mark.tooltip(tooltip_text(tip)).child(text)
         });
         let seal = self.runs.approvals.get(&task_id).map(|agents| {
-            let tip = match progress {
-                Some(list) => {
-                    let names = list.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
-                    format!("Approved by the reviewers {names}")
-                }
-                None => format!("Approved by the reviewer {}", agents.join(", ")),
-            };
+            let tip = approval_text(progress.map(Vec::as_slice), agents);
             let green = theme::hex(theme::GREEN);
             let icon = Icon::new(Lucide::BadgeCheck).small().text_color(theme::text_color(green, cx));
             let mark = div().id(("card-approval", task_id as u64)).flex_none().p(px(2.)).rounded(px(4.));
@@ -238,11 +175,16 @@ impl KartaroApp {
             (Some(run), _) => match self.quiet_text(run) {
                 Some(quiet) => {
                     let icon = Icon::new(Lucide::TriangleAlert).xsmall().text_color(theme::question_color());
-                    (icon, format!("Workflow: {}, {quiet}", self.run_text(run)))
+                    (icon, format!("Workflow: {}, {quiet}", self.names().run(run)))
                 }
-                None => (run_icon(run.state, cx), format!("Workflow: {}", self.run_text(run))),
+                None => (
+                    theme::mark_icon(marks::run_icon(run.state), cx).xsmall(),
+                    format!("Workflow: {}", self.names().run(run)),
+                ),
             },
-            (None, Some(reason)) => (run_icon(RunState::Queued, cx), format!("Workflow: {reason}")),
+            (None, Some(reason)) => {
+                (theme::mark_icon(marks::run_icon(RunState::Queued), cx).xsmall(), format!("Workflow: {reason}"))
+            }
             _ => return None,
         };
         Some(
@@ -321,20 +263,20 @@ impl KartaroApp {
         let (muted, now) = (cx.theme().muted_foreground, now());
         let mut list = v_flex().gap_1p5();
         if let Some(reason) = waiting {
-            let icon = run_icon(RunState::Queued, cx);
+            let icon = theme::mark_icon(marks::run_icon(RunState::Queued), cx).xsmall();
             list = list.child(h_flex().gap_2().text_sm().child(icon).child(format!("Not started: {reason}")));
         }
         for r in self.runs.progress.get(&d.task.id).into_iter().flatten() {
-            let text = self.reviewer_text(r);
-            let row = h_flex().gap_2().text_sm().child(reviewer_icon(r.state, cx));
+            let text = self.names().reviewer(r);
+            let row = h_flex().gap_2().text_sm().child(theme::mark_icon(marks::reviewer_icon(r.state), cx).xsmall());
             list = list.child(row.child(div().min_w_0().child(text)));
         }
         for (i, run) in d.runs.iter().enumerate() {
             let mut row = h_flex()
                 .gap_2()
                 .text_sm()
-                .child(run_icon(run.state, cx))
-                .child(div().min_w_0().child(self.run_text(run)))
+                .child(theme::mark_icon(marks::run_icon(run.state), cx).xsmall())
+                .child(div().min_w_0().child(self.names().run(run)))
                 .child(div().flex_none().text_xs().text_color(muted).child(format!("{} ago", age(run.started_at, now))))
                 .children(run.sandbox.then(|| sandbox_mark(cx)))
                 .child(div().flex_1());

@@ -281,7 +281,7 @@ impl KartaroApp {
             format!("{}: {} starts, the first at {} · {result}", e.name, e.count, clock(e.at))
         };
         let mut text = entry_text(e);
-        if let Some((name, cli)) = self.member_label(&e.agent, e.member) {
+        if let Some((name, cli)) = self.names().member_and_cli(&e.agent, e.member) {
             text += &format!(" · {name}");
             tip += &format!(" · {name} · {cli}");
         }

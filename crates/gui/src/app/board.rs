@@ -17,6 +17,7 @@ use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_component::tooltip::Tooltip;
 use gpui_component::{ActiveTheme, ElementExt, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_app::board::lanes_for;
+use kartaro_app::marks::waits_text;
 use kartaro_app::text::progress_text;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{HUMAN, Status, Task, age, lease_expired, now};

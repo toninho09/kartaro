@@ -180,7 +180,7 @@ impl KartaroApp {
             .gap_2()
             .text_sm()
             .child(Icon::new(Lucide::Bot).small().text_color(cx.theme().muted_foreground))
-            .child(self.agent_name(&s.agent, s.member))
+            .child(self.names().agent(&s.agent, s.member))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(text))
             .child(div().flex_1())
             .children(button.map(|b| b.outline().xsmall()));
