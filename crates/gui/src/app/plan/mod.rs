@@ -158,6 +158,7 @@ impl KartaroApp {
             exe: &exe,
             terminal: self.config.gui.terminal_app,
             session: None,
+            setup: false,
             sandbox: sandbox.as_ref(),
             member,
         };

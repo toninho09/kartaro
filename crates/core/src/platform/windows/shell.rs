@@ -201,6 +201,12 @@ fn powershell_text(req: &RunRequest, log: Option<&Path>) -> String {
     if let Some(file) = &pid_file {
         text += &format!("Set-Content -LiteralPath {file} -Value $PID\n");
     }
+    let end = req.session.zip(pid_file).map_or_else(String::new, |(id, file)| {
+        format!("Remove-Item -LiteralPath {file} -ErrorAction Ignore\n& {exe} session-end {id} *> $null\n")
+    });
+    if let Some(id) = req.session.filter(|_| req.setup) {
+        text += &format!("& {exe} session-setup {id}\nif ($LASTEXITCODE -ne 0) {{\n{end}exit 1\n}}\n");
+    }
     let command = command_line(req.template, req.prompt);
     match log {
         None => text += &format!("& {command}\n$code = $LASTEXITCODE\n"),
@@ -214,10 +220,7 @@ fn powershell_text(req: &RunRequest, log: Option<&Path>) -> String {
             );
         }
     }
-    if let (Some(id), Some(file)) = (req.session, pid_file) {
-        text += &format!("Remove-Item -LiteralPath {file} -ErrorAction Ignore\n& {exe} session-end {id} *> $null\n");
-    }
-    text + "exit $code\n"
+    text + &end + "exit $code\n"
 }
 
 /// The PATH of the process. A program that Windows starts has the full PATH of the user.
@@ -292,6 +295,7 @@ mod tests {
                     exe: Path::new("git"),
                     terminal: TerminalApp::Terminal,
                     session: Some(i as i64),
+                    setup: false,
                     sandbox: None,
                 };
                 let script = script_path(&dir, &format!("s{i}"));

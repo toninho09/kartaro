@@ -125,6 +125,7 @@ fn write_files(
         exe,
         terminal: config.gui.terminal_app,
         session: None,
+        setup: false,
         sandbox: sandbox.as_ref(),
         member: s.member,
     };
@@ -355,6 +356,10 @@ pub fn exec_talk_with(svc: &mut Service, home: &Path, id: i64, idle: Duration) -
     // A new start or a deleted owner closes the conversation.
     let stop = |svc: &Service, _: bool| !svc.last_session(owner).is_ok_and(|l| l.is_some_and(|l| l.id == id));
     let idle_chat = matches!(owner, SessionOwner::Chat(_));
+    if let Err(e) = exec::set_up_session(svc, home, &s, true) {
+        finish(svc, home, &svc.session(id)?, Some(crate::now()))?;
+        return Err(Error::Invalid(e));
+    }
     let grace = if idle_chat { idle } else { Duration::ZERO };
     let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: false, grace, idle_chat };
     let (end, _) = talk(svc, home, owner, limits);

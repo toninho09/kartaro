@@ -42,6 +42,13 @@ pub(crate) fn text(
     if let Some(file) = &pid_file {
         text += &format!("echo {pid} > {file}\n");
     }
+    let end = req.session.zip(pid_file).map_or_else(String::new, |(id, file)| {
+        let exe = quote(&req.exe.to_string_lossy());
+        format!("rm -f {file}\n{exe} session-end {id} > /dev/null 2>&1\n")
+    });
+    if let Some(id) = req.session.filter(|_| req.setup) {
+        text += &format!("if ! {} session-setup {id}; then\n{end}exit 1\nfi\n", quote(&req.exe.to_string_lossy()));
+    }
     let mut command = command_line(req.template, req.prompt);
     if let Some(policy) = policy {
         // A shell in the sandbox reads the command, so its variables, quotes and operators work as before.
@@ -67,9 +74,5 @@ pub(crate) fn text(
             );
         }
     }
-    if let (Some(id), Some(file)) = (req.session, pid_file) {
-        text += &format!("rm -f {file}\n");
-        text += &format!("{} session-end {id} > /dev/null 2>&1\n", quote(&req.exe.to_string_lossy()));
-    }
-    text
+    text + &end
 }
