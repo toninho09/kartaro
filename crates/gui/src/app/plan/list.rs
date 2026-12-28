@@ -6,13 +6,14 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::Input;
 use gpui_component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::{PlanProgress, PlanState, RunState, Status, Task, age, now};
+use kartaro_app::plans::{NO_MATCH, NOTHING, Sections, goal_line, open_count, progress_parts, state_text};
+use kartaro_core::{PlanProgress, PlanState, age, now};
 
 use super::super::dialogs::PendingDiscard;
 use super::super::palette::Cmd;
 use super::super::{KartaroApp, Scope, count_pill};
-use super::cards;
 use super::page::{PlanTab, badge};
+use super::tone_color;
 use crate::theme;
 use crate::theme::px;
 
@@ -103,18 +104,7 @@ impl KartaroApp {
 
     /// The number of plans of the project that are not finished.
     pub(in crate::app) fn open_plans(&self) -> usize {
-        self.project_plans.iter().filter(|p| !p.plan.archived && !p.finished()).count()
-    }
-
-    /// Why the card needs the user. A card in Review whose reviewer still works does not need the user.
-    pub(super) fn needs_user(&self, t: &Task) -> Option<&'static str> {
-        let run = self.runs.cards.get(&t.id);
-        match t.status {
-            Status::AwaitingHuman => Some("Asks you"),
-            _ if run.is_some_and(|r| r.state == RunState::Failed) => Some("The agent failed"),
-            Status::Review if !run.is_some_and(|r| r.state.active()) => Some("Review"),
-            _ => None,
-        }
+        open_count(&self.project_plans)
     }
 
     /// The tab, in place of the board.
@@ -149,13 +139,8 @@ impl KartaroApp {
                 .justify_center()
                 .gap_3()
                 .child(Icon::new(Lucide::ListOrdered).large().text_color(muted))
-                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("No plans yet"))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child("Write a goal. An agent makes the cards, and you follow them here."),
-                )
+                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(NOTHING.0))
+                .child(div().text_sm().text_color(muted).child(NOTHING.1))
                 .child(
                     Button::new("plans-first")
                         .label("Plan with agent")
@@ -166,19 +151,11 @@ impl KartaroApp {
                 .into_any_element();
         }
         let query = self.plan_search.read(cx).value().trim().to_string();
-        let found: Vec<&PlanProgress> = self.project_plans.iter().filter(|p| p.matches(&query)).collect();
-        let group = |approved: bool, finished: bool| {
-            found
-                .iter()
-                .copied()
-                .filter(move |p| !p.plan.archived)
-                .filter(move |p| (p.plan.state == PlanState::Approved) == approved && p.finished() == finished)
-                .collect::<Vec<_>>()
-        };
+        let found = Sections::new(&self.project_plans, &query);
         let sections = [
-            ("Drafts", group(false, false), theme::question_color()),
-            ("In progress", group(true, false), theme::hex(theme::ACCENT)),
-            ("Finished", group(true, true), theme::hex(theme::GREEN)),
+            ("Drafts", &found.drafts, theme::question_color()),
+            ("In progress", &found.working, theme::hex(theme::ACCENT)),
+            ("Finished", &found.finished, theme::hex(theme::GREEN)),
         ];
         let search = Input::new(&self.plan_search)
             .small()
@@ -202,7 +179,7 @@ impl KartaroApp {
         }
         let mut list = v_flex().w_full().max_w(px(860.)).gap_5().child(toolbar);
         if found.is_empty() {
-            list = list.child(h_flex().justify_center().text_sm().text_color(muted).child("No plans match"));
+            list = list.child(h_flex().justify_center().text_sm().text_color(muted).child(NO_MATCH));
         }
         for (name, plans, color) in sections.into_iter().filter(|(_, plans, _)| !plans.is_empty()) {
             let title =
@@ -211,10 +188,10 @@ impl KartaroApp {
                     color,
                     cx,
                 ));
-            let rows: Vec<AnyElement> = plans.into_iter().map(|p| self.render_plan_row(p, cx)).collect();
+            let rows: Vec<AnyElement> = plans.iter().map(|p| self.render_plan_row(p, cx)).collect();
             list = list.child(v_flex().flex_none().gap_2().child(title).children(rows));
         }
-        let archived: Vec<_> = found.iter().copied().filter(|p| p.plan.archived).collect();
+        let archived = found.archived;
         if !archived.is_empty() {
             // A search shows its results. The state of the user comes back with an empty field.
             let searching = !query.is_empty();
@@ -251,29 +228,12 @@ impl KartaroApp {
 
     fn render_plan_row(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, accent, danger) = (theme.muted_foreground, theme::hex(theme::ACCENT), theme.danger);
+        let (muted, accent) = (theme.muted_foreground, theme::hex(theme::ACCENT));
         let (id, state) = (p.plan.id, p.plan.state);
         let approved = state == PlanState::Approved;
-        let need = p.cards.iter().flatten().filter(|t| self.needs_user(t).is_some()).count();
-        let (mark, text): (Option<(String, Hsla)>, String) = match state {
-            PlanState::Planning => {
-                (Some(("Planning".into(), accent)), format!("{} makes the plan", p.plan.choice.text()))
-            }
-            PlanState::Failed => (Some(("Failed".into(), danger)), p.plan.reason.clone()),
-            PlanState::Approved => (
-                (need > 0)
-                    .then(|| (format!("{need} need{} you", if need == 1 { "s" } else { "" }), theme::question_color())),
-                self.progress_text(p),
-            ),
-            _ if p.plan.asked.is_some() => {
-                (Some((format!("Draft {}", p.plan.revision), accent)), "You asked the agent for changes".into())
-            }
-            _ => (
-                Some((format!("Draft {}", p.plan.revision), theme::question_color())),
-                format!("{} to approve", cards(p.plan.items.len())),
-            ),
-        };
-        let goal = p.plan.goal.lines().next().unwrap_or_default().to_string();
+        let (mark, text) = state_text(p, &self.runs);
+        let mark = mark.map(|(text, tone)| (text, tone_color(tone, cx)));
+        let goal = goal_line(&p.plan).to_string();
         let archive = approved.then(|| self.archive_button(p, false, cx));
         let theme = cx.theme();
         v_flex()
@@ -315,22 +275,6 @@ impl KartaroApp {
             .child(div().text_xs().text_color(muted).truncate().child(text))
             .into_any_element()
     }
-
-    /// For example "4 of 7 done · 2 in progress · 1 in review".
-    pub(super) fn progress_text(&self, p: &PlanProgress) -> String {
-        let (done, all) = p.done();
-        let count = |status| p.cards.iter().flatten().filter(|t| t.status == status).count();
-        let mut facts = vec![format!("{done} of {all} done")];
-        for (status, text) in
-            [(Status::Doing, "in progress"), (Status::Review, "in review"), (Status::AwaitingHuman, "with a question")]
-        {
-            let n = count(status);
-            if n > 0 {
-                facts.push(format!("{n} {text}"));
-            }
-        }
-        facts.join(" · ")
-    }
 }
 
 /// "#14": the number that the agents use for the plan. It does not shrink beside a long goal.
@@ -342,11 +286,8 @@ pub(super) fn plan_number(id: i64, cx: &gpui::App) -> gpui::Div {
 
 /// The finished cards in green, then the cards at work in the accent color.
 pub(super) fn progress_bar(p: &PlanProgress, cx: &gpui::App) -> AnyElement {
-    let (done, all) = p.done();
-    let open = [Status::Doing, Status::Review, Status::AwaitingHuman];
-    let work = p.cards.iter().flatten().filter(|t| open.contains(&t.status)).count();
-    let part =
-        |n: usize, color: Hsla| div().h_full().flex_none().w(gpui::relative(n as f32 / all.max(1) as f32)).bg(color);
+    let (done, work) = progress_parts(p);
+    let part = |width: f32, color: Hsla| div().h_full().flex_none().w(gpui::relative(width)).bg(color);
     h_flex()
         .w_full()
         .h(px(6.))

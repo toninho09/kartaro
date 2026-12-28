@@ -4,7 +4,8 @@ use gpui::prelude::*;
 use gpui::{ClickEvent, Context, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Sizable, h_flex, v_flex};
-use kartaro_core::{ActivityItem, Status, age, now};
+use kartaro_app::overview::{is_new, needs_action};
+use kartaro_core::{age, now};
 
 use super::{KartaroApp, avatar};
 use crate::theme;
@@ -27,12 +28,7 @@ impl KartaroApp {
         if self.activity_open {
             return 0;
         }
-        self.overview.activity.iter().filter(|a| self.is_new_activity(a)).count()
-    }
-
-    /// `true` when the user did not open the bell of the project after this item (G-159).
-    fn is_new_activity(&self, a: &ActivityItem) -> bool {
-        self.config.gui.activity_seen(&a.project).is_none_or(|seen| a.created_at > seen)
+        self.overview.new_activity(&self.config.gui)
     }
 
     /// Marks the activity of the project, or of all the projects, as read.
@@ -74,7 +70,7 @@ impl KartaroApp {
             .iter()
             .filter(|a| match filter {
                 ActivityFilter::All => true,
-                ActivityFilter::NeedsAction => matches!(a.status, Status::AwaitingHuman | Status::Review),
+                ActivityFilter::NeedsAction => needs_action(a),
             })
             .collect();
         let all_active = filter == ActivityFilter::All;
@@ -87,7 +83,7 @@ impl KartaroApp {
         let accent = theme::hex(theme::ACCENT);
         for (i, item) in items.into_iter().enumerate() {
             let reference = item.reference.clone();
-            let unread = self.is_new_activity(item);
+            let unread = is_new(&self.config.gui, item);
             list = list.child(
                 h_flex()
                     .id(("activity-item", i))

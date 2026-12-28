@@ -11,6 +11,12 @@
 //   data-draft="name"                    keeps the text of a field until the server has it.
 //   data-changes                         a form that sends only the fields that the human changed.
 //   data-clear                           a form that is empty after it is sent.
+//   data-list                            the address that a search form of a dialog reads. The reply goes in `data-part`.
+//   data-counts                          the word and the noun of the button that tells how many boxes have a mark.
+//   data-after                           a write that the script sends when the layer shows.
+//   data-part                            the part of a dialog that `data-reload` of its fields gives again.
+//   data-asks                            a group of fields whose `output` has the reply of the server to them.
+//   data-saves                           a form that sends each field by itself, as `field` and `text`.
 //   data-stay                            the menu stays open after the click.
 //   data-files                           a field that gets a file from a paste or a drop.
 //   data-menu-of="#menu"                 the menu with the values for the text of the field.
@@ -29,7 +35,14 @@ Idiomorph.defaults.callbacks.beforeNodeMorphed = (old, page) => {
     // this must be known before both.
     const text = old.value !== old.defaultValue && old.value !== page.value;
     const check = old.checked !== old.defaultChecked && old.checked !== page.checked;
-    keptFields[text || check ? "add" : "delete"](old);
+    const saves = old.form?.dataset.saves !== undefined;
+    // The server can have the text with a small change, for example with no space at the end.
+    const types = old === document.activeElement && saves;
+    // The library uses the same element for another card, another draft or another conversation. The text is not
+    // for it.
+    const isOther = old.dataset.draft !== page.dataset.draft;
+    if (isOther && saves && text && !isSaving(old)) giveBack(old.value);
+    keptFields[!isOther && (text || check || types) ? "add" : "delete"](old);
   }
   return true;
 };
@@ -51,18 +64,24 @@ function visit(address) {
 }
 
 // ---- Toasts
-function toast(text, error) {
+function toast(text, error, copied) {
   const line = document.createElement("div");
   line.className = error ? "toast error" : "toast";
   line.textContent = text;
-  line.addEventListener("click", () => line.remove());
+  line.addEventListener("click", () => {
+    line.remove();
+    if (copied !== undefined) navigator.clipboard?.writeText(copied).then(() => toast("Copied"));
+  });
   const toasts = $("#toasts");
   toasts.append(line);
   // The last popover is over the dialogs.
   if (toasts.matches(":popover-open")) toasts.hidePopover();
   toasts.showPopover();
-  setTimeout(() => line.remove(), 6000);
+  if (copied === undefined) setTimeout(() => line.remove(), 6000);
 }
+
+/** The page has no place for this text now. The message stays until a click. */
+const giveBack = text => toast(`This text was not saved. Click to copy it: ${text}`, true, text);
 
 /** The message of a page with an error. */
 function problem(text) {
@@ -146,7 +165,10 @@ async function openLayer(url, at) {
   layer.innerHTML = text;
   htmx.process(layer);
   $$("[data-draft]", layer).forEach(field => (field.value = sessionStorage.getItem(field.dataset.draft) ?? field.value));
-  $$("[data-fill]", layer).forEach(async list => (list.innerHTML = await rowsOf(list.dataset.fill, "")));
+  fillLists(layer);
+  $$("form[data-list]", layer).forEach(form => form.requestSubmit());
+  const after = $("[data-after]", layer);
+  if (after) post(after.dataset.after, values(after));
   const dialog = $("dialog", layer);
   if (dialog) {
     dialog.showModal();
@@ -162,6 +184,50 @@ async function openLayer(url, at) {
   menu.style.left = `${Math.max(8, Math.min(at.x, innerWidth - width - 8))}px`;
   menu.style.top = `${Math.max(8, Math.min(at.y, innerHeight - height - 8))}px`;
   $("a, button", menu)?.focus({ focusVisible: false });
+}
+
+/** Reads a part of a dialog again. The other fields keep their texts. */
+async function readPart(part, url) {
+  const read = (part.read = (part.read ?? 0) + 1);
+  part.ariaBusy = "true";
+  const reply = await ask(url);
+  if (part.read === read) part.ariaBusy = null;
+  if (!reply || part.read !== read || !part.isConnected) return;
+  const text = await reply.text();
+  if (!reply.ok) return toast(problem(text), true);
+  const own = part.contains(document.activeElement) ? document.activeElement.id : "";
+  part.innerHTML = text;
+  if (own) document.getElementById(own)?.focus();
+  fillLists(part);
+  countMarks(part);
+}
+
+/** Tells the number of the boxes with a mark in the button of the form. */
+function countMarks(part) {
+  if (!part?.dataset.counts) return;
+  const [word, noun] = part.dataset.counts.split(",");
+  const marks = $$("input:checked:not(:disabled), input[type=hidden]", part).length;
+  const button = $("footer .primary", part.closest("form"));
+  button.disabled = !marks;
+  button.textContent = marks ? `${word} ${marks} ${noun}${marks === 1 ? "" : "s"}` : word;
+}
+
+const fillLists = root =>
+  $$("[data-fill]", root).forEach(async list => (list.innerHTML = await rowsOf(list.dataset.fill, "")));
+
+/** Asks the server about the fields of a group (`data-asks`), for example for the next starts of a schedule. */
+function askLater(field) {
+  const group = field.closest?.("[data-asks]");
+  if (!group) return;
+  clearTimeout(group.timer);
+  group.timer = setTimeout(async () => {
+    const own = new FormData(field.form);
+    const names = new Set($$("[name]", group).map(field => field.name));
+    const sent = new URLSearchParams([...own].filter(([name]) => names.has(name)));
+    const read = (group.read = (group.read ?? 0) + 1);
+    const reply = await ask(`${group.dataset.asks}?${sent}`);
+    if (reply?.ok && group.read === read) $("output", group).innerHTML = await reply.text();
+  }, 200);
 }
 
 /** Reads the dialog again after a change of the board, or for another target. The texts of the human stay. A dialog with
@@ -251,7 +317,8 @@ document.addEventListener("mousedown", event => {
 // ---- The dialog of a card. The texts that the human did not save stay in the browser.
 const isChanged = field => field.name && field.value !== field.defaultValue;
 const changedFields = form => [...form.elements].filter(isChanged);
-const restored = new WeakSet();
+// The draft that each field got.
+const restored = new WeakMap();
 let shownCard = null;
 let editing = null;
 let seen = null;
@@ -260,10 +327,72 @@ let focusReply = false;
 /** Puts the texts of the last visit in the new fields. */
 function restoreDrafts() {
   for (const field of $$("#app [data-draft]")) {
-    if (restored.has(field)) continue;
-    restored.add(field);
+    if (restored.get(field) === field.dataset.draft) continue;
+    restored.set(field, field.dataset.draft);
     const text = sessionStorage.getItem(field.dataset.draft);
     if (text !== null && !isChanged(field)) field.value = text;
+    if (field.form?.dataset.saves !== undefined) saveField(field);
+  }
+}
+
+// ---- The forms that save each field by itself (`data-saves`)
+const SAVE_DELAY = 800;
+// The save of each field that waits or that the server did not answer yet.
+const saves = new WeakMap();
+const isSaving = field => saves.has(field);
+
+/** Saves a text some time after the last key, so a new draft of an agent does not replace it. The save has the card
+ * and the draft of this moment, because the page can show another one before it goes. */
+function saveLater(field) {
+  const old = saves.get(field);
+  const draft = field.dataset.draft;
+  if (old && old.draft !== draft) sendSave(field, old);
+  else if (old && !old.sent) {
+    clearTimeout(old.timer);
+    saves.delete(field);
+  }
+  const text = field.value;
+  if (!isChanged(field) || (old?.sent && old.draft === draft && old.text === text)) return;
+  const save = { draft, text, path: field.form.dataset.post, values: { ...values(field.form), field: field.name, text } };
+  save.timer = setTimeout(() => sendSave(field, save), SAVE_DELAY);
+  saves.set(field, save);
+}
+
+function saveField(field) {
+  saveLater(field);
+  if (saves.has(field)) sendSave(field, saves.get(field));
+}
+
+async function sendSave(field, save) {
+  if (save.sent) return;
+  save.sent = true;
+  clearTimeout(save.timer);
+  const result = await post(save.path, save.values);
+  if (saves.get(field) === save) saves.delete(field);
+  const shows = field.isConnected && field.dataset.draft === save.draft;
+  // With an error, the text stays in its field.
+  if (!result) return shows ? undefined : giveBack(save.text);
+  if (sessionStorage.getItem(save.draft) === save.text) sessionStorage.removeItem(save.draft);
+  if (!shows) return;
+  field.defaultValue = save.text;
+  // The human typed more, or put the old text back.
+  if (field.value !== save.text) saveLater(field);
+}
+
+// ---- A wide chart shows its end first, where the work is, and a week shows the morning.
+const shownCharts = new WeakSet();
+
+function showChartEnds() {
+  for (const box of $$(".chart[data-end]")) {
+    if (shownCharts.has(box)) continue;
+    shownCharts.add(box);
+    box.scrollLeft = box.scrollWidth;
+  }
+  for (const first of $$("[data-first]")) {
+    const box = first.closest(".week");
+    if (shownCharts.has(box)) continue;
+    shownCharts.add(box);
+    box.scrollTop = first.offsetTop - $(".weekday", box).offsetHeight;
   }
 }
 
@@ -656,12 +785,20 @@ document.addEventListener("drop", event => {
 document.addEventListener("change", event => {
   if (event.target.matches("#layer [data-live] [name=target]")) return readLayer();
   const field = event.target;
+  if (field.form?.dataset.saves !== undefined) saveField(field);
   if (field.dataset?.attach !== undefined) {
     attach([...field.files]);
     field.value = "";
   }
   // The other fields of the dialog depend on this one.
-  if (field.dataset?.reload) openLayer(`${field.dataset.reload}&${new URLSearchParams({ [field.name]: field.value })}`);
+  if (field.dataset?.reload) {
+    const url = `${field.dataset.reload}&${new URLSearchParams({ [field.name]: field.value })}`;
+    const part = field.closest("[data-part]");
+    if (part) readPart(part, url);
+    else openLayer(url);
+  }
+  askLater(field);
+  countMarks(field.closest?.("[data-counts]"));
 });
 
 // ---- The cursor and the selection. They are only in this page.
@@ -894,11 +1031,20 @@ document.addEventListener("click", event => {
   }
 }, true);
 
-// htmx prepares the links of a new page some ms after it shows. A click before that would load the full page, and the
-// texts of its fields would go away.
+// The script opens the links, not htmx. htmx prepares the links of a new page some ms after it shows: before that, a
+// click would load the full page, or open the address that the link had in the last page.
+let linkClick = null;
+
+document.addEventListener("htmx:confirm", event => {
+  if (!event.detail.elt.matches("a")) return;
+  event.preventDefault();
+  linkClick = event.detail.triggeringEvent;
+});
+
 document.addEventListener("click", event => {
   const link = event.target.closest("a[href]");
-  if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  const isStopped = event.defaultPrevented && event !== linkClick;
+  if (!link || isStopped || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   const isPage = link.origin === location.origin && !link.target && !link.hasAttribute("download") && !link.closest("[hx-boost=false]");
   if (!isPage || link.getAttribute("href").startsWith("#")) return;
   event.preventDefault();
@@ -932,10 +1078,19 @@ document.addEventListener("contextmenu", event => {
 
 document.addEventListener("submit", async event => {
   const form = event.target;
+  if (form.dataset?.list) {
+    event.preventDefault();
+    event.stopPropagation();
+    const part = $("[data-part]", form.closest("dialog"));
+    // The marks of the other pages go with the search.
+    const sent = [...new FormData(part.closest("form")), ...new FormData(form, event.submitter)];
+    return readPart(part, `${form.dataset.list}?${new URLSearchParams(sent)}`);
+  }
   if (!form.dataset?.post) return;
   event.preventDefault();
   event.stopPropagation();
-  if (form.dataset.sending) return;
+  // Its fields save themselves.
+  if (form.dataset.sending || form.dataset.saves !== undefined) return;
   const { changes, clear } = form.dataset;
   const changed = changes === undefined ? null : changedFields(form).map(field => [field, field.value]);
   if (changed && !changed.length) return;
@@ -999,6 +1154,8 @@ document.addEventListener("input", event => {
   }
   if (draft && isChanged(field)) sessionStorage.setItem(draft, field.value);
   else if (draft) sessionStorage.removeItem(draft);
+  if (field.form?.dataset.saves !== undefined) saveLater(field);
+  askLater(field);
   if (field.form?.matches(".note-form")) keepNote(field.form);
   else if (field.closest(".card-dialog")) paintCard();
   if (list) loadRows(field, list);
@@ -1224,6 +1381,7 @@ document.addEventListener("htmx:afterSwap", () => {
   markTab();
   paint();
   paintCard();
+  showChartEnds();
 });
 document.addEventListener("htmx:afterSettle", event => {
   openDialogs();
@@ -1257,3 +1415,15 @@ document.addEventListener("DOMContentLoaded", () => {
   paint();
   paintCard();
 });
+
+// ---- "While you were away": a key or the mouse is a use of the board. The server needs it one time each minute.
+let usedAt = 0;
+async function useBoard() {
+  if (Date.now() - usedAt < 60000) return;
+  usedAt = Date.now();
+  const reply = await fetch("/do/used", { method: "POST" }).catch(() => null);
+  if (reply?.ok && (await reply.json()).away) refresh();
+}
+for (const name of ["pointermove", "pointerdown", "wheel", "keydown"]) {
+  document.addEventListener(name, useBoard, { capture: true, passive: true });
+}

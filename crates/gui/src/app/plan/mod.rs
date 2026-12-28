@@ -14,7 +14,7 @@ mod stages;
 mod timeline;
 mod waits;
 
-pub(in crate::app) use timeline::{ChartRow, Place, chart, period};
+pub(in crate::app) use timeline::{Place, chart};
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div};
@@ -22,11 +22,12 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_app::agents::{Launcher, Started};
+use kartaro_app::plans::{Tone, cards};
 use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
-use kartaro_core::{AcpRequestKind, Actor, Plan, PlanState, SessionOwner};
+use kartaro_core::{Actor, Plan, PlanState, SessionOwner};
 
 use super::KartaroApp;
 use crate::theme;
@@ -64,8 +65,8 @@ impl KartaroApp {
         if self.in_main(cx, move |app, window, cx| app.run_plan(&of, prompt, resume, window, cx)) {
             return;
         }
-        if let Some(chat) = plan.chat {
-            return self.ask_plan_chat(plan, chat, prompt, window, cx);
+        if plan.chat.is_some() {
+            return self.ask_plan_chat(plan, prompt, window, cx);
         }
         let config = self.config.clone();
         let started = self.try_write(cx, |svc| Launcher::new(&config)?.plan(svc, plan, prompt, resume));
@@ -93,27 +94,16 @@ impl KartaroApp {
     }
 
     /// Sends the prompt to the conversation that started the plan (P-105). One that ended starts again.
-    fn ask_plan_chat(
-        &mut self,
-        plan: &Plan,
-        chat: i64,
-        prompt: PromptKind,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let text = match self.svc.plan_prompt(&self.config, prompt, plan) {
-            Ok(text) => text,
-            Err(e) => return self.error(e.to_string(), cx),
-        };
-        let running = self.svc.session(chat).or_log("read.session").is_some_and(|s| s.running);
-        if running {
-            self.write(cx, |svc| svc.send_acp(chat, AcpRequestKind::Message, &text));
-        } else if !self.continue_chat(chat, &text, cx) {
-            // `continue_chat` shows its error.
-            return self.end_plan(plan.id, "the conversation did not start again", cx);
-        }
+    fn ask_plan_chat(&mut self, plan: &Plan, prompt: PromptKind, window: &mut Window, cx: &mut Context<Self>) {
+        let config = self.config.clone();
+        let started = self.try_write(cx, |svc| Launcher::new(&config)?.ask_plan(svc, plan, prompt, true));
+        self.reload_chats();
+        self.reload_talks(cx);
         self.reload_plans();
-        self.open_plan(plan.id, PlanTab::Agent, window, cx);
+        match started {
+            Ok(_) => self.open_plan(plan.id, PlanTab::Agent, window, cx),
+            Err(e) => self.error(e.to_string(), cx),
+        }
     }
 
     /// Starts the agent of a plan that failed again. With `resume`, it continues its conversation.
@@ -287,6 +277,12 @@ impl KartaroApp {
     }
 }
 
-fn cards(n: usize) -> String {
-    if n == 1 { "1 card".into() } else { format!("{n} cards") }
+fn tone_color(tone: Tone, cx: &gpui::App) -> gpui::Hsla {
+    match tone {
+        Tone::Accent => theme::hex(theme::ACCENT),
+        Tone::Question => theme::question_color(),
+        Tone::Danger => cx.theme().danger,
+        Tone::Good => theme::hex(theme::GREEN),
+        Tone::Muted => cx.theme().muted_foreground,
+    }
 }

@@ -3,7 +3,7 @@
 use super::*;
 
 /// Each write, with values that work for the first card.
-const WRITES: [(&str, &[(&str, &str)]); 54] = [
+const WRITES: [(&str, &[(&str, &str)]); 70] = [
     ("/do/move", &[("cards", "api#1"), ("status", "doing")]),
     ("/do/priority", &[("cards", "api#1"), ("priority", "0")]),
     ("/do/tag", &[("cards", "api#1"), ("tag", "new"), ("on", "true")]),
@@ -58,6 +58,22 @@ const WRITES: [(&str, &[(&str, &str)]); 54] = [
     ("/do/stop", &[("job", "merge api#1")]),
     ("/do/request-refresh", &[("id", "1")]),
     ("/do/request-fix", &[("id", "1")]),
+    ("/do/plan", &[("project", "api"), ("goal", "A goal"), ("agent", "claude")]),
+    ("/do/plan-retry", &[("plan", "1"), ("fresh", "false")]),
+    ("/do/plan-discard", &[("plan", "1")]),
+    ("/do/schedule", &[("project", "api"), ("id", "0"), ("name", "Weekly"), ("title", "Card"), ("time", "09:00")]),
+    ("/do/schedule-on", &[("id", "1"), ("on", "false")]),
+    ("/do/schedule-delete", &[("id", "1")]),
+    ("/do/plan-archive", &[("plan", "1"), ("on", "true")]),
+    ("/do/plan-waits", &[("plan", "1"), ("other", "2"), ("on", "true")]),
+    ("/do/plan-approve", &[("plan", "1"), ("shape", "1:1"), ("status", "todo")]),
+    ("/do/draft", &[("plan", "1"), ("shape", "1:1"), ("item", "1"), ("field", "title"), ("text", "Title")]),
+    ("/do/draft-new", &[("plan", "1")]),
+    ("/do/draft-ask", &[("plan", "1"), ("shape", "1:1")]),
+    ("/do/activity-seen", &[("project", "api"), ("at", "1")]),
+    ("/do/used", &[]),
+    ("/do/away-dismiss", &[]),
+    ("/do/issues", &[("project", "api"), ("issue-1", "on")]),
 ];
 
 #[tokio::test]

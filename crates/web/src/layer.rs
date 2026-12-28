@@ -13,6 +13,7 @@ use kartaro_app::commands::{self, Cmd, Context};
 use kartaro_app::copy::task_markdown;
 use kartaro_app::edit::ColumnAction;
 use kartaro_app::filter::Source;
+use kartaro_app::issues;
 use kartaro_app::marks::Names;
 use kartaro_app::shortcuts::{self, Web};
 use kartaro_app::text::{count, split_list};
@@ -387,7 +388,7 @@ fn palette_rows(svc: &Service, config: &Config, q: &Values) -> Result<Html, Erro
         projects: &projects,
         project: project.as_ref(),
         card: card.as_ref(),
-        issues: false,
+        issues: project.as_ref().is_some_and(|p| issues::has_server(svc, &p.key)),
         native: false,
         terminals: Vec::new(),
         talks: Vec::new(),

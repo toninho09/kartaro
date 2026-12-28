@@ -5,6 +5,7 @@ use gpui::{AnyElement, Context, Entity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Textarea, TextareaState};
 use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
+use kartaro_app::draft::START_NOTE;
 use kartaro_core::AgentChoice;
 use kartaro_core::config::RunMode;
 
@@ -59,14 +60,12 @@ impl KartaroApp {
         }
         let Some(form) = &self.goal_form else { return div().into_any_element() };
         let muted = cx.theme().muted_foreground;
-        let note = "The agent opens in Kartaro, reads the repository of the project and can ask you questions. \
-                    It sends a draft. No card is created before you approve the draft.";
         v_flex()
             .gap_4()
             .py_1()
             .child(v_flex().gap_1p5().child(section_label("Goal", cx)).child(Textarea::new(&form.goal)))
             .child(v_flex().gap_1p5().child(section_label("Agent", cx)).child(form.picker.clone()))
-            .child(div().text_xs().text_color(muted).child(note))
+            .child(div().text_xs().text_color(muted).child(START_NOTE))
             .child(
                 h_flex()
                     .gap_2()

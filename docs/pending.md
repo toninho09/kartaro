@@ -38,13 +38,14 @@ Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
 Open points of the web interface (P-146, P-148).
 
-- The plans, the schedules, the costs, the issues and the settings in the browser. **missing**.
+- The settings, the new projects and "Getting started" in the browser. **missing**.
 - The choice of a folder for a new project in the browser. **missing**.
 - Test a conversation in the browser with a real agent CLI. The tests use a false agent. **not verified**.
 - More than one user. **Decision**.
 - The GUI does not apply a change of `config.toml` by another process before its next start (A-46). This is necessary when the web interface changes the config. **missing**.
 - Test `tailscale serve` (P-147): the login must have the `Secure` cookie. **not verified**.
 - Test the merge, the pull request and the revert of `kartaro-app` with a real git server. The tests use a local repository and a false server. **not verified**.
+- Test the import of issues in the browser with a real git server. The tests use a false server. **not verified**.
 
 ## Dependencies
 

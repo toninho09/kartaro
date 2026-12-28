@@ -1,12 +1,24 @@
 //! The activity of a card: the changes, the work log and the comments on one time line, oldest first (G-84).
 
-use kartaro_core::{Comment, CommentKind, HUMAN, LineRef, Side, TaskDetail, age, answer_of, open_question};
-use maud::{Html, html};
+use std::sync::Arc;
 
-use crate::address;
+use axum::extract::{Query, State};
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::{Extension, Form, Router};
+use kartaro_app::overview::{Overview, is_new, needs_action};
+use kartaro_core::{Comment, CommentKind, HUMAN, LineRef, Side, TaskDetail, age, answer_of, now, open_question};
+use maud::{Html, html};
+use serde::Deserialize;
+use serde_json::json;
+
+use crate::actions::{Reply, write};
+use crate::address::{self, Params};
 use crate::markdown::{Links, file_address, is_image, render};
 use crate::question;
-use crate::ui::{avatar, icon};
+use crate::shell::Page;
+use crate::ui::{avatar, icon, status_icon};
+use crate::{App, Browser, Shared, page};
 
 /// One entry: its time, its place between the entries of the same time, its author and its content.
 struct Entry<'a> {
@@ -143,4 +155,74 @@ pub(crate) fn attachments(d: &TaskDetail) -> Html {
             }
         }
     }
+}
+
+// ---- The activity of the agents on all the cards (G-44)
+
+pub(crate) fn routes() -> Router<Arc<App>> {
+    Router::new().route("/layer/activity", get(panel)).route("/do/activity-seen", post(seen))
+}
+
+#[derive(Deserialize)]
+struct Of {
+    /// Empty = all the projects.
+    #[serde(default)]
+    project: String,
+}
+
+/// The panel under the bell: the last items, newest first.
+async fn panel(State(app): Shared, Extension(who): Extension<Browser>, Query(q): Query<Of>) -> Response {
+    page(app, who, move |svc, config| {
+        let key = Some(q.project.as_str()).filter(|key| !key.is_empty());
+        let mut overview = Overview::default();
+        let (page, projects) = (Page::new(svc, config, Params::default(), key)?, svc.list_projects()?);
+        overview.read(svc, &page.view(), &projects)?;
+        let items = &overview.activity;
+        // The panel shows all these items, so the human sees them.
+        let values = json!({ "project": q.project, "at": page.now });
+        Ok(html! {
+            div.menu.news popover data-after="/do/activity-seen" data-values=(values.to_string()) {
+                div.choices role="radiogroup" aria-label="Activity" {
+                    label { input type="radio" name="news" checked; "All" }
+                    label { input.needs type="radio" name="news"; "Needs action" }
+                }
+                div.scroll {
+                    @if items.is_empty() { p.muted { "No activity yet" } }
+                    @else if !items.iter().any(needs_action) { p.muted.none { "No activity yet" } }
+                    @for item in items {
+                        a.menu-item data-quiet[!needs_action(item)] href=(page.card(&item.reference)) {
+                            (avatar(&item.author)) (status_icon(item.status))
+                            span.name { (item.text()) }
+                            small.muted { (age(item.created_at, page.now)) " ago" }
+                            @if is_new(&config.gui, item) { span.dot title="New" {} }
+                        }
+                    }
+                }
+            }
+        })
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Seen {
+    #[serde(default)]
+    project: String,
+    /// The time of the panel: a later item is new.
+    at: i64,
+}
+
+async fn seen(State(app): Shared, Extension(who): Extension<Browser>, Form(form): Form<Seen>) -> Response {
+    write(app, who, move |h| {
+        let key = Some(form.project.as_str()).filter(|key| !key.is_empty());
+        if let Some(key) = key {
+            h.svc.project(key)?;
+        }
+        h.change_config(|config| {
+            config.gui.see_activity(key, form.at.min(now()));
+            Ok(())
+        })?;
+        Ok(Reply::default())
+    })
+    .await
 }

@@ -7,12 +7,13 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::draft::{marks, relation, stage_note};
 use kartaro_core::Plan;
-use kartaro_core::plan::Change;
 
 use super::super::board::pill;
 use super::super::{KartaroApp, count_pill, priority_bars};
 use super::page::{PlanTab, badge};
+use super::tone_color;
 use crate::theme;
 use crate::theme::px;
 
@@ -29,7 +30,7 @@ impl KartaroApp {
         let radius = cx.theme().radius_lg;
         let mut columns = Vec::new();
         for (stage, rows) in grid.iter().enumerate() {
-            let when = if stage == 0 { "Starts first".to_string() } else { format!("After stage {stage}") };
+            let when = stage_note(stage);
             let list = v_flex()
                 .id(("plan-stage-list", stage))
                 .flex_1()
@@ -106,36 +107,12 @@ impl KartaroApp {
         let (muted, border, background, radius) =
             (theme.muted_foreground, theme.border, theme.background, theme.radius);
         let accent = theme::hex(theme::ACCENT);
-        let green = theme::hex(theme::GREEN);
         let question = theme::question_color();
         let selected = page.selected == i;
         // The selected card shows what comes before it and after it.
-        let relation = page.draft.items.get(page.selected).and_then(|s| {
-            if s.item.waits_on.contains(&(i + 1)) {
-                Some("Needed first")
-            } else if d.item.waits_on.contains(&(page.selected + 1)) {
-                Some("Waits for it")
-            } else {
-                None
-            }
-        });
-        let mut badges = Vec::new();
-        if let Some(text) = relation {
-            badges.push(badge(text, accent, cx));
-        }
-        match page.change_of(plan, i) {
-            Some(Change::New) => badges.push(badge("New", green, cx)),
-            Some(Change::Changed(_)) => badges.push(badge("Changed", question, cx)),
-            _ => {}
-        }
-        if d.origin.is_none() {
-            badges.push(badge("Yours", muted, cx));
-        } else if page.draft.edited(plan, i) {
-            badges.push(badge("Edited", muted, cx));
-        }
-        if d.item.description.trim().is_empty() {
-            badges.push(badge("No description", muted, cx));
-        }
+        let relation = relation(&page.draft, page.selected, i);
+        let badges = marks(plan, &page.draft, page.selected, i);
+        let badges: Vec<_> = badges.into_iter().map(|(text, tone)| badge(text, tone_color(tone, cx), cx)).collect();
         // An archived member does not get the card (P-135).
         let member = d.item.member.map(|id| {
             let name = self.active_member(Some(id)).map_or("No member", |m| m.name.as_str());

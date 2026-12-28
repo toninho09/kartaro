@@ -4,16 +4,19 @@ use kartaro_app::board::{Scope, View};
 use kartaro_app::commands::Cmd;
 use kartaro_app::overview::Overview;
 use kartaro_app::palette;
+use kartaro_app::plans::open_count;
 use kartaro_app::projects::{Section, sections};
 use kartaro_core::config::{Config, ThemeChoice};
 use kartaro_core::journal::OrLog;
-use kartaro_core::{Error, Note, Project, Service, Status, now};
+use kartaro_core::{Digest, Error, Note, Plan, Project, Service, Status, now};
 use maud::{DOCTYPE, Html, html};
 use serde_json::json;
 
 use crate::actions::card_address;
-use crate::address::{self, AGENTS, CHATS, INBOX, MY_TASKS, Params, REVIEW};
+use crate::address::{self, AGENTS, CHATS, COSTS, INBOX, MY_TASKS, PLANS, Params, REVIEW, SCHEDULES};
+use crate::away;
 use crate::command::Run;
+use crate::plans;
 use crate::ui::{all_mark, asset, count_pill, icon, menu_row, project_mark};
 
 /// htmx runs no code from the page and keeps no page in the storage of the browser.
@@ -34,9 +37,24 @@ pub(crate) struct Page<'a> {
     pub overview: Overview,
     /// The notes that wait for the human, of all the projects.
     pub notes: Vec<Note>,
+    /// The plans that are not approved, of all the projects.
+    pub plans: Vec<Plan>,
+    /// The conversations that wait for the human, of all the projects.
+    pub bells: Vec<Bell>,
+    /// What happened while the human was away, with the start and the end of the absence.
+    pub away: Option<(Digest, i64, i64)>,
     pub now: i64,
     /// The number of agents at work, and `true` when a run failed.
     pub at_work: (usize, bool),
+}
+
+/// A conversation that waits for the human (G-88).
+pub(crate) struct Bell {
+    pub project: String,
+    pub address: String,
+    pub title: String,
+    /// What the agent waits for.
+    pub text: &'static str,
 }
 
 /// The parts of a page that are not the same on each page.
@@ -87,7 +105,10 @@ impl<'a> Page<'a> {
             scope,
             overview: Overview::default(),
             notes: svc.pending_notes().or_log("read.pending_notes").unwrap_or_default(),
+            plans: svc.open_plans().or_log("read.open_plans").unwrap_or_default(),
             now: now(),
+            bells: Vec::new(),
+            away: None,
             at_work: (0, false),
         };
         let mut overview = Overview::default();
@@ -104,7 +125,8 @@ impl<'a> Page<'a> {
         View {
             scope: self.scope,
             project: self.project.as_ref().map(|p| p.id),
-            search: &self.params.q,
+            // The plans and the costs have their own search.
+            search: if [PLANS, COSTS].contains(&self.params.view.as_str()) { "" } else { &self.params.q },
             archive_search: &self.params.archive,
             gui: &self.config.gui,
         }
@@ -112,8 +134,9 @@ impl<'a> Page<'a> {
 
     /// The project whose board the page shows. `None`: another view.
     pub(crate) fn board_project(&self) -> Option<&Project> {
-        let is_board =
-            matches!(self.scope, Some(Scope::Project(_))) && self.params.view != CHATS && self.params.talk == 0;
+        let is_board = matches!(self.scope, Some(Scope::Project(_)))
+            && ![CHATS, PLANS, SCHEDULES, COSTS].contains(&self.params.view.as_str())
+            && self.params.talk == 0;
         self.project.as_ref().filter(|_| is_board)
     }
 
@@ -158,7 +181,12 @@ impl<'a> Page<'a> {
                     (parts.tools)
                     button #palette-button.icon-button type="button" title="Command palette" data-card
                         data-layer=(self.layer_of_project("/layer/palette")) { (icon("command")) }
+                    @let new = self.overview.new_activity(&self.config.gui);
+                    button.icon-button.bell type="button" title="Activity" data-layer=(self.layer_of_project("/layer/activity")) {
+                        (icon("bell")) @if new > 0 { span.bubble { (new) } }
+                    }
                 }
+                (away::bar(self))
                 (parts.content)
             }
             @if let Some(dialog) = parts.dialog { (dialog) }
@@ -206,11 +234,18 @@ impl<'a> Page<'a> {
                 @if let Some(p) = project {
                     @let board = self.board_project().is_some();
                     (nav_item(&self.path(), icon("kanban"), "Board", p.open_tasks.max(0) as usize, None, board))
+                    @let plans = self.svc.project_plans(p.id).or_log("read.project_plans").unwrap_or_default();
+                    (nav_item(&self.href(&Params::view(PLANS)), icon(Cmd::Plans.icon()), "Plans", open_count(&plans), None,
+                        self.params.view == PLANS))
                     @let chats = self.svc.chats(&p.key).or_log("read.chats").unwrap_or_default();
                     div.with-dot[chats.iter().any(|s| s.unread)] title=[chats.iter().any(|s| s.unread).then_some("New messages")] {
                         (nav_item(&self.href(&Params::view(CHATS)), icon(Cmd::Chats.icon()), "Conversations", 0, None,
                             self.params.view == CHATS))
                     }
+                        @let schedules = self.svc.schedules(&p.key).or_log("read.schedules").unwrap_or_default();
+                    (nav_item(&self.href(&Params::view(SCHEDULES)), icon(Cmd::Schedules.icon()), "Schedules",
+                        schedules.iter().filter(|s| s.enabled).count(), None, self.params.view == SCHEDULES))
+                    (nav_item(&self.href(&Params::view(COSTS)), icon(Cmd::Costs.icon()), "Costs", 0, None, self.params.view == COSTS))
                     hr;
                 }
                 @let own = |p: &&Project| project.is_none_or(|own| own.id == p.id);
@@ -319,10 +354,13 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// The questions and the suggested notes of a project, and its cards in Review.
+    /// The questions, the conversations that wait, the suggested notes and the drafts of a project, and its cards in Review.
     fn waiting(&self, p: &Project) -> (usize, usize) {
         let (questions, reviews) = self.overview.attention.get(&p.id).map_or((0, 0), |a| (a.questions, a.reviews));
-        (questions + self.notes.iter().filter(|n| n.project == p.key).count(), reviews)
+        let notes = self.notes.iter().filter(|n| n.project == p.key).count();
+        let plans = plans::waiting(self).filter(|plan| plan.project == p.key).count();
+        let bells = self.bells.iter().filter(|b| b.project == p.key).count();
+        (questions + bells + notes + plans, reviews)
     }
 
     /// What waits for the human in a project (G-159).

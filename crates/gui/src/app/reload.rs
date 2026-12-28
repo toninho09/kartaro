@@ -120,7 +120,7 @@ impl KartaroApp {
         self.reload_schedules();
         self.notify_new(|n, app| n.progress(&app.svc, &app.config.gui, &app.projects, now()));
         self.reload_costs();
-        self.reload_away();
+        self.away.reload(&self.svc);
         self.reload_pending_notes();
         // The menu needs only the first cards. A counter needs no row.
         let waiting_query = self.config.gui.waiting_query();

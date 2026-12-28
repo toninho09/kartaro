@@ -35,8 +35,8 @@ The address has all that the page shows, so "Back", a reload and a link on anoth
 
 | Value | Content |
 |---|---|
-| `q` | The filter, with the [search syntax](search.md). |
-| `view` | Another view in place of the board: `inbox` ("Waiting for me"), `review` ("To review"), `my-tasks`, `agents` ("Agents"), `chats` ("Conversations" of a project), or `filter:<name>` for a saved filter. On `/` it shows the cards of all the projects. |
+| `q` | The filter, with the [search syntax](search.md). In "Plans" it is the search of the plans, and in "Costs" the tag of the quality. |
+| `view` | Another view in place of the board: `inbox` ("Waiting for me"), `review` ("To review"), `my-tasks`, `agents` ("Agents"), `chats`, `plans`, `schedules` or `costs` (the pages of a project), or `filter:<name>` for a saved filter. On `/` it shows the cards of all the projects. |
 | `group` | The lanes of the columns: `priority`, `owner` or `tag` (G-29). |
 | `columns` | The columns that you opened or collapsed (G-50, G-134), for example `done,archived`. |
 | `archive` | The search of the column Archived (G-92). |
@@ -44,6 +44,9 @@ The address has all that the page shows, so "Back", a reload and a link on anoth
 | `round` | The code round of the open card. With no value, it is the last one. |
 | `talk` | The open conversation. |
 | `range` | The days of the usage in "Agents": no value for 7 days, `1` for 30 days. |
+| `plan`, `item`, `edit` | The open plan, the card of its draft in the panel, and the fields of that card. |
+| `tab` | The part of a page: `timeline`, `plan` or `agent` of a plan, `month` or `week` of the schedules, `week` or `all` of the costs. |
+| `scale`, `open`, `day` | The scale of a chart, the open rows of a list, the day of the calendar. |
 
 The pages have the look of the GUI: the colors, the icons and the texts of the marks come from the same code (A-47). On a screen of 760 px or less, the board shows one column at a time with tabs, and the sidebar opens from the menu button.
 
@@ -125,6 +128,23 @@ The views, the texts and the actions are those of the [GUI](gui/agents.md) (`cra
 - The browser gives notifications only on `localhost` or with `https`, and only while a page is open. Telegram, Slack and ntfy work without a page ([external alerts](gui/settings.md)).
 - A start needs an agent of the config, in a mode that the browser has. The server refuses each other name, because Kartaro runs it as a program.
 
+## Plans, schedules, costs and issues
+
+The pages, the texts and the actions are those of the GUI: [plans, costs and schedules](gui/agents.md), [issues](gui/settings.md), [activity](gui/system.md), ["While you were away"](gui/layout.md). These parts are different:
+
+| Part | In the browser |
+|---|---|
+| The agent of a plan | It works in a conversation (ACP). The page refuses an agent that opens in a terminal. |
+| A field of a draft | It saves itself when you leave it, or 0.8 s after the last key (A-54). There is no "Save". |
+| A draft that changed | The server refuses a change of an old draft, and the page shows the new one. A message gives back a text that was not saved: a click copies it. |
+| The times of a schedule | They are the times of the computer of the board, not of the browser. |
+| The calendar on a phone | A day shows only the colors. A touch on the day opens the list of its starts. |
+| The text of an issue | It opens below its title, as plain text. |
+
+- The browser and the window share `away.json`: a use of one of them is a use of the board, and "Dismiss" counts in both.
+- "Import issues…" shows only when Kartaro knows the git server of the project. The browser sends only the numbers. The server reads each issue again before it makes the first card.
+- "Getting started" is not in the browser.
+
 ## Access from another computer
 
 The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tunnel that encrypts the data:
@@ -165,6 +185,9 @@ The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tu
 | `crates/web/src/live.rs` | The steps of the dispatcher, the notifications and the files of the open conversations, on their own threads. |
 | `crates/web/src/agents.rs` | "Agents", the runs of a card, the marks of the cards, the starts and the logs. |
 | `crates/web/src/{talk,chats}.rs` | One conversation with its requests, and the conversations of a project. |
+| `crates/web/src/{plans,draft}.rs` | The list, the progress and the start of the plans. The page of a draft. |
+| `crates/web/src/chart.rs` | The chart of a card, of a plan and of all the plans, as SVG. |
+| `crates/web/src/{schedules,costs,issues,away}.rs` | The schedules with their calendar, the costs, the import of issues, "While you were away". |
 | `crates/web/src/layer.rs` | The menus and the dialogs that have no address, `GET /layer/<name>`. |
 | `crates/web/src/command.rs` | What a command of the palette does in the browser. |
 | `crates/web/assets/app.js` | The code for the browser: dialogs, menus, keys, drag, selection, toasts, tabs. It has no build step. |

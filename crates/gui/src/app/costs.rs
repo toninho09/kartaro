@@ -5,7 +5,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div, relative};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_app::costs::{bars, facts};
+use kartaro_app::costs::{self, RANGES, bars, facts};
 use kartaro_core::journal::OrLog;
 use kartaro_core::schedule::{local_date, local_zone};
 use kartaro_core::{AgentQuality, PlanState, ProjectCosts, Spent, now, usage};
@@ -14,9 +14,6 @@ use super::plan::PlanTab;
 use super::{KartaroApp, Scope, tooltip_text};
 use crate::theme;
 use crate::theme::px;
-
-/// The time ranges: the label and the number of days. `None`: all the time.
-const RANGES: [(&str, Option<i64>); 3] = [("7 days", Some(7)), ("30 days", Some(30)), ("All", None)];
 
 pub(super) struct CostsView {
     /// The project whose tab is open.
@@ -37,7 +34,7 @@ impl Default for CostsView {
     fn default() -> Self {
         Self {
             open: None,
-            range: 1,
+            range: costs::FIRST_RANGE,
             costs: ProjectCosts::default(),
             quality: Vec::new(),
             tag: String::new(),
@@ -139,13 +136,8 @@ impl KartaroApp {
                 .items_center()
                 .gap_3()
                 .child(Icon::new(Lucide::Coins).large().text_color(muted))
-                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("No agent ran in this time"))
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child("The time, the tokens and the cost of the agents of the project show here."),
-                );
+                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(costs::NOTHING.0))
+                .child(div().text_sm().text_color(muted).child(costs::NOTHING.1));
             return vec![empty.into_any_element()];
         }
         let total = v_flex()
@@ -155,7 +147,7 @@ impl KartaroApp {
                 div()
                     .text_2xl()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(costs.total.cost_text().unwrap_or_else(|| "Cost not reported".into())),
+                    .child(costs.total.cost_text().unwrap_or_else(|| costs::NO_COST.into())),
             )
             .child(div().text_sm().text_color(muted).child(facts(&costs.total)))
             .when(costs.total.cost.is_some(), |d| d.child(self.cost_chart(cx)));
@@ -212,8 +204,7 @@ impl KartaroApp {
         // After the total, the sources and the agents.
         let place = list.len().min(3);
         list.splice(place..place, self.quality_section(cx));
-        let note = "The cost is what the CLI reports; with a subscription it is not a bill. + means that some numbers are missing. A plan includes its cards, so do not add the two lists. A conversation counts on the day of its start.";
-        list.push(div().px_1().text_xs().text_color(muted).child(note).into_any_element());
+        list.push(div().px_1().text_xs().text_color(muted).child(costs::NOTE).into_any_element());
         list
     }
 
@@ -228,7 +219,6 @@ impl KartaroApp {
             .quality
             .iter()
             .map(|q| {
-                let model = if q.model.is_empty() { "default model".to_string() } else { q.model.clone() };
                 h_flex()
                     .gap_3()
                     .px_3()
@@ -237,7 +227,7 @@ impl KartaroApp {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_sm().truncate().child(format!("{} · {model}", q.agent)))
+                            .child(div().text_sm().truncate().child(costs::quality_label(q)))
                             .child(div().text_xs().text_color(muted).truncate().child(q.text())),
                     )
                     .child(div().flex_none().text_sm().children(q.card_cost()))
@@ -245,8 +235,7 @@ impl KartaroApp {
             })
             .collect();
         if rows.is_empty() {
-            let text = "No approved card with this tag in this time";
-            rows.push(div().px_3().py_2().text_sm().text_color(muted).child(text).into_any_element());
+            rows.push(div().px_3().py_2().text_sm().text_color(muted).child(costs::NO_QUALITY).into_any_element());
         }
         let all = "All tags".to_string();
         let label = if view.tag.is_empty() { all.clone() } else { view.tag.clone() };
@@ -269,14 +258,13 @@ impl KartaroApp {
             .justify_between()
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Quality"))
             .child(menu);
-        let note = "The cards that went from Review to Done. A card belongs to its last author. The cost has all its agents, with the reviewer. Deleted cards do not count.";
         Some(
             v_flex()
                 .flex_none()
                 .gap_2()
                 .child(title)
                 .child(group(rows, cx))
-                .child(div().px_1().text_xs().text_color(muted).child(note))
+                .child(div().px_1().text_xs().text_color(muted).child(costs::QUALITY_NOTE))
                 .into_any_element(),
         )
     }
@@ -284,15 +272,12 @@ impl KartaroApp {
     /// The cost of each day or month.
     fn cost_chart(&self, cx: &gpui::App) -> AnyElement {
         let bars = &self.costs.bars;
-        let max = bars.iter().filter_map(|(_, s)| s.cost).fold(0., f64::max).max(f64::MIN_POSITIVE);
+        let highest = costs::highest(bars);
+        let max = highest.unwrap_or(1.);
         let muted = cx.theme().muted_foreground;
         let (accent, hover) = (theme::hex(theme::ACCENT), cx.theme().muted);
         let columns = bars.iter().enumerate().map(|(i, (label, spent))| {
             let height = (spent.cost.unwrap_or(0.) / max) as f32;
-            let text = match (spent.sessions, spent.cost_text()) {
-                (0, _) => "no agent".into(),
-                (_, cost) => cost.unwrap_or_else(|| "cost not reported".into()),
-            };
             // The whole height of the column shows the tooltip.
             div()
                 .id(("cost-bar", i))
@@ -305,7 +290,7 @@ impl KartaroApp {
                 .justify_end()
                 .rounded_t(px(3.))
                 .hover(move |d| d.bg(hover))
-                .tooltip(tooltip_text(format!("{label}: {text}")))
+                .tooltip(tooltip_text(costs::bar_text(label, spent)))
                 .child(
                     div()
                         .w_full()
@@ -329,7 +314,7 @@ impl KartaroApp {
                 .text_color(muted)
                 .child(format!("${cost:.2}"))
         };
-        let known = max > f64::MIN_POSITIVE;
+        let known = highest.is_some();
         h_flex()
             .pt_3()
             .items_start()

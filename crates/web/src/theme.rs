@@ -41,6 +41,7 @@ fn css() -> String {
         }
     }
     css += "}\n.c-muted { --c: var(--muted-foreground); --ct: var(--muted-foreground); }\n";
+    css += ".c-danger { --c: var(--danger); --ct: var(--danger); }\n";
     for color in colors() {
         let text = |dark| palette::text_color(color, dark).unwrap_or(color);
         let _ = writeln!(

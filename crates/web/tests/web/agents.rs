@@ -13,7 +13,7 @@ use super::*;
 
 impl Bench {
     /// A conversation of the card 1, or of the project with no `card`. Gives its ID.
-    fn talk(&self, card: bool, turn: &str) -> i64 {
+    pub(crate) fn talk(&self, card: bool, turn: &str) -> i64 {
         let (kind, task) = if card { ("task", "1") } else { ("chat", "NULL") };
         self.sql(&format!(
             "INSERT INTO agent_sessions (project_id, kind, task_id, agent, session, folder, created_at, started_at, acp, \
@@ -27,7 +27,7 @@ impl Bench {
         rusqlite::Connection::open(self.dir.join("kartaro.db")).unwrap().query_row(sql, [], |r| r.get(0)).unwrap()
     }
 
-    fn ask(&self, talk: i64, kind: &str, body: &Value) -> i64 {
+    pub(crate) fn ask(&self, talk: i64, kind: &str, body: &Value) -> i64 {
         let body = body.to_string().replace('\'', "''");
         self.sql(&format!(
             "INSERT INTO acp_requests (session_id, kind, body, created_at) VALUES ({talk}, '{kind}', '{body}', 1)"
@@ -351,7 +351,7 @@ async fn an_open_page_gets_the_notifications_and_the_new_text() {
 }
 
 /// The project has a folder, and its agent `fake` is a script. The process of a conversation ends at once.
-async fn with_agent(b: &mut Bench) {
+pub(crate) async fn with_agent(b: &mut Bench) {
     let script = b.dir.join("agent.sh");
     std::fs::write(&script, "echo 'It <works>'\nsleep 30\n:\n").unwrap();
     let sh = platform::posix_program("sh");

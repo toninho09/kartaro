@@ -208,7 +208,7 @@ impl KartaroApp {
             }
             _ => {}
         });
-        let issues = self.project().is_some_and(|p| self.has_git_server(&p.key));
+        let issues = self.project().is_some_and(|p| kartaro_app::issues::has_server(&self.svc, &p.key));
         self.palette = Some(PaletteState {
             input,
             selected: 0,

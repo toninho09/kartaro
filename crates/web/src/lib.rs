@@ -24,23 +24,30 @@ mod actions;
 mod activity;
 mod address;
 mod agents;
+mod away;
 mod board;
 mod card;
 mod card_actions;
+mod chart;
 mod chats;
 mod code;
 mod command;
+mod costs;
+mod draft;
 mod feed;
 mod git;
 mod highlight;
+mod issues;
 mod jobs;
 mod layer;
 mod live;
 mod login;
 mod markdown;
+mod plans;
 mod pool;
 mod projects;
 mod question;
+mod schedules;
 mod shell;
 mod talk;
 mod theme;
@@ -142,6 +149,12 @@ fn routes(app: Arc<App>) -> Router {
         .merge(actions::routes())
         .merge(agents::routes())
         .merge(chats::routes())
+        .merge(plans::routes())
+        .merge(schedules::routes())
+        .merge(activity::routes())
+        .merge(away::routes())
+        .merge(issues::routes())
+        .merge(draft::routes())
         .merge(talk::routes())
         .merge(card_actions::routes())
         .merge(code::routes())

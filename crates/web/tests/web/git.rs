@@ -352,6 +352,8 @@ fn server(b: &mut Bench, repo: &Path) {
         "#!/bin/sh\ncd '{}'\ncase \"$3 $4\" in\n\
          POST*) cat > body; echo '{{\"iid\":5,\"web_url\":\"https://x/merge_requests/5\"}}';;\n\
          *source_branch=*) echo '[]';;\n\
+         *issues\\?*) echo \"$4\" >> asked; cat issues 2>/dev/null || {{ echo 'HTTP 500' >&2; exit 1; }};;\n\
+         *issues/*) cat \"issue-${{4##*/}}\";;\n\
          *) echo '{{\"message\":\"404\"}}'; echo 'HTTP 404' >&2; exit 1;;\nesac\n",
         b.dir.display()
     );
@@ -424,4 +426,50 @@ async fn a_card_goes_to_the_git_server() {
     let end = news.next().await;
     assert!(end["error"].as_str().is_some() || end["toast"].as_str().is_some(), "{end}");
     assert_eq!(end["job"], format!("problems {id}"));
+}
+
+#[tokio::test]
+async fn the_issues_of_the_git_server_become_cards() {
+    let (mut b, repo) = bench("git-issues").await;
+    let none = b.get("/layer/issues?project=api").await;
+    assert!(none.status.is_client_error() && none.text.contains("Select the git server"), "{}", none.text);
+    assert!(!b.get("/layer/palette-list?project=api&text=issues").await.text.contains("/layer/issues"));
+    server(&mut b, &repo);
+    b.cookie = b.post(TOKEN, "http").await.header("set-cookie").split(';').next().unwrap().to_string();
+    assert!(b.get("/layer/palette-list?project=api&text=issues").await.text.contains("/layer/issues?project=api"));
+    let page = b.get("/layer/issues?project=api").await.text;
+    assert!(page.contains("Import issues of group/api") && page.contains("Milestone"), "{page}");
+
+    // The error of the server shows in the list.
+    let page = b.get("/layer/issue-list?project=api").await;
+    assert!(page.status.is_success() && page.text.contains("class=\"error\""), "{}", page.text);
+
+    let issue = |number: i64, body: &str| {
+        serde_json::json!({ "iid": number, "title": format!("Issue {number} {SCRIPT}"), "description": body,
+            "web_url": format!("https://x/issues/{number}"), "labels": ["bug"] })
+    };
+    let all: Vec<Value> = (1..=50).map(|number| issue(number, "")).collect();
+    std::fs::write(b.dir.join("issues"), serde_json::to_string(&all).unwrap()).unwrap();
+    std::fs::write(b.dir.join("issue-1"), issue(1, "The text of the server").to_string()).unwrap();
+    std::fs::write(b.dir.join("issue-2"), issue(2, &"x".repeat(300_000)).to_string()).unwrap();
+    // The marks of the other pages stay.
+    let list = "/layer/issue-list?project=api&page=2&search=a%26b&label=bug&issue-3=on&issue-900=on";
+    let page = b.get(list).await.text;
+    assert!(page.contains("Page 2") && !page.contains(SCRIPT), "{page}");
+    assert!(page.contains("name=\"issue-3\" checked") && page.contains("type=\"hidden\" name=\"issue-900\""), "{page}");
+    assert!(page.contains("#4 has no text."), "{page}");
+    let asked = std::fs::read_to_string(b.dir.join("asked")).unwrap();
+    assert!(asked.contains("page=2&search=a%26b&labels=bug"), "{asked}");
+
+    let sent = b.done("/do/issues", &[("project", "api"), ("issue-1", "on"), ("issue-2", "on")]).await;
+    assert_eq!(sent["toast"], "Created 2 cards in Backlog. 1 description cut: the text was too long.");
+    let card = b.s.task("api#2").unwrap();
+    assert_eq!((card.status, card.description.contains("The text of the server")), (Status::Backlog, true));
+    let page = b.get("/layer/issue-list?project=api").await.text;
+    assert!(page.contains("in api#2") && page.contains("in api#3"), "{page}");
+    // An issue has one card. An issue that the server cannot read makes none of the cards.
+    assert_eq!(b.refused("/do/issues", &[("project", "api"), ("issue-1", "on")]).await, "select an issue");
+    std::fs::write(b.dir.join("issue-4"), issue(4, "").to_string()).unwrap();
+    b.refused("/do/issues", &[("project", "api"), ("issue-4", "on"), ("issue-77", "on")]).await;
+    assert_eq!(b.s.count_tasks(None, "").unwrap(), 3);
 }

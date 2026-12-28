@@ -153,3 +153,24 @@ fn a_conversation_of_a_project_starts_and_continues() {
     assert!(b.s.session(id).unwrap().running);
     assert!(l.chat(&mut b.s, "none", &choice, true, "Hello").is_err());
 }
+
+#[test]
+fn a_request_goes_to_the_open_conversation_of_a_plan_or_starts_its_agent() {
+    let mut b = Bench::new("agent-ask-plan");
+    let config = config(&b);
+    let l = launcher(&b, &config);
+    let start = |b: &mut Bench| b.s.start_plan(&Actor::Human, "api", "The goal", AgentChoice::of("claude")).unwrap();
+    let plan = start(&mut b);
+    let Started::Talk(id) = l.ask_plan(&mut b.s, &plan, PromptKind::Plan, false).unwrap() else { panic!("no talk") };
+    let before = b.s.acp_requests(id).unwrap().len();
+    let again = l.ask_plan(&mut b.s, &plan, PromptKind::PlanChanges, true).unwrap();
+    assert!(matches!(again, Started::Talk(same) if same == id));
+    assert_eq!(b.s.acp_requests(id).unwrap().len(), before + 1);
+
+    // The start has an error, so the plan ends with its reason.
+    let plan = start(&mut b);
+    std::fs::rename(&b.repo, b.dir.join("moved")).unwrap();
+    let error = l.ask_plan(&mut b.s, &plan, PromptKind::Plan, false).unwrap_err().to_string();
+    let failed = b.s.plan(plan.id).unwrap();
+    assert_eq!((failed.state, failed.reason), (kartaro_core::PlanState::Failed, error));
+}

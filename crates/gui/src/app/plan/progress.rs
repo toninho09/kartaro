@@ -1,34 +1,23 @@
 //! The page of a plan with cards (P-38): the progress, what needs the user and the stages with the real cards.
 
-use std::rc::Rc;
-
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
+use kartaro_app::chart::plan_rows;
+use kartaro_app::plans::{needs_user, progress_text, waits_text};
 use kartaro_core::plan::stages;
-use kartaro_core::timeline::{milestone, newest_first};
-use kartaro_core::{PlanProgress, PlanState, Status, Task, age, now};
+use kartaro_core::{PlanProgress, PlanState, Task, age, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
 use super::list::{plan_number, progress_bar};
 use super::page::badge;
 use super::stages::STAGE_W;
-use super::timeline::{ChartRow, Click, Place, chart, period};
+use super::timeline::{Place, chart};
 use crate::app::detail::segment;
 use crate::theme;
 use crate::theme::px;
-
-/// The cards and the plans that hold the card. `None` after its start: they do not stop it any more.
-fn waits_text(t: &Task) -> Option<String> {
-    if !t.waiting || !matches!(t.status, Status::Backlog | Status::Todo) {
-        return None;
-    }
-    let plans = t.waits_on_plans.iter().map(|id| format!("plan #{id}"));
-    let waits: Vec<_> = t.waits_on.iter().cloned().chain(plans).collect();
-    (!waits.is_empty()).then(|| format!("Waits for {}", waits.join(", ")))
-}
 
 impl KartaroApp {
     pub(super) fn render_plan_progress(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
@@ -111,7 +100,7 @@ impl KartaroApp {
                     .gap_4()
                     .text_xs()
                     .text_color(muted)
-                    .child(self.progress_text(p))
+                    .child(progress_text(p))
                     .child(div().flex_1())
                     .children(p.spent.text()),
             )
@@ -123,7 +112,7 @@ impl KartaroApp {
                 )
             });
         let needs: Vec<(&Task, &str)> =
-            p.cards.iter().flatten().filter_map(|t| self.needs_user(t).map(|why| (t, why))).collect();
+            p.cards.iter().flatten().filter_map(|t| needs_user(&self.runs, t).map(|why| (t, why))).collect();
         let needs = (!needs.is_empty()).then(|| {
             h_flex()
                 .flex_none()
@@ -253,59 +242,8 @@ impl KartaroApp {
 
     /// The cards of each stage on a time axis, with the milestone of the stage (G-185).
     fn render_plan_timeline(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
-        let numbers = stages(&p.plan.agent_draft().items);
-        let mut rows = Vec::new();
-        for stage in (1..=numbers.iter().copied().max().unwrap_or(0)).rev() {
-            // A deleted card has no row.
-            let mut cards: Vec<&Task> =
-                (0..numbers.len()).filter(|i| numbers[*i] == stage).filter_map(|i| p.cards[i].as_ref()).collect();
-            if cards.is_empty() {
-                continue;
-            }
-            let lines: Vec<_> = cards.iter().filter_map(|t| self.plan_timelines.get(&t.id)).collect();
-            rows.push(ChartRow {
-                header: true,
-                label: format!("Stage {stage}"),
-                icon: None,
-                note: None,
-                spans: Vec::new(),
-                check: None,
-                milestone: (lines.len() == cards.len()).then(|| milestone(lines)).flatten(),
-                faint: false,
-                on_click: None,
-                color: None,
-                toggle: None,
-            });
-            newest_first(&mut cards, &self.plan_timelines, |t| t.id);
-            rows.extend(cards.into_iter().map(|t| self.card_row(t, cx)));
-        }
-        let now = now();
-        let period = period(&rows, now);
-        chart(Place::Page, rows, period, now, &self.plan_zoom, |app| &mut app.plan_zoom, cx)
-    }
-
-    /// The row of a card on a chart.
-    pub(super) fn card_row(&self, t: &Task, cx: &mut Context<Self>) -> ChartRow {
-        let line = self.plan_timelines.get(&t.id);
-        let spans = line.map(|l| l.spans.clone()).unwrap_or_default();
-        let delivered = line.is_some_and(|l| l.delivered);
-        let reference = t.reference.clone();
-        let click: Click = Rc::new(cx.listener(move |this, _, window, cx| {
-            let _ = this.open_reference(&reference, window, cx);
-        }));
-        ChartRow {
-            header: false,
-            label: format!("{} {}", t.reference, kartaro_app::text::plain_title(&t.title)),
-            icon: Some(t.status),
-            note: (spans.is_empty() && !delivered).then(|| t.status.label().to_string()),
-            check: line.filter(|l| l.delivered).and_then(|l| l.end),
-            milestone: None,
-            faint: t.status == Status::Archived && !delivered,
-            on_click: Some(click),
-            color: None,
-            toggle: None,
-            spans,
-        }
+        let rows = plan_rows(p, &self.plan_timelines);
+        chart(Place::Page, rows, &self.plan_zoom, |app| &mut app.plan_zoom, cx)
     }
 
     fn render_progress_card(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
@@ -313,7 +251,7 @@ impl KartaroApp {
         let muted = theme.muted_foreground;
         let accent = theme::hex(theme::ACCENT);
         let finished = t.status.finished();
-        let need = self.needs_user(t);
+        let need = needs_user(&self.runs, t);
         // Why the card does not move: the workflow says it, else the cards and plans that it waits for.
         let blocked = self.flow.waiting.get(&t.id).cloned().or_else(|| waits_text(t));
         let agent = self.runs.cards.get(&t.id).map(|r| r.choice.agent.clone()).or_else(|| t.owner.clone());
@@ -366,58 +304,5 @@ impl KartaroApp {
             .children(need.map(|why| h_flex().child(badge(why, theme::question_color(), cx))))
             .children(blocked.map(|text| div().text_xs().text_color(muted).line_clamp(2).text_ellipsis().child(text)))
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn task() -> Task {
-        Task {
-            id: 1,
-            reference: "api#1".into(),
-            project: "api".into(),
-            project_id: 1,
-            number: 1,
-            title: "Old".into(),
-            description: "Old description".into(),
-            status: Status::Todo,
-            position: 1.,
-            priority: Some(2),
-            human: false,
-            owner: None,
-            created_by: "human".into(),
-            tags: vec!["a".into()],
-            waits_on: Vec::new(),
-            waits_on_plans: Vec::new(),
-            plan: None,
-            parent: None,
-            children: (0, 0),
-            last_log: None,
-            waiting: false,
-            comments: 0,
-            created_at: 0,
-            updated_at: 0,
-            status_at: 0,
-            steps: Vec::new(),
-            lease_at: None,
-            code_stat: None,
-            checked: false,
-            agent: None,
-            reviewers: None,
-        }
-    }
-
-    #[test]
-    fn only_a_card_that_did_not_start_shows_what_it_waits_for() {
-        let mut t = task();
-        assert_eq!(waits_text(&t), None);
-        (t.waiting, t.waits_on, t.waits_on_plans) = (true, vec!["api#3".into()], vec![2]);
-        for status in Status::ALL {
-            t.status = status;
-            let shown = matches!(status, Status::Backlog | Status::Todo);
-            assert_eq!(waits_text(&t), shown.then(|| "Waits for api#3, plan #2".to_string()), "{status:?}");
-        }
     }
 }

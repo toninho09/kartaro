@@ -5,10 +5,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::thread::{JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
+use kartaro_app::away::Away;
 use kartaro_app::conversation::{self, Log};
 use kartaro_app::marks::Names;
 use kartaro_app::notices::{Notice, Notices};
@@ -77,6 +78,7 @@ pub(crate) struct Live {
     logs: Mutex<HashMap<i64, (Instant, SharedLog)>>,
     /// The conversations whose agent did not get the answer of the human (G-169).
     late: Mutex<HashSet<i64>>,
+    away: Mutex<Away>,
     /// The thread that looks for the news. It sleeps while no page is open.
     look: OnceLock<Thread>,
     stop: AtomicBool,
@@ -92,6 +94,7 @@ impl Live {
             news: broadcast::Sender::new(NEWS),
             logs: Mutex::default(),
             late: Mutex::default(),
+            away: Mutex::new(Away::open(home, true)),
             look: OnceLock::new(),
             stop: AtomicBool::new(false),
         });
@@ -126,6 +129,11 @@ impl Live {
 
     pub(crate) fn flow(&self) -> Arc<Flow> {
         lock(&self.flow).clone()
+    }
+
+    /// The time with no use of the board, and what happened in it.
+    pub(crate) fn away(&self) -> MutexGuard<'_, Away> {
+        lock(&self.away)
     }
 
     pub(crate) fn is_late(&self, session: i64) -> bool {

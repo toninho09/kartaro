@@ -13,6 +13,7 @@ use kartaro_app::completion::{self, Item as Row, Kind};
 use kartaro_app::conversation::{Item, Log, Part, Tool, summary};
 use kartaro_app::marks::Names;
 use kartaro_app::palette;
+use kartaro_app::plans::chat_line;
 use kartaro_app::talks::{Talk, TalkState};
 use kartaro_core::config::{Config, TalkDetail};
 use kartaro_core::schedule::local_zone;
@@ -25,6 +26,7 @@ use crate::actions::{Reply, card_address, write};
 use crate::address::{self, CHATS, Params};
 use crate::live::Live;
 use crate::markdown::{Links, render};
+use crate::plans::{plan_address, tone_class};
 use crate::pool::lock;
 use crate::question;
 use crate::shell::Page;
@@ -90,6 +92,8 @@ pub(crate) fn content(page: &Page, live: &Live, id: i64) -> Result<(String, Html
     let values = json!({ "talk": id }).to_string();
     let address = |card: &str| page.card(card);
     let links = Links { card: &address, files: &[] };
+    // The open plan that this conversation of a project started (P-105).
+    let plan = page.plans.iter().find(|p| p.chat == Some(id));
     // Only a conversation of a project starts again with a message.
     let can_write = s.running || talk.is_chat();
     let html = html! {
@@ -106,6 +110,13 @@ pub(crate) fn content(page: &Page, live: &Live, id: i64) -> Result<(String, Html
                     button.button.quiet type="button" data-layer=(address::with("/layer/chat-delete", &[("id", &id.to_string())])) {
                         "Delete…"
                     }
+                }
+            }
+            @if let Some(plan) = plan {
+                @let (text, tone) = chat_line(plan);
+                p.bar.line {
+                    span class=(format!("tone {}", tone_class(tone))) { (icon("list-ordered")) } span.name { (text) }
+                    a.button href=(plan_address(&plan.project, plan.id)) { "Open plan" }
                 }
             }
             // The script puts the messages in it.

@@ -2,21 +2,26 @@
 //! It has no user interface. The business rules stay in `kartaro_core::Service`.
 
 pub mod agents;
+pub mod away;
 pub mod board;
+pub mod chart;
 pub mod commands;
 pub mod completion;
 pub mod conversation;
 pub mod copy;
 pub mod costs;
 pub mod diff;
+pub mod draft;
 pub mod edit;
 pub mod filter;
 pub mod guide;
+pub mod issues;
 pub mod marks;
 pub mod merge;
 pub mod notices;
 pub mod overview;
 pub mod palette;
+pub mod plans;
 pub mod projects;
 pub mod queue;
 pub mod request;
@@ -24,6 +29,7 @@ pub mod revert;
 pub mod review;
 pub mod reviewers;
 pub mod runs;
+pub mod schedules;
 pub mod shortcuts;
 pub mod summary;
 pub mod talks;

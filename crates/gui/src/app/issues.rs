@@ -16,7 +16,7 @@ use kartaro_core::journal::OrLog;
 use super::KartaroApp;
 use super::dialogs::{DialogSpec, PendingDiscard};
 use crate::theme::px;
-use kartaro_app::text::count;
+use kartaro_app::issues::{self, FILTERS, Import};
 
 const ISSUES_W: f32 = 760.;
 const LIST_H: f32 = 300.;
@@ -41,24 +41,15 @@ pub(super) struct IssuesForm {
 }
 
 impl KartaroApp {
-    /// `true` when the project has a known git server. It can run git, so do not call it in a render.
-    pub(super) fn has_git_server(&self, key: &str) -> bool {
-        self.svc.forge(key).or_log("read.forge").is_some_and(|s| s.is_known())
-    }
-
     pub(super) fn open_issues(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let settings = match self.svc.forge(key) {
+        let settings = match issues::server(&self.svc, key) {
             Ok(settings) => settings,
             Err(e) => return self.error(e.to_string(), cx),
         };
-        if !settings.is_known() {
-            return self.error(format!("Select the git server of {key} first: project settings → Git server."), cx);
-        }
         if !self.prepare_dialog(PendingDiscard::Issues(key.to_string()), window, cx) {
             return;
         }
-        let filters = ["Search", "Label", "Assignee", "Milestone"]
-            .map(|text| cx.new(|cx| InputState::new(window, cx).placeholder(text)));
+        let filters = FILTERS.map(|text| cx.new(|cx| InputState::new(window, cx).placeholder(text)));
         for input in &filters {
             cx.subscribe(input, |this, _, e: &InputEvent, cx| {
                 if matches!(e, InputEvent::PressEnter { .. }) {
@@ -70,8 +61,8 @@ impl KartaroApp {
         let spec = DialogSpec {
             width: ISSUES_W,
             title: |app, _, _| {
-                let path = app.issues_form.as_ref().map(|f| f.settings.path.clone()).unwrap_or_default();
-                div().child(SharedString::from(format!("Import issues of {path}"))).into_any_element()
+                let title = app.issues_form.as_ref().map(|f| issues::title(&f.settings)).unwrap_or_default();
+                div().child(SharedString::from(title)).into_any_element()
             },
             body: |app, _, cx| app.render_issues(cx),
             footer: None,
@@ -123,13 +114,12 @@ impl KartaroApp {
     fn import_issues(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.issues_form else { return };
         let (key, settings) = (form.key.clone(), form.settings.clone());
-        let issues: Vec<Issue> = form.picked.values().cloned().collect();
-        let (mut made, mut cut) = (0, 0);
-        for issue in issues {
+        let picked: Vec<Issue> = form.picked.values().cloned().collect();
+        let mut import = Import::default();
+        for issue in picked {
             match self.try_write(cx, |svc| svc.import_issue(&Actor::Human, &key, &settings, &issue)) {
                 Ok(done) => {
-                    made += 1;
-                    cut += usize::from(done.cut);
+                    import.add(&done);
                     if let Some(form) = &mut self.issues_form {
                         form.picked.remove(&issue.number);
                         form.imported.insert(issue.number, done.task.reference);
@@ -138,9 +128,7 @@ impl KartaroApp {
                 Err(e) => return self.error(e.to_string(), cx),
             }
         }
-        let cut =
-            if cut > 0 { format!(" {} cut: the text was too long.", count(cut, "description")) } else { String::new() };
-        self.notice(format!("Created {} in Backlog.{cut}", count(made, "card")), cx);
+        self.notice(import.text(), cx);
         window.close_dialog(cx);
     }
 
@@ -164,7 +152,7 @@ impl KartaroApp {
         let rows: Vec<AnyElement> = match &form.list {
             None => vec![note("Reading the issues…".into(), muted)],
             Some(Err(e)) => vec![note(e.clone(), danger)],
-            Some(Ok(page)) if page.issues.is_empty() => vec![note("No open issue.".into(), muted)],
+            Some(Ok(page)) if page.issues.is_empty() => vec![note(issues::NO_ISSUE.into(), muted)],
             Some(Ok(page)) => {
                 more = page.more;
                 page.issues.iter().map(|i| self.issue_row(form, i, border, hover, muted, cx)).collect()
@@ -213,11 +201,7 @@ impl KartaroApp {
             )
             .child(
                 Button::new("issues-import")
-                    .label(if picked == 0 {
-                        "Import".to_string()
-                    } else {
-                        format!("Import {}", count(picked, "issue"))
-                    })
+                    .label(issues::button(picked))
                     .primary()
                     .small()
                     .disabled(picked == 0)
@@ -229,9 +213,7 @@ impl KartaroApp {
             .child(filters)
             .child(list)
             .child(preview)
-            .child(div().text_xs().text_color(muted).child(
-                "Each issue makes a card in Backlog. The card is a copy: a later change of the issue does not change it.",
-            ))
+            .child(div().text_xs().text_color(muted).child(issues::NOTE))
             .child(footer)
             .into_any_element()
     }

@@ -136,4 +136,4 @@ When the window is less than 1200 px wide at 100% zoom, the header shows less: "
 - The top of "Waiting for me" of "All projects" shows the finished cards, the failures, the cost of the agents and the cards to review. A click opens the card. Each group shows 8 cards at most.
 - A line above a board has the counts, "Show" and "Dismiss".
 - The digest stays until "Dismiss", also after a restart. A new absence before that makes its time longer. With nothing to show, there is no digest.
-- `away.json` in the data folder has the last use and the open period. The app writes it one time each minute at most.
+- `away.json` in the data folder has the last use and the open period. The app writes it one time each minute at most, and at once when the period changes. The [web interface](../web.md) uses the same file.

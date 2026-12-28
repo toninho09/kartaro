@@ -378,7 +378,7 @@ fn project_menu(
         this.open_board_window(Place { project: id, view: "board".into() }, window, cx)
     });
     // Only a project with a git server has issues (G-165).
-    if app.upgrade().is_some_and(|a| a.read(cx).has_git_server(&key)) {
+    if app.upgrade().is_some_and(|a| kartaro_app::issues::has_server(&a.read(cx).svc, &key)) {
         let issues = project_action(&app, &key, |this, key, window, cx| this.open_issues(key, window, cx));
         menu = menu.item(PopupMenuItem::new("Import issues…").on_click(issues));
     }

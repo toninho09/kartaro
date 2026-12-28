@@ -8,7 +8,8 @@ use kartaro_core::config::{self, Config, RunMode};
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::{
-    Actor, AgentChoice, Error, Plan, Service, SessionOwner, Status, Task, connect, db, dispatch, platform, run, session,
+    AcpRequestKind, Actor, AgentChoice, Error, Plan, Service, SessionOwner, Status, Task, connect, db, dispatch,
+    platform, run, session,
 };
 
 /// `true` when "Run agent" can work on the card.
@@ -239,6 +240,31 @@ impl<'a> Launcher<'a> {
             Ok(Prepared { template, conversation: None, member })
         })?;
         Ok(terminal(format!("{} plan {}", choice.agent, plan.project), &job, &started, None, saved))
+    }
+
+    /// Gives the prompt `kind` to the agent of `plan`: to its open conversation, else to a new start (P-105). An
+    /// error of the start ends the plan, so the human can try again.
+    pub fn ask_plan(&self, svc: &mut Service, plan: &Plan, kind: PromptKind, resume: bool) -> Result<Started, Error> {
+        let last = match plan.chat {
+            Some(chat) => Some(svc.session(chat)?),
+            None => svc.last_session(SessionOwner::Plan(plan.id))?,
+        };
+        if let Some(s) = last.filter(|s| s.running && s.acp) {
+            let text = svc.plan_prompt(self.config, kind, plan)?;
+            svc.send_acp(s.id, AcpRequestKind::Message, &text)?;
+            return Ok(Started::Talk(s.id));
+        }
+        let started = match plan.chat {
+            Some(chat) => {
+                let text = svc.plan_prompt(self.config, kind, plan)?;
+                self.continue_chat(svc, chat, &text).map(|()| Started::Talk(chat))
+            }
+            None => self.plan(svc, plan, kind, resume),
+        };
+        if let Err(e) = &started {
+            svc.fail_plan(plan.id, &e.to_string())?;
+        }
+        started
     }
 
     /// Starts a conversation of a project with its first message. `context` sends the text of the

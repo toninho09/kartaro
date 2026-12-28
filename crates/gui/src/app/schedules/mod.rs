@@ -12,18 +12,17 @@ use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::journal::OrLog;
 use kartaro_core::schedule::{local_text, local_zone};
-use kartaro_core::{Actor, Schedule, ScheduleAction, ScheduleRun, ScheduleState, Timing, age, now};
+use kartaro_core::{Actor, Schedule, ScheduleRun, ScheduleState, age, now};
 
 use crate::app::palette::Cmd;
 use crate::app::{KartaroApp, Scope};
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::schedules::{self, HISTORY, run_text};
 use kartaro_app::work::{self, ScheduleRuns};
 
-/// The runs that the history of a schedule shows.
-const HISTORY: usize = 10;
-pub(super) use calendar::View;
 pub(super) use form::ScheduleForm;
+pub(super) use kartaro_app::schedules::View;
 
 /// The data of the schedules that the views show.
 #[derive(Default)]
@@ -41,14 +40,6 @@ pub(super) struct SchedulesView {
 
 pub(in crate::app) fn state_icon(state: ScheduleState, cx: &gpui::App) -> Icon {
     theme::mark_icon(work::schedule_icon(state), cx).xsmall()
-}
-
-fn run_text(run: &ScheduleRun) -> String {
-    let text = match &run.reference {
-        Some(reference) => format!("created {reference}"),
-        None => run.state.as_str().to_string(),
-    };
-    if run.reason.is_empty() { text } else { format!("{text}: {}", run.reason) }
 }
 
 impl KartaroApp {
@@ -117,10 +108,8 @@ impl KartaroApp {
                 .justify_center()
                 .gap_3()
                 .child(Icon::new(IconName::Calendar).large().text_color(muted))
-                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("No schedules yet"))
-                .child(
-                    div().text_sm().text_color(muted).child("A schedule creates a card or runs an agent at set times."),
-                )
+                .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(schedules::NOTHING.0))
+                .child(div().text_sm().text_color(muted).child(schedules::NOTHING.1))
                 .child(
                     Button::new("schedules-first")
                         .label("New schedule")
@@ -162,41 +151,16 @@ impl KartaroApp {
         )
     }
 
-    /// The name of the member that the schedule `id` uses, and the name of its CLI.
-    fn schedule_member(&self, id: i64) -> Option<(String, String)> {
-        let (schedule, _) = self.schedules.list.iter().find(|(s, _)| s.id == id)?;
-        let choice = schedule.draft.action.choice();
-        self.names().member_and_cli(&choice.agent, choice.member)
-    }
-
     /// When the schedules start.
     fn schedule_note(&self) -> &'static str {
-        if self.project().is_some_and(|p| p.paused) {
-            "The project is paused: the schedules create cards, but start no agents."
-        } else {
-            "The schedules start while the Kartaro window or `kartaro work` runs."
-        }
+        schedules::note(self.project().is_some_and(|p| p.paused))
     }
 
     fn render_schedule(&self, s: &Schedule, runs: &[ScheduleRun], cx: &mut Context<Self>) -> AnyElement {
         let (id, tz, now) = (s.id, local_zone(), now());
         let muted = cx.theme().muted_foreground;
         let open = self.schedules.history == Some(id);
-        let action = match &s.draft.action {
-            ScheduleAction::Card(card) => match self.schedule_member(id) {
-                Some((name, cli)) => format!("Card: {} · {name} · {cli}", card.title),
-                None => format!("Card: {}", card.title),
-            },
-            ScheduleAction::Agent { choice, .. } if choice.member.is_some() => {
-                format!("Agent: {}", self.names().agent(&choice.agent, choice.member))
-            }
-            ScheduleAction::Agent { choice, .. } if choice.agent.is_empty() => "Agent: the default agent".into(),
-            ScheduleAction::Agent { choice, .. } => format!("Agent: {}", choice.text()),
-        };
-        let next = match s.next_at {
-            Some(at) if !matches!(s.draft.timing, Timing::Once(_)) => format!(" · next {}", local_text(at, &tz)),
-            _ => String::new(),
-        };
+        let summary = schedules::summary(s, &self.names(), &tz);
         let last = runs.first().map(|run| {
             h_flex()
                 .gap_1p5()
@@ -259,13 +223,7 @@ impl KartaroApp {
                             .child(
                                 div().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(s.draft.name.clone()),
                             )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .child(format!("{}{next} · {action}", s.draft.timing.text(&tz))),
-                            ),
+                            .child(div().truncate().text_xs().text_color(muted).child(summary)),
                     )
                     .child(Button::new(("schedule-run", id as u64)).label("Run now").ghost().small().on_click(
                         cx.listener(move |this, _, _, cx| {

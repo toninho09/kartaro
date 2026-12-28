@@ -2,8 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 
+use kartaro_core::config::GuiConfig;
 use kartaro_core::journal::OrLog;
-use kartaro_core::{ActivityItem, Attention, Error, InboxItem, Project, Service};
+use kartaro_core::{ActivityItem, Attention, Error, InboxItem, Project, Service, Status};
 
 use crate::board::{Scope, View, cross_query};
 
@@ -35,7 +36,22 @@ pub struct Overview {
     activity_of: Option<(Option<i64>, i64)>,
 }
 
+/// `true` when the user did not open the activity of the project after this item (G-159).
+pub fn is_new(gui: &GuiConfig, a: &ActivityItem) -> bool {
+    gui.activity_seen(&a.project).is_none_or(|seen| a.created_at > seen)
+}
+
+/// `true` when the card of this item waits for the human (G-44).
+pub fn needs_action(a: &ActivityItem) -> bool {
+    matches!(a.status, Status::AwaitingHuman | Status::Review)
+}
+
 impl Overview {
+    /// The number of items of the activity that the user did not see.
+    pub fn new_activity(&self, gui: &GuiConfig) -> usize {
+        self.activity.iter().filter(|a| is_new(gui, a)).count()
+    }
+
     /// Reads all the fields. An error is the error of the filter of the feed: the other fields are correct.
     pub fn read(&mut self, svc: &Service, view: &View, projects: &[Project]) -> Result<(), Error> {
         let count = |project, query: &str| svc.count_tasks(project, query).or_log("read.count_tasks").unwrap_or(0);

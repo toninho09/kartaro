@@ -296,7 +296,7 @@ pub struct KartaroApp {
     /// The card of the task dialog can be reverted. A load or a reload of the card reads it.
     revertable: bool,
     queue_form: Option<merge_queue::QueueForm>,
-    away: away::Away,
+    away: kartaro_app::away::Away,
     /// The memory of the projects (P-43).
     memory_form: memory::MemoryForm,
     team_form: settings::TeamForm,

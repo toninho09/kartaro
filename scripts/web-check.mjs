@@ -12,9 +12,13 @@ if (!binary) throw new Error("usage: node scripts/web-check.mjs <kartaro binary>
 const bin = resolve(binary);
 const dir = mkdtempSync(join(tmpdir(), "kartaro-web-check-"));
 const repo = join(dir, "repo");
-const env = { ...process.env, KARTARO_HOME: join(dir, "home") };
+const tools = join(dir, "tools");
+// A shell with no profile of the user: the server finds the false `glab` first, and never the real one.
+const env = { ...process.env, KARTARO_HOME: join(dir, "home"), SHELL: join(tools, "sh"), PATH: `${tools}:${process.env.PATH}` };
 for (const name of ["KARTARO_TALK", "KARTARO_MEMBER"]) delete env[name];
 mkdirSync(repo);
+mkdirSync(tools);
+writeFileSync(env.SHELL, '#!/bin/sh\nflags=$(printf %s "$1" | tr -d li)\nshift\nexec /bin/sh "$flags" "$@"\n', { mode: 0o755 });
 if (out) mkdirSync(out, { recursive: true });
 
 const children = [];
@@ -722,7 +726,8 @@ for await (const line of createInterface({ input: process.stdin })) {
 `;
 
 /** The conversations, the page "Agents" and the runs that the server starts. */
-async function agents({ js, go, size, shot, key, click, type }, url) {
+/** Adds the false agent to the config. */
+function addAgents() {
   const program = join(dir, "agent.mjs");
   writeFileSync(program, AGENT);
   const command = JSON.stringify(`${process.execPath} ${program}`);
@@ -731,6 +736,11 @@ async function agents({ js, go, size, shot, key, click, type }, url) {
   const commands = ["fake", "claude"].map(name => `[agent_commands.${name}]\nacp = ${command}\nheadless = ${command.slice(0, -1)} headless {prompt}"\n`);
   const gui = old.includes("[gui]\n") ? old.replace("[gui]\n", '[gui]\ntalk_detail = "changes"\n') : `${old}\n[gui]\ntalk_detail = "changes"\n`;
   writeFileSync(join(env.KARTARO_HOME, "config.toml"), `custom_agent = "fake"\ndefault_agent = "fake"\n${gui}\n${commands.join("\n")}`);
+}
+
+/** The agents and their conversations. */
+async function agents({ js, go, size, shot, key, click, type }, url) {
+  addAgents();
   const messages = 'document.querySelector(".messages").innerText';
   const says = (part, ms = 8000) => until(async () => (await js(`document.querySelector(".messages")?.innerText ?? ""`)).includes(part), ms);
   const status = part => until(async () => (await js('document.querySelector(".talk [role=status]")?.innerText ?? ""')).includes(part), 8000);
@@ -894,6 +904,189 @@ async function agents({ js, go, size, shot, key, click, type }, url) {
   await shot("card-run");
 }
 
+/** A git server with 60 issues, as the CLI of GitLab. */
+const GLAB = String.raw`#!${process.execPath}
+const path = process.argv.slice(2).find(part => part.includes("issues")) ?? "";
+const issue = iid => ({ iid, title: "Issue " + iid + " <b>bold</b>", description: iid % 2 ? "The text of " + iid : "", web_url: "https://x/" + iid, labels: ["bug"] });
+const one = path.match(/issues\/(\d+)/);
+const page = Number(path.match(/[?&]page=(\d+)/)?.[1] ?? 1);
+const found = Array.from({ length: 60 }, (_, i) => i + 1).filter(n => !path.includes("search=Issue%207") || n === 7);
+process.stdout.write(JSON.stringify(one ? issue(Number(one[1])) : found.slice((page - 1) * 50, page * 50).map(issue)));
+`;
+
+/** Changes the data as another process does. The comment tells the server that the board changed. */
+function change(sql, ...values) {
+  const db = new DatabaseSync(join(env.KARTARO_HOME, "kartaro.db"));
+  db.prepare(sql).run(...values);
+  db.close();
+  cli("comment", "api#20", "A change");
+}
+
+/** The plans, the schedules, the costs, the issues, the activity and the absence of a project. */
+async function project({ js, go, size, shot, key, click, type, problems }, url) {
+  const page = part => until(async () => (await js(text)).includes(part), 8000);
+  const layer = query => until(() => js(`!!document.querySelector("#layer ${query}")`));
+  const closed = () => until(() => js('!document.querySelector("#layer dialog")'));
+  const toast = part => until(async () => (await js('document.querySelector("#toasts").innerText')).includes(part), 8000);
+  const fits = () => js("document.documentElement.scrollWidth === innerWidth");
+  const replace = async (query, value) => {
+    await js(`{ const field = document.querySelector(${JSON.stringify(query)}); field.focus(); field.select(); }`);
+    await type(value);
+  };
+
+  // A plan, from its goal to its cards.
+  await size(1400, 860);
+  await go(`${url}/p/api?view=plans`);
+  check("a project has no plan", await page("No plans yet"));
+  await js('openLayer("/layer/plan?project=api")');
+  await layer("#plan-goal");
+  await type("Move to Postgres");
+  await click("#layer footer .primary");
+  check("the agent of a plan starts in its page", (await until(() => js('new URLSearchParams(location.search).has("plan")'))) && (await page("Changed")), await js(text));
+  await shot("plan-agent");
+  const items = [{ title: "Schema <img src=x>", description: "The **tables**" }, { title: "Backfill", waits_on: [1] }, { title: "Docs" }];
+  change("UPDATE plans SET state = 'ready', revision = 1, items = ?, summary = 'Use one database'", JSON.stringify(items));
+  const stages = 'document.querySelector(".stages")?.innerText ?? ""';
+  check("the draft shows when it is ready", await until(async () => (await js(stages)).includes("Backfill")), await js(text));
+  check("a draft of an agent has no HTML", await js('!document.querySelector(".stages img, .panel-body img")'));
+  await js('[...document.querySelectorAll(".stage-card .cover")].find(a => a.innerText.includes("Backfill")).click()');
+  await until(() => js('document.querySelector(".stage-card.selected")?.innerText.includes("Backfill")'));
+  await js('[...document.querySelectorAll(".panel-body a")].find(a => a.innerText.includes("Edit")).click()');
+  await until(() => js('!!document.querySelector("#draft-title")'));
+  await replace("#draft-title", "For the second card");
+  change("UPDATE plans SET revision = 2, edits = '', items = ?", JSON.stringify([items[0], { title: "Docs" }, { title: "Backfill", waits_on: [1] }]));
+  check("a text gets no other card", await until(() => js('document.querySelector("#draft-title").value === "Docs"')), await js('document.querySelector("#draft-title").value'));
+  check("the human gets the text back", await toast("This text was not saved. Click to copy it: For the second card"), await js('document.querySelector("#toasts").innerText'));
+  await sleep(900);
+  // The browser tells each refused write as an error. This one is correct.
+  const refused = problems.findIndex(text => text.includes("422") && text.endsWith("/do/draft"));
+  check("the server refuses the text of the old draft", refused >= 0 && problems.splice(refused, 1).length === 1);
+  check("the new draft has no text of the old one", !(await js(stages)).includes("For the second card"), await js(stages));
+  await js('[...document.querySelectorAll("#toasts .toast")].forEach(line => line.remove())');
+  change("UPDATE plans SET revision = 3, items = ?", JSON.stringify(items));
+  await until(() => js('document.querySelector("#draft-title").value === "Backfill"'));
+  await js("document.activeElement.blur()");
+  await replace("#draft-title", "Copy the rows");
+  cli("comment", "api#20", "During the title");
+  await settled();
+  check("a change of the board keeps the text of a draft", await js('document.activeElement.id === "draft-title" && document.activeElement.value === "Copy the rows"'));
+  check("the title saves itself", await until(async () => (await js(stages)).includes("Copy the rows")), await js(stages));
+  check("the title goes to the card of the panel", await js('document.querySelectorAll(".stage")[1].innerText.includes("Copy the rows")'), await js(stages));
+  check("the field keeps the focus after its save", await js('document.activeElement.id === "draft-title"'));
+  await replace('[name="comment"]', "Use batches");
+  check("a comment lets the human ask for changes", await until(() => js('[...document.querySelectorAll(".plan-foot button")].some(b => b.innerText.includes("Ask for changes (1)") && !b.disabled)')), await js('document.querySelector(".plan-foot").innerText'));
+  await shot("plan-draft");
+  await js('[...document.querySelectorAll(".stage-card")].find(c => c.innerText.includes("Docs")).querySelector("[role=checkbox]").click()');
+  check("a card stays out of the plan", await until(() => js('document.querySelector(".plan-foot .primary").innerText.includes("Create 2 cards")')), await js('document.querySelector(".plan-foot").innerText'));
+  await size(390, 780);
+  check("a draft fits on a phone", await fits(), await js("document.documentElement.scrollWidth"));
+  await shot("plan-draft-phone");
+  await size(1400, 860);
+  await click(".plan-foot .primary");
+  check("the plan makes its cards", (await toast("Created 2 cards")) && (await page("0 of 2 done")), await js('document.querySelector("#toasts").innerText + document.querySelector("#layer").innerText'));
+  await shot("plan-progress");
+  await go(`${url}/p/api?view=plans&tab=timeline`);
+  await shot("plan-roadmap");
+
+  // The schedules.
+  await go(`${url}/p/api?view=schedules`);
+  await js('[...document.querySelectorAll(".nothing button")].find(b => b.innerText.includes("New schedule")).click()');
+  await layer("#schedule-title");
+  await replace("#schedule-title", "Update the packages");
+  await js('document.querySelector("#layer [name=when][value=every]").click()');
+  await js('document.querySelector("#layer [name=hours]").scrollIntoView({ block: "center" })');
+  await replace("#layer [name=hours]", "12");
+  const starts = 'document.querySelector("#layer output").innerText';
+  const twelve = await until(async () => {
+    const [first, second] = [...(await js(starts)).matchAll(/(\d\d):\d\d/g)].map(m => Number(m[1]));
+    return second === (first + 12) % 24;
+  });
+  check("the dialog shows the next starts", twelve, await js(starts));
+  await js('{ const agent = document.querySelector("#layer #agent"); agent.value = "fake"; agent.dispatchEvent(new Event("change", { bubbles: true })); }');
+  await settled();
+  check("another agent keeps the other fields", await js('document.querySelector("#schedule-title").value === "Update the packages" && document.querySelector("#layer [name=when]:checked").value === "every" && document.querySelector("#layer #agent").value === "fake"'));
+  await shot("schedule");
+  await click("#layer footer .primary");
+  check("the schedule is in the list", (await closed()) && (await page("Every 12 hours")), await js(text));
+  await click(".schedule .switch");
+  check("a schedule turns off", await until(() => js('document.querySelector(".schedule .switch").ariaChecked === "false"')));
+  await click(".schedule .switch");
+  await until(() => js('document.querySelector(".schedule .switch").ariaChecked === "true"'));
+  await go(`${url}/p/api?view=schedules&tab=month`);
+  check("the month shows the starts", (await js('document.querySelectorAll(".month .day").length % 7')) === 0 && (await js('document.querySelectorAll(".month .entry").length')) > 0);
+  await js('[...document.querySelectorAll(".month .day > .new:not(.all-day)")].at(-1).click()');
+  await layer("#schedule-title");
+  check("a click on a day starts a schedule of one time", await js('document.querySelector("#layer [name=when]:checked").value === "once" && document.querySelector("#layer [name=at]").checkVisibility()'));
+  check("the text of the last schedule is gone", (await js('document.querySelector("#schedule-title").value')) === "", await js('document.querySelector("#schedule-title").value'));
+  await key("Escape", 27);
+  await closed();
+  await go(`${url}/p/api?view=schedules&tab=week`);
+  check("the week starts in the morning", await until(() => js('document.querySelector(".week").scrollTop > 100')), await js('document.querySelector(".week").scrollTop'));
+  await size(390, 780);
+  for (const tab of ["", "month", "week"]) {
+    await go(`${url}/p/api?view=schedules&tab=${tab}`);
+    check(`the schedules fit on a phone ${tab}`, await fits(), await js("document.documentElement.scrollWidth"));
+  }
+  await go(`${url}/p/api?view=costs&tab=all`);
+  check("the costs fit on a phone", (await fits()) && /by source/i.test(await js(text)), await js(text));
+  await size(1400, 860);
+
+  // The issues of the git server.
+  writeFileSync(join(tools, "glab"), GLAB, { mode: 0o755 });
+  change("UPDATE projects SET forge = ? WHERE key = 'api'", JSON.stringify({ delivery: "request", kind: "gitlab", host: "git.example.com", path: "group/api", remote: "origin" }));
+  const issues = 'document.querySelectorAll("#layer li").length';
+  await js('openLayer("/layer/issues?project=api")');
+  check("the issues of the server show", await until(async () => (await js(issues)) === 50), await js('document.querySelector("#layer")?.innerText'));
+  check("an issue has no HTML", await js('!document.querySelector("#layer li b")'));
+  await js('document.querySelector("#layer [name=issue-7]").click()');
+  await js('document.querySelector("#layer [name=issue-9]").click()');
+  await js('[...document.querySelectorAll("#layer button")].find(b => b.innerText === "Next").click()');
+  await until(async () => (await js(issues)) === 10);
+  await js('document.querySelector("#layer [name=issue-55]").click()');
+  const button = 'document.querySelector("#layer footer .primary").innerText';
+  check("the issues of each page count", await until(async () => (await js(button)).includes("3")), await js(button));
+  await shot("issues");
+  await replace("#layer [name=search]", "Issue 7");
+  await key("Enter", 13);
+  check("a search keeps the selected issues", (await until(async () => (await js(issues)) === 1)) && (await js('document.querySelector("#layer [name=issue-7]").checked')) && (await js(button)).includes("3"), await js(button));
+  await click("#layer footer .primary");
+  check("the issues become cards", (await toast("Created 3 cards")) && (await closed()), await js('document.querySelector("#toasts").innerText'));
+  await go(`${url}/p/api`);
+  await js('openLayer("/layer/issues?project=api")');
+  check("an issue with a card has no new one", await until(() => js('document.querySelector("#layer [name=issue-7]")?.disabled')));
+  await key("Escape", 27);
+  await closed();
+
+  // The activity.
+  await js('document.querySelector(".bell").click()');
+  await layer(".news");
+  await key("Escape", 27);
+  await until(() => js('!document.querySelector(".bell .bubble")'));
+  await sleep(1100); // The time of the activity has seconds.
+  change("INSERT INTO comments (task_id, author_kind, author, body, kind, created_at) SELECT id, 'agent', 'pi', 'A new note', 'comment', unixepoch() FROM tasks WHERE number = 20 AND project_id = (SELECT id FROM projects WHERE key = 'api')");
+  check("the bell counts the new activity", await until(() => js('document.querySelector(".bell .bubble")?.innerText === "1"')), await js('document.querySelector(".bell").innerText'));
+  await click(".bell");
+  await layer(".news .dot");
+  await shot("activity");
+  check("the bell is empty after a look", await until(() => js('!document.querySelector(".bell .bubble")')));
+  await js('document.querySelector("#layer .needs").click()');
+  check("the filter hides the other items", await js('[...document.querySelectorAll("#layer [data-quiet]")].every(a => !a.checkVisibility())'));
+  await key("Escape", 27);
+
+  // An absence. The window writes the same file.
+  await js("document.activeElement.blur()");
+  const now = Math.floor(Date.now() / 1000);
+  writeFileSync(join(env.KARTARO_HOME, "away.json"), JSON.stringify({ seen: now, period: [now - 7200, now + 5] }));
+  cli("comment", "api#20", "After the absence");
+  check("a line tells what the agents did", await page("While you were away"), await js(text));
+  await shot("away-line");
+  await go(`${url}/?view=inbox`);
+  check("the digest is in Waiting for me", (await page("While you were away")) && (await js(text)).includes("Dismiss"), await js(text));
+  await shot("away");
+  await js('[...document.querySelectorAll("button")].find(b => b.innerText === "Dismiss").click()');
+  check("the human closes the digest", await until(async () => !(await js(text)).includes("While you were away")));
+}
+
 async function run() {
   execFileSync("git", ["init", "-q"], { cwd: repo });
   cli("project", "add", "api", "--name", "The API");
@@ -1012,6 +1205,7 @@ async function run() {
   await code(tab, url);
   await merges(tab, url);
   await agents(tab, url);
+  await project(tab, url);
 
   // A phone.
   await go(`${url}/p/api/1`);

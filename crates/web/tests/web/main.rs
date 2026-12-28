@@ -22,6 +22,9 @@ mod card;
 mod code;
 #[cfg(unix)]
 mod git;
+mod news;
+mod plans;
+mod schedules;
 mod writes;
 
 const TOKEN: &str = "the-token";

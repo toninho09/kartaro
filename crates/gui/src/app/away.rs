@@ -1,82 +1,23 @@
 //! "While you were away" (P-68): the time with no use of the board, and what happened in it.
 
-use std::path::PathBuf;
-
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, MouseMoveEvent, ScrollEvent, SharedString, canvas, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
-use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{Digest, DigestItem, Status, age, db, now};
-use serde::{Deserialize, Serialize};
+use kartaro_app::away::{self, Away, ITEMS_SHOWN, TITLE};
+use kartaro_core::{DigestItem, Status, age, db, now};
 
 use super::{KartaroApp, Scope};
 use crate::theme;
 use crate::theme::px;
 
-/// No key and no mouse for this time (seconds) is an absence.
-const AWAY_SECS: i64 = 30 * 60;
-/// The time between two writes of the file.
-const SAVE_SECS: i64 = 60;
-/// The lines of one group of the digest.
-const ITEMS_SHOWN: usize = 8;
-
-/// `away.json` in the data folder.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-struct AwayTimes {
-    /// The last use of the board. 0 = never.
-    seen: i64,
-    /// The absence whose digest is open: its start and its end.
-    period: Option<(i64, i64)>,
-}
-
-impl AwayTimes {
-    /// The human uses the board at `now`. `true` when an absence ended.
-    fn seen(&mut self, now: i64) -> bool {
-        let back = self.seen > 0 && now - self.seen >= AWAY_SECS;
-        if back {
-            // An absence before "Dismiss" makes the open digest longer.
-            let start = self.period.map_or(self.seen, |(start, _)| start);
-            self.period = Some((start, now));
-        }
-        self.seen = now;
-        back
-    }
-}
-
-#[derive(Default)]
-pub(super) struct Away {
-    times: AwayTimes,
-    saved_at: i64,
-    /// `None`: a screenshot does not write the file.
-    file: Option<PathBuf>,
-    digest: Digest,
-}
-
-impl Away {
-    fn save(&mut self) {
-        self.saved_at = self.times.seen;
-        let Some(file) = &self.file else { return };
-        if let Ok(text) = serde_json::to_string(&self.times)
-            && let Err(e) = std::fs::write(file, text)
-        {
-            journal::warn("away.save", "", e.to_string());
-        }
-    }
-}
-
 impl KartaroApp {
     /// Reads the last use of the board. The start of the app is a use.
     pub(super) fn start_away(&mut self, write: bool, cx: &mut Context<Self>) {
-        let file = db::home_dir().join("away.json");
-        // No file, or a file that is not valid: no absence.
-        let text = std::fs::read_to_string(&file).unwrap_or_default();
-        self.away.times = serde_json::from_str(&text).unwrap_or_default();
-        self.away.file = write.then_some(file);
+        self.away = Away::open(&db::home_dir(), write);
         self.board_used(cx);
-        self.reload_away();
+        self.away.reload(&self.svc);
     }
 
     /// A key or the mouse in the main window.
@@ -85,40 +26,13 @@ impl KartaroApp {
         if let Some(main) = self.main_app() {
             return main.update(cx, |main, cx| main.board_used(cx));
         }
-        let now = now();
-        if self.away.times.seen == now {
-            return;
-        }
-        let back = self.away.times.seen(now);
-        if back {
-            // A period with nothing to show does not make the next one longer.
-            if self.reload_away() && self.away.digest.is_empty() {
-                self.away.times.period = None;
-            }
+        if self.away.used(&self.svc, now()) {
             cx.notify();
         }
-        if back || now - self.away.saved_at >= SAVE_SECS {
-            self.away.save();
-        }
-    }
-
-    /// Reads the digest again: a failure that is solved goes away. `false` on a read error.
-    pub(super) fn reload_away(&mut self) -> bool {
-        let Some((from, to)) = self.away.times.period else { return true };
-        let Some(digest) = self.svc.digest(from, to).or_log("read.digest") else { return false };
-        self.away.digest = digest;
-        true
-    }
-
-    fn digest(&self) -> Option<(&Digest, i64, i64)> {
-        let (from, to) = self.away.times.period?;
-        (!self.away.digest.is_empty()).then_some((&self.away.digest, from, to))
     }
 
     fn dismiss_away(&mut self, cx: &mut Context<Self>) {
-        self.away.times.period = None;
-        self.away.digest = Digest::default();
-        self.away.save();
+        self.away.dismiss();
         cx.notify();
     }
 
@@ -156,7 +70,7 @@ impl KartaroApp {
         if self.shows_digest() || self.scope == Some(Scope::Guide) {
             return None;
         }
-        let text = format!("While you were away: {}", self.digest()?.0.text());
+        let text = away::line(self.away.digest()?.0);
         let accent = theme::hex(theme::ACCENT);
         let line = h_flex()
             .flex_none()
@@ -182,12 +96,12 @@ impl KartaroApp {
         if !self.shows_digest() {
             return None;
         }
-        let (digest, from, to) = self.digest()?;
+        let (digest, from, to) = self.away.digest()?;
         let muted = cx.theme().muted_foreground;
         let header = h_flex()
             .gap_2()
             .child(Icon::new(Lucide::Clock).small().text_color(theme::hex(theme::ACCENT)))
-            .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child("While you were away"))
+            .child(div().text_base().font_weight(FontWeight::SEMIBOLD).child(TITLE))
             .child(div().flex_1().text_xs().text_color(muted).child(age(from, to)))
             .child(dismiss_button("away-dismiss", cx));
         let failed = Icon::new(Lucide::TriangleAlert).text_color(cx.theme().danger);
@@ -247,7 +161,7 @@ impl KartaroApp {
                 .children(item.reference.clone().map(|r| div().flex_none().text_color(muted).child(r)))
                 .child(div().flex_1().min_w_0().truncate().child(kartaro_app::text::plain_title(&item.title)))
                 .when(!item.detail.is_empty(), |d| {
-                    let detail = item.detail.lines().next().unwrap_or_default().to_string();
+                    let detail = away::detail(item).to_string();
                     d.child(div().max_w(px(300.)).text_xs().text_color(muted).truncate().child(detail))
                 });
             match item.reference.clone() {
@@ -262,32 +176,11 @@ impl KartaroApp {
             }
         });
         let rows: Vec<_> = rows.collect();
-        let more = items.len().saturating_sub(ITEMS_SHOWN);
-        let more = (more > 0).then(|| div().pl_6().text_xs().text_color(muted).child(format!("and {more} more")));
+        let more = away::more(items).map(|text| div().pl_6().text_xs().text_color(muted).child(text));
         Some(v_flex().gap_1().child(title).children(rows).children(more).into_any_element())
     }
 }
 
 fn dismiss_button(id: &'static str, cx: &mut Context<KartaroApp>) -> Button {
     Button::new(id).label("Dismiss").ghost().xsmall().on_click(cx.listener(|this, _, _, cx| this.dismiss_away(cx)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_absence_needs_30_minutes_and_can_grow() {
-        let mut t = AwayTimes::default();
-        assert!(!t.seen(10_000), "the first start is not an absence");
-        assert!(!t.seen(10_000 + AWAY_SECS - 1));
-        let left = t.seen;
-        assert!(t.seen(left + AWAY_SECS));
-        assert_eq!(t.period, Some((left, left + AWAY_SECS)));
-        assert!(!t.seen(left + AWAY_SECS + 5));
-        assert!(t.seen(left + 9 * AWAY_SECS));
-        assert_eq!(t.period, Some((left, left + 9 * AWAY_SECS)));
-        let text = serde_json::to_string(&t).unwrap();
-        assert_eq!(serde_json::from_str::<AwayTimes>(&text).unwrap(), t);
-    }
 }

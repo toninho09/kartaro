@@ -9,11 +9,11 @@ use kartaro_core::config::Config;
 use kartaro_core::{Service, db, journal};
 
 use super::KartaroApp;
-use super::away::Away;
 use super::floating::FloatingWindow;
 use super::navigation::Place;
 use crate::RunOptions;
 use crate::terminal::TerminalSession;
+use kartaro_app::away::Away;
 use kartaro_app::notices::Notices;
 
 /// The distance between a new window and the window that opens it.

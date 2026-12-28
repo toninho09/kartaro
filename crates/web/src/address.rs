@@ -17,19 +17,26 @@ pub(crate) const REVIEW: &str = "review";
 pub(crate) const AGENTS: &str = "agents";
 /// The value of `view` for "Conversations".
 pub(crate) const CHATS: &str = "chats";
+/// The value of `view` for "Plans".
+pub(crate) const PLANS: &str = "plans";
+/// The value of `view` for "Schedules".
+pub(crate) const SCHEDULES: &str = "schedules";
+/// The value of `view` for "Costs".
+pub(crate) const COSTS: &str = "costs";
 /// The start of the value of `view` for a saved filter. Its name follows.
 const FILTER: &str = "filter:";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct Params {
-    /// "Waiting for me", "To review", "My tasks", "Agents", "Conversations" or a saved filter. Empty = the board.
+    /// "Waiting for me", "To review", "My tasks", "Agents", "Conversations", "Plans", "Schedules",
+    /// "Costs" or a saved filter. Empty = the board.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub view: String,
     /// The view under the dialog of a card is of all the projects.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub all: bool,
-    /// The filter.
+    /// The filter of the board, the search of the plans, or the tag of the quality in "Costs".
     #[serde(skip_serializing_if = "String::is_empty")]
     pub q: String,
     /// The lanes of the columns: `priority`, `owner` or `tag` (G-29).
@@ -50,6 +57,32 @@ pub(crate) struct Params {
     /// The days of the usage in "Agents": the index in `USAGE_DAYS`.
     #[serde(skip_serializing_if = "is_first")]
     pub range: usize,
+    /// The plan that shows in "Plans". 0 = the list.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub plan: i64,
+    /// The part of a page: `timeline`, `plan` or `agent` of a plan, `month` or `week` of the schedules, `week` or `all`
+    /// of the costs. Empty = the first one.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub tab: String,
+    /// The scale of a chart: `hour`, `day` or `week`. Empty = the chart fits the page.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub scale: String,
+    /// The rows that are open, with a comma between their IDs: the plans whose cards show in the chart of all the
+    /// plans, or the schedules whose history shows.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub open: String,
+    /// The day of the calendar of the schedules, `2026-12-28`. Empty = today.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub day: String,
+    /// The card of a draft in the panel, from 1. 0 = no card: a phone shows the stages.
+    #[serde(skip_serializing_if = "is_first")]
+    pub item: usize,
+    /// The panel shows the fields of the card.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub edit: bool,
+    /// The revision of a draft whose changes the human closed.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub seen: i64,
     /// The code round of the open card. 0 = the newest one, also when a new one comes.
     #[serde(skip_serializing_if = "is_zero")]
     pub round: i64,
@@ -70,6 +103,14 @@ impl Default for Params {
             cards: CARDS,
             talk: 0,
             range: 0,
+            plan: 0,
+            tab: String::new(),
+            scale: String::new(),
+            open: String::new(),
+            day: String::new(),
+            item: 0,
+            edit: false,
+            seen: 0,
             round: 0,
             part: String::new(),
         }
@@ -99,7 +140,8 @@ impl Params {
         Self { view: format!("{FILTER}{name}"), ..Self::default() }
     }
 
-    /// The page of a view: `INBOX`, `REVIEW`, `MY_TASKS`, `AGENTS` or `CHATS`.
+    /// The page of a view: `INBOX`, `REVIEW`, `MY_TASKS`, `AGENTS`, `CHATS`, `PLANS`,
+    /// `SCHEDULES` or `COSTS`.
     pub(crate) fn view(name: &str) -> Self {
         Self { view: name.into(), ..Self::default() }
     }
@@ -119,6 +161,19 @@ impl Params {
 
     pub(crate) fn group_by(&self) -> GroupBy {
         GROUPS.into_iter().find(|(name, _)| *name == self.group).map_or(GroupBy::None, |(_, group)| group)
+    }
+
+    /// The rows that are open.
+    pub(crate) fn open_rows(&self) -> impl Iterator<Item = i64> {
+        self.open.split(',').filter_map(|id| id.parse().ok())
+    }
+
+    /// The same page after a click on the arrow of the row `id`.
+    pub(crate) fn with_open(&self, id: i64) -> Self {
+        let own = (!self.open_rows().any(|open| open == id)).then_some(id);
+        let ids: Vec<String> =
+            self.open_rows().filter(|open| *open != id).chain(own).map(|id| id.to_string()).collect();
+        Self { open: ids.join(","), ..self.clone() }
     }
 
     /// The values of the page for a form that changes the value `own`.
@@ -180,6 +235,14 @@ mod tests {
         assert_eq!(p.columns, "done,archived");
         assert!(p.is_changed(Status::Done) && !p.is_changed(Status::Backlog));
         assert_eq!(p.with_change(Status::Done).columns, "archived");
+    }
+
+    #[test]
+    fn the_cards_of_a_plan_open_and_close() {
+        let p = Params::view(PLANS).with_open(3).with_open(12);
+        assert_eq!(p.href("/p/api"), "/p/api?view=plans&open=3%2C12");
+        assert_eq!(p.with_open(3).open, "12");
+        assert_eq!(Params { open: "x,,7".into(), ..p }.open_rows().collect::<Vec<_>>(), [7]);
     }
 
     #[test]

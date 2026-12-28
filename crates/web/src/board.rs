@@ -14,14 +14,17 @@ use kartaro_core::{Error, HUMAN, Member, RequestOf, Service, Spent, Status, Task
 use maud::{Html, html};
 use serde_json::json;
 
-use crate::address::{self, AGENTS, CARDS, CHATS, GROUPS, Params};
+use crate::address::{self, AGENTS, CARDS, CHATS, COSTS, GROUPS, PLANS, Params, SCHEDULES};
 use crate::agents::{self, Agents};
 use crate::chats;
 use crate::command::Run;
+use crate::costs;
 use crate::feed;
 use crate::git::Branches;
 use crate::live::Live;
+use crate::plans;
 use crate::projects;
+use crate::schedules;
 use crate::shell::{Page, Parts};
 use crate::talk;
 use crate::theme;
@@ -60,6 +63,11 @@ pub(crate) fn page(
     let mut page = Page::new(svc, config, params, key)?;
     let mut agents = Agents::read(svc, live);
     page.at_work = agents.count(&page, live);
+    page.bells = agents.waiting();
+    let mut away = live.away();
+    away.reload(svc);
+    page.away = away.digest().map(|(digest, from, to)| (digest.clone(), from, to));
+    drop(away);
     let dialog = dialog(&page, &agents)?;
     if let Some((heading, content)) = work(&page, &mut agents, live)? {
         let (title, dialog) = dialog.map_or((heading.1.clone(), None), |(title, html)| (title, Some(html)));
@@ -120,12 +128,15 @@ pub(crate) fn page(
 /// The icon and the name of a view.
 type Heading = (&'static str, String);
 
-/// The agents, a conversation or the conversations of a project, in place of the board.
+/// The agents, the plans, the schedules, the costs or the conversations of a project, in place of the board.
 fn work(page: &Page, agents: &mut Agents, live: &Live) -> Result<Option<(Heading, Html)>, Error> {
     let heading = |cmd: &Cmd, name: &str| (cmd.icon(), name.to_string());
     Ok(match (page.params.view.as_str(), page.params.talk) {
         (AGENTS, _) => Some((heading(&Cmd::Agents, "Agents"), agents.page(page, live))),
         (CHATS, _) => Some((heading(&Cmd::Chats, "Conversations"), chats::content(page, live, &agents.members)?)),
+        (PLANS, _) => Some((heading(&Cmd::Plans, "Plans"), plans::content(page, agents, live)?)),
+        (SCHEDULES, _) => Some((heading(&Cmd::Schedules, "Schedules"), schedules::content(page, &agents.members)?)),
+        (COSTS, _) => Some((heading(&Cmd::Costs, "Costs"), costs::content(page, &agents.members)?)),
         (_, 0) => None,
         (_, id) => Some((heading(&Cmd::Chats, "Conversation"), talk::content(page, live, id)?.1)),
     })

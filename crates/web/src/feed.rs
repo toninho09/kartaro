@@ -3,27 +3,44 @@
 use kartaro_app::board::Board;
 use kartaro_app::review;
 use kartaro_app::runs::Runs;
+use kartaro_app::talks::TalkState;
 use kartaro_app::text::plain_title;
-use kartaro_core::{Error, InboxItem, Note, Status, Task, age};
+use kartaro_core::{Error, InboxItem, Note, Plan, Status, Task, age};
 use maud::{Html, html};
 use serde_json::json;
 
 use crate::address;
+use crate::away;
 use crate::git::Branches;
 use crate::markdown::{Links, render};
+use crate::plans;
 use crate::question;
 use crate::shell::Page;
-use crate::ui::{avatar, icon, status_icon};
+use crate::talk::state_mark;
+use crate::ui::{avatar, colored, icon, status_icon};
 
-/// "Waiting for me": each open question with its form, then the notes that the agents suggest.
+/// "Waiting for me": the digest of an absence, the conversations that wait, each open question with its form, the plans, then the notes that the agents suggest.
 pub(crate) fn inbox(page: &Page) -> Result<Html, Error> {
     let items = page.overview.inbox.iter().map(|item| question_item(page, item)).collect::<Result<Vec<_>, _>>()?;
     let notes: Vec<&Note> =
         page.notes.iter().filter(|n| page.project.as_ref().is_none_or(|p| p.key == n.project)).collect();
+    let plans: Vec<&Plan> = plans::waiting(page).collect();
+    let bells: Vec<_> =
+        page.bells.iter().filter(|b| page.project.as_ref().is_none_or(|p| p.key == b.project)).collect();
+    let away = away::digest(page);
     Ok(html! {
         div.feed {
-            @if items.is_empty() && notes.is_empty() { (nothing("circle-check", "All clear", "No question waits for you.")) }
+            @if away.is_none() && bells.is_empty() && items.is_empty() && notes.is_empty() && plans.is_empty() { (nothing("circle-check", "All clear", "No question waits for you.")) }
+            @if let Some(away) = away { (away) }
+            @for bell in bells {
+                div.row.bell-row {
+                    (colored(state_mark(TalkState::Waits)))
+                    div.about { h3 { a.cover href=(bell.address) { (bell.title) } } p.muted.small { (bell.text) } }
+                    a.button.over href=(bell.address) { "Open" }
+                }
+            }
             ul.cards { @for item in &items { (item) } }
+            @for plan in plans { (plans::waiting_item(page, plan)) }
             @for note in notes { (note_item(page, note)) }
         }
     })

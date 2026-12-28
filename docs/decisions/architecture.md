@@ -370,3 +370,10 @@
 - **Decision**: `/events` tells the page that a conversation has new text, and the page asks for the parts after its last number. The server keeps the messages of the last 8 conversations in memory, and it looks at their files 4 times a second only while a page is open. The state, the requests and the field of a conversation are normal page content. `router` starts no agent: only `kartaro serve` does.
 - **Reason**: A browser opens six connections to one address without `https`, so a second stream for each conversation blocks the tabs. The text of an agent changes many times a second, and a new page for each change is slow and moves the cursor of the human.
 - **Consequence**: New text shows about 0.3 s after the agent writes it. After a restart of the server, the page reads the conversation again.
+
+## A-54: The browser saves each field of a draft by itself
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: A write of a draft has one field, the position of its card and the shape of the draft that the page showed: its revision and the origin of each card. The server puts the field in the saved draft, in one step with the read. It refuses a write with another shape.
+- **Reason**: The GUI saves the whole draft, because it has the draft in memory. A page of a browser can be old: the agent can send a new draft, and a phone can show the same plan. A whole draft from an old page removes the changes of the others.
+- **Consequence**: Two pages can edit different fields of one draft. A text belongs to the card and the draft that showed when the human typed it. When the page shows another one, a message gives the text back.

@@ -22,7 +22,9 @@ use kartaro_app::worker::Flow;
 use kartaro_core::config::{self, Config, RunMode};
 use kartaro_core::journal::OrLog;
 use kartaro_core::run::headless_agents;
-use kartaro_core::{Actor, Error, Member, RuleKind, RunState, Service, TaskDetail, age, dispatch, platform};
+use kartaro_core::{
+    Actor, AgentUsage, Error, Member, RuleKind, RunState, Service, TaskDetail, age, dispatch, platform,
+};
 use maud::{Html, html};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -31,7 +33,7 @@ use crate::actions::{Reply, write};
 use crate::address::{self, AGENTS, Params};
 use crate::command::Run;
 use crate::live::Live;
-use crate::shell::Page;
+use crate::shell::{Bell, Page};
 use crate::talk::{state_mark, talk_address};
 use crate::ui::{avatar, colored, menu_row};
 use crate::{App, Browser, Shared, page};
@@ -64,11 +66,12 @@ pub(crate) struct Agents {
 impl Agents {
     /// Reads what the marks of the cards and the count of the sidebar need.
     pub(crate) fn read(svc: &Service, live: &Live) -> Self {
+        let open = svc.open_talks().or_log("read.open_talks").unwrap_or_default();
         let mut own = Self {
             runs: Runs::default(),
             flow: live.flow(),
             schedules: ScheduleRuns::default(),
-            talks: Vec::new(),
+            talks: open.iter().filter_map(|s| crate::talk::read(svc, live, s.id).or_log("read.talk")).collect(),
             members: svc.all_members().or_log("read.members").unwrap_or_default(),
             data: AgentsData::default(),
         };
@@ -92,6 +95,19 @@ impl Agents {
         }
     }
 
+    /// The conversations that wait for the human.
+    pub(crate) fn waiting(&self) -> Vec<Bell> {
+        let talks = self.talks.iter().filter(|t| t.needs_human());
+        talks
+            .map(|t| Bell {
+                project: t.session.project.clone(),
+                address: talk_address(&t.session.project, t.session.id, t.is_chat()),
+                title: t.title.clone(),
+                text: t.state_text(),
+            })
+            .collect()
+    }
+
     /// The number of agents at work, and `true` when a run failed.
     pub(crate) fn count(&self, page: &Page, live: &Live) -> (usize, bool) {
         self.look(page, &live.home).count(&self.data)
@@ -102,8 +118,6 @@ impl Agents {
         let range = page.params.range.min(1);
         let project = page.project.as_ref().map(|p| (p.id, p.key.as_str()));
         self.data.read(page.svc, &self.runs, &self.flow, project, range, page.now);
-        let open = page.svc.open_talks().or_log("read.open_talks").unwrap_or_default();
-        self.talks = open.iter().filter_map(|s| crate::talk::read(page.svc, live, s.id).or_log("read.talk")).collect();
         let running = self.runs.all().filter(|r| r.in_background() && r.state == RunState::Running);
         let output = Output::read(&live.home, &running.map(|r| r.id).collect::<Vec<_>>());
         let look = self.look(page, &live.home);
@@ -144,14 +158,21 @@ impl Agents {
                     }
                 }
                 @if self.data.usage.is_empty() { p.muted { (NO_USAGE) } }
-                ul.cards.reviews {
-                    @for u in &self.data.usage {
-                        li.row {
-                            (avatar(&u.agent))
-                            div.about { h3 { (names.cli(&u.agent)) } p.muted { (usage_text(u)) } }
-                            @if let Some(text) = u.spent.text() { span.muted { (text) } }
-                        }
-                    }
+                (usage_rows(&names, &self.data.usage))
+            }
+        }
+    }
+}
+
+/// The use of each agent CLI.
+pub(crate) fn usage_rows(names: &Names, usage: &[AgentUsage]) -> Html {
+    html! {
+        ul.cards.reviews {
+            @for u in usage {
+                li.row {
+                    (avatar(&u.agent))
+                    div.about { h3 { (names.cli(&u.agent)) } p.muted { (usage_text(u)) } }
+                    @if let Some(text) = u.spent.text() { span.muted { (text) } }
                 }
             }
         }
@@ -189,7 +210,7 @@ fn agent_row(page: &Page, row: &Row) -> Html {
 }
 
 /// The button of an action. The app has the terminals, so their actions do not come here.
-fn button(svc: &Service, action: &Action, project: &str) -> Html {
+pub(crate) fn button(svc: &Service, action: &Action, project: &str) -> Html {
     let post = |what: &str, id: Value| Run::Post("/do/run", json!({ "what": what, "id": id }));
     let run = match action {
         Action::Answer(reference) => Run::Go(crate::actions::card_address(reference, &Params::default())),
@@ -380,7 +401,7 @@ struct Start {
 }
 
 /// The modes that work with no terminal.
-fn mode_of(name: &str) -> Option<RunMode> {
+pub(crate) fn mode_of(name: &str) -> Option<RunMode> {
     [RunMode::Acp, RunMode::Headless].into_iter().find(|mode| mode.as_str() == name)
 }
 

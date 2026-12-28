@@ -77,6 +77,9 @@ pub(crate) struct Reply {
     /// The dialog that sent the write stays open.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub stay: bool,
+    /// An absence ended, so the page can have a new digest.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub away: bool,
     /// The human finished the last card in Review.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub celebrate: bool,
@@ -142,7 +145,7 @@ impl Human<'_> {
     }
 
     /// Changes `config.toml`. The changes of the other processes stay.
-    fn change_config(&self, change: impl FnOnce(&mut Config) -> Result<(), Error>) -> Result<(), Error> {
+    pub(crate) fn change_config(&self, change: impl FnOnce(&mut Config) -> Result<(), Error>) -> Result<(), Error> {
         let base = self.config()?;
         let mut mine = base.clone();
         change(&mut mine)?;

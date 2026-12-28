@@ -3,11 +3,12 @@
 
 use std::path::Path;
 
+use kartaro_app::chart;
 use kartaro_app::marks::{self, Names};
 use kartaro_app::reviewers;
 use kartaro_app::text::plain_title;
 use kartaro_core::journal::OrLog;
-use kartaro_core::{AgentChoice, Error, Member, Status, TaskDetail, open_question};
+use kartaro_core::{AgentChoice, CardReviewers, Error, Member, Status, Task, TaskDetail, Workflow, open_question};
 use maud::{Html, html};
 use serde_json::json;
 
@@ -18,6 +19,7 @@ use crate::code;
 use crate::command::Run;
 use crate::git::{self, Branches};
 use crate::markdown::{Links, render};
+use crate::plans::plan_address;
 use crate::question;
 use crate::shell::Page;
 use crate::ui::{avatar, icon, menu_row, priority_bars, status_class, status_icon};
@@ -60,6 +62,7 @@ pub(crate) fn dialog(page: &Page, agents: &Agents, home: &Path, reference: &str)
                 (properties(page, &d))
                 (agents::sections(page, &d, agents, home))
                 (git::sections(page.svc, t, d.plan.as_ref().map(|p| p.id), &branches))
+                (timeline(page, t))
                 (activity::section(&d, &links, page.now))
             }
             @if let Some(panel) = panel { (panel) }
@@ -184,7 +187,9 @@ fn properties(page: &Page, d: &TaskDetail) -> Html {
             @if let Some(plan) = &d.plan {
                 (property("list-ordered", "Plan", html! {
                     span title=(plan.goal) {
-                        "#" (plan.id) " " (plan.goal.lines().next().unwrap_or_default())
+                        a.card-link href=(plan_address(&t.project, plan.id)) {
+                            "#" (plan.id) " " (plan.goal.lines().next().unwrap_or_default())
+                        }
                         span.muted { " · card " (plan.position) " of " (plan.total) }
                     }
                 }))
@@ -222,37 +227,57 @@ fn agent_text(names: &Names, members: &[Member], choice: Option<&AgentChoice>) -
     }
 }
 
+/// The phases of the card on a time axis (G-185). A card that no agent started has none.
+fn timeline(page: &Page, t: &Task) -> Html {
+    let line = page.svc.card_timeline(t.id).or_log("read.card_timeline");
+    let rows = line.map(|line| chart::card_rows(&t.reference, t.status, &line)).unwrap_or_default();
+    html! { @if !rows.is_empty() { h3.section { "Timeline" } (crate::chart::chart(page, &rows, true)) } }
+}
+
+/// The menu of the reviewers of a card or of a card of a draft (P-142). `values` makes the values of the write `path`
+/// from a reviewer and its new state. No reviewer = the default of the project.
+pub(crate) fn reviewers_menu(
+    wf: &Workflow,
+    team: &[Member],
+    choice: Option<&CardReviewers>,
+    path: &str,
+    values: &dyn Fn(Option<i64>, bool) -> String,
+) -> Html {
+    let (project, members) = reviewers::rows(wf, team, choice);
+    let mark = |on: bool| icon(if on { "square-check" } else { "square" });
+    let rows = html! {
+        button.menu-item type="button" data-stay data-post=(path) data-values=(values(None, false)) {
+            (mark(wf.choice_names(choice, team).is_none())) span.name { "Project default" }
+        }
+        @for (title, list) in [("Project", &project), ("Team", &members)] {
+            @if !list.is_empty() { h4.group { (title) } }
+            @for r in list {
+                button.menu-item type="button" disabled[r.reviews_as.is_some()] data-stay data-post=(path)
+                    data-values=(values(Some(r.id), !r.checked)) {
+                    (mark(r.checked))
+                    span.name { (r.label) @if let Some(own) = &r.reviews_as { " · reviews as " (own) } }
+                }
+            }
+        }
+    };
+    let id = format!("reviewers{}", path.replace('/', "-"));
+    menu(&id, html! { span.name { (reviewers::summary(wf, team, choice).0) } }, rows)
+}
+
 /// The reviewers of the card (P-142). Each check saves at once and has Undo.
-fn reviewers_field(page: &Page, d: &TaskDetail, wf: &kartaro_core::Workflow) -> Html {
+fn reviewers_field(page: &Page, d: &TaskDetail, wf: &Workflow) -> Html {
     let t = &d.task;
     let choice = t.reviewers.as_ref();
     let Some(team) = page.svc.team(&t.project).or_log("read.team") else {
         return html! { span.error { "Cannot read the reviewers." } };
     };
-    let (label, note) = reviewers::summary(wf, &team, choice);
-    let (project, members) = reviewers::rows(wf, &team, choice);
+    let note = reviewers::summary(wf, &team, choice).1;
     let warnings = page.svc.card_reviewers(&t.reference).or_log("read.card_reviewers").map(|r| r.warnings);
-    let mark = |on: bool| icon(if on { "square-check" } else { "square" });
-    let row = |r: &reviewers::Row| {
-        html! {
-            button.menu-item type="button" disabled[r.reviews_as.is_some()] data-stay data-post="/do/reviewers"
-                data-values=(json!({ "card": t.reference, "id": r.id, "on": !r.checked }).to_string()) {
-                (mark(r.checked))
-                span.name { (r.label) @if let Some(own) = &r.reviews_as { " · reviews as " (own) } }
-            }
-        }
-    };
-    let rows = html! {
-        button.menu-item type="button" data-stay data-post="/do/reviewers"
-            data-values=(json!({ "card": t.reference, "id": 0, "on": false, "default": true }).to_string()) {
-            (mark(wf.choice_names(choice, &team).is_none())) span.name { "Project default" }
-        }
-        @for (title, list) in [("Project", &project), ("Team", &members)] {
-            @if !list.is_empty() { h4.group { (title) } @for r in list { (row(r)) } }
-        }
+    let values = |id: Option<i64>, on: bool| {
+        json!({ "card": t.reference, "id": id.unwrap_or(0), "on": on, "default": id.is_none() }).to_string()
     };
     html! {
-        (menu("card-reviewers", html! { span.name { (label) } }, rows))
+        (reviewers_menu(wf, &team, choice, "/do/reviewers", &values))
         @if let Some(note) = note { span.muted { (note) } }
         @for warning in warnings.iter().flatten() { span.warning { (reviewers::warning_text(warning)) } }
         @if t.status == Status::Review { span.muted { "A change applies to the next review round." } }
