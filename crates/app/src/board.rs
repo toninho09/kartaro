@@ -1,5 +1,7 @@
 //! The board: its views, its cards, the lanes and the order of the cards.
 
+use std::collections::HashMap;
+
 use kartaro_core::config::GuiConfig;
 use kartaro_core::journal::OrLog;
 use kartaro_core::{Error, HUMAN, Project, Service, Status, Task};
@@ -352,6 +354,16 @@ pub fn anchor_before(
         .skip(row)
         .find(|t| t.reference != reference && t.project_id == project_id)
         .map(|t| t.reference.clone()))
+}
+
+/// For a block of the cards `moving` that goes above the row `row` of `column`: the card before which the cards
+/// of each project go. The key is the row ID of the project. A project with no card there goes to the end.
+pub fn anchors(column: &[Task], row: usize, moving: &[i64]) -> HashMap<i64, String> {
+    let mut anchors = HashMap::new();
+    for task in column.iter().skip(row).filter(|t| !moving.contains(&t.id)) {
+        anchors.entry(task.project_id).or_insert_with(|| task.reference.clone());
+    }
+    anchors
 }
 
 #[cfg(test)]

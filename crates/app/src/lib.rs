@@ -3,9 +3,11 @@
 
 pub mod agents;
 pub mod board;
+pub mod commands;
 pub mod conversation;
 pub mod copy;
 pub mod costs;
+pub mod edit;
 pub mod filter;
 pub mod guide;
 pub mod marks;
@@ -18,6 +20,7 @@ pub mod request;
 pub mod revert;
 pub mod reviewers;
 pub mod runs;
+pub mod shortcuts;
 pub mod text;
 pub mod undo;
 pub mod worker;

@@ -8,8 +8,45 @@ use kartaro_core::config::{self, Config, RunMode};
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::{
-    Actor, AgentChoice, Error, Plan, Service, SessionOwner, connect, db, dispatch, platform, run, session,
+    Actor, AgentChoice, Error, Plan, Service, SessionOwner, Status, Task, connect, db, dispatch, platform, run, session,
 };
+
+/// `true` when "Run agent" can work on the card.
+pub fn can_run(t: &Task) -> bool {
+    !t.human && !matches!(t.status, Status::Done | Status::Archived)
+}
+
+/// The modes of "Run agent" for the CLI `bin`, in menu order (G-86, G-87, P-80). `terminals`: the interface has
+/// terminals.
+pub fn run_modes(config: &Config, bin: &str, terminals: bool) -> Vec<RunMode> {
+    use RunMode::{Acp, Headless, Kartaro, Terminal};
+    let works = |mode: &RunMode| match mode {
+        Acp => config.can_talk(bin),
+        Terminal | Kartaro => terminals,
+        Headless => true,
+    };
+    [Terminal, Kartaro, Acp, Headless].into_iter().filter(works).collect()
+}
+
+/// The label of a "Run agent" item in the palette, for example `Claude Code in terminal` (G-86).
+pub fn run_label(name: &str, mode: RunMode) -> String {
+    match mode {
+        RunMode::Terminal => format!("{name} in terminal"),
+        RunMode::Headless => format!("{name} headless"),
+        RunMode::Kartaro => format!("{name} in Kartaro"),
+        RunMode::Acp => format!("{name} in a conversation (ACP)"),
+    }
+}
+
+/// The label of a mode in the "Run agent" submenu of an agent (G-89).
+pub fn mode_label(mode: RunMode) -> &'static str {
+    match mode {
+        RunMode::Terminal => "In terminal",
+        RunMode::Kartaro => "In Kartaro",
+        RunMode::Acp => "Conversation (ACP)",
+        RunMode::Headless => "Headless",
+    }
+}
 
 /// What the start of an agent needs from the process.
 pub struct Launcher<'a> {

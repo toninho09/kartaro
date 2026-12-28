@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, PathPromptOptions, Window};
 use gpui_component::WindowExt;
-use kartaro_core::journal::{self, OrLog};
+use kartaro_core::journal;
 use kartaro_core::now;
 use kartaro_core::{Actor, HUMAN, NewTask, Service, Status, Task, TaskUpdate, repo};
 
 use super::{KartaroApp, Scope, list_value, split_list};
 use kartaro_app::board::{SameCard, anchor_before};
+use kartaro_app::edit::{Edit, still_in};
 use kartaro_app::text::one_line;
 
 impl KartaroApp {
@@ -126,21 +127,13 @@ impl KartaroApp {
 
     /// Applies a human field change to a task and records it for Undo.
     pub(super) fn update_human(&mut self, reference: &str, up: TaskUpdate, cx: &mut Context<Self>) -> bool {
-        let before = journal::found("read.task", self.svc.task(reference));
-        let retry = up.clone();
-        let result = self.try_write(cx, |svc| svc.update_task(&Actor::Human, reference, retry));
-        self.record_human(before, result, up, cx)
+        self.edit(cx, |e| e.update(reference, up))
     }
 
     /// Adds or removes one tag on a card in one transaction. An edit of the tags of an agent that
     /// starts at the same time is not lost. Undo reverts the tags.
     pub(super) fn toggle_tag_human(&mut self, reference: &str, tag: &str, on: bool, cx: &mut Context<Self>) -> bool {
-        let before = journal::found("read.task", self.svc.task(reference));
-        let result = self.try_write(cx, |svc| svc.toggle_tag(&Actor::Human, reference, tag, on));
-        let up = result
-            .as_ref()
-            .map_or(TaskUpdate::default(), |after| TaskUpdate { tags: Some(after.tags.clone()), ..Default::default() });
-        self.record_human(before, result, up, cx)
+        self.edit(cx, |e| e.toggle_tag(reference, tag, on))
     }
 
     /// Saves the fields of the open task that changed. A field that did not change is not sent,
@@ -195,46 +188,22 @@ impl KartaroApp {
         );
     }
 
-    /// The cards that "Archive N cards" moves (G-92): in a project view all Done tasks of the
-    /// project, in other views the cards of the Done column.
-    pub(super) fn done_references(&self) -> Vec<String> {
-        match self.scope {
-            Some(Scope::Project(id)) => {
-                self.svc.list_tasks(Some(id), "status:done", None).or_log("read.list_tasks").unwrap_or_default()
-            }
-            _ => self.board.columns[Status::Done.index()].clone(),
-        }
-        .into_iter()
-        .map(|t| t.reference)
-        .collect()
-    }
-
-    /// The cards of `references` that still have `status`.
-    fn still_in(&self, references: Vec<String>, status: Status) -> Vec<String> {
-        references
-            .into_iter()
-            .filter(|r| journal::found("read.task", self.svc.task(r)).is_some_and(|t| t.status == status))
-            .collect()
-    }
-
     /// Moves the confirmed cards of Done to Archived (G-58, G-92).
     pub(super) fn archive_done(&mut self, references: Vec<String>, cx: &mut Context<Self>) {
-        let references = self.still_in(references, Status::Done);
+        let references = still_in(&self.svc, references, Status::Done);
         if references.is_empty() {
             return;
         }
         self.batch(cx, |this, cx| {
             for reference in references {
-                this.move_task_record(&reference, Status::Archived, cx, |svc| {
-                    svc.place_task(&reference, Status::Archived, None)
-                });
+                this.move_card(&reference, Status::Archived, cx, |e| e.place(&reference, Status::Archived, None));
             }
         });
     }
 
     /// Deletes the confirmed cards of Archived (G-58).
     pub(super) fn delete_archived_cards(&mut self, references: Vec<String>, cx: &mut Context<Self>) {
-        let references = self.still_in(references, Status::Archived);
+        let references = still_in(&self.svc, references, Status::Archived);
         if references.is_empty() {
             return;
         }
@@ -321,7 +290,7 @@ impl KartaroApp {
             None => None,
         };
         let moved = if before.is_some() {
-            self.move_task_record(reference, status, cx, |svc| svc.place_task(reference, status, anchor.as_deref()))
+            self.move_card(reference, status, cx, |e| e.place(reference, status, anchor.as_deref()))
         } else {
             self.move_task_to(reference, status, None, cx)
         };
@@ -387,22 +356,20 @@ impl KartaroApp {
     /// Moves a task with `up` and records Undo for the change of status or position.
     pub(super) fn move_task_with(&mut self, reference: &str, up: TaskUpdate, cx: &mut Context<Self>) -> bool {
         let status = up.status.unwrap_or(Status::Todo);
-        self.move_task_record(reference, status, cx, |svc| svc.update_task(&Actor::Human, reference, up))
+        self.move_card(reference, status, cx, |e| e.change_status(reference, up))
     }
 
-    pub(super) fn move_task_record(
+    /// Moves a card to `status` with `write`, and celebrates when Review gets empty.
+    pub(super) fn move_card(
         &mut self,
         reference: &str,
         status: Status,
         cx: &mut Context<Self>,
-        write: impl FnOnce(&mut Service) -> Result<Task, kartaro_core::Error>,
+        write: impl FnOnce(&mut Edit) -> Result<Task, kartaro_core::Error>,
     ) -> bool {
-        let previous = journal::found("read.task", self.svc.task(reference));
-        let from_review = previous.as_ref().is_some_and(|b| b.status == Status::Review);
-        let ok = self.write(cx, write);
-        if ok && let (Some(before), Ok(after)) = (previous, self.svc.task(reference)) {
-            self.undo_stack.moved(&before, &after, self.batch);
-        }
+        let before = journal::found("read.task", self.svc.task(reference));
+        let from_review = before.is_some_and(|b| b.status == Status::Review);
+        let ok = self.edit(cx, write);
         if ok && from_review && status != Status::Review && self.review_count() == Some(0) {
             self.celebrate(cx);
         }

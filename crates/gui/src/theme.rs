@@ -151,14 +151,6 @@ pub fn apply(choice: ThemeChoice, window: Option<&mut Window>, cx: &mut App) {
     }
 }
 
-pub fn label(choice: ThemeChoice) -> &'static str {
-    match choice {
-        ThemeChoice::System => "System",
-        ThemeChoice::Light => "Light",
-        ThemeChoice::Dark => "Dark",
-    }
-}
-
 pub fn hex(color: u32) -> Hsla {
     rgb(color).into()
 }
@@ -277,10 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn labels_and_icons() {
-        assert_eq!(label(ThemeChoice::Light), "Light");
-        assert_eq!(label(ThemeChoice::Dark), "Dark");
-        assert_eq!(label(ThemeChoice::System), "System");
+    fn each_status_has_an_icon() {
         let names: std::collections::HashSet<_> = Status::ALL.iter().map(|s| marks::status_icon(*s)).collect();
         assert_eq!(names.len(), Status::ALL.len(), "each status has its icon");
         for name in names {

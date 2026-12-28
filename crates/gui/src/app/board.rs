@@ -23,7 +23,6 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::{HUMAN, Status, Task, age, lease_expired, now};
 
 use super::detail::{can_run, fill_task_menu};
-use super::dialogs::{ColumnAction, cards_text};
 use super::palette::Cmd;
 use super::{
     ARCHIVED_SHOWN, GroupBy, Help, KartaroApp, Left, MoveCard, MyTasks, NewCard, OpenDetail, Right, Scope, Search,
@@ -31,6 +30,7 @@ use super::{
 };
 use crate::theme;
 use crate::theme::px;
+use kartaro_app::edit::ColumnAction;
 
 pub(super) mod card;
 mod column;

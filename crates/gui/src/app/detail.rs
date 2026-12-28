@@ -35,10 +35,10 @@ mod new_card;
 mod text;
 mod timeline;
 
-pub(super) use agent::{can_run, mode_label, run_label, run_modes};
 pub(super) use attachments::PasteTarget;
 use attachments::has_file_payload;
 use fields::{plan_link, property, ref_chip, ref_links, status_pill};
+pub(super) use kartaro_app::agents::{can_run, mode_label, run_modes};
 use menus::status_menu;
 pub(super) use menus::{fill_task_menu, priority_menu};
 pub(super) use text::{markdown, rich_text, segment};

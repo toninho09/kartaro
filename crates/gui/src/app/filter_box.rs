@@ -5,9 +5,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Focusable, Keystroke, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
-use kartaro_app::filter::{suggestion_prefix, term_value, toggle_filter_term};
-use kartaro_core::journal::OrLog;
-use kartaro_core::{RunState, Status};
+use kartaro_app::filter::{self, Source, term_value, toggle_filter_term};
 
 use crate::theme;
 use crate::theme::px;
@@ -17,14 +15,7 @@ use super::KartaroApp;
 /// The autocomplete list under the filter box (G-35).
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Suggestions {
-    /// The prefix before `:`, for example `tag`.
-    pub(super) prefix: String,
-    /// The text after `:` up to the caret.
-    pub(super) typed: String,
-    /// The place of the caret in the text.
-    pub(super) caret: usize,
-    /// The matching values, at most 8.
-    pub(super) values: Vec<String>,
+    pub(super) list: filter::Suggestions,
     /// The highlighted value.
     pub(super) selected: usize,
 }
@@ -55,14 +46,14 @@ impl KartaroApp {
             let state = self.search.read(cx);
             (state.value().to_string(), state.cursor())
         };
-        let updated = suggestion_prefix(&text, caret).and_then(|(prefix, typed)| {
-            let all = self.suggestion_values(&prefix)?;
-            // The quote that opens a name with spaces is not a part of the name.
-            let typed_lower = typed.trim_start_matches('"').to_ascii_lowercase();
-            let values: Vec<String> =
-                all.into_iter().filter(|v| v.to_ascii_lowercase().starts_with(&typed_lower)).take(8).collect();
-            (!values.is_empty()).then_some(Suggestions { prefix, typed, caret, values, selected: 0 })
-        });
+        let source = Source {
+            svc: &self.svc,
+            projects: &self.projects,
+            members: &self.members,
+            project: self.project(),
+            board: matches!(self.scope, Some(super::Scope::Project(_))),
+        };
+        let updated = source.suggestions(&text, caret).map(|list| Suggestions { list, selected: 0 });
         if self.suggestions != updated {
             self.suggestions = updated;
             cx.notify();
@@ -73,47 +64,6 @@ impl KartaroApp {
         if self.suggestions.take().is_some() {
             cx.notify();
         }
-    }
-
-    /// The values for a suggestion prefix. `None` = no suggestions for the prefix.
-    pub(super) fn suggestion_values(&self, prefix: &str) -> Option<Vec<String>> {
-        match prefix {
-            "tag" => self.svc.tags(self.suggestion_project_id()).or_log("read.tags"),
-            "owner" => self.svc.owners(self.suggestion_project_id()).or_log("read.owners"),
-            "member" => Some(self.member_names()),
-            "project" => {
-                self.svc.list_projects().or_log("read.list_projects").map(|ps| ps.into_iter().map(|p| p.key).collect())
-            }
-            "status" => Some(Status::ALL.iter().map(|s| s.as_str().to_string()).collect()),
-            "priority" => Some(vec!["P0".into(), "P1".into(), "P2".into(), "P3".into()]),
-            "is" => Some(vec!["waiting".into(), "human".into(), "open".into(), "finished".into()]),
-            "has" | "no" => {
-                Some(vec!["deps".into(), "owner".into(), "priority".into(), "tags".into(), "description".into()])
-            }
-            "run" => Some(RunState::ALL.iter().map(|s| s.as_str().to_string()).collect()),
-            "sort" if !matches!(self.scope, Some(super::Scope::Project(_))) => {
-                Some(vec!["updated".into(), "created".into(), "priority".into(), "id".into()])
-            }
-            _ => None,
-        }
-    }
-
-    /// The names of the active members of the project. With no project: of the visible projects, each name
-    /// one time.
-    fn member_names(&self) -> Vec<String> {
-        if let Some(project) = self.project() {
-            return self.team_of(&project.key).into_iter().map(|m| m.name.clone()).collect();
-        }
-        let teams = self.projects.iter().flat_map(|p| self.team_of(&p.key));
-        let mut names: Vec<String> = teams.map(|m| m.name.clone()).collect();
-        names.sort();
-        names.dedup();
-        names
-    }
-
-    /// The project of the tag, owner and member suggestions. `None` = all visible projects.
-    pub(super) fn suggestion_project_id(&self) -> Option<i64> {
-        self.project().map(|p| p.id)
     }
 
     /// Handles a key of the suggestion list. Returns `true` when the key is used here.
@@ -131,13 +81,13 @@ impl KartaroApp {
         };
         match key {
             "up" => {
-                let selected = (s.selected + s.values.len() - 1) % s.values.len();
+                let selected = (s.selected + s.list.values.len() - 1) % s.list.values.len();
                 self.suggestions = Some(Suggestions { selected, ..s });
                 cx.notify();
                 true
             }
             "down" => {
-                let selected = (s.selected + 1) % s.values.len();
+                let selected = (s.selected + 1) % s.list.values.len();
                 self.suggestions = Some(Suggestions { selected, ..s });
                 cx.notify();
                 true
@@ -163,26 +113,18 @@ impl KartaroApp {
     /// Replaces the typed part of the filter term with the value `index` and a space.
     pub(super) fn complete_value(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(s) = self.suggestions.clone() else { return };
-        let Some(value) = s.values.get(index).cloned() else { return };
+        let Some(value) = s.list.values.get(index) else { return };
         let (text, caret) = {
             let state = self.search.read(cx);
             (state.value().to_string(), state.cursor())
         };
-        let start = caret.saturating_sub(s.typed.len());
-        // The caret can move with no change of the text, for example with a click or Home.
-        if caret != s.caret || text.get(start..caret) != Some(s.typed.as_str()) {
+        let Some(range) = s.list.range(&text, caret) else {
             self.suggestions = None;
             return cx.notify();
-        }
-        let mut end = caret;
-        if let Some(ch) = text[end..].chars().next()
-            && ch.is_whitespace()
-        {
-            end += ch.len_utf8();
-        }
-        let replacement = format!("{} ", term_value(&s.prefix, &value));
+        };
+        let replacement = s.list.replacement(value);
         self.search.update(cx, |state, cx| {
-            state.set_selected_range(start..end, cx);
+            state.set_selected_range(range, cx);
             state.replace(replacement, window, cx);
         });
         self.suggestions = None;
@@ -209,7 +151,7 @@ impl KartaroApp {
             .border_color(theme.border)
             .bg(theme.popover)
             .shadow(theme::lifted_shadow(cx));
-        for (i, value) in s.values.iter().enumerate() {
+        for (i, value) in s.list.values.iter().enumerate() {
             let active = i == s.selected;
             list = list.child(
                 h_flex()
@@ -221,7 +163,11 @@ impl KartaroApp {
                     .cursor_pointer()
                     .when(active, |d| d.bg(theme.accent))
                     .hover(|d| d.bg(theme.accent))
-                    .child(div().flex_1().truncate().child(format!("{}:{}", s.prefix, term_value(&s.prefix, value))))
+                    .child(div().flex_1().truncate().child(format!(
+                        "{}:{}",
+                        s.list.prefix,
+                        term_value(&s.list.prefix, value)
+                    )))
                     .on_click(cx.listener(move |this, _, window, cx| this.complete_value(i, window, cx))),
             );
         }

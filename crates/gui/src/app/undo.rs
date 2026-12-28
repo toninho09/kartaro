@@ -1,27 +1,23 @@
 //! Undo for the changes of the human (G-24).
 
 use gpui::{Context, Window};
-use kartaro_core::{Task, TaskUpdate};
+use kartaro_app::edit::Edit;
+use kartaro_core::Task;
 
 use super::KartaroApp;
 
 impl KartaroApp {
-    /// Shows the error of a failed write. A successful write adds an entry to the Undo stack
-    /// for the fields that changed (`up`).
-    pub(super) fn record_human(
+    /// Runs a change of the human that Undo can revert. It shows the error of a failed write.
+    pub(super) fn edit(
         &mut self,
-        before: Option<Task>,
-        result: Result<Task, kartaro_core::Error>,
-        up: TaskUpdate,
         cx: &mut Context<Self>,
+        f: impl FnOnce(&mut Edit) -> Result<Task, kartaro_core::Error>,
     ) -> bool {
+        let (mut undo, batch) = (std::mem::take(&mut self.undo_stack), self.batch);
+        let result = self.try_write(cx, |svc| f(&mut Edit { svc, undo: &mut undo, batch }));
+        self.undo_stack = undo;
         match result {
-            Ok(after) => {
-                if let Some(before) = before {
-                    self.undo_stack.edited(&before, &after, &up, self.batch);
-                }
-                true
-            }
+            Ok(_) => true,
             Err(e) => {
                 self.error(e.to_string(), cx);
                 false

@@ -196,34 +196,3 @@ impl KartaroApp {
         self.notice(format!("Prompt copied for {agent}"), cx);
     }
 }
-
-/// `true` when "Run agent" can start an agent for the task: not human-only and not finished (G-86).
-pub(in crate::app) fn can_run(t: &Task) -> bool {
-    !t.human && !matches!(t.status, Status::Done | Status::Archived)
-}
-
-/// The modes of "Run agent" for the CLI `bin`, in menu order (G-86, G-87, P-80).
-pub(in crate::app) fn run_modes(config: &config::Config, bin: &str) -> Vec<config::RunMode> {
-    use config::RunMode::{Acp, Headless, Kartaro, Terminal};
-    [Terminal, Kartaro, Acp, Headless].into_iter().filter(|m| *m != Acp || config.can_talk(bin)).collect()
-}
-
-/// The label of a "Run agent" item in the palette, for example `Claude Code in terminal` (G-86).
-pub(in crate::app) fn run_label(name: &str, mode: config::RunMode) -> String {
-    match mode {
-        config::RunMode::Terminal => format!("{name} in terminal"),
-        config::RunMode::Headless => format!("{name} headless"),
-        config::RunMode::Kartaro => format!("{name} in Kartaro"),
-        config::RunMode::Acp => format!("{name} in a conversation (ACP)"),
-    }
-}
-
-/// The label of a mode in the "Run agent" submenu of an agent (G-89).
-pub(in crate::app) fn mode_label(mode: config::RunMode) -> &'static str {
-    match mode {
-        config::RunMode::Terminal => "In terminal",
-        config::RunMode::Kartaro => "In Kartaro",
-        config::RunMode::Acp => "Conversation (ACP)",
-        config::RunMode::Headless => "Headless",
-    }
-}

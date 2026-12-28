@@ -300,27 +300,20 @@ const COLLAPSED_COLUMN_W: f32 = 48.;
 fn column_menu(menu: PopupMenu, status: Status, weak: gpui::WeakEntity<KartaroApp>, cx: &gpui::App) -> PopupMenu {
     let Some(app) = weak.upgrade() else { return menu };
     let app = app.read(cx);
-    let items = match status {
-        Status::Done => vec![(ColumnAction::Archive, app.done_references().len())],
-        Status::Archived => {
-            let mut items = vec![(ColumnAction::Delete, app.board.columns[status.index()].len())];
+    let project = app.board_project().map(|p| p.id);
+    let items: Vec<(ColumnAction, usize)> = ColumnAction::of(status, project.is_some())
+        .iter()
+        .map(|action| match action {
             // The action ignores the search box, so the count ignores it too.
-            if let Some(Scope::Project(id)) = app.scope {
-                let count = app.svc.count_tasks(Some(id), "status:archived").or_log("read.count_tasks").unwrap_or(0);
-                items.push((ColumnAction::DeleteAll, count));
+            ColumnAction::DeleteAll => {
+                (*action, app.svc.count_tasks(project, "status:archived").or_log("read.count_tasks").unwrap_or(0))
             }
-            items
-        }
-        _ => Vec::new(),
-    };
+            _ => (*action, action.references(&app.svc, &app.board, project).len()),
+        })
+        .collect();
     items.into_iter().fold(menu, |menu, (action, count)| {
-        let label = match action {
-            ColumnAction::Archive => format!("Archive {}", cards_text(count)),
-            ColumnAction::Delete => format!("Delete {}", cards_text(count)),
-            ColumnAction::DeleteAll => format!("Delete all archived cards ({count})"),
-        };
         let weak = weak.clone();
-        menu.item(PopupMenuItem::new(label).disabled(count == 0).on_click(move |_, window, cx| {
+        menu.item(PopupMenuItem::new(action.label(count)).disabled(count == 0).on_click(move |_, window, cx| {
             let _ = weak.update(cx, |this, cx| this.open_column_confirm(action, count, window, cx));
         }))
     })

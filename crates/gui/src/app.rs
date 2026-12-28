@@ -467,7 +467,7 @@ pub struct KartaroApp {
     /// `true` while the Quick add shortcut field waits for the keys (G-57).
     shortcut_recording: bool,
     /// The action that the confirmation dialog of a Done or Archived column runs (G-58).
-    column_action: Option<(dialogs::ColumnAction, usize, Vec<String>)>,
+    column_action: Option<(kartaro_app::edit::ColumnAction, usize, Vec<String>)>,
     /// The project that the rename dialog (G-62) or the project settings dialog (G-102) changes.
     project_edit_key: Option<String>,
     /// The page that Settings shows (G-94).
