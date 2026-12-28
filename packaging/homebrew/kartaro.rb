@@ -4,8 +4,7 @@ cask "kartaro" do
   version "@VERSION@"
   sha256 "@SHA256@"
 
-  # The app has no Apple signature (T-28). Install with `--no-quarantine` to skip the Gatekeeper
-  # block on the first start.
+  # The app has no Apple signature (T-28). See the `postflight` block.
   url "https://github.com/toninho09/kartaro/releases/download/v#{version}/kartaro-#{version}-aarch64-apple-darwin.zip"
   name "Kartaro"
 
@@ -15,4 +14,11 @@ cask "kartaro" do
   # The app goes to /Applications. The command `kartaro` is a link to the binary in the app.
   app "Kartaro.app"
   binary "Kartaro.app/Contents/MacOS/kartaro"
+
+  # macOS marks the download with the quarantine flag. macOS stops a quarantined app that has no
+  # Apple signature: `kartaro --version` dies with `Killed: 9`. Remove the flag after each install
+  # and upgrade. `xattr -dr` is a no-op when the flag is not present.
+  postflight do
+    system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{appdir}/Kartaro.app"]
+  end
 end
