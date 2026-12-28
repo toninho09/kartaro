@@ -36,7 +36,7 @@ The address has all that the page shows, so "Back", a reload and a link on anoth
 | Value | Content |
 |---|---|
 | `q` | The filter, with the [search syntax](search.md). In "Plans" it is the search of the plans, and in "Costs" the tag of the quality. |
-| `view` | Another view in place of the board: `inbox` ("Waiting for me"), `review` ("To review"), `my-tasks`, `agents` ("Agents"), `chats`, `plans`, `schedules` or `costs` (the pages of a project), or `filter:<name>` for a saved filter. On `/` it shows the cards of all the projects. |
+| `view` | Another view in place of the board: `inbox` ("Waiting for me"), `review` ("To review"), `my-tasks`, `agents` ("Agents"), `chats`, `plans`, `schedules` or `costs` (the pages of a project), `settings`, `guide` ("Getting started"), or `filter:<name>` for a saved filter. On `/` it shows the cards of all the projects. |
 | `group` | The lanes of the columns: `priority`, `owner` or `tag` (G-29). |
 | `columns` | The columns that you opened or collapsed (G-50, G-134), for example `done,archived`. |
 | `archive` | The search of the column Archived (G-92). |
@@ -45,13 +45,13 @@ The address has all that the page shows, so "Back", a reload and a link on anoth
 | `talk` | The open conversation. |
 | `range` | The days of the usage in "Agents": no value for 7 days, `1` for 30 days. |
 | `plan`, `item`, `edit` | The open plan, the card of its draft in the panel, and the fields of that card. |
-| `tab` | The part of a page: `timeline`, `plan` or `agent` of a plan, `month` or `week` of the schedules, `week` or `all` of the costs. |
+| `tab` | The part of a page: `timeline`, `plan` or `agent` of a plan, `month` or `week` of the schedules, `week` or `all` of the costs, the page of the settings. In the page `team` of the settings, `item` is the member whose memory shows. |
 | `scale`, `open`, `day` | The scale of a chart, the open rows of a list, the day of the calendar. |
 
 The pages have the look of the GUI: the colors, the icons and the texts of the marks come from the same code (A-47). On a screen of 760 px or less, the board shows one column at a time with tabs, and the sidebar opens from the menu button.
 
 - A change of the board shows at once. The scroll, the open menus and the text in a field stay.
-- The theme of the palette command is for one browser. The other options come from `config.toml`.
+- The theme of the palette command and the width of the panels are for one browser. The zoom is the one of the browser. The other options come from `config.toml`, and a change of the GUI in this file shows after 5 s at most (A-55).
 - Each open page keeps one connection. Without `https`, a browser opens six connections at most to one address, so keep five pages open at most.
 - A read of a page writes nothing in the database. When you open a card with new changes of the agents, the browser sends a write that marks the card as seen (G-43). The first start writes the token in `secrets.toml`.
 
@@ -145,6 +145,35 @@ The pages, the texts and the actions are those of the GUI: [plans, costs and sch
 - "Import issues…" shows only when Kartaro knows the git server of the project. The browser sends only the numbers. The server reads each issue again before it makes the first card.
 - "Getting started" is not in the browser.
 
+## Settings and projects
+
+"Settings" in the sidebar has the pages of the open project, then the pages of Kartaro. A switch or a choice saves at once. A text has "Save", and it stays in its field until then, also after a reload.
+
+| Page | Difference from the [GUI](gui/settings.md) |
+|---|---|
+| **Project** | The check command and the setup command only show. |
+| **Workflow** | All the stages show below each other. An agent changes in a dialog. When cards are ready, a stage or a preset asks before it starts agents, as in the GUI. |
+| **Team** | The reserve agent of a member has its own dialog. |
+| **Budget**, **Git server**, **Memory**, **Columns** | None. |
+| **Sandbox** | Only shows. |
+| **General**, **Appearance**, **Notifications** | The options of the window (the shortcut of Quick add, the menu bar, the terminals, the sounds) are not here. |
+| **Integrations** | The alert command only shows. A secret goes to the server and does not come back. |
+| **Agents** | The commands, the custom agent and "Run without permission questions" only show. |
+| **Prompts**, **Storage**, **Log**, **Sidebar** | None. |
+
+The browser does not change a setting that decides which commands run on the computer (P-150). The server refuses these writes.
+
+- **New project**: in the project switcher. "Choose folder…" lists the folders of your home on the computer of the board, without the hidden ones. "Initialize repository" makes the first commit.
+- **Link repository folder** and **Delete project** are in the pages of the project. The human types the key before a delete.
+- **Getting started**: the guide with the state of each agent CLI. "Connect" runs the fixed command of `kartaro connect`.
+
+## Not in the browser
+
+- The terminals and the agents that open in one (P-148). Such a card waits for the app and tells it.
+- The floating window, the tray icon, the global shortcut and "Show in folder".
+- The extra windows: open another tab of the browser.
+- A notification shows while a page of Kartaro is open. When no page is open, use Telegram, Slack or ntfy.
+
 ## Access from another computer
 
 The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tunnel that encrypts the data:
@@ -161,6 +190,7 @@ The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tu
 - The text of a card comes from agents and from issues. The server escapes it, and the content security policy permits only the files of the server.
 - A file of a card opens in the page only when it is a PNG, a JPEG, a GIF, a WebP, an AVIF or a BMP. An SVG or an HTML file with a script would have the address of the board, so the browser only downloads it.
 - The agent of a card must be one of the agents of the config, and an option is one plain word: Kartaro runs these values as a command.
+- The login does not change a command, the sandbox or the permissions of an agent (P-150). But it can approve a card, start a merge and write to an agent.
 - An agent without the sandbox has your access: it can read the token.
 - To change the token, stop the server, remove `web_token` from `secrets.toml` and start again.
 
@@ -188,6 +218,8 @@ The server listens only on `127.0.0.1`. No option changes this (P-147). Use a tu
 | `crates/web/src/{plans,draft}.rs` | The list, the progress and the start of the plans. The page of a draft. |
 | `crates/web/src/chart.rs` | The chart of a card, of a plan and of all the plans, as SVG. |
 | `crates/web/src/{schedules,costs,issues,away}.rs` | The schedules with their calendar, the costs, the import of issues, "While you were away". |
+| `crates/web/src/settings.rs`, `settings/` | The settings. `settings.rs` has the frame, the small pages and the writes `/do/setting`; `settings/` has one file for each large page. |
+| `crates/web/src/{setup,guide}.rs` | The new project with the choice of a folder and the first commit. "Getting started". |
 | `crates/web/src/layer.rs` | The menus and the dialogs that have no address, `GET /layer/<name>`. |
 | `crates/web/src/command.rs` | What a command of the palette does in the browser. |
 | `crates/web/assets/app.js` | The code for the browser: dialogs, menus, keys, drag, selection, toasts, tabs. It has no build step. |

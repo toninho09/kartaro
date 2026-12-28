@@ -75,7 +75,7 @@ fn picked(f: &Fields) -> BTreeSet<i64> {
 
 /// One page of the issues. The selected issues of the other pages stay as hidden fields.
 async fn list(State(app): Shared, Extension(who): Who, Query(f): Query<Fields>) -> Response {
-    let client = app.client.clone();
+    let client = app.computer.client.clone();
     page(app, who, move |svc, _| {
         let text = |name: &str| f.get(name).map(|text| text.trim().to_string()).unwrap_or_default();
         let project = text("project");
@@ -156,7 +156,7 @@ async fn import(State(app): Shared, Extension(who): Who, Form(f): Form<Fields>) 
         if numbers.is_empty() {
             return Err(Error::Invalid("select an issue".into()));
         }
-        let found = read(&(app.client)(&settings)?, &numbers)?;
+        let found = read(&(app.computer.client)(&settings)?, &numbers)?;
         change(&app, &who, |h| {
             let mut import = Import::default();
             for issue in &found {

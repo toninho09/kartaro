@@ -71,7 +71,7 @@ pub(crate) struct Live {
     pub home: PathBuf,
     /// The last step of the dispatcher of this server.
     flow: Mutex<Arc<Flow>>,
-    /// The number of the last event of the board, and the number of the changes of `flow`.
+    /// The number of the last event of the board, and the number of the changes of `flow` and of `config.toml`.
     changes: watch::Sender<(i64, u64)>,
     news: broadcast::Sender<News>,
     /// The content of the last conversations, and the time of its last use.
@@ -100,11 +100,17 @@ impl Live {
         });
         let board = Arc::downgrade(&live);
         let events = Service::open(db)?;
+        let mut file = config::Follower::default();
+        file.changed(home);
         watch_database(db.to_path_buf(), move || {
             // The server ended.
             let Some(live) = board.upgrade() else { return false };
             if let Some(seq) = events.last_seq().or_log("read.last_seq") {
                 live.changes.send_if_modified(|(old, _)| std::mem::replace(old, seq) != seq);
+            }
+            // The window or an editor changed the columns, the filters or the places of the projects (A-55).
+            if file.changed(&live.home) {
+                live.changes.send_modify(|(_, number)| *number += 1);
             }
             true
         });

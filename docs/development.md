@@ -103,8 +103,8 @@ A push of a `v*` tag publishes the release. Do these steps for each version:
 | `crates/core/src/filter.rs` (unit) | Search parser. |
 | `crates/core/src/repo.rs` (unit) | Remote normalization. |
 | `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |
-| `crates/web/tests/server.rs` | The web interface with real requests: the login, the origin of a write, the headers, the escaped text, the events. |
-| `scripts/web-check.mjs` | The web interface in a real Chrome (`make web-check`): the live changes, the filter, the drag, the keys, the forms, the dialog, the phone. It needs Node 22 and is not in `make check`. `KEEP=1` keeps its data folder. |
+| `crates/web/tests/web/` | The web interface with real requests: the login, the origin of a write, the headers, the escaped text, the events. |
+| `scripts/web-check.mjs` | The web interface in a real Chrome (`make web-check`): the live changes, the filter, the drag, the keys, the forms, the dialog, the settings, the phone. It needs Node 22 and is not in `make check`. `KEEP=1` keeps its data folder. `ONLY="settings phone"` runs only these parts, so three runs at the same time do all the parts faster: `board writes dialogs`, `code merges` and `agents project settings phone`. |
 | `crates/cli/tests/cli.rs` | Each CLI command on a temporary data folder: `project add/link/list/rename/archive/delete`, `add`, `list`, `move`, `done`, `comment`, `log`, `export`, the default project of a linked repo, and the errors. |
 
 ## Manual runs without touching your data

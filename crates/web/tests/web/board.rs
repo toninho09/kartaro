@@ -143,5 +143,5 @@ async fn the_layers_open_with_the_text_of_the_cards_escaped() {
     assert_eq!(b.get("/layer/card?card=api%2399").await.status, StatusCode::NOT_FOUND);
     // The commands of the parts that the web interface does not have do not show.
     let all = b.get("/layer/palette?project=api&card=api%231").await.text;
-    assert!(!all.contains("Settings") && !all.contains("window") && !all.contains("in terminal"), "{all}");
+    assert!(all.contains("Settings") && !all.contains("window") && !all.contains("in terminal"), "{all}");
 }

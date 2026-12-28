@@ -13,10 +13,12 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Router};
+use kartaro_app::clis::{self, AgentCli};
+use kartaro_app::integrations::Services;
 use kartaro_core::config::{self, Config, ThemeChoice};
-use kartaro_core::forge::{Client, ForgeSettings};
+use kartaro_core::forge::{self, CliLogin, Client, ForgeKind, ForgeSettings};
 use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{Error, Service, connect};
+use kartaro_core::{Error, Service, connect, platform};
 use tokio_stream::StreamExt;
 use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 
@@ -36,6 +38,7 @@ mod costs;
 mod draft;
 mod feed;
 mod git;
+mod guide;
 mod highlight;
 mod issues;
 mod jobs;
@@ -48,6 +51,8 @@ mod pool;
 mod projects;
 mod question;
 mod schedules;
+mod settings;
+mod setup;
 mod shell;
 mod talk;
 mod theme;
@@ -68,19 +73,58 @@ struct App {
     home: PathBuf,
     login: login::Login,
     live: Arc<live::Live>,
-    /// The `kartaro` binary, which starts the agents.
-    exe: PathBuf,
+    computer: Computer,
     jobs: jobs::Jobs,
-    /// Makes the client of a git server.
-    client: ClientOf,
     /// The profiles and the models that a CLI knows, by the kind of the list, the CLI and the project.
     lists: Mutex<HashMap<(String, String, String), Vec<String>>>,
+    /// The connections of the alerts that are not ready.
+    connecting: settings::Connecting,
 }
 
 type Shared = State<Arc<App>>;
 
-/// `Client::new`. A test gives a false server.
+/// Makes the client of a git server.
 pub type ClientOf = Arc<dyn Fn(&ForgeSettings) -> Result<Client, Error> + Send + Sync>;
+
+/// What the server uses of the computer. A test gives its own.
+pub struct Computer {
+    /// The `kartaro` binary, which starts the agents.
+    pub exe: PathBuf,
+    /// The folder that has the folders of the projects.
+    pub user_home: Option<PathBuf>,
+    pub client: ClientOf,
+    /// The agent CLIs of the computer (`clis::find`).
+    pub clis: FindClis,
+    /// Gives a CLI the tools of the board (`AgentCli::connect`).
+    pub connect: ConnectCli,
+    /// The addresses of Telegram and Slack.
+    pub services: Services,
+    /// The login of the CLI of a git server (`forge::cli_login`).
+    pub login: LoginOf,
+}
+
+impl Computer {
+    fn new() -> Result<Self, Error> {
+        Ok(Self {
+            exe: connect::kartaro_exe()?,
+            user_home: platform::user_home(),
+            client: Arc::new(Client::new),
+            clis: Arc::new(clis::find),
+            connect: Arc::new(AgentCli::connect),
+            services: Services::default(),
+            login: Arc::new(|kind| forge::cli_login(kind, platform::login_shell_path())),
+        })
+    }
+}
+
+/// `forge::cli_login`. A test asks no real CLI.
+pub type LoginOf = Arc<dyn Fn(ForgeKind) -> CliLogin + Send + Sync>;
+
+/// `clis::find`. A test gives its own list.
+pub type FindClis = Arc<dyn Fn() -> Vec<AgentCli> + Send + Sync>;
+
+/// `AgentCli::connect`. A test must not change the settings of the real CLIs.
+pub type ConnectCli = Arc<dyn Fn(&AgentCli) -> Result<(), String> + Send + Sync>;
 
 /// The cookie of the theme. Each browser has its own.
 const THEME: &str = "kartaro_theme";
@@ -96,7 +140,7 @@ struct Browser {
 /// Serves the board of the database `db` on this computer until `Ctrl+C`. `ready` gets the address.
 pub fn serve(db: &Path, home: &Path, port: u16, ready: impl FnOnce(SocketAddr)) -> anyhow::Result<()> {
     let (token, _) = token(home)?;
-    let app = app(db, home, token, connect::kartaro_exe()?, Arc::new(Client::new))?;
+    let app = app(db, home, token, Computer::new()?)?;
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     runtime.block_on(async move {
         // Never another address (P-147): a tunnel with TLS gives the access from outside.
@@ -104,7 +148,7 @@ pub fn serve(db: &Path, home: &Path, port: u16, ready: impl FnOnce(SocketAddr)) 
         let listener = listener.with_context(|| format!("cannot listen on port {port}"))?;
         ready(listener.local_addr()?);
         // After the port: a second server on the same port ends and starts no agent.
-        let agents = app.live.start_agents(db, app.exe.clone())?;
+        let agents = app.live.start_agents(db, app.computer.exe.clone())?;
         let served = axum::serve(listener, routes(app.clone())).into_future();
         tokio::select! {
             end = served => end?,
@@ -117,24 +161,24 @@ pub fn serve(db: &Path, home: &Path, port: u16, ready: impl FnOnce(SocketAddr)) 
 
 /// The pages of the server. `token` is the secret of the login.
 pub fn router(db: &Path, home: &Path, token: String) -> Result<Router, Error> {
-    router_with(db, home, token, connect::kartaro_exe()?, Arc::new(Client::new))
+    router_with(db, home, token, Computer::new()?)
 }
 
-/// `router` with another program for the agents and another client for the git servers.
-pub fn router_with(db: &Path, home: &Path, token: String, exe: PathBuf, client: ClientOf) -> Result<Router, Error> {
-    Ok(routes(app(db, home, token, exe, client)?))
+/// `router` with the programs and the folders of a test.
+pub fn router_with(db: &Path, home: &Path, token: String, computer: Computer) -> Result<Router, Error> {
+    Ok(routes(app(db, home, token, computer)?))
 }
 
-fn app(db: &Path, home: &Path, token: String, exe: PathBuf, client: ClientOf) -> Result<Arc<App>, Error> {
+fn app(db: &Path, home: &Path, token: String, computer: Computer) -> Result<Arc<App>, Error> {
     Ok(Arc::new(App {
         pool: pool::Pool::new(db.to_path_buf())?,
         home: home.to_path_buf(),
         login: login::Login::new(token),
         live: live::Live::new(db, home)?,
-        exe,
+        computer,
         jobs: jobs::Jobs::new(),
-        client,
         lists: Mutex::default(),
+        connecting: settings::Connecting::default(),
     }))
 }
 
@@ -151,6 +195,8 @@ fn routes(app: Arc<App>) -> Router {
         .merge(chats::routes())
         .merge(plans::routes())
         .merge(schedules::routes())
+        .merge(settings::routes())
+        .merge(setup::routes())
         .merge(activity::routes())
         .merge(away::routes())
         .merge(issues::routes())
@@ -159,6 +205,7 @@ fn routes(app: Arc<App>) -> Router {
         .merge(card_actions::routes())
         .merge(code::routes())
         .merge(git::routes())
+        .merge(guide::routes())
         .merge(layer::routes())
         .fallback(async || problem(StatusCode::NOT_FOUND, "This page does not exist."))
         .layer(middleware::from_fn_with_state(app.clone(), guard))
@@ -234,8 +281,8 @@ type Who = Extension<Browser>;
 
 /// "All projects", or a view of the cards of all the projects.
 async fn all_projects(State(app): Shared, Extension(who): Who, Query(params): Query<Params>) -> Response {
-    let live = app.live.clone();
-    page(app, who, move |svc, config| board::page(svc, config, &live, params, None, |_, _| Ok(None))).await
+    let state = app.clone();
+    page(app, who, move |svc, config| board::page(svc, config, &state, params, None, |_, _| Ok(None))).await
 }
 
 async fn project(
@@ -244,8 +291,8 @@ async fn project(
     UrlPath(key): UrlPath<String>,
     Query(params): Query<Params>,
 ) -> Response {
-    let live = app.live.clone();
-    page(app, who, move |svc, config| board::page(svc, config, &live, params, Some(&key), |_, _| Ok(None))).await
+    let state = app.clone();
+    page(app, who, move |svc, config| board::page(svc, config, &state, params, Some(&key), |_, _| Ok(None))).await
 }
 
 /// The dialog of a card, over its board.
@@ -255,12 +302,12 @@ async fn card(
     UrlPath((key, number)): UrlPath<(String, i64)>,
     Query(params): Query<Params>,
 ) -> Response {
-    let live = app.live.clone();
+    let state = app.clone();
     page(app, who, move |svc, config| {
         let reference = format!("{key}#{number}");
         let under = (!params.all).then_some(key.as_str());
-        board::page(svc, config, &live, params, under, |page, agents| {
-            card::dialog(page, agents, &live.home, &reference).map(Some)
+        board::page(svc, config, &state, params, under, |page, agents| {
+            card::dialog(page, agents, &state.home, &reference).map(Some)
         })
     })
     .await

@@ -571,6 +571,37 @@ fn save_changes_keeps_the_changes_of_the_others() {
 }
 
 #[test]
+fn a_follower_takes_the_changes_of_the_others() {
+    let dir = folder("follow");
+    let mut follower = Follower::default();
+    let mut mine = Config { missing_agents: vec!["pi".into()], ..Config::default() };
+    // No file changes nothing.
+    assert_eq!(follower.news(&dir, &mine, &mine), Ok(None));
+    save(&dir, &mine).unwrap();
+    assert_eq!(follower.news(&dir, &mine, &mine), Ok(None));
+
+    let mut other = read(&dir).unwrap();
+    other.gui.zoom = 120;
+    save_changes(&dir, &read(&dir).unwrap(), &other).unwrap();
+    // This value is not in the file yet, so it stays.
+    let base = mine.clone();
+    mine.gui.floating_x = Some(9.);
+    let (disk, merged) = follower.news(&dir, &base, &mine).unwrap().unwrap();
+    assert_eq!((disk.gui.zoom, disk.gui.floating_x), (120, None));
+    assert_eq!((merged.gui.zoom, merged.gui.floating_x), (120, Some(9.)));
+    assert_eq!((disk.missing_agents, merged.missing_agents), (vec!["pi".to_string()], vec!["pi".to_string()]));
+    assert_eq!(follower.news(&dir, &base, &mine), Ok(None));
+
+    // A file with an error tells it one time, and the next good file applies.
+    std::fs::write(path(&dir), "[gui\n").unwrap();
+    assert!(follower.news(&dir, &base, &mine).is_err());
+    assert_eq!(follower.news(&dir, &base, &mine), Ok(None));
+    std::fs::write(path(&dir), "[gui]\nzoom = 90\n").unwrap();
+    assert_eq!(follower.news(&dir, &base, &mine).unwrap().unwrap().1.gui.zoom, 90);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn save_changes_at_the_same_time() {
     let dir = folder("same-time");
     let base = Config::default();

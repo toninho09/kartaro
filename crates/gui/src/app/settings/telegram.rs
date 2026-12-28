@@ -8,16 +8,14 @@ use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
-use kartaro_core::config::{Destination, TelegramConfig};
+use kartaro_app::integrations::{Connection, Services, TELEGRAM_HELP, connected_text, disconnect, disconnect_text};
+use kartaro_core::config::Destination;
 use kartaro_core::db;
 use kartaro_core::integrations::telegram::{API, Bot, Link, TelegramError};
-use kartaro_core::secrets::{self, Secret};
 
 use super::integrations::{disconnect_button, secret_field, test_button};
 use super::{hint, rows, setting_block};
 use crate::app::KartaroApp;
-
-const TOKEN_HELP: &str = "Make a bot with @BotFather in Telegram, then put its token here.";
 
 /// Where the connection is. The saved settings say if a chat is connected.
 #[derive(Default)]
@@ -82,7 +80,7 @@ impl KartaroApp {
                     .disabled(checking)
                     .on_click(cx.listener(|this, _, window, cx| this.connect_telegram(window, cx)));
                 let field = secret_field(&self.telegram_token_input, connect);
-                setting_block("Bot token", Some(TOKEN_HELP), field, cx).into_any_element()
+                setting_block("Bot token", Some(TELEGRAM_HELP), field, cx).into_any_element()
             }
         };
         let error = form
@@ -122,16 +120,11 @@ impl KartaroApp {
     }
 
     fn render_telegram_connected(&self, cx: &mut Context<Self>) -> AnyElement {
-        let config = &self.config.integrations.telegram;
-        let chat = if config.chat_name.is_empty() { &config.chat_id } else { &config.chat_name };
-        let text = match config.bot_name.as_str() {
-            "" => format!("Chat: {chat}"),
-            bot => format!("Bot @{bot} · Chat: {chat}"),
-        };
+        let text = connected_text(&self.config, &self.secrets, Destination::Telegram);
         let test = test_button("telegram-test", self.telegram.testing)
             .on_click(cx.listener(|this, _, _, cx| this.test_telegram(cx)));
         let disconnect = disconnect_button("telegram-disconnect").on_click(cx.listener(|this, _, window, cx| {
-            let note = "This deletes the token of the bot from this computer.";
+            let note = disconnect_text(Destination::Telegram);
             let run = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| this.disconnect_telegram(cx);
             this.ask_delete("Disconnect Telegram?", note, "Disconnect", run, window, cx);
         }));
@@ -188,15 +181,11 @@ impl KartaroApp {
                     Ok(chat) => chat,
                     Err(e) => return this.telegram.fail(e),
                 };
-                if let Err(e) = secrets::set(&db::home_dir(), Secret::TelegramToken, &token) {
+                let new = Connection::Telegram { token, bot: name, chat };
+                if let Err(e) = new.save(&db::home_dir(), &mut this.config) {
                     return this.telegram.fail(e);
                 }
                 this.telegram.step = Step::Idle;
-                let config = &mut this.config.integrations.telegram;
-                config.enabled = true;
-                config.chat_id = chat.id;
-                config.chat_name = chat.name;
-                config.bot_name = name;
                 this.save_config(cx);
                 this.reload_integrations();
                 this.test_telegram(cx);
@@ -207,12 +196,11 @@ impl KartaroApp {
 
     /// Sends a test to the saved chat.
     fn test_telegram(&mut self, cx: &mut Context<Self>) {
-        let Some(token) = self.secrets.get(Secret::TelegramToken).map(String::from) else { return };
-        let chat = self.config.integrations.telegram.chat_id.clone();
+        let Some(saved) = Connection::saved(&self.config, &self.secrets, Destination::Telegram) else { return };
         self.telegram.testing = true;
         self.telegram.error = None;
         cx.notify();
-        let send = cx.background_spawn(async move { Bot::new(API, &token)?.send_test(&chat) });
+        let send = cx.background_spawn(async move { saved.test(&Services::default()) });
         cx.spawn(async move |this, cx| {
             let result = send.await;
             let _ = this.update(cx, |this, cx| {
@@ -228,11 +216,9 @@ impl KartaroApp {
     }
 
     fn disconnect_telegram(&mut self, cx: &mut Context<Self>) {
-        if let Err(e) = secrets::remove(&db::home_dir(), Secret::TelegramToken) {
+        if let Err(e) = disconnect(&db::home_dir(), &mut self.config, Destination::Telegram) {
             return self.error(e.to_string(), cx);
         }
-        let muted = std::mem::take(&mut self.config.integrations.telegram.muted);
-        self.config.integrations.telegram = TelegramConfig { muted, ..Default::default() };
         self.telegram.error = None;
         self.save_config(cx);
         self.reload_integrations();

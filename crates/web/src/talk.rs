@@ -463,7 +463,7 @@ struct Message {
 }
 
 async fn send(State(app): Shared, Extension(who): Who, Form(f): Form<Message>) -> Response {
-    let exe = app.exe.clone();
+    let exe = app.computer.exe.clone();
     write(app, who, move |h| {
         let session = h.svc.session(f.talk)?;
         if session.running || !matches!(session.owner, SessionOwner::Chat(_)) {

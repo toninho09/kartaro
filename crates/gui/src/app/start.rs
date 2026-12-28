@@ -471,6 +471,7 @@ impl KartaroApp {
             menu_cards: Vec::new(),
             celebration_start: None,
             saved_config: config.clone(),
+            config_file: config::Follower::default(),
             config,
             theme,
             started,

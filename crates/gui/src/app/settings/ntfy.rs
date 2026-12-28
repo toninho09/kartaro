@@ -2,28 +2,22 @@
 //! events.
 
 use gpui::prelude::*;
-use gpui::{AnyElement, ClipboardItem, Context, Window, div};
+use gpui::{AnyElement, ClipboardItem, Context, Entity, Window, div};
 use gpui_component::button::Button;
-use gpui_component::input::Input;
+use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Disableable, Sizable, h_flex, v_flex};
-use kartaro_core::config::{Destination, NtfyConfig};
-use kartaro_core::db;
-use kartaro_core::integrations::ntfy::{Ntfy, NtfyError, random_topic};
-use kartaro_core::secrets::{self, Secret};
+use kartaro_app::integrations::{
+    Connection, HTTP_WARNING, Services, TOKEN_HELP, TOPIC_HELP, connected_text, disconnect, disconnect_text,
+    unencrypted,
+};
+use kartaro_core::config::Destination;
+use kartaro_core::integrations::ntfy::random_topic;
+use kartaro_core::secrets::Secret;
+use kartaro_core::{Error, db};
 
 use super::integrations::{disconnect_button, secret_field, test_button};
 use super::{hint, rows, setting_block};
 use crate::app::KartaroApp;
-
-const TOPIC_HELP: &str = "On a public server, each person who knows the topic can read the alerts. Subscribe to \
-    the same topic in the ntfy app of the phone.";
-const TOKEN_HELP: &str = "Optional: only for a server or a topic that asks for one.";
-const HTTP_WARNING: &str = "With http://, the topic, the token and the alerts go with no encryption.";
-
-/// `true` when the address of the server has no encryption.
-fn unencrypted(server: &str) -> bool {
-    server.trim().starts_with("http://")
-}
 
 impl KartaroApp {
     pub(super) fn render_ntfy_form(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -59,7 +53,6 @@ impl KartaroApp {
 
     fn render_ntfy_connected(&self, cx: &mut Context<Self>) -> AnyElement {
         let server = &self.config.integrations.ntfy.server;
-        let token = if self.secrets.get(Secret::NtfyToken).is_some() { " with an access token" } else { "" };
         // The page does not print the topic: it is a secret.
         let copy = Button::new("ntfy-copy-topic").label("Copy the topic").outline().small();
         let copy = copy.on_click(cx.listener(|this, _, _, cx| {
@@ -70,14 +63,14 @@ impl KartaroApp {
         let test = test_button("ntfy-test", self.ntfy.busy)
             .on_click(cx.listener(|this, _, window, cx| this.test_ntfy(window, cx)));
         let disconnect = disconnect_button("ntfy-disconnect").on_click(cx.listener(|this, _, window, cx| {
-            let note = "This deletes the topic and the token of ntfy from this computer.";
+            let note = disconnect_text(Destination::Ntfy);
             let run = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.disconnect_ntfy(window, cx);
             this.ask_delete("Disconnect ntfy?", note, "Disconnect", run, window, cx);
         }));
         v_flex()
             .gap_2()
             .py_2()
-            .child(div().text_sm().child(format!("Connected to {server}{token}")))
+            .child(div().text_sm().child(connected_text(&self.config, &self.secrets, Destination::Ntfy)))
             .when(unencrypted(server), |d| d.child(hint(HTTP_WARNING, cx)))
             .child(h_flex().flex_wrap().gap_1().child(copy).child(test).child(disconnect))
             .into_any_element()
@@ -93,26 +86,19 @@ impl KartaroApp {
 
     /// Sends a test, and saves the connection only when it works.
     pub(in crate::app) fn connect_ntfy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let server = self.ntfy_server_input.read(cx).value().trim().trim_end_matches('/').to_string();
-        let topic = self.ntfy_topic_input.read(cx).value().trim().to_string();
-        let token = self.ntfy_token_input.read(cx).value().trim().to_string();
-        if topic.is_empty() || self.ntfy.busy {
+        let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        let topic = text(&self.ntfy_topic_input);
+        if topic.trim().is_empty() || self.ntfy.busy {
             return;
         }
-        let server = if server.is_empty() { NtfyConfig::default().server } else { server };
-        let (to, name, key) = (server.clone(), topic.clone(), token.clone());
-        let work = move || Ntfy::new(&to, &name, Some(&key))?.send_test();
+        let new = Connection::ntfy(&text(&self.ntfy_server_input), &topic, &text(&self.ntfy_token_input));
+        let test = new.clone();
+        let work = move || test.test(&Services::default());
         self.call_ntfy(window, cx, work, move |this, (), window, cx| {
-            let dir = db::home_dir();
-            // An empty token removes the one of an old connection.
-            let saved = secrets::set(&dir, Secret::NtfyToken, &token)
-                .and_then(|()| secrets::set(&dir, Secret::NtfyTopic, &topic));
-            if let Err(e) = saved {
+            if let Err(e) = new.save(&db::home_dir(), &mut this.config) {
                 this.ntfy.error = Some(e.to_string());
                 return;
             }
-            let muted = std::mem::take(&mut this.config.integrations.ntfy.muted);
-            this.config.integrations.ntfy = NtfyConfig { enabled: true, muted, server };
             this.clear_ntfy_fields(window, cx);
             this.save_config(cx);
             this.reload_integrations();
@@ -122,10 +108,8 @@ impl KartaroApp {
 
     /// Sends a test with the saved connection.
     fn test_ntfy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let server = self.config.integrations.ntfy.server.clone();
-        let Some(topic) = self.secrets.get(Secret::NtfyTopic).map(String::from) else { return };
-        let token = self.secrets.get(Secret::NtfyToken).map(String::from);
-        let work = move || Ntfy::new(&server, &topic, token.as_deref())?.send_test();
+        let Some(saved) = Connection::saved(&self.config, &self.secrets, Destination::Ntfy) else { return };
+        let work = move || saved.test(&Services::default());
         self.call_ntfy(window, cx, work, |this, (), _, cx| this.notice("Test alert sent", cx));
     }
 
@@ -133,20 +117,16 @@ impl KartaroApp {
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-        work: impl FnOnce() -> Result<(), NtfyError> + Send + 'static,
+        work: impl FnOnce() -> Result<(), Error> + Send + 'static,
         done: impl FnOnce(&mut Self, (), &mut Window, &mut Context<Self>) + 'static,
     ) {
         self.call_service(|this| &mut this.ntfy, window, cx, work, done);
     }
 
     fn disconnect_ntfy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dir = db::home_dir();
-        let removed = secrets::remove(&dir, Secret::NtfyTopic).and_then(|()| secrets::remove(&dir, Secret::NtfyToken));
-        if let Err(e) = removed {
+        if let Err(e) = disconnect(&db::home_dir(), &mut self.config, Destination::Ntfy) {
             return self.error(e.to_string(), cx);
         }
-        let muted = std::mem::take(&mut self.config.integrations.ntfy.muted);
-        self.config.integrations.ntfy = NtfyConfig { muted, ..Default::default() };
         self.ntfy.cancel();
         self.ntfy.error = None;
         self.clear_ntfy_fields(window, cx);
@@ -168,14 +148,6 @@ impl KartaroApp {
 #[cfg(test)]
 mod tests {
     use super::super::integrations::Calls;
-    use super::*;
-
-    #[test]
-    fn the_warning_of_a_server_with_no_encryption() {
-        assert!(unencrypted(" http://ntfy.lan"));
-        assert!(!unencrypted("https://ntfy.sh"));
-        assert!(!unencrypted(""));
-    }
 
     #[test]
     fn an_old_call_does_not_count() {

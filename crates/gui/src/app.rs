@@ -511,6 +511,8 @@ pub struct KartaroApp {
     config: Config,
     /// The config at the last read or write of `config.toml`. A save writes the difference (A-46).
     saved_config: Config,
+    /// Finds the changes of `config.toml` by another process (A-55). Only the main window uses it.
+    config_file: config::Follower,
     theme: ThemeChoice,
     started: Option<Instant>,
     bench_scroll: bool,

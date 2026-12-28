@@ -340,7 +340,7 @@ impl KartaroApp {
         });
     }
 
-    fn take_config(&mut self, config: Config, cx: &mut Context<Self>) {
+    pub(super) fn take_config(&mut self, config: Config, cx: &mut Context<Self>) {
         // A saved filter can have a new index, so the view is found again by its name.
         let place = self.place();
         if config.gui.theme != self.config.gui.theme {

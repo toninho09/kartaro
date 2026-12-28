@@ -14,17 +14,20 @@ use kartaro_core::{Error, HUMAN, Member, RequestOf, Service, Spent, Status, Task
 use maud::{Html, html};
 use serde_json::json;
 
-use crate::address::{self, AGENTS, CARDS, CHATS, COSTS, GROUPS, PLANS, Params, SCHEDULES};
+use crate::App;
+use crate::address::{self, AGENTS, CARDS, CHATS, COSTS, GROUPS, GUIDE, PLANS, Params, SCHEDULES, SETTINGS};
 use crate::agents::{self, Agents};
 use crate::chats;
 use crate::command::Run;
 use crate::costs;
 use crate::feed;
 use crate::git::Branches;
+use crate::guide;
 use crate::live::Live;
 use crate::plans;
 use crate::projects;
 use crate::schedules;
+use crate::settings;
 use crate::shell::{Page, Parts};
 use crate::talk;
 use crate::theme;
@@ -55,12 +58,17 @@ impl<'a> Marks<'a> {
 pub(crate) fn page(
     svc: &Service,
     config: &Config,
-    live: &Live,
+    app: &App,
     params: Params,
     key: Option<&str>,
     dialog: impl FnOnce(&Page, &Agents) -> Result<Option<(String, Html)>, Error>,
 ) -> Result<Html, Error> {
+    let live = &*app.live;
     let mut page = Page::new(svc, config, params, key)?;
+    let first = key.is_none() && page.params == Params::default() && guide::opens(svc, config)?;
+    let guide = first || page.params.view == GUIDE;
+    let clis = if guide || guide::is_active(config) { (app.computer.clis)() } else { Vec::new() };
+    page.guide = (guide || guide::is_active(config)).then(|| guide::done(&page, &clis));
     let mut agents = Agents::read(svc, live);
     page.at_work = agents.count(&page, live);
     page.bells = agents.waiting();
@@ -69,7 +77,14 @@ pub(crate) fn page(
     page.away = away.digest().map(|(digest, from, to)| (digest.clone(), from, to));
     drop(away);
     let dialog = dialog(&page, &agents)?;
-    if let Some((heading, content)) = work(&page, &mut agents, live)? {
+    let work = if guide {
+        Some(((Cmd::Guide.icon(), "Getting started".to_string()), guide::content(&page, &clis)))
+    } else if page.params.view == SETTINGS {
+        Some(((Cmd::Settings.icon(), "Settings".to_string()), settings::content(&page, app)?))
+    } else {
+        work(&page, &mut agents, live)?
+    };
+    if let Some((heading, content)) = work {
         let (title, dialog) = dialog.map_or((heading.1.clone(), None), |(title, html)| (title, Some(html)));
         return Ok(page.html(Parts { title, heading, content, dialog, ..Default::default() }));
     }

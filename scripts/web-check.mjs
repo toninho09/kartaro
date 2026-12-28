@@ -1,7 +1,8 @@
 // Checks the web interface in a real Chrome with a temporary data folder:
 // node scripts/web-check.mjs <kartaro binary> [folder for the screenshots]
 // It needs Node 22 and Chrome or Chromium. CHROME gives another program. KEEP=1 keeps the temporary folder.
-import { execFileSync, spawn } from "node:child_process";
+// ONLY="settings phone" runs only these parts: board writes dialogs code merges agents project settings phone.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -14,11 +15,21 @@ const dir = mkdtempSync(join(tmpdir(), "kartaro-web-check-"));
 const repo = join(dir, "repo");
 const tools = join(dir, "tools");
 // A shell with no profile of the user: the server finds the false `glab` first, and never the real one.
-const env = { ...process.env, KARTARO_HOME: join(dir, "home"), SHELL: join(tools, "sh"), PATH: `${tools}:${process.env.PATH}` };
-for (const name of ["KARTARO_TALK", "KARTARO_MEMBER"]) delete env[name];
+// A home of its own: the server lists its folders and makes new projects there.
+const home = join(dir, "user");
+const env = { ...process.env, HOME: home, KARTARO_HOME: join(dir, "home"), SHELL: join(tools, "sh"), PATH: `${tools}:${process.env.PATH}` };
+for (const name of ["KARTARO_TALK", "KARTARO_MEMBER", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete env[name];
 mkdirSync(repo);
 mkdirSync(tools);
+mkdirSync(join(home, "projects", "shop"), { recursive: true });
+// The menus show only the CLIs that know Kartaro.
+writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { kartaro: { command: resolve(binary), args: ["mcp"] } } }));
+writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = Kartaro\n\temail = check@example.com\n[init]\n\tdefaultBranch = main\n");
 writeFileSync(env.SHELL, '#!/bin/sh\nflags=$(printf %s "$1" | tr -d li)\nshift\nexec /bin/sh "$flags" "$@"\n', { mode: 0o755 });
+// The server starts agents. A real one would cost money, so each name of an agent CLI is a program that only ends.
+for (const name of ["claude", "claude-agent-acp", "codex", "codex-acp", "agy", "gemini", "opencode", "pi", "pi-acp", "cursor-agent", "commandcode", "copilot", "junie"]) {
+  writeFileSync(join(tools, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+}
 if (out) mkdirSync(out, { recursive: true });
 
 const children = [];
@@ -729,6 +740,7 @@ for await (const line of createInterface({ input: process.stdin })) {
 /** Adds the false agent to the config. */
 function addAgents() {
   const program = join(dir, "agent.mjs");
+  if (existsSync(program)) return;
   writeFileSync(program, AGENT);
   const command = JSON.stringify(`${process.execPath} ${program}`);
   const old = existsSync(join(env.KARTARO_HOME, "config.toml")) ? readFileSync(join(env.KARTARO_HOME, "config.toml"), "utf8") : "";
@@ -801,7 +813,7 @@ async function agents({ js, go, size, shot, key, click, type }, url) {
   await send("permit me");
   check("a permission shows", await until(() => js('document.querySelector(".requests")?.innerText.includes("touch <b>x</b>")')));
   check("the state asks for the human", await js('document.querySelector(".talk").dataset.busy !== undefined && document.querySelectorAll(".requests button").length === 2'));
-  check("the end of the messages stays above the permission", await js('(() => { const box = document.querySelector(".messages"); return box.scrollHeight - box.scrollTop - box.clientHeight < 60; })()'));
+  check("the end of the messages stays above the permission", await until(() => js('(() => { const box = document.querySelector(".messages"); return box.scrollHeight - box.scrollTop - box.clientHeight < 60; })()'), 1000));
   await shot("chat-permission");
   await click(".requests .primary");
   check("the agent gets the permission", await says('"optionId":"yes"'));
@@ -933,6 +945,8 @@ async function project({ js, go, size, shot, key, click, type, problems }, url) 
     await js(`{ const field = document.querySelector(${JSON.stringify(query)}); field.focus(); field.select(); }`);
     await type(value);
   };
+
+  addAgents();
 
   // A plan, from its goal to its cards.
   await size(1400, 860);
@@ -1087,33 +1101,153 @@ async function project({ js, go, size, shot, key, click, type, problems }, url) 
   check("the human closes the digest", await until(async () => !(await js(text)).includes("While you were away")));
 }
 
-async function run() {
-  execFileSync("git", ["init", "-q"], { cwd: repo });
-  cli("project", "add", "api", "--name", "The API");
-  const hostile = 'Line one\n<img src=x onerror="document.title=1">\n<script>document.title="hacked"</script>';
-  cli("add", "-p", "api", "Rotate the refresh tokens", "--tags", "auth,backend", "--priority", "1", "-d", hostile);
-  cli("add", "-p", "api", '<script>document.title="hacked"</script> a title from an issue');
-  for (let i = 0; i < 25; i++) cli("add", "-p", "api", `Card number ${i}`);
-  cli("comment", "api#1", "A note <b>with tags</b>");
-  cli("log", "api#1", "Started the work");
-
-  // The login.
-  const token = cli("serve", "--show-token");
-  check("the token is the same", token.length === 64 && cli("serve", "--show-token") === token);
-  const [server, tab] = await Promise.all([start(bin, ["serve", "--port", "0"], "stdout", /open (http:\S+)/), openTab()]);
-  const url = server.found;
-  const { js, go, size, shot, key, click, drag, type, problems } = tab;
+/** The settings of Kartaro and of a project, and a new project. */
+async function settings({ js, go, size, shot, key, click, type, problems }, url) {
+  addAgents();
+  const page = part => until(async () => (await js(text)).includes(part), 8000);
+  const layer = query => until(() => js(`!!document.querySelector("#layer ${query}")`));
+  const closed = () => until(() => js('!document.querySelector("#layer dialog")'));
+  const toast = part => until(async () => (await js('document.querySelector("#toasts").innerText')).includes(part), 8000);
+  const config = () => readFileSync(join(env.KARTARO_HOME, "config.toml"), "utf8");
+  // The row or the block with this label, and a button in it.
+  const row = label => `[...document.querySelectorAll(".setting")].find(row => row.querySelector("strong")?.innerText.trim() === ${JSON.stringify(label)})`;
+  const press = (label, button) => js(`[...${row(label)}.querySelectorAll("button")].find(b => (b.innerText.trim() || b.title) === ${JSON.stringify(button)}).click()`);
+  const replace = async (label, value) => {
+    await js(`{ const field = ${row(label)}.querySelector("[name=text]"); field.focus(); field.select(); }`);
+    await type(value);
+  };
+  const open = async tab => {
+    await go(`${url}/p/api?view=settings&tab=${tab}`);
+    await until(() => js(`!!document.querySelector("[id^=settings-${tab}-]")`));
+  };
   await size(1400, 860);
-  await go(`${url}/p/api`);
-  check("the login shows first", (await js('!!document.querySelector("#token")')) && !(await js(text)).includes("Card number"));
-  await shot("login");
-  problems.length = 0; // The 401 is an error in the log of the browser.
-  await js(`document.querySelector("#token").value = ${JSON.stringify(token)}; document.querySelector("form button").click()`);
-  check("the login opens the projects", await until(async () => (await js(text)).includes("27 open cards")), await js(text));
-  check("no script reads the cookie", (await js("document.cookie")) === "");
-  await shot("projects");
 
-  // The board, and a change of another process.
+  // The page of a project.
+  await open("project");
+  await replace("Name", "The public API");
+  await js('[...document.querySelectorAll(".swatch")].at(3).closest("button").click()');
+  check("a click saves a choice", await until(() => js('[...document.querySelectorAll(".swatch")].at(3).closest("button").getAttribute("aria-current") === "true"')));
+  check("a choice does not remove a text that is not saved", await js(`${row("Name")}.querySelector("[name=text]").value === "The public API"`));
+  await press("Name", "Save");
+  check("the new name shows in the sidebar", await until(async () => (await js('document.querySelector(".switcher-button").innerText')).includes("The public API")));
+  await replace("Instructions", "Use make <b>check</b>");
+  cli("comment", "api#1", "A change during the edit");
+  await sleep(600);
+  check("a change of the board keeps the text", await js(`${row("Instructions")}.querySelector("textarea").value === "Use make <b>check</b>" && document.activeElement.tagName === "TEXTAREA"`));
+  await press("Instructions", "Save");
+  check("the instructions are saved", await toast("Saved the project instructions"));
+  check("the browser only shows the commands", await js('![...document.querySelectorAll("input, textarea")].some(field => /command/i.test(field.name + field.ariaLabel))'));
+  await shot("settings-project");
+
+  // The workflow.
+  await open("workflow");
+  await js('[...document.querySelectorAll(".choice-card")].find(card => card.innerText.includes("Assisted")).click()');
+  await layer("dialog");
+  check("agents start only after a question", (await js('document.querySelector("#layer").innerText')).includes("will start agents now"), await js('document.querySelector("#layer").innerText'));
+  await shot("settings-question");
+  await key("Escape", 27);
+  await closed();
+  check("Escape starts no agent", !(await js('document.querySelector(".choice-card[aria-pressed=true]")?.innerText ?? ""')).includes("Assisted"));
+  const runs = () => js(`Number(${row("Runs of a card")}.querySelector(".step").innerText)`);
+  const old = await runs();
+  await press("Runs of a card", "More");
+  check("a step changes a limit", await until(async () => (await runs()) === old + 1), await js(`${row("Runs of a card")}.innerText`));
+  await press("Agent", "Change…");
+  await layer("select[name=agent]");
+  const pick = value => js(`{ const field = document.querySelector("#layer select[name=agent]"); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event("change", { bubbles: true })); }`);
+  await pick("claude");
+  check("the dialog shows the fields of the agent", await until(async () => (await js('document.querySelector("#layer").innerText')).includes("Effort")), await js('document.querySelector("#layer").innerText'));
+  await click("#layer footer .primary");
+  await closed();
+  check("the stage has its agent", await until(async () => (await js(`${row("Agent")}.innerText`)).includes("Claude")), await js(`${row("Agent")}.innerText`));
+  await js('[...document.querySelectorAll("button")].find(b => b.innerText.includes("Add a row")).click()');
+  await layer("#route-tag");
+  await js('document.querySelector("#route-tag").focus()');
+  await type("backend");
+  await click("#layer footer .primary");
+  await closed();
+  check("a tag has its agent", await page("#backend"), await js(text));
+  await shot("settings-workflow");
+
+  // The team.
+  await open("team");
+  await js('[...document.querySelectorAll("button")].find(b => b.innerText.includes("New member")).click()');
+  await layer("#member-name");
+  await type("Ana");
+  await pick("claude");
+  await until(async () => (await js('document.querySelector("#layer").innerText')).includes("Effort"));
+  check("another agent keeps the name", await js('document.querySelector("#member-name").value === "Ana"'));
+  await shot("settings-member");
+  await click("#layer footer .primary");
+  await closed();
+  check("the team has a new member", await until(() => js(`!!${row("Ana")} || [...document.querySelectorAll(".setting strong")].some(name => name.innerText.includes("Ana"))`)));
+  await js('[...document.querySelectorAll("a")].find(a => a.innerText === "Memory" && a.href.includes("item=")).click()');
+  await page("Memory of Ana");
+  await js('document.querySelector("#set-member-note-new textarea").focus()');
+  await type("Ask before a migration");
+  await js('document.activeElement.closest("form").requestSubmit()');
+  check("a member has a note", await until(() => js('[...document.querySelectorAll(".memory-note .text")].some(note => note.innerText === "Ask before a migration")')));
+  check("the field is empty after the save", await until(() => js('document.querySelector("#set-member-note-new textarea").value === ""')));
+  await shot("settings-memory");
+
+  // The settings of Kartaro, and a change of the window.
+  await open("general");
+  const saved = config();
+  await open("sidebar");
+  check("a page of Kartaro opens from a project", await js('document.querySelector(".switcher-button").innerText.includes("API")'));
+  await go(`${url}/p/api`);
+  check("the columns are the default ones", await until(() => js('!!document.querySelector("#col-review")')));
+  await until(() => js("document.querySelector('#live').getAttribute('hx-trigger') !== null"));
+  writeFileSync(join(env.KARTARO_HOME, "config.toml"), `${saved.replace("[gui.columns]\n", "")}\n[gui.columns]\napi = ["todo", "doing"]\n`);
+  check("a change of config.toml shows in an open page", await until(() => js('!document.querySelector("#col-review .cards")'), 8000), config());
+  writeFileSync(join(env.KARTARO_HOME, "config.toml"), saved);
+
+  // Each page on a phone.
+  await size(390, 780);
+  for (const tab of ["project", "workflow", "team", "budget", "server", "sandbox", "memory", "columns", "general", "appearance", "notifications", "integrations", "agents", "prompts", "storage", "log", "sidebar"]) {
+    await open(tab);
+    const wide = await js('[...document.querySelectorAll(".settings-page *")].filter(e => e.checkVisibility() && e.getBoundingClientRect().right > innerWidth + 1 && !e.closest("pre, code, .log")).map(e => e.outerHTML.slice(0, 120)).slice(0, 3).join("\\n")');
+    check(`the page ${tab} fits a phone`, (await js("document.documentElement.scrollWidth === innerWidth")) && !wide, wide);
+    if (["workflow", "project"].includes(tab)) await shot(`settings-${tab}-phone`);
+  }
+  await size(1400, 860);
+
+  // A new project with its folder, and its end.
+  await js('openLayer("/layer/project-new")');
+  await layer("#project-name");
+  await type("Shop");
+  await js('document.querySelector("#layer [data-layer^=\\"/layer/folders\\"]").click()');
+  await until(async () => (await js('document.querySelector("#layer").innerText')).includes("projects"));
+  check("the folders are only the ones of the home", !(await js('document.querySelector("#layer").innerText')).includes(".gitconfig"));
+  const folder = name => js(`[...document.querySelectorAll("#layer .menu-item")].find(b => b.innerText.trim() === ${JSON.stringify(name)}).click()`);
+  await folder("projects");
+  await until(() => js('[...document.querySelectorAll("#layer .menu-item")].some(b => b.innerText.trim() === "shop")'));
+  await folder("shop");
+  await until(() => js('[...document.querySelectorAll("#layer button")].some(b => b.innerText === "Use this folder" && !b.disabled && b.dataset.layer?.includes("shop"))'));
+  await shot("settings-folders");
+  await js('[...document.querySelectorAll("#layer button")].find(b => b.innerText === "Use this folder").click()');
+  check("the choice of a folder keeps the name", await until(() => js('document.querySelector("#project-name")?.value === "Shop"')), await js('document.querySelector("#layer").innerText'));
+  await js('document.querySelector("#layer input[name=autonomy][value=Off]").click()');
+  await shot("settings-new-project");
+  await click("#layer footer .primary");
+  check("the new project opens", await until(() => js('location.pathname === "/p/shop"')), await js("location.href + document.querySelector('#toasts').innerText"));
+  await go(`${url}/p/shop?view=settings&tab=project`);
+  await js('[...document.querySelectorAll("#app button")].find(b => b.innerText.startsWith("Delete")).click()');
+  await layer("input[name=text]");
+  await js('document.querySelector("#layer input[name=text]").focus()');
+  await type("wrong");
+  await js('document.querySelector("#layer form").requestSubmit()');
+  check("a wrong key deletes nothing", (await toast("Type shop")) && cli("project", "list").includes("shop"));
+  await js('{ const field = document.querySelector("#layer input[name=text]"); field.focus(); field.select(); }');
+  await type("shop");
+  await js('document.querySelector("#layer form").requestSubmit()');
+  check("the key deletes the project", (await until(() => js('location.pathname === "/"'))) && !cli("project", "list").includes("shop"), await js("location.href"));
+  // The wrong key, and the page of the deleted project.
+  problems.splice(0, problems.length, ...problems.filter(line => !line.includes("422") && !line.includes("/p/shop")));
+}
+
+/** The board, a change of another process, the filter and the dialog of a card. */
+async function board({ js, go, size, shot, key, click }, url) {
   await go(`${url}/p/api`);
   check("the board shows the cards", (await js(cards)) === 27, await js(cards));
   await shot("board");
@@ -1199,15 +1333,10 @@ async function run() {
   check("the text of a card is only text", (await js("document.title")).startsWith("api#1") && (await js('!document.querySelector("dialog img, dialog script, dialog b")')) && (await js(text)).includes("<script>"));
   check("an address opens its card", await js('document.querySelector("dialog").matches(":modal")'));
   await shot("card");
+}
 
-  await writes(tab, url);
-  await dialogs(tab, url);
-  await code(tab, url);
-  await merges(tab, url);
-  await agents(tab, url);
-  await project(tab, url);
-
-  // A phone.
+/** The board on a phone. */
+async function phone({ js, go, size, shot }, url) {
   await go(`${url}/p/api/1`);
   await size(390, 780);
   await shot("card-phone");
@@ -1222,6 +1351,37 @@ async function run() {
   await js('document.querySelector(".menu-button").click()');
   check("the menu opens", await js('document.querySelector("#sidebar").matches(":popover-open")'));
   await shot("menu-phone");
+}
+
+async function run() {
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  cli("project", "add", "api", "--name", "The API");
+  const hostile = 'Line one\n<img src=x onerror="document.title=1">\n<script>document.title="hacked"</script>';
+  cli("add", "-p", "api", "Rotate the refresh tokens", "--tags", "auth,backend", "--priority", "1", "-d", hostile);
+  cli("add", "-p", "api", '<script>document.title="hacked"</script> a title from an issue');
+  for (let i = 0; i < 25; i++) cli("add", "-p", "api", `Card number ${i}`);
+  cli("comment", "api#1", "A note <b>with tags</b>");
+  cli("log", "api#1", "Started the work");
+
+  // The login.
+  const token = cli("serve", "--show-token");
+  check("the token is the same", token.length === 64 && cli("serve", "--show-token") === token);
+  const [server, tab] = await Promise.all([start(bin, ["serve", "--port", "0"], "stdout", /open (http:\S+)/), openTab()]);
+  const url = server.found;
+  const { js, go, size, shot, key, click, drag, type, problems } = tab;
+  await size(1400, 860);
+  await go(`${url}/p/api`);
+  check("the login shows first", (await js('!!document.querySelector("#token")')) && !(await js(text)).includes("Card number"));
+  await shot("login");
+  problems.length = 0; // The 401 is an error in the log of the browser.
+  await js(`document.querySelector("#token").value = ${JSON.stringify(token)}; document.querySelector("form button").click()`);
+  check("the login opens the projects", await until(async () => (await js(text)).includes("27 open cards")), await js(text));
+  check("no script reads the cookie", (await js("document.cookie")) === "");
+  await shot("projects");
+
+  const parts = { board, writes, dialogs, code, merges, agents, project, settings, phone };
+  const only = process.env.ONLY?.split(" ");
+  for (const [name, part] of Object.entries(parts)) if (!only || only.includes(name)) await part(tab, url);
 
   check("the browser has no error", problems.length === 0, problems.join("\n"));
 
@@ -1238,6 +1398,8 @@ try {
   check("the run", false, error.stack);
 }
 for (const child of children) child.kill();
+// A conversation continues when the server ends. The path of the folder is in the command of each false agent.
+spawnSync("pkill", ["-f", dir]);
 await sleep(300);
 if (process.env.KEEP) console.log("the data is in", dir);
 else rmSync(dir, { recursive: true, force: true });

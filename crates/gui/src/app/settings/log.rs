@@ -7,6 +7,7 @@ use gpui::{AnyElement, ClipboardItem, Context, Entity, Hsla, Task, div, uniform_
 use gpui_component::button::Button;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use kartaro_app::settings::{entry_text, level_name, short_time};
 use kartaro_core::db;
 use kartaro_core::journal::{self, Entry, Level};
 
@@ -42,15 +43,6 @@ impl LogView {
     }
 }
 
-fn name(level: Level) -> &'static str {
-    match level {
-        Level::Error => "Error",
-        Level::Warn => "Warn",
-        Level::Info => "Info",
-        Level::Debug => "Debug",
-    }
-}
-
 fn color(level: Level, cx: &gpui::App) -> Hsla {
     match level {
         Level::Error => cx.theme().danger,
@@ -58,16 +50,6 @@ fn color(level: Level, cx: &gpui::App) -> Hsla {
         Level::Info => theme::hex(theme::ACCENT),
         Level::Debug => cx.theme().muted_foreground,
     }
-}
-
-/// `2026-12-22 23:20:10` from the time of a line.
-fn short_time(at: &str) -> String {
-    at.get(..19).unwrap_or(at).replace('T', " ")
-}
-
-/// A line as text, for the clipboard.
-fn full_text(e: &Entry) -> String {
-    format!("{} {} {} {} {} {}\n{}", e.at, e.level.as_str(), e.source, e.pid, e.op, e.reference, e.text)
 }
 
 impl KartaroApp {
@@ -127,7 +109,7 @@ impl KartaroApp {
                 .when(picked, |d| d.bg(theme::hex(theme::ACCENT).opacity(0.14)))
                 .hover(move |d| d.bg(muted))
                 .child(fixed(120.).text_color(muted_fg).child(short_time(&e.at)))
-                .child(fixed(40.).text_color(color(e.level, cx)).child(name(e.level)))
+                .child(fixed(40.).text_color(color(e.level, cx)).child(level_name(e.level)))
                 .child(fixed(28.).text_color(muted_fg).child(e.source.clone()))
                 .child(fixed(110.).child(e.op.clone()))
                 .child(fixed(70.).text_color(muted_fg).child(e.reference.clone()))
@@ -144,7 +126,7 @@ impl KartaroApp {
         let view = &self.log;
         let mut levels = h_flex().gap_1();
         for (i, level) in Level::ALL.into_iter().enumerate() {
-            let button = choice(("log-show", i), name(level), view.level == level);
+            let button = choice(("log-show", i), level_name(level), view.level == level);
             levels = levels.child(button.on_click(cx.listener(move |this, _, _, cx| {
                 this.log.level = level;
                 this.watch_log(cx);
@@ -178,7 +160,7 @@ impl KartaroApp {
         };
         let mut lines = v_flex().child(filter).child(div().h(px(LIST_H)).min_h_0().child(list));
         if let Some(e) = &view.picked {
-            let copy = full_text(e);
+            let copy = entry_text(e);
             lines =
                 lines.child(
                     h_flex()
@@ -187,7 +169,7 @@ impl KartaroApp {
                         .py_2()
                         .border_t_1()
                         .border_color(cx.theme().border)
-                        .child(div().flex_1().min_w_0().text_xs().child(full_text(e)))
+                        .child(div().flex_1().min_w_0().text_xs().child(entry_text(e)))
                         .child(
                             Button::new("log-copy").label("Copy").small().outline().on_click(move |_, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))
@@ -197,7 +179,7 @@ impl KartaroApp {
         }
         let mut record = h_flex().gap_1();
         for (i, level) in Level::ALL.into_iter().enumerate() {
-            let button = choice(("log-record", i), name(level), self.config.log_level == level);
+            let button = choice(("log-record", i), level_name(level), self.config.log_level == level);
             record = record.child(button.on_click(cx.listener(move |this, _, _, cx| {
                 this.config.log_level = level;
                 this.save_config(cx);

@@ -321,6 +321,7 @@
 - **Decision**: `config::save_changes(dir, base, mine)` takes a lock (`config.lock`), reads the file again, puts in it the values that differ between `base` and `mine`, and writes it. `base` is the config at the last read or write of the caller. A table changes key by key. A list is one value. The GUI uses this function for each save.
 - **Reason**: The GUI wrote all the file from its memory. With a web interface next to it, or an editor, the last write removed the changes of the other one.
 - **Consequence**: Two interfaces can change different values at the same time. For the same value, the last write wins. The GUI does not apply a change of another process before its next start. A file with an error stops the save: before, the GUI replaced the file.
+- **Changed by**: A-55 (the GUI applies the change of another process).
 
 ## A-47: One source for the look of the two interfaces
 
@@ -377,3 +378,10 @@
 - **Decision**: A write of a draft has one field, the position of its card and the shape of the draft that the page showed: its revision and the origin of each card. The server puts the field in the saved draft, in one step with the read. It refuses a write with another shape.
 - **Reason**: The GUI saves the whole draft, because it has the draft in memory. A page of a browser can be old: the agent can send a new draft, and a phone can show the same plan. A whole draft from an old page removes the changes of the others.
 - **Consequence**: Two pages can edit different fields of one draft. A text belongs to the card and the draft that showed when the human typed it. When the page shows another one, a message gives the text back.
+
+## A-55: The GUI and the browser follow `config.toml`
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: The GUI looks at the time and the size of `config.toml` at each change of the database, and each 5 s. When the file has other values than the last read or write, the GUI takes them (`config::Follower`). A value that this GUI changed and did not save stays. The open pages of the browser read their address again for such a change. This changes A-46, where the GUI used the change at its next start.
+- **Reason**: The browser now changes the settings (P-148). A window with the old columns, prompts or agents shows and starts something else than the human set.
+- **Consequence**: An edit with a text editor also applies at once, and so do the commands of the agents in the file. A file with an error changes nothing, and the GUI tells it one time. A text field of the Settings that is open keeps its text: a save there writes this text.

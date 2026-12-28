@@ -324,7 +324,7 @@ fn choices<'a>(name: &str, label: &str, options: impl IntoIterator<Item = (&'a s
 
 fn agent_of(svc: &Service, config: &Config, project: &str, id: i64, choice: &AgentChoice) -> Result<Html, Error> {
     let reload = address::with("/layer/schedule-agent", &[("project", project), ("id", &id.to_string())]);
-    agent_fields(svc, config, project, choice, &reload, Some("Default"))
+    agent_fields(svc, config, project, true, choice, &reload, Some("Default"))
 }
 
 /// The fields of another agent.

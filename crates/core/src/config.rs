@@ -276,6 +276,47 @@ pub fn save_changes(dir: &Path, base: &Config, mine: &Config) -> Result<(), Erro
     save(dir, &merged.try_into().map_err(|e: toml::de::Error| Error::Invalid(e.to_string()))?)
 }
 
+/// Finds the changes of `config.toml` by another process (A-55).
+#[derive(Default)]
+pub struct Follower {
+    /// The time and the size of the file at the last look.
+    seen: Option<(std::time::SystemTime, u64)>,
+}
+
+impl Follower {
+    /// `true` when the file is not the one of the last look. A file that is gone changes nothing: it can come back
+    /// in a moment.
+    pub fn changed(&mut self, dir: &Path) -> bool {
+        let Ok(meta) = std::fs::metadata(path(dir)) else { return false };
+        let now = meta.modified().ok().map(|time| (time, meta.len()));
+        std::mem::replace(&mut self.seen, now) != now
+    }
+
+    /// Returns the config of the file, and this config with the unsaved changes of `mine`. `base` is what the
+    /// caller read or wrote before. `None`: the file has the values of `base`. An error comes one time.
+    pub fn news(&mut self, dir: &Path, base: &Config, mine: &Config) -> Result<Option<(Config, Config)>, String> {
+        if !self.changed(dir) {
+            return Ok(None);
+        }
+        let table = |c: &Config| toml::Table::try_from(c).map_err(|e| e.to_string());
+        let (disk, base) = (read(dir)?, table(base)?);
+        let mut merged = table(&disk)?;
+        if merged == base {
+            return Ok(None);
+        }
+        apply_changes(&base, &table(mine)?, &mut merged);
+        let merged = merged.try_into().map_err(|e: toml::de::Error| e.to_string())?;
+        // These lists are not in the file.
+        let with_lists = |c: Config| Config {
+            unconnected_agents: mine.unconnected_agents.clone(),
+            missing_agents: mine.missing_agents.clone(),
+            missing_adapters: mine.missing_adapters.clone(),
+            ..c
+        };
+        Ok(Some((with_lists(disk), with_lists(merged))))
+    }
+}
+
 /// Puts the difference between `base` and `mine` in `disk`. A list is one value.
 fn apply_changes(base: &toml::Table, mine: &toml::Table, disk: &mut toml::Table) {
     use toml::{Table, Value};

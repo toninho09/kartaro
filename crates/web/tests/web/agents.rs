@@ -363,7 +363,8 @@ pub(crate) async fn with_agent(b: &mut Bench) {
     let dir = b.dir.clone();
     b.s.link_repo("api", &format!("path:{}", dir.display()), Some(&dir)).unwrap();
     let (exe, client) = (platform::posix_program("true"), Arc::new(Client::new));
-    b.router = kartaro_web::router_with(&dir.join("kartaro.db"), &dir, TOKEN.into(), exe, client).unwrap();
+    b.router =
+        kartaro_web::router_with(&dir.join("kartaro.db"), &dir, TOKEN.into(), computer(&dir, exe, client)).unwrap();
     b.cookie = b.post(TOKEN, "http").await.header("set-cookie").split(';').next().unwrap().to_string();
 }
 

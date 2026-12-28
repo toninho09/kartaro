@@ -981,3 +981,9 @@
 - **Decision** (2026-12-28): `kartaro serve` runs the dispatcher for all the projects, as `kartaro work` does. A rule that opens a terminal waits for the app, and the card tells the reason. The human can start and stop an agent, answer it and talk to it from the browser. The browser cannot open a terminal.
 - **Reason**: Choice of the human (2026-12-28). With the server on a computer that is always on, the workflows continue while the GUI is closed, and the human answers from the phone.
 - **Consequence**: The server uses tokens with no window open. The pause of the agents is in the header of the board of each project. `claim_run` is one transaction, so the GUI, `kartaro work` and the server can run together.
+
+## P-150 — The browser does not change what runs on the computer
+
+- **Decision** (2026-12-28): The browser only shows the commands of the agents, the custom agent, the check and setup commands, the alert command, the shell, the sandbox and "Run without permission questions". The server refuses a write of these values. All the other settings change in the browser.
+- **Reason**: Choice of the human (2026-12-28). A person with the login could write a command that runs with the access of the human. "Run without permission questions" changes the command of an agent and removes a protection, so it follows the same rule.
+- **Consequence**: The first setup of a headless agent needs the app or `config.toml`. The names of agents, branches and folders from the browser must be ones that Kartaro knows, because it gives them to a program.

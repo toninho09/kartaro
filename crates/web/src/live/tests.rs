@@ -42,8 +42,9 @@ async fn the_server_runs_the_workflows_and_tells_an_error_one_time() {
     // The next change reads the file again.
     std::fs::write(&config, "").unwrap();
     add();
-    tokio::time::timeout(LIMIT, changes.wait_for(|(_, flow)| *flow > 0)).await.unwrap().unwrap();
-    assert_eq!(live.flow().waiting[&card], NEEDS_APP);
+    // A change of the config also changes the number, so the test waits for the card.
+    let waits = |_: &(i64, u64)| live.flow().waiting.get(&card).is_some_and(|why| why == NEEDS_APP);
+    tokio::time::timeout(LIMIT, changes.wait_for(waits)).await.unwrap().unwrap();
     tokio::time::timeout(LIMIT, live.end(agents)).await.unwrap();
     while let Ok(more) = news.try_recv() {
         assert!(!matches!(&more, News::Notice(n) if n.error), "{more:?}");

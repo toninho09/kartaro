@@ -18,6 +18,7 @@ use kartaro_app::notices::{Notice, Notices};
 
 impl KartaroApp {
     pub(super) fn poll(&mut self, cx: &mut Context<Self>) {
+        self.follow_config(cx);
         let Some(dv) = self.svc.data_version().or_log("read.data_version") else { return };
         if dv == self.data_version {
             let events = self.notices.lease_sounds(now());

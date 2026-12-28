@@ -6,6 +6,7 @@ use kartaro_core::Project;
 use maud::{Html, html};
 
 use crate::address;
+use crate::guide::new_project_buttons;
 use crate::shell::{Page, Parts, section_label};
 use crate::ui::project_mark;
 
@@ -13,7 +14,7 @@ use crate::ui::project_mark;
 pub(crate) fn page(page: &Page, dialog: Option<(String, Html)>) -> Html {
     let content = html! {
         div.scroll.projects {
-            @if page.projects.is_empty() { p.empty { "No projects yet." } }
+            @if page.projects.is_empty() { p.empty { "No projects yet." } (new_project_buttons()) }
             @for (section, list) in sections(&page.projects, &page.config.gui, "") {
                 @if !list.is_empty() {
                     h2.section { (section_label(&section)) }

@@ -3,7 +3,7 @@
 use super::*;
 
 /// Each write, with values that work for the first card.
-const WRITES: [(&str, &[(&str, &str)]); 70] = [
+const WRITES: [(&str, &[(&str, &str)]); 91] = [
     ("/do/move", &[("cards", "api#1"), ("status", "doing")]),
     ("/do/priority", &[("cards", "api#1"), ("priority", "0")]),
     ("/do/tag", &[("cards", "api#1"), ("tag", "new"), ("on", "true")]),
@@ -60,6 +60,12 @@ const WRITES: [(&str, &[(&str, &str)]); 70] = [
     ("/do/request-fix", &[("id", "1")]),
     ("/do/plan", &[("project", "api"), ("goal", "A goal"), ("agent", "claude")]),
     ("/do/plan-retry", &[("plan", "1"), ("fresh", "false")]),
+    ("/do/guide", &[("on", "true")]),
+    ("/do/connect", &[("agent", "claude")]),
+    ("/do/default-agent", &[("agent", "claude")]),
+    ("/do/project-new", &[("name", "Shop"), ("autonomy", "Off")]),
+    ("/do/project-link", &[("project", "api"), ("folder", "/tmp")]),
+    ("/do/first-commit", &[("folder", "/tmp"), ("files", "1")]),
     ("/do/plan-discard", &[("plan", "1")]),
     ("/do/schedule", &[("project", "api"), ("id", "0"), ("name", "Weekly"), ("title", "Card"), ("time", "09:00")]),
     ("/do/schedule-on", &[("id", "1"), ("on", "false")]),
@@ -74,6 +80,21 @@ const WRITES: [(&str, &[(&str, &str)]); 70] = [
     ("/do/used", &[]),
     ("/do/away-dismiss", &[]),
     ("/do/issues", &[("project", "api"), ("issue-1", "on")]),
+    ("/do/setting", &[("field", "celebrations"), ("item", ""), ("text", "off")]),
+    ("/do/agent-options", &[("agent", "claude"), ("model", "opus")]),
+    ("/do/clean-up", &[("days", "90")]),
+    ("/do/alert-test", &[("destination", "slack")]),
+    ("/do/telegram", &[("token", "1:a")]),
+    ("/do/slack-webhook", &[("url", "https://hooks.slack.com/services/T1")]),
+    ("/do/slack-token", &[("token", "xoxb-1")]),
+    ("/do/slack-channel", &[("channel", "C1")]),
+    ("/do/slack-cancel", &[]),
+    ("/do/ntfy", &[("server", "https://ntfy.sh"), ("topic", "a"), ("token", "")]),
+    ("/do/disconnect", &[("destination", "slack")]),
+    ("/do/git-logins", &[]),
+    ("/do/server", &[("project", "api"), ("host", "github.com"), ("path", "a/b")]),
+    ("/do/workflow-agent", &[("project", "api"), ("of", "work"), ("agent", "claude")]),
+    ("/do/member", &[("project", "api"), ("id", "0"), ("of", "member"), ("name", "Ana"), ("agent", "claude")]),
 ];
 
 #[tokio::test]

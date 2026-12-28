@@ -23,6 +23,10 @@ pub(crate) const PLANS: &str = "plans";
 pub(crate) const SCHEDULES: &str = "schedules";
 /// The value of `view` for "Costs".
 pub(crate) const COSTS: &str = "costs";
+/// The value of `view` for "Getting started".
+pub(crate) const GUIDE: &str = "guide";
+/// The value of `view` for "Settings".
+pub(crate) const SETTINGS: &str = "settings";
 /// The start of the value of `view` for a saved filter. Its name follows.
 const FILTER: &str = "filter:";
 
@@ -30,13 +34,13 @@ const FILTER: &str = "filter:";
 #[serde(default)]
 pub(crate) struct Params {
     /// "Waiting for me", "To review", "My tasks", "Agents", "Conversations", "Plans", "Schedules",
-    /// "Costs" or a saved filter. Empty = the board.
+    /// "Costs", "Getting started", "Settings" or a saved filter. Empty = the board.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub view: String,
     /// The view under the dialog of a card is of all the projects.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub all: bool,
-    /// The filter of the board, the search of the plans, or the tag of the quality in "Costs".
+    /// The filter of the board, the search of the plans or of the log, or the tag of the quality in "Costs".
     #[serde(skip_serializing_if = "String::is_empty")]
     pub q: String,
     /// The lanes of the columns: `priority`, `owner` or `tag` (G-29).
@@ -54,14 +58,14 @@ pub(crate) struct Params {
     /// The conversation that shows in place of the board, by the ID of its session.
     #[serde(skip_serializing_if = "is_zero")]
     pub talk: i64,
-    /// The days of the usage in "Agents": the index in `USAGE_DAYS`.
+    /// The days of the usage in "Agents": the index in `USAGE_DAYS`. The level of the log, from 1.
     #[serde(skip_serializing_if = "is_first")]
     pub range: usize,
     /// The plan that shows in "Plans". 0 = the list.
     #[serde(skip_serializing_if = "is_zero")]
     pub plan: i64,
     /// The part of a page: `timeline`, `plan` or `agent` of a plan, `month` or `week` of the schedules, `week` or `all`
-    /// of the costs. Empty = the first one.
+    /// of the costs, a page of the settings. Empty = the first one.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub tab: String,
     /// The scale of a chart: `hour`, `day` or `week`. Empty = the chart fits the page.
@@ -74,7 +78,8 @@ pub(crate) struct Params {
     /// The day of the calendar of the schedules, `2026-12-28`. Empty = today.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub day: String,
-    /// The card of a draft in the panel, from 1. 0 = no card: a phone shows the stages.
+    /// The card of a draft in the panel, from 1. 0 = no card: a phone shows the stages. In the settings, the member
+    /// whose memory shows.
     #[serde(skip_serializing_if = "is_first")]
     pub item: usize,
     /// The panel shows the fields of the card.

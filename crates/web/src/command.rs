@@ -6,7 +6,7 @@ use maud::{Html, html};
 use serde_json::{Value, json};
 
 use crate::actions::card_address;
-use crate::address::{self, AGENTS, CHATS, COSTS, INBOX, MY_TASKS, PLANS, Params, REVIEW, SCHEDULES};
+use crate::address::{self, AGENTS, CHATS, COSTS, INBOX, MY_TASKS, PLANS, Params, REVIEW, SCHEDULES, SETTINGS};
 
 /// The action of a control.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +73,7 @@ pub(crate) fn of(cmd: &Cmd, context: &Context) -> Option<Run> {
         Cmd::Theme(theme) => Run::Post("/do/theme", json!({ "theme": theme_label(*theme) })),
         Cmd::Help => Run::Layer("/layer/help".into()),
         Cmd::Undo => Run::Post("/do/undo", json!({})),
+        Cmd::Guide => Run::Post("/do/guide", json!({ "on": true, "project": project.unwrap_or_default() })),
         Cmd::Agents => Run::Go(Params::view(AGENTS).href(&home)),
         Cmd::Chats => Run::Go(Params::view(CHATS).href(&address::project(project?))),
         Cmd::Plan => Run::Layer(address::with("/layer/plan", &[("project", project?)])),
@@ -84,13 +85,11 @@ pub(crate) fn of(cmd: &Cmd, context: &Context) -> Option<Run> {
         Cmd::RunAgent(bin, mode) => {
             Run::Post("/do/run-agent", json!({ "card": card?, "agent": bin, "mode": mode.as_str() }))
         }
-        Cmd::ProjectSettings
-        | Cmd::Guide
-        | Cmd::Terminal(_)
-        | Cmd::NewTerminal
-        | Cmd::Settings
-        | Cmd::Floating
-        | Cmd::NewWindow => return None,
+        Cmd::Settings => Run::Go(Params::view(SETTINGS).href(&home)),
+        Cmd::ProjectSettings => Run::Go(Params::view(SETTINGS).href(&address::project(project?))),
+        Cmd::Terminal(_) | Cmd::NewTerminal | Cmd::Floating | Cmd::NewWindow => {
+            return None;
+        }
     })
 }
 

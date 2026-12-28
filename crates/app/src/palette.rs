@@ -3,6 +3,12 @@
 
 use kartaro_core::{PROJECT_COLORS, Status};
 
+/// The labels of `PROJECT_COLORS` (G-62).
+pub const COLOR_NAMES: [&str; 8] = ["Accent", "Green", "Orange", "Red", "Cyan", "Purple", "Yellow", "Gray"];
+
+// Each color of the core has a label.
+const _: () = assert!(COLOR_NAMES.len() == PROJECT_COLORS.len());
+
 /// The themes "Kartaro Light" and "Kartaro Dark", in the format of `gpui-component`.
 pub const THEMES: &str = include_str!("../themes/kartaro.json");
 

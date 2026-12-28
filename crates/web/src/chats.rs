@@ -132,7 +132,7 @@ async fn new_chat(State(app): Shared, Extension(who): Who, Query(q): Query<New>)
         };
         let project = svc.project(&q.project)?;
         let reload = address::with("/layer/chat", &[("project", &q.project)]);
-        let fields = agent_fields(svc, &config, &project.key, &choice, &reload, None)?;
+        let fields = agent_fields(svc, &config, &project.key, true, &choice, &reload, None)?;
         let body = html! {
             input type="hidden" name="project" value=(project.key);
             label for="chat-text" { "Message" }
@@ -163,7 +163,7 @@ struct Start {
 }
 
 async fn start(State(app): Shared, Extension(who): Who, Form(f): Form<Start>) -> Response {
-    let exe = app.exe.clone();
+    let exe = app.computer.exe.clone();
     write(app, who, move |h| {
         let config = h.agents_config()?;
         if f.choice.is_empty() || config.run_agents().is_empty() {

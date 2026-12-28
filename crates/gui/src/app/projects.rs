@@ -196,11 +196,7 @@ impl KartaroApp {
 
     fn render_delete_project(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(d) = &self.delete_project else { return div().into_any_element() };
-        let tasks = match d.tasks {
-            0 => "The project has no tasks.".to_string(),
-            1 => "1 task, its comments and its files go away.".to_string(),
-            n => format!("{n} tasks, their comments and their files go away."),
-        };
+        let tasks = kartaro_app::settings::delete_text(d.tasks);
         let muted = cx.theme().muted_foreground;
         v_flex()
             .gap_3()

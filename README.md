@@ -122,7 +122,7 @@ The workflow starts the agents when the cards move. Each project has three rules
 - **Opens in** "Terminal": a terminal in Kartaro. You can talk to the agent. Or "Headless": no window, and the output goes to a log file. A headless agent cannot ask for permissions, so its command must permit file changes.
 - **Concurrency**: one agent at a time, many agents in the same folder, or **one worktree for each card** (`worktrees/<project>-<number>`, branch `kartaro/<project>-<number>`). Up to 16 agents in parallel.
 
-The board starts the agents while the window is open. `kartaro work` does the same with no window. A card gets one run for each entry in a column.
+The board starts the agents while the window is open. `kartaro work` and `kartaro serve` do the same with no window. A card gets one run for each entry in a column.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/agents-dark.png">
@@ -219,7 +219,7 @@ A schedule creates a card or starts an agent at set times: one time, days of the
 - **Agent**: a prompt and an agent CLI. The agent is headless and works in the folder of the project. For example, "Nightly dependency audit" each day at 02:30.
 - **Catch up** starts a late schedule one time. **Overlap** permits a new start when the last card is not done. The history keeps the last 50 starts of each schedule.
 - The calendar shows the starts of each day, with the result. A click on a day makes a one-time schedule.
-- The schedules start while the window is open, or with `kartaro work`.
+- The schedules start while the window is open, or with `kartaro work` or `kartaro serve`.
 
 ### A memory that all the agents share
 

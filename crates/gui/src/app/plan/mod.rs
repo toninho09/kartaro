@@ -277,7 +277,7 @@ impl KartaroApp {
     }
 }
 
-fn tone_color(tone: Tone, cx: &gpui::App) -> gpui::Hsla {
+pub(super) fn tone_color(tone: Tone, cx: &gpui::App) -> gpui::Hsla {
     match tone {
         Tone::Accent => theme::hex(theme::ACCENT),
         Tone::Question => theme::question_color(),

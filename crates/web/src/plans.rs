@@ -451,7 +451,7 @@ async fn new_plan(State(app): Shared, Extension(who): Who, Query(q): Query<New>)
             label for="plan-goal" { "Goal" }
             textarea #plan-goal name="goal" rows="6" required autofocus placeholder="What do you want to build or change?"
                 data-draft={ "plan-goal:" (project.key) } {}
-            (agent_fields(svc, &config, &project.key, &choice, &reload, None)?)
+            (agent_fields(svc, &config, &project.key, true, &choice, &reload, None)?)
             p.muted.small { (START_NOTE) }
         };
         let start = html! { button.button.primary { "Start the plan" } };
@@ -478,7 +478,7 @@ struct Start {
 }
 
 async fn start(State(app): Shared, Extension(who): Who, Form(f): Form<Start>) -> Response {
-    let exe = app.exe.clone();
+    let exe = app.computer.exe.clone();
     write(app, who, move |h| {
         let config = h.agents_config()?;
         if f.choice.is_empty() || config.run_agents().is_empty() {
@@ -506,7 +506,7 @@ struct Retry {
 }
 
 async fn retry(State(app): Shared, Extension(who): Who, Form(f): Form<Retry>) -> Response {
-    let exe = app.exe.clone();
+    let exe = app.computer.exe.clone();
     write(app, who, move |h| {
         let config = h.agents_config()?;
         let old = h.svc.plan(f.plan)?;

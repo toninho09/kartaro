@@ -698,7 +698,7 @@ struct Shown {
 }
 
 async fn ask(State(app): Shared, Extension(who): Who, Form(f): Form<Shown>) -> Response {
-    let exe = app.exe.clone();
+    let exe = app.computer.exe.clone();
     write(app, who, move |h| {
         let config = h.agents_config()?;
         let (plan, draft) = read(h, f.plan, &f.shape)?;

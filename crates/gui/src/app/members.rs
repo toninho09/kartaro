@@ -121,8 +121,7 @@ impl KartaroApp {
 
     /// The warning for members that review and also do the work. `None`: no member does.
     pub(super) fn self_review_text(&self, members: &[i64]) -> Option<String> {
-        let names: Vec<&str> = members.iter().filter_map(|id| self.member_of(*id)).map(|m| m.name.as_str()).collect();
-        (!names.is_empty()).then(|| format!("{} can review their own work.", names.join(" and ")))
+        kartaro_app::workflow::self_review_text(&self.names(), members)
     }
 }
 

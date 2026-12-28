@@ -1,15 +1,14 @@
 //! The Agents page of Settings: Connect (G-40) and the commands of "Run agent" (G-86, G-89).
 
-use std::path::PathBuf;
-
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Entity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
+use kartaro_app::clis::{self, AgentCli};
 use kartaro_core::config::{self, AgentCommands, AgentDefaults, AgentOption, RunMode, TerminalApp, WindowsShell};
-use kartaro_core::connect::{self, ConnectState, ConnectTarget};
+use kartaro_core::connect::{self, ConnectState};
 use kartaro_core::{AgentChoice, Status};
 
 use super::{choice, differs, hint, page, rows, setting_row, settings_group};
@@ -40,10 +39,7 @@ pub(in crate::app) struct CommandInputs {
 
 /// One row of Settings → Agents (G-40).
 pub(in crate::app) struct AgentRow {
-    target: ConnectTarget,
-    /// The path of the CLI on PATH, or `None` when it is not found.
-    path: Option<PathBuf>,
-    state: ConnectState,
+    pub cli: AgentCli,
     /// The line after "Connect" or "Copy command".
     result: Option<String>,
 }
@@ -53,37 +49,22 @@ pub(super) fn name_cell(name: impl Into<gpui::SharedString>) -> impl IntoElement
     div().w(px(NAME_W)).flex_none().text_sm().font_weight(gpui::FontWeight::MEDIUM).child(name.into())
 }
 
-impl AgentRow {
-    pub(in crate::app) fn name(&self) -> &str {
-        self.target.name
-    }
-
-    /// The CLI is on the PATH and has the tools of the board.
-    pub(in crate::app) fn connected(&self) -> bool {
-        self.path.is_some() && matches!(self.state, ConnectState::Connected)
-    }
-}
-
 impl KartaroApp {
     /// One line for each agent CLI, with "Connect" or "Copy command" (G-40). `installed`: only the
     /// CLIs on the PATH.
     pub(in crate::app) fn connect_rows(&self, installed: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut connect_rows = Vec::new();
-        for (i, row) in self.agents.iter().enumerate().filter(|(_, r)| !installed || r.path.is_some()) {
-            let found = row.path.is_some();
-            let state_color = match row.state {
+        for (i, row) in self.agents.iter().enumerate().filter(|(_, r)| !installed || r.cli.path.is_some()) {
+            let found = row.cli.path.is_some();
+            let state_color = match row.cli.state {
                 ConnectState::Connected => theme::status_color(Status::Done, cx),
                 ConnectState::NotConnected => cx.theme().muted_foreground,
                 ConnectState::Unknown => theme::priority_color(Some(1), cx),
             };
-            let place = match &row.path {
-                Some(path) => path.display().to_string(),
-                None => "Not found on PATH".to_string(),
-            };
             let button = if found {
-                let connected = matches!(row.state, ConnectState::Connected);
+                let connected = row.cli.connected();
                 Button::new(("connect-agent", i))
-                    .label(if connected { "Reconnect" } else { "Connect" })
+                    .label(row.cli.button())
                     .map(|b| if connected { b.ghost() } else { b.outline() })
                     .small()
                     .disabled(row.result.as_deref() == Some(RUNNING))
@@ -100,14 +81,20 @@ impl KartaroApp {
                     .gap_3()
                     .py_2()
                     .items_center()
-                    .child(name_cell(row.target.name))
+                    .child(name_cell(row.cli.name()))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .gap_0p5()
-                            .child(div().text_xs().text_color(state_color).child(row.state.label()))
-                            .child(div().text_xs().text_color(cx.theme().muted_foreground).truncate().child(place))
+                            .child(div().text_xs().text_color(state_color).child(row.cli.state.label()))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .truncate()
+                                    .child(row.cli.place()),
+                            )
                             .when_some(row.result.clone(), |d, result| d.child(div().text_xs().child(result))),
                     )
                     .child(button)
@@ -122,12 +109,7 @@ impl KartaroApp {
         if connect_rows.is_empty() {
             connect_rows.push(hint("Looking for the agent CLIs…", cx));
         }
-        let connect = v_flex()
-            .child(hint(
-                "Connect the MCP server of Kartaro to the agent CLIs. The status comes from the CLI config files.",
-                cx,
-            ))
-            .child(rows(connect_rows, cx));
+        let connect = v_flex().child(hint(clis::CONNECT_NOTE, cx)).child(rows(connect_rows, cx));
 
         let mut terminals = h_flex().gap_1();
         for (i, app) in kartaro_core::platform::TERMINAL_APPS.iter().copied().enumerate() {
@@ -406,7 +388,7 @@ impl KartaroApp {
     fn acp_install(&self, bin: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let i = self.command_inputs.iter().position(|c| c.bin == bin)?;
         let command = self.command_inputs[i].install?;
-        if !self.agents.iter().any(|r| r.target.bin == bin && r.path.is_some()) {
+        if !self.agents.iter().any(|r| r.cli.target.bin == bin && r.cli.path.is_some()) {
             return None;
         }
         let result = self.command_inputs[i].install_result.clone();
@@ -643,30 +625,15 @@ impl KartaroApp {
     /// the empty state and the menus (P-74).
     /// The reads run in the background, because the login shell can take one second or more.
     pub(in crate::app) fn refresh_agents(&mut self, cx: &mut Context<Self>) {
-        let exe = connect::kartaro_exe().ok();
-        let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro").to_string();
         cx.spawn(async move |this, cx| {
-            let rows = cx
-                .background_spawn(async move {
-                    let path = kartaro_core::platform::login_shell_path();
-                    connect::targets(&exe)
-                        .into_iter()
-                        .map(|target| {
-                            let found = connect::find_on_path(target.bin, path);
-                            let state = connect::state(&target);
-                            AgentRow { target, path: found, state, result: None }
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .await;
+            let found = cx.background_spawn(async move { clis::find() }).await;
             let _ = this.update(cx, |this, cx| {
                 // A row that has a result now keeps it (a command that is in progress).
-                let rows = rows
+                let rows = found
                     .into_iter()
-                    .map(|mut row| {
-                        row.result =
-                            this.agents.iter().find(|r| r.target.bin == row.target.bin).and_then(|r| r.result.clone());
-                        row
+                    .map(|cli| {
+                        let old = this.agents.iter().find(|r| r.cli.target.bin == cli.target.bin);
+                        AgentRow { result: old.and_then(|r| r.result.clone()), cli }
                     })
                     .collect();
                 this.agents = rows;
@@ -686,30 +653,29 @@ impl KartaroApp {
         if row.result.as_deref() == Some(RUNNING) {
             return;
         }
-        let Some(bin) = row.path.clone() else { return };
-        let target = row.target.clone();
+        if row.cli.path.is_none() {
+            return;
+        }
+        let cli = row.cli.clone();
         if let Some(row) = self.agents.get_mut(index) {
             row.result = Some(RUNNING.into());
         }
         cx.notify();
-        let path = kartaro_core::platform::login_shell_path().to_string();
         cx.spawn(async move |this, cx| {
-            let exe = connect::kartaro_exe().ok();
-            let exe = exe.as_deref().and_then(|p| p.to_str()).unwrap_or("kartaro").to_string();
-            let job = target.clone();
-            let output = cx.background_spawn(async move { connect::register(&job, &bin, &exe, &path) }).await;
+            let job = cli.clone();
+            let output = cx.background_spawn(async move { job.connect() }).await;
             let result = match output {
                 Ok(()) => "Registered".to_string(),
                 Err(e) => format!("Failed: {e}"),
             };
             let _ = this.update(cx, |this, cx| {
                 // The row is found by the CLI name: the list can be new when Settings opened again.
-                if let Some(row) = this.agents.iter_mut().find(|r| r.target.bin == target.bin) {
-                    row.state = connect::state(&target);
+                if let Some(row) = this.agents.iter_mut().find(|r| r.cli.target.bin == cli.target.bin) {
+                    row.cli.state = connect::state(&cli.target);
                     row.result = Some(result);
                     // A connected agent shows in the menus (G-156).
-                    if row.connected() {
-                        this.config.unconnected_agents.retain(|b| b != target.bin);
+                    if row.cli.connected() {
+                        this.config.unconnected_agents.retain(|b| b != cli.target.bin);
                     }
                 }
                 cx.notify();
@@ -721,7 +687,7 @@ impl KartaroApp {
     /// Copies the command of the agent CLI at `index` to the clipboard.
     fn copy_agent_command(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(row) = self.agents.get_mut(index) else { return };
-        cx.write_to_clipboard(ClipboardItem::new_string(row.target.command.clone()));
+        cx.write_to_clipboard(ClipboardItem::new_string(row.cli.target.command.clone()));
         row.result = Some("Copied".to_string());
         cx.notify();
     }

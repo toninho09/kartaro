@@ -8,10 +8,9 @@ use gpui::{AnyElement, Context, Entity, FontWeight, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, IconName, Sizable, h_flex, v_flex};
-use kartaro_core::config::RunMode;
-use kartaro_core::{AgentChoice, ReviewOrder, Reviewer, RuleKind, Workflow};
+use kartaro_app::workflow::{self, field_prompt, stage_fields};
+use kartaro_core::{ReviewOrder, Reviewer, RuleKind, Workflow};
 
-use super::workflow::field_prompt;
 use super::{choice, setting_block};
 use crate::app::KartaroApp;
 use crate::app::members::warning_line;
@@ -37,25 +36,6 @@ impl ReviewerForm {
                     .get(&r.id)
                     .is_some_and(|p| p.read(cx).value().trim() != field_prompt(&r.prompt, default).trim())
         })
-    }
-}
-
-/// The agent, the mode and the prompt that the stage shows: of the rule, or of another reviewer.
-pub(super) fn stage_fields(
-    wf: &mut Workflow,
-    kind: RuleKind,
-    reviewer: i64,
-) -> (&mut AgentChoice, &mut Option<RunMode>, &mut String) {
-    let other = (kind == RuleKind::Review).then(|| wf.extra_reviewers.iter().position(|r| r.id == reviewer)).flatten();
-    match other {
-        Some(i) => {
-            let r = &mut wf.extra_reviewers[i];
-            (&mut r.choice, &mut r.mode, &mut r.prompt)
-        }
-        None => {
-            let rule = wf.rule_mut(kind);
-            (&mut rule.choice, &mut rule.mode, &mut rule.prompt)
-        }
     }
 }
 
@@ -119,10 +99,8 @@ impl KartaroApp {
     }
 
     fn add_reviewer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let names: HashSet<String> =
-            self.workflow_form.saved.reviewers().iter().map(|r| r.name.to_lowercase()).collect();
-        let name = (2..).map(|n| format!("Reviewer {n}")).find(|n| !names.contains(&n.to_lowercase()));
-        let reviewer = Reviewer { name: name.unwrap_or_default(), ..Default::default() };
+        let name = workflow::new_reviewer_name(&self.workflow_form.saved);
+        let reviewer = Reviewer { name, ..Default::default() };
         if self.change_workflow(|wf| wf.extra_reviewers.push(reviewer), cx) {
             self.reviewer_fields(window, cx);
             let last = self.workflow_form.saved.extra_reviewers.last().map_or(0, |r| r.id);
@@ -228,17 +206,8 @@ impl KartaroApp {
                 this.change_workflow(|wf| wf.review_order = order, cx);
             }))
         }));
-        let order_text = match wf.review_order {
-            ReviewOrder::Sequence => "After a request for changes, the next reviewers do not start.",
-            ReviewOrder::Parallel => "Each reviewer uses one slot of \"Maximum agents\".",
-        };
-
-        let needed = 1 + reviewers.len();
-        let warning = (wf.max_runs < needed as i64).then(|| {
-            let text =
-                format!("A round cannot end: \"Runs of a card\" is {}. Set it to {needed} or more.", wf.max_runs);
-            warning_line(text)
-        });
+        let order_text = workflow::order_text(wf.review_order);
+        let warning = workflow::runs_warning(wf).map(warning_line);
         let block = v_flex()
             .child(setting_block(
                 "Reviewers",

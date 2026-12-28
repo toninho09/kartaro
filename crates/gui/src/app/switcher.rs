@@ -340,12 +340,6 @@ impl KartaroApp {
     }
 }
 
-/// The labels of `PROJECT_COLORS` (G-62).
-pub(super) const COLOR_NAMES: [&str; 8] = ["Accent", "Green", "Orange", "Red", "Cyan", "Purple", "Yellow", "Gray"];
-
-// Each color of the core has a label.
-const _: () = assert!(COLOR_NAMES.len() == kartaro_core::PROJECT_COLORS.len());
-
 /// The click handler of an item of the menu of a project: it runs `action` on the app with
 /// the key of the project.
 fn project_action(
@@ -474,7 +468,7 @@ fn project_menu(
     menu = menu.submenu("Color", window, cx, move |mut menu, _, _| {
         let from_key = project_action(&color_app, &color_key, |this, key, _, cx| this.save_project_color(key, "", cx));
         menu = menu.item(PopupMenuItem::new("From key").on_click(from_key));
-        for (name, color) in COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS) {
+        for (name, color) in kartaro_app::palette::COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS) {
             let run =
                 project_action(&color_app, &color_key, move |this, key, _, cx| this.save_project_color(key, color, cx));
             menu = menu.item(PopupMenuItem::new(name).on_click(run));

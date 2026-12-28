@@ -14,6 +14,7 @@
 //   data-list                            the address that a search form of a dialog reads. The reply goes in `data-part`.
 //   data-counts                          the word and the noun of the button that tells how many boxes have a mark.
 //   data-after                           a write that the script sends when the layer shows.
+//   data-form                            a `data-layer` that gets the fields of its form, without the named one.
 //   data-part                            the part of a dialog that `data-reload` of its fields gives again.
 //   data-asks                            a group of fields whose `output` has the reply of the server to them.
 //   data-saves                           a form that sends each field by itself, as `field` and `text`.
@@ -283,6 +284,12 @@ function openControl(control, point) {
   const url = new URL(control.dataset.layer, location.origin);
   if (control.closest("[data-selection]")) url.searchParams.set("cards", selectedCards().join(","));
   if (control.dataset.card !== undefined && cursor) url.searchParams.set("card", cursor);
+  // The next dialog of the same work starts with the fields of this one.
+  if (control.dataset.form !== undefined) {
+    const fields = new FormData(control.closest("form"));
+    fields.delete(control.dataset.form);
+    fields.forEach((value, name) => url.searchParams.set(name, value));
+  }
   const box = control.getBoundingClientRect();
   openLayer(url, point ?? { x: box.left, y: box.bottom + 4 });
 }
@@ -393,6 +400,13 @@ function showChartEnds() {
     if (shownCharts.has(box)) continue;
     shownCharts.add(box);
     box.scrollTop = first.offsetTop - $(".weekday", box).offsetHeight;
+  }
+  // On a phone the pages of the settings are one row that scrolls.
+  const pages = $(".settings-pages");
+  if (pages && !shownCharts.has(pages)) {
+    shownCharts.add(pages);
+    const open = $(".active", pages);
+    if (open) pages.scrollLeft = open.offsetLeft - pages.offsetLeft - 12;
   }
 }
 
@@ -963,6 +977,12 @@ const actions = {
   select: toggleSelected,
   copy: text => copy(text, text),
   "copy-prompt": text => copy(text, "the prompt"),
+  "copy-command": text => copy(text, "the command"),
+  // The same form as the topics of the app: nobody can guess it.
+  "random-topic": selector => {
+    const bytes = crypto.getRandomValues(new Uint8Array(12));
+    $(selector).value = "kartaro-" + Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  },
   "copy-page": async url => {
     const reply = await ask(url);
     if (reply?.ok) copy($("pre", new DOMParser().parseFromString(await reply.text(), "text/html")).textContent, "the card");

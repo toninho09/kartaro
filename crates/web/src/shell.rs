@@ -2,6 +2,7 @@
 
 use kartaro_app::board::{Scope, View};
 use kartaro_app::commands::Cmd;
+use kartaro_app::guide::STEPS;
 use kartaro_app::overview::Overview;
 use kartaro_app::palette;
 use kartaro_app::plans::open_count;
@@ -13,7 +14,7 @@ use maud::{DOCTYPE, Html, html};
 use serde_json::json;
 
 use crate::actions::card_address;
-use crate::address::{self, AGENTS, CHATS, COSTS, INBOX, MY_TASKS, PLANS, Params, REVIEW, SCHEDULES};
+use crate::address::{self, AGENTS, CHATS, COSTS, GUIDE, INBOX, MY_TASKS, PLANS, Params, REVIEW, SCHEDULES, SETTINGS};
 use crate::away;
 use crate::command::Run;
 use crate::plans;
@@ -44,6 +45,8 @@ pub(crate) struct Page<'a> {
     /// What happened while the human was away, with the start and the end of the absence.
     pub away: Option<(Digest, i64, i64)>,
     pub now: i64,
+    /// The steps of "Getting started" that are done. `None`: the guide is closed.
+    pub guide: Option<usize>,
     /// The number of agents at work, and `true` when a run failed.
     pub at_work: (usize, bool),
 }
@@ -109,6 +112,7 @@ impl<'a> Page<'a> {
             now: now(),
             bells: Vec::new(),
             away: None,
+            guide: None,
             at_work: (0, false),
         };
         let mut overview = Overview::default();
@@ -125,8 +129,8 @@ impl<'a> Page<'a> {
         View {
             scope: self.scope,
             project: self.project.as_ref().map(|p| p.id),
-            // The plans and the costs have their own search.
-            search: if [PLANS, COSTS].contains(&self.params.view.as_str()) { "" } else { &self.params.q },
+            // The plans, the costs and the log have their own search.
+            search: if [PLANS, COSTS, SETTINGS].contains(&self.params.view.as_str()) { "" } else { &self.params.q },
             archive_search: &self.params.archive,
             gui: &self.config.gui,
         }
@@ -135,7 +139,7 @@ impl<'a> Page<'a> {
     /// The project whose board the page shows. `None`: another view.
     pub(crate) fn board_project(&self) -> Option<&Project> {
         let is_board = matches!(self.scope, Some(Scope::Project(_)))
-            && ![CHATS, PLANS, SCHEDULES, COSTS].contains(&self.params.view.as_str())
+            && ![CHATS, PLANS, SCHEDULES, COSTS, GUIDE, SETTINGS].contains(&self.params.view.as_str())
             && self.params.talk == 0;
         self.project.as_ref().filter(|_| is_board)
     }
@@ -231,6 +235,12 @@ impl<'a> Page<'a> {
                     (icon("chevrons-up-down"))
                 }
                 (self.switcher())
+                @if let Some(done) = self.guide {
+                    a.nav-item.active[self.params.view == GUIDE] href=(self.href(&Params::view(GUIDE)))
+                        aria-current=[(self.params.view == GUIDE).then_some("page")] {
+                        (icon(Cmd::Guide.icon())) span.name { "Getting started" } span.count { (done) "/" (STEPS) }
+                    }
+                }
                 @if let Some(p) = project {
                     @let board = self.board_project().is_some();
                     (nav_item(&self.path(), icon("kanban"), "Board", p.open_tasks.max(0) as usize, None, board))
@@ -271,6 +281,9 @@ impl<'a> Page<'a> {
                     h2.section { "Filters" }
                     @for (i, view) in self.config.gui.views.iter().enumerate() { (self.saved_filter(i, &view.name)) }
                 }
+                hr;
+                (nav_item(&self.href(&Params::view(SETTINGS)), icon(Cmd::Settings.icon()), "Settings", 0, None,
+                    self.params.view == SETTINGS))
                 // The script shows it while the browser did not ask the human yet.
                 button.button.quiet #notify type="button" data-own hidden data-run="notify" { (icon("bell")) "Turn on notifications" }
             }

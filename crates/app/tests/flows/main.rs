@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod agents;
+mod first_commit;
 mod merge;
 mod queue;
 #[cfg(unix)]

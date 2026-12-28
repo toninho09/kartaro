@@ -5,14 +5,20 @@
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
+use kartaro_app::clis::AgentCli;
+use kartaro_app::integrations::Services;
+use kartaro_core::connect::{self, ConnectState};
+use kartaro_core::forge::{CliLogin, Client, ForgeKind};
 use kartaro_core::secrets::{self, Secret};
 use kartaro_core::*;
+use kartaro_web::{ClientOf, Computer};
 use tokio_stream::StreamExt;
 use tower::ServiceExt;
 
@@ -24,7 +30,10 @@ mod code;
 mod git;
 mod news;
 mod plans;
+mod project_settings;
 mod schedules;
+mod settings;
+mod setup;
 mod writes;
 
 const TOKEN: &str = "the-token";
@@ -35,6 +44,42 @@ struct Bench {
     s: Service,
     router: Router,
     cookie: String,
+}
+
+/// A computer with the CLI of Claude and no Codex. Its home folder is in the folder of the test. A connection writes
+/// a file there, because the real one changes the settings of the user.
+fn computer(dir: &Path, exe: PathBuf, client: ClientOf) -> Computer {
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let done = dir.join("connected");
+    let written = done.clone();
+    let find = move || {
+        let targets = connect::targets("kartaro").into_iter().filter(|t| ["claude", "codex"].contains(&t.bin));
+        let row = |target: connect::ConnectTarget| {
+            let path = (target.bin == "claude").then(|| PathBuf::from("/opt/bin/claude"));
+            let is_done = path.is_some() && done.exists();
+            let state = if is_done { ConnectState::Connected } else { ConnectState::NotConnected };
+            AgentCli { target, path, state }
+        };
+        targets.map(row).collect()
+    };
+    let connect = move |cli: &AgentCli| std::fs::write(&written, cli.target.bin).map_err(|e| e.to_string());
+    // Nobody listens there: a test never asks the real services.
+    let nowhere = || "http://127.0.0.1:9".to_string();
+    let services = Services { telegram: nowhere(), slack: nowhere(), webhooks: nowhere() };
+    let login = |kind| match kind {
+        ForgeKind::GitHub => CliLogin::LoggedIn(vec![("ana".into(), "github.com".into())]),
+        ForgeKind::GitLab => CliLogin::NotInstalled,
+    };
+    Computer {
+        exe,
+        user_home: Some(home),
+        client,
+        clis: Arc::new(find),
+        connect: Arc::new(connect),
+        services,
+        login: Arc::new(login),
+    }
 }
 
 impl Drop for Bench {
@@ -74,7 +119,8 @@ impl Bench {
             ..Default::default()
         };
         s.create_task(&Actor::Human, "api", card).unwrap();
-        let router = kartaro_web::router(&db, &dir, TOKEN.into()).unwrap();
+        let computer = computer(&dir, platform::posix_program("true"), Arc::new(Client::new));
+        let router = kartaro_web::router_with(&db, &dir, TOKEN.into(), computer).unwrap();
         Self { dir, s, router, cookie: String::new() }
     }
 
@@ -293,7 +339,8 @@ async fn a_change_comes_at_once() {
     assert_eq!(response.headers()["content-type"], "text/event-stream");
     let mut events = response.into_body().into_data_stream();
     let mut next = async || {
-        let part = tokio::time::timeout(Duration::from_secs(5), events.next()).await.unwrap().unwrap().unwrap();
+        // The server looks at the config each 5 seconds.
+        let part = tokio::time::timeout(Duration::from_secs(10), events.next()).await.unwrap().unwrap().unwrap();
         String::from_utf8(part.to_vec()).unwrap()
     };
     let first = next().await;
@@ -301,6 +348,9 @@ async fn a_change_comes_at_once() {
     b.card("Second");
     let second = next().await;
     assert!(second.starts_with("event: change\ndata: ") && second != first, "{second}");
+    std::fs::write(b.dir.join("config.toml"), "[gui]\npinned = [\"api\"]\n").unwrap();
+    let third = next().await;
+    assert!(third.starts_with("event: change\ndata: ") && third != second, "{third}");
 }
 
 #[test]

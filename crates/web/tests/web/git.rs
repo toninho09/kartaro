@@ -364,7 +364,8 @@ fn server(b: &mut Bench, repo: &Path) {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let client = Arc::new(move |settings: &ForgeSettings| Client::with_program(settings, program.clone()));
     let exe = platform::posix_program("true");
-    b.router = kartaro_web::router_with(&b.dir.join("kartaro.db"), &b.dir, TOKEN.into(), exe, client).unwrap();
+    b.router = kartaro_web::router_with(&b.dir.join("kartaro.db"), &b.dir, TOKEN.into(), computer(&b.dir, exe, client))
+        .unwrap();
 }
 
 #[tokio::test]

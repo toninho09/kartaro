@@ -510,9 +510,12 @@ async fn file_delete(State(app): Shared, Extension(who): Who, Query(q): Query<Va
 /// The text of a note that an agent suggests. "Save" also accepts it.
 async fn note(State(app): Shared, Extension(who): Who, Query(q): Query<Values>) -> Response {
     page(app, who, move |svc, _| {
-        let own = svc.pending_notes()?.into_iter().find(|n| n.id == q.id);
-        let own = own.ok_or_else(|| Error::NotFound("The note does not wait for you now.".into()))?;
-        Ok(text_dialog("Edit and accept the note", "/do/note-accept", "", own.id, &own.body))
+        // The memory of a project also has the notes that wait for no one.
+        let saved = if q.project.is_empty() { Vec::new() } else { svc.memory(&q.project)? };
+        let own = svc.pending_notes()?.into_iter().chain(saved).find(|n| n.id == q.id);
+        let own = own.ok_or_else(|| Error::NotFound("The note does not exist now.".into()))?;
+        let title = if own.pending { "Edit and accept the note" } else { "Edit the note" };
+        Ok(text_dialog(title, "/do/note-accept", "", own.id, &own.body))
     })
     .await
 }
@@ -536,7 +539,7 @@ async fn agent(State(app): Shared, Extension(who): Who, Query(q): Query<Values>)
         let reload = address::with("/layer/agent", &[("card", &t.reference)]);
         let body = html! {
             input type="hidden" name="card" value=(t.reference);
-            (agent_fields(svc, &with_agents(config), &t.project, &choice, &reload, Some("By the workflow"))?)
+            (agent_fields(svc, &with_agents(config), &t.project, true, &choice, &reload, Some("By the workflow"))?)
         };
         Ok(form_dialog(
             &format!("Agent of {}", t.reference),
@@ -590,16 +593,18 @@ impl Choice {
 }
 
 /// The fields for an agent, with the options that its CLI has. `reload` gives the dialog again for another agent.
-/// `none` is the name of the choice of no agent.
+/// `none` is the name of the choice of no agent. `with_team` adds the members of the project.
 pub(crate) fn agent_fields(
     svc: &Service,
     config: &Config,
     project: &str,
+    with_team: bool,
     choice: &AgentChoice,
     reload: &str,
     none: Option<&str>,
 ) -> Result<Html, Error> {
-    let (team, members) = (svc.team(project)?, svc.all_members()?);
+    let team = if with_team { svc.team(project)? } else { Vec::new() };
+    let members = svc.all_members()?;
     let names = Names { config, members: &members };
     let takes = |option| !choice.agent.is_empty() && config.takes(&choice.agent, option, None);
     let list = |what: &str| {
@@ -661,7 +666,9 @@ async fn agent_list(State(app): Shared, Extension(who): Who, Query(q): Query<Val
             Some(names) => names,
             None => {
                 let names = if q.name == "profile" {
-                    let folder = svc.repo_path(&q.project)?.or_else(|| std::env::var_os("HOME").map(Into::into));
+                    // The settings of Kartaro have no project.
+                    let folder = if q.project.is_empty() { None } else { svc.repo_path(&q.project)? };
+                    let folder = folder.or_else(|| std::env::var_os("HOME").map(Into::into));
                     models::profiles(&bin, &folder.unwrap_or_default())?
                 } else {
                     models::models(config, &bin)?

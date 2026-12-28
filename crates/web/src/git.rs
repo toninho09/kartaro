@@ -560,7 +560,7 @@ async fn request(State(app): Shared, Extension(who): Who, Form(form): Form<Reque
         let own = key.clone();
         jobs::start(&app, &who, key, &target.clone(), move |app, stop| {
             let name = &start.reference;
-            match order.run(|settings| (app.client)(settings), stop)? {
+            match order.run(|settings| (app.computer.client)(settings), stop)? {
                 Sent::Opened(opened) => {
                     app.pool.write(|svc| svc.save_request(&Actor::Human, start.of, &target, squash, &opened))?;
                     let toast = Some(format!("{name} is on the server: {}", opened.url));
@@ -605,7 +605,7 @@ async fn fix_request(State(app): Shared, Extension(who): Who, Form(form): Form<O
         let (id, name) = (q.id, q.reference.clone());
         let problems = app.pool.read(|svc| Problems::new(svc, q))?;
         jobs::start(&app, &who, format!("problems {id}"), "", move |app, _| {
-            let Some(text) = problems.read(|settings| (app.client)(settings))? else {
+            let Some(text) = problems.read(|settings| (app.computer.client)(settings))? else {
                 return Ok(Reply::toast("The server has no open problem now.".into()));
             };
             app.pool.write(|svc| svc.return_request(Some(&Actor::Human), id, &text))?;

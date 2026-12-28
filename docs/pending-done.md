@@ -140,3 +140,5 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - The task dialog shows and changes the reviewers of a card (2026-12-27, P-142, G-191): `app/reviewer_picker.rs`.
 - The draft of a plan shows and changes the reviewers of each card (2026-12-27, P-144, G-192): `app/plan/panel.rs`.
 - The dialog "New card" chooses the reviewers (2026-12-27, P-142, G-193): `app/detail/new_card.rs`.
+- The web interface has the board, the cards, the code, the agents, the plans, the project pages and the settings of the GUI (2026-12-28, P-148 to P-150, A-47 to A-55): `crates/web`, `crates/app`, [web.md](web.md).
+- The GUI applies a change of `config.toml` by another process (2026-12-28, A-55): `config::Follower`.

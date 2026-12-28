@@ -406,7 +406,7 @@ pub(crate) fn mode_of(name: &str) -> Option<RunMode> {
 }
 
 async fn run_agent(State(app): Shared, Extension(who): Who, Form(f): Form<Start>) -> Response {
-    let exe = app.exe.clone();
+    let exe = app.computer.exe.clone();
     write(app, who, move |h| {
         let config = h.agents_config()?;
         // Kartaro runs the name as a program, and only in a mode that the menu shows.
@@ -440,7 +440,7 @@ struct Card {
 
 /// Opens the last conversation of "Run agent" of a card again (P-45).
 async fn continue_talk(State(app): Shared, Extension(who): Who, Form(f): Form<Card>) -> Response {
-    let exe = app.exe.clone();
+    let exe = app.computer.exe.clone();
     write(app, who, move |h| {
         let config = h.agents_config()?;
         let t = h.svc.task(&f.card)?;
