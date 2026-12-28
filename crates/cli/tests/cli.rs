@@ -719,9 +719,8 @@ fn project_link_uses_the_current_folder() {
     assert!(home.ok_in(&folder, &["list"]).contains("api#1"));
 }
 
-/// macOS takes the PATH from the login shell, so the false `glab` works only on Linux.
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn the_git_server_and_its_issues() {
     let home = Home::new("forge");
     home.ok(&["project", "add", "api", "--no-link"]);
@@ -744,6 +743,8 @@ esac
     let path = format!("{}:{}", home.dir.display(), std::env::var("PATH").unwrap());
     let run = |args: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+        // A login shell that fails gives no PATH, so the false `glab` of this PATH is the first.
+        command.env("SHELL", "/usr/bin/false");
         let out = command.args(args).env("KARTARO_HOME", &home.dir).env("PATH", &path).output().unwrap();
         assert!(out.status.success(), "kartaro {args:?} failed: {}", text(&out.stderr));
         text(&out.stdout)

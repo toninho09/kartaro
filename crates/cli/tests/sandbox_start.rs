@@ -1,6 +1,6 @@
 //! The starts of agents in a project with the sandbox on, with fake agents. Without a working sandbox,
 //! the tests say that they skip.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
@@ -54,7 +54,7 @@ hello() {
   send '"method":"notifications/initialized"'
 }
 { hello; call 2 get_task '{"id":"api#1"}'; } | "$kartaro" mcp > /tmp/claim
-cat "$(grep -o '/dev/kartaro-files/[^ "\\]*' /tmp/claim | head -n 1)" >> result
+cat "$(grep -oE '/(dev/kartaro-files|private/tmp/kartaro-mcp-[0-9a-f]+/files)/[^ "\\]*' /tmp/claim | head -n 1)" >> result
 echo work > work && git add work && git -c user.name=a -c user.email=a@a commit -qm work && echo committed >> result
 { hello; call 2 update_task "{\"id\":\"api#1\",\"status\":\"review\",\"code\":{\"commits\":[\"$(git rev-parse HEAD)\"]}}"; } | "$kartaro" mcp >> /tmp/claim
 cp /tmp/claim replies
@@ -223,7 +223,10 @@ fn an_agent_does_its_card_and_does_not_see_the_data_folder() {
     let replies = fs::read_to_string(folder.join("replies")).unwrap();
     assert!(!result.contains("read ") && !result.contains("wrote ") && !result.contains("listed"), "{result}");
     assert!(result.contains("the sandbox hides the data folder of Kartaro"), "{result}");
-    assert!(result.contains("worktrees\nthe attachment\ncommitted\n"), "{result}\n{replies}");
+    // On Linux the data folder has only the folder of the run. On macOS the agent cannot list it.
+    let list = if cfg!(target_os = "linux") { "worktrees\n" } else { "" };
+    assert!(result.contains(&format!("{list}the attachment\ncommitted\n")), "{result}\n{replies}");
+    assert_eq!(result.contains("worktrees\n"), cfg!(target_os = "linux"), "{result}");
     assert_eq!(setup.svc.task("api#1").unwrap().status, Status::Review, "{replies}");
     assert!(fs::read(data.join("config.toml")).unwrap().is_empty());
 }

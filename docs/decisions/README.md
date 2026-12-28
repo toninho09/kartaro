@@ -227,6 +227,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | A-42 | 2026-12-25 | Accepted | The sandbox closes the services of the system, and the CLIs of the keyring keep the session D-Bus. |
 | A-43 | 2026-12-25 | Accepted | A hostile agent proves the sandbox, and CI cannot skip it. |
 | A-44 | 2026-12-27 | Accepted | The human can block programs in the sandbox. |
+| A-45 | 2026-12-28 | Accepted | On macOS, Codex uses its own sandbox. |
+| A-46 | 2026-12-28 | Accepted | The log of the run and the Docker contexts in the sandbox. |
+| A-47 | 2026-12-28 | Accepted | `kartaro mcp` finds its socket with no variable on macOS. |
 | G-01 | 2026-12-19 | Accepted | GPUI 0.3.0 and gpui-component 1.0.0. |
 | G-02 | 2026-12-19 | Accepted | Keyboard first, command palette, drag and drop. |
 | G-03 | 2026-12-19 | Accepted | macOS notifications for `awaiting_human` and `review`. |

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
 use kartaro_core::platform::ipc::{self, Stream};
+use kartaro_core::sandbox::OUTSIDE_MARK;
 use kartaro_core::{Service, backup, db, journal, platform};
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
@@ -37,7 +38,7 @@ const DRAIN: Duration = Duration::from_secs(2);
 pub fn socket_path() -> Option<PathBuf> {
     let var = std::env::var_os(SOCKET_VAR).filter(|path| !path.is_empty()).map(PathBuf::from);
     // Some CLIs remove the variables of their MCP servers.
-    var.or_else(|| platform::SANDBOX_SOCKET.map(PathBuf::from).filter(|path| path.exists()))
+    var.or_else(platform::sandbox_socket)
 }
 
 /// Relays stdio to the socket `path`, until the client closes stdin. `talk` asks for the tools of the
@@ -223,6 +224,7 @@ fn serve_in(
     platform::make_private(folder)?;
     let copies = folder.join("files");
     std::fs::create_dir(&copies)?;
+    std::fs::write(folder.join(OUTSIDE_MARK), "")?;
     let shown = platform::SANDBOX_FILES.map_or_else(|| copies.clone(), PathBuf::from);
     let socket = folder.join("mcp.sock");
     let listener = ipc::bind(&socket).with_context(|| format!("cannot listen on {}", socket.display()))?;

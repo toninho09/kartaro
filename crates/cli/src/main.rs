@@ -93,7 +93,10 @@ fn main() -> Result<()> {
 
 /// Becomes `command` in the sandbox. It returns only when the sandbox cannot start.
 fn sandbox_exec(policy: &Path, command: &[OsString]) -> Result<()> {
+    // The script, the policy and the log of a run have the same name.
+    let log = policy.with_extension("log").canonicalize().ok();
     let mut policy = Policy::read(policy)?;
+    policy.log = log;
     policy.socket = Some(start_mcp_server(&policy)?);
     // The agent starts `kartaro mcp`, also when the binary is in a folder that the sandbox hides.
     let exe = std::env::current_exe()?.canonicalize()?;

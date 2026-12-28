@@ -112,10 +112,22 @@ pub struct Policy {
     /// The socket of this server, from `kartaro sandbox-exec`. It is not in the file.
     #[serde(skip)]
     pub socket: Option<PathBuf>,
+    /// The log of the run, from `kartaro sandbox-exec`. The agent sees its metadata only. It is not in the file.
+    #[serde(skip)]
+    pub log: Option<PathBuf>,
+    /// The CLI uses its own sandbox with these rules, not the one of the system (A-45).
+    #[serde(default)]
+    pub own: bool,
 }
+
+/// The name of the permission profile that Kartaro gives to Codex (A-45).
+pub(crate) const CODEX_PROFILE: &str = "kartaro";
 
 /// The file that says in the sandbox of Linux that the data folder is hidden.
 pub const HIDDEN_MARK: &str = ".kartaro-sandbox";
+
+/// A file next to the MCP socket that only a process outside the sandbox can see (macOS, A-47).
+pub const OUTSIDE_MARK: &str = "outside";
 
 /// `true` when `home` is the data folder that the sandbox of this process hides. Linux shows an empty
 /// folder with a mark. macOS refuses the read.

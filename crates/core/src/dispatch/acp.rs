@@ -105,10 +105,11 @@ fn write_files(
     let stem = stem_of(s);
     let skip = config.skip_permissions.iter().any(|b| b == agent);
     let (context, member_context) = (context.to_string(), member_context.to_string());
-    let job = Job { prompt: prompt.to_string(), context, member_context, choice: choice.clone(), skip };
+    let sandbox = svc.sandbox_policy(&s.project, &s.folder, agent, home)?;
+    let own_sandbox = sandbox.as_ref().is_some_and(|policy| policy.own);
+    let job = Job { prompt: prompt.to_string(), context, member_context, choice: choice.clone(), skip, own_sandbox };
     let job = serde_json::to_string(&job).map_err(|e| Error::Invalid(e.to_string()))?;
     std::fs::write(runs.join(format!("{stem}.json")), job).map_err(io)?;
-    let sandbox = svc.sandbox_policy(&s.project, &s.folder, agent, home)?;
     if let SessionOwner::Run(id) = s.owner {
         svc.set_run_sandbox(id, sandbox.is_some())?;
     }

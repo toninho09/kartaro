@@ -1,6 +1,6 @@
 //! The MCP of an agent in the sandbox (M-41), with real processes. Without a working sandbox, the tests
 //! say that they skip.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::unwrap_used)]
 
 use std::fs;
@@ -14,7 +14,7 @@ use kartaro_core::config::RunMode;
 use kartaro_core::platform::sandbox_ready;
 use kartaro_core::sandbox::{Policy, policy_with};
 use kartaro_core::session;
-use kartaro_core::{Actor, AgentChoice, Answer, MemberDraft, NewTask, Service, SessionOwner, Status};
+use kartaro_core::{Actor, AgentChoice, Answer, MemberDraft, NewTask, Service, SessionOwner, Status, TaskUpdate};
 use kartaro_mcp::SOCKET_VAR;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientCapabilities, ClientConfig, Implementation};
@@ -57,6 +57,11 @@ impl Setup {
 
     /// `kartaro mcp` in a real sandbox. The board is not writable there.
     async fn client(&self) -> RunningService<RoleClient, ClientConfig> {
+        self.client_of(&[env!("CARGO_BIN_EXE_kartaro"), "mcp"]).await
+    }
+
+    /// `mcp` in a real sandbox.
+    async fn client_of(&self, mcp: &[&str]) -> RunningService<RoleClient, ClientConfig> {
         let home = self.path("home");
         let var = |name: &str| (name == "HOME").then(|| home.clone());
         let policy = policy_with(var, &self.path("repo"), "claude", &[], &[], &[]).unwrap();
@@ -64,7 +69,7 @@ impl Setup {
         fs::write(&file, serde_json::to_string(&policy).unwrap()).unwrap();
         let bin = env!("CARGO_BIN_EXE_kartaro");
         let mut command = tokio::process::Command::new(bin);
-        command.arg("sandbox-exec").arg(file).args(["--", bin, "mcp"]);
+        command.arg("sandbox-exec").arg(file).arg("--").args(mcp);
         command.env("KARTARO_HOME", self.path("board")).stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut child = command.kill_on_drop(true).spawn().unwrap();
         let io = (child.stdout.take().unwrap(), child.stdin.take().unwrap());
@@ -293,6 +298,29 @@ fn the_server_opens_no_path_and_ends_with_the_sandbox() {
     sandbox.wait().unwrap();
     assert!(server.wait().unwrap().success());
     assert!(!folder.exists());
+}
+
+/// Some CLIs, such as Grok through ACP, start their MCP servers with none of our variables.
+#[tokio::test]
+async fn mcp_finds_its_server_with_no_variable() {
+    if !ready("no-variable") {
+        return;
+    }
+    let (setup, other) = (Setup::new("no-variable"), Setup::new("no-variable-other"));
+    let title = TaskUpdate { title: Some("Other".into()), ..Default::default() };
+    other.svc().update_task(&Actor::Human, "api#1", title).unwrap();
+    let home = format!("HOME={}", setup.path("home").display());
+    let mcp = ["/usr/bin/env", "-i", &home, "PATH=/usr/bin:/bin", env!("CARGO_BIN_EXE_kartaro"), "mcp"];
+    // Two sandboxes at the same time: each one finds its own server.
+    let (own, others) = tokio::join!(setup.client_of(&mcp), other.client_of(&mcp));
+    for (client, name) in [(&own, "Work"), (&others, "Other")] {
+        let (_, reply) = call(client, "get_task", json!({"id": "api#1"})).await;
+        assert!(reply.contains(name), "{reply}");
+    }
+    // Outside a sandbox, no process uses the server of an agent.
+    #[cfg(target_os = "macos")]
+    assert_eq!(kartaro_core::platform::sandbox_socket(), None);
+    assert!(!setup.path("home/.kartaro").exists());
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! agent, one JSON value for each line. The messages stay `serde_json` values, because the agents
 //! send fields and updates that the schema does not have.
 
-mod form;
+pub(crate) mod form;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -64,6 +64,9 @@ pub(crate) struct Job {
     pub choice: AgentChoice,
     /// Kartaro permits each request one time (P-79).
     pub skip: bool,
+    /// The agent must use its own sandbox with the rules of Kartaro (A-45).
+    #[serde(default)]
+    pub own_sandbox: bool,
 }
 
 /// Why a conversation ended.
@@ -181,7 +184,7 @@ impl<'a> Talk<'a> {
     /// Starts or continues the conversation `old`, sends the prompt and waits for its end.
     pub(crate) fn run(&mut self, job: &Job, old: &str, folder: &Path) -> End {
         self.folder = folder.to_path_buf();
-        let end = self.open(&job.choice, old, folder).and_then(|()| self.turns(job)).unwrap_or_else(|end| end);
+        let end = self.open(job, old, folder).and_then(|()| self.turns(job)).unwrap_or_else(|end| end);
         if let End::Failed(text) = &end {
             self.event(json!({"kind": "error", "text": text}));
         }
@@ -190,7 +193,8 @@ impl<'a> Talk<'a> {
         end
     }
 
-    fn open(&mut self, choice: &AgentChoice, old: &str, folder: &Path) -> Result<(), End> {
+    fn open(&mut self, job: &Job, old: &str, folder: &Path) -> Result<(), End> {
+        let choice = &job.choice;
         let client = json!({"name": "kartaro", "title": "Kartaro", "version": env!("CARGO_PKG_VERSION")});
         self.asks = Asks::of(&choice.agent);
         let mut able = if self.asks == Asks::Form { json!({"elicitation": {"form": {}}}) } else { json!({}) };
@@ -234,6 +238,13 @@ impl<'a> Talk<'a> {
         };
         if self.session.is_empty() {
             return Err(End::Failed("the agent gave no session ID".into()));
+        }
+        // An adapter that does not know the settings works with another sandbox, so the first turn does not start.
+        let mode = format!("permission-profile:{}", crate::sandbox::CODEX_PROFILE);
+        if job.own_sandbox && opened["modes"]["currentModeId"] != mode {
+            return Err(End::Failed(
+                "the sandbox of the project is on, but the agent does not use its rules; update `codex-acp`".into(),
+            ));
         }
         self.svc.save_talk_id(self.row, &self.session).map_err(failed)?;
         // The answer of `session/set_config_option` has all the options with their current values.

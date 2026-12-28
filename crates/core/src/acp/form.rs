@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 use crate::{AgentSession, Answer, Question, QuestionOption, SessionOwner, TalkQuestion};
 
 /// The name of the MCP server that Kartaro gives to the agent of a conversation.
-pub(super) const SERVER: &str = "kartaro-chat";
+pub(crate) const SERVER: &str = "kartaro-chat";
 
 /// How an agent asks the human in a conversation. Each agent has one way, so it does not see two equal tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

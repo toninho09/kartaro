@@ -304,3 +304,25 @@
 - **Decision**: The sandbox choice of a project has the list `blocked`: names or paths of programs. Each start finds the files of a name in `PATH` and adds them to the hidden paths of the policy. On macOS a hidden path also denies `process-exec*`.
 - **Reason**: Request of the human. A hidden file already does not run on Linux, where `/dev/null` covers it. On macOS the profile permitted the run, because it is not a read.
 - **Consequence**: The list prevents a mistake, not a hostile agent: a copy of the program in another folder runs. The sandbox does not see the arguments, so it cannot block only `docker push`.
+
+## A-45: On macOS, Codex uses its own sandbox
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: On macOS, Kartaro does not run Codex in `sandbox-exec`. It gives the rules of the project to the sandbox of Codex, as a permission profile. Kartaro removes the options of the command that select another sandbox. When it cannot give the rules, the agent does not start.
+- **Reason**: Choice of the human. macOS refuses a sandbox in another one (`sandbox_apply: Operation not permitted`), so each command of Codex failed. The proxy of Codex is on because, without it, a command with network access can use the socket of Docker.
+- **Consequence**: Kartaro depends on the permission profiles and on `network_proxy` of Codex, which is experimental. The differences are in `architecture.md`, "The sandbox of Codex". Linux does not change: the sandbox of Codex works in `bwrap`.
+
+## A-46: The log of the run and the Docker contexts in the sandbox
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: On macOS, the agent reads the metadata of the log of its run, not the content. On Linux and macOS, the sandbox hides the local sockets of all the Docker contexts and of `DOCKER_HOST`.
+- **Reason**: A test on a Mac. The CLIs that use Node stopped at the start, because their error stream is the log in the hidden data folder. Docker worked in the sandbox, because its socket was not in the fixed list.
+- **Consequence**: Each start reads the contexts. A context that comes later is not hidden for an agent that runs.
+
+## A-47: `kartaro mcp` finds its socket with no variable on macOS
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: Without `KARTARO_MCP_SOCKET`, `kartaro mcp` on macOS looks for `/private/tmp/kartaro-mcp-*`. The profile shows only the folder of its own sandbox. `mcp-serve` puts the file `outside` in the folder, and the profile hides it. `kartaro mcp` uses the socket only when the system refuses that file with `EPERM`.
+- **Reason**: Grok through ACP starts its MCP servers in a background process that removes the variables, so the agent had no tools of Kartaro. macOS cannot give the socket a fixed path as Linux does.
+- **Alternatives**: The parents of the process: a background process can have no parent in the sandbox. The folder of the run: two agents can use the same one.
+- **Consequence**: The file is necessary. Without it, a `kartaro mcp` outside the sandbox could use the server of an agent.

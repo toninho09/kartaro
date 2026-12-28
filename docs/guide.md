@@ -319,7 +319,7 @@ What an agent cannot do:
 
 ### Sandbox
 
-The sandbox runs the agents of a project with less access to your computer. It is off by default. It is a barrier between the agent and your computer, with the limits below. It works on Linux (with `bwrap`, package `bubblewrap`) and macOS. Windows has no sandbox.
+The sandbox runs the agents of a project with less access to your computer. It is off by default. It is a barrier between the agent and your computer, with the limits below. It works on Linux (with `bwrap`, package `bubblewrap`) and macOS. Windows has no sandbox. On macOS, Codex uses its own sandbox with the same rules ([differences](architecture.md#the-sandbox-of-codex)).
 
 With the sandbox on:
 
@@ -342,6 +342,8 @@ To stop the agents from running a program, add it in "Blocked commands", or run 
 | Problem | Fix |
 |---|---|
 | A build fails with "Read-only file system" in a toolchain cache | The usual caches are writable (`~/.cargo`, `~/.rustup`, `~/.npm`, `~/.cache`, `~/.bun`, `~/.gradle`, `~/.m2`, `~/go/pkg`, `~/.local/share/pnpm`). Add the other folder as an extra writable folder. Some files in them stay read only, for example `~/.cargo/bin`. |
+| `Kartaro cannot add it to the command of codex` (macOS) | Codex uses its own sandbox with the rules of Kartaro. Write the command of Codex as a simple command, for example `codex exec --model <model> {prompt}`. |
+| `the agent does not use its rules; update codex-acp` (macOS) | Install the last version of `@agentclientprotocol/codex-acp`. |
 | `git push` over SSH fails | `~/.ssh` is hidden and the sandbox has no SSH agent. Push the branch yourself. Or let the agents read the keys: turn `~/.ssh` off in "Hidden secrets", or run `kartaro project sandbox <key> --unhide '~/.ssh'`. Then they can read your keys, and a key with a passphrase still does not work. |
 | `bwrap cannot make a sandbox` | The system blocks user namespaces, for example Ubuntu 24.04 or later with AppArmor. Add an AppArmor profile that permits `userns` for `/usr/bin/bwrap`. `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` also works, but it removes this protection for all programs. |
 

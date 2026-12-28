@@ -140,3 +140,5 @@ The open work is in [pending.md](pending.md). Add finished items here.
 - The task dialog shows and changes the reviewers of a card (2026-12-27, P-142, G-191): `app/reviewer_picker.rs`.
 - The draft of a plan shows and changes the reviewers of each card (2026-12-27, P-144, G-192): `app/plan/panel.rs`.
 - The dialog "New card" chooses the reviewers (2026-12-27, P-142, G-193): `app/detail/new_card.rs`.
+- The sandbox on a real Mac (2026-12-28, A-45, A-46): the CLIs that use Node start, the Docker contexts are hidden, and Codex uses its own sandbox with the rules of Kartaro. The tests of the start, the MCP, the attachments (M-43), the check and the setup (A-41) in the sandbox also run on macOS.
+- macOS: `kartaro mcp` finds the socket of its sandbox when the CLI removes the variables, as Grok does through ACP (2026-12-28, A-47).
