@@ -2,6 +2,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::path::Path;
 
 use kartaro_core::config::{Config, RunMode};
@@ -318,7 +320,7 @@ fn a_new_reviewer_of_the_project_does_not_take_the_place_of_a_member() {
     let r = &task.reference;
     assert_eq!(review(&mut s, r, Verdict::Approve), 0);
     // `since` has the precision of one second.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    common::next_second();
     change(&mut s, |wf| {
         let choice = AgentChoice { member: Some(ana), ..Default::default() };
         wf.extra_reviewers.push(Reviewer { choice, ..named("Late") });

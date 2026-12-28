@@ -1,17 +1,17 @@
 //! The processes of the runs: locks, orphans and quiet agents.
 
 use super::*;
+use crate::lock::{self, LockFile};
 
-pub(super) fn lock_file(runs: &Path, stem: &str) -> std::io::Result<File> {
-    OpenOptions::new().create(true).truncate(false).write(true).open(runs.join(format!("{stem}.lock")))
+pub(super) fn lock_file(runs: &Path, stem: &str) -> std::io::Result<LockFile> {
+    let path = runs.join(format!("{stem}.lock"));
+    OpenOptions::new().create(true).truncate(false).write(true).open(path).map(LockFile::new)
 }
 
 /// `true` when the process of the run holds its lock, or when its headless agent still works. The
 /// agent has its own process group, so it can continue when the process of the run is killed.
 pub(crate) fn alive(runs: &Path, stem: &str) -> bool {
-    let locked = File::open(runs.join(format!("{stem}.lock")))
-        .is_ok_and(|file| matches!(file.try_lock_shared(), Err(TryLockError::WouldBlock)));
-    locked || agent_pid(&platform::script_path(runs, stem)).is_some()
+    lock::held(&runs.join(format!("{stem}.lock"))) || agent_pid(&platform::script_path(runs, stem)).is_some()
 }
 
 /// The file with the process ID of a headless agent, while it works.
@@ -39,7 +39,7 @@ pub fn stop_schedule_orphan(home: &Path, id: i64) {
 fn stop_orphan_of(home: &Path, stem: &str) {
     let runs = runs_dir(home);
     // The lock is free only without the process of the run. This also stops a new start for a moment.
-    let Ok(lock) = File::open(runs.join(format!("{stem}.lock"))) else { return };
+    let Ok(lock) = File::open(runs.join(format!("{stem}.lock"))).map(LockFile::new) else { return };
     if lock.try_lock_shared().is_err() {
         return;
     }

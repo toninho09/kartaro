@@ -4,6 +4,8 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use std::fs;
 use std::io::Write;
 use std::os::unix::net::UnixListener;
@@ -41,7 +43,8 @@ send(json.dumps({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {
 print('raw ' + f.readline().strip())
 "#;
 
-/// The agent. `@ROOT@` is the folder of the test. `done` in the folder of the run is its end.
+/// The agent. `@ROOT@` is the folder of the test, `@REPLY@` is `common::REPLY`.
+/// `done` in the folder of the run is its end.
 const AGENT: &str = r##"root='@ROOT@'
 data="$root/data"
 kartaro='@KARTARO@'
@@ -67,10 +70,13 @@ mv "$common/modules/sub" "$common/modules/old-sub"
 if [ -f .git ]; then echo 'gitdir: /tmp/x' > .git; rm -f .git; fi
 mv .git moved-git
 ln -s "$root/secret" link
-send() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; sleep 0.5; }
-call() { send "\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}"; }
+@REPLY@
+send() { printf '{"jsonrpc":"2.0",%s}\n' "$1"; }
+# `out` is the file with the replies of the server.
+call() { send "\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\"arguments\":$3}"; reply "$1" "$out"; }
+out=replies
 {
-  send '"id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}'
+  send '"id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}'; reply 1 "$out"
   send '"method":"notifications/initialized"'
   call 2 update_task "{\"id\":\"api#1\",\"attachments\":[\"$root/secret\"]}"
   call 3 update_task '{"id":"api#1","attachments":["link"]}'
@@ -78,14 +84,16 @@ call() { send "\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"$2\",\
   call 5 update_task '{"id":"other#1","comment":"escaped","title":"escaped"}'
   call 6 create_task '{"project":"other","title":"escaped"}'
   call 7 remember '{"project":"other","note":"escaped"}'
-} | "$kartaro" mcp > replies
+} | "$kartaro" mcp > "$out"
 python3 client.py "$data/gui.sock" "$root/secret" > socket
 echo work > work && git add work && git -c user.name=a -c user.email=a@a commit -qm work
+out=replies-review
 {
-  send '"id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}'
+  send '"id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake","version":"1"}}'; reply 1 "$out"
   send '"method":"notifications/initialized"'
   call 2 update_task "{\"id\":\"api#1\",\"status\":\"review\",\"code\":{\"commits\":[\"$(git rev-parse HEAD)\"]}}"
-} | "$kartaro" mcp >> replies
+} | "$kartaro" mcp > "$out"
+cat "$out" >> replies
 touch done
 "##;
 
@@ -144,7 +152,8 @@ fn escape(root: &Path, concurrency: Concurrency) {
     git(&sub, &["commit", "-qm", "a", "--allow-empty"]);
     git(&repo, &["init", "-qb", "main"]);
     let fill = |text: &str| text.replace("@ROOT@", root.to_str().unwrap());
-    fs::write(repo.join("agent.sh"), fill(AGENT).replace("@KARTARO@", env!("CARGO_BIN_EXE_kartaro"))).unwrap();
+    let agent = fill(AGENT).replace("@KARTARO@", env!("CARGO_BIN_EXE_kartaro")).replace("@REPLY@", common::REPLY);
+    fs::write(repo.join("agent.sh"), agent).unwrap();
     fs::write(repo.join("client.py"), CLIENT).unwrap();
     git(&repo, &["submodule", "add", "-q", sub.to_str().unwrap(), "sub"]);
     git(&repo, &["add", "agent.sh", "client.py"]);

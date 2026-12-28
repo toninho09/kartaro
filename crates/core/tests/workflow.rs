@@ -3,6 +3,8 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use kartaro_core::config::RunMode;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -543,7 +545,7 @@ fn the_settings_are_checked() {
     assert!(s.set_workflow(&Actor::Human, "api", wf).is_err());
     // A card that was in review before the rule does not start.
     mv(&mut s, &Actor::Human, &r, Status::Review);
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    common::next_second();
     s.set_workflow(&Actor::Human, "api", all_on()).unwrap();
     assert!(first(&s).is_none());
     assert!(RuleKind::parse("x").is_err() && RunState::parse("x").is_err() && Verdict::parse("x").is_err());
@@ -1124,7 +1126,7 @@ fn a_run_keeps_the_defaults_of_its_start() {
     let mut wf = all_on();
     wf.review.choice = review;
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    common::next_second();
     mv(&mut s, &Actor::Human, &task.reference, Status::Review);
     let c = s.run_candidates("api").unwrap().remove(0);
     assert_eq!(s.claim_run(&c, &config).unwrap().unwrap().choice.text(), "opencode (review)");
@@ -1216,7 +1218,7 @@ fn a_budget_stops_the_new_runs() {
     mv(&mut s, &agent("claude"), "api#1", Status::Review);
     let reason = first(&s).unwrap().2.unwrap();
     assert_eq!(reason, "card budget ($5.10/$5.00); move the card to start again");
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    common::next_second();
     mv(&mut s, &Actor::Human, "api#1", Status::Todo);
     assert_eq!(first(&s).unwrap().2, None);
 

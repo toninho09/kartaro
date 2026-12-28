@@ -11,7 +11,8 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 |---|---|
 | All checks (run before you finish) | `make check` |
 | Format | `make fmt` |
-| Fast tests while you work on core, MCP or the CLI | `make test-core`, `make test-mcp`, `make test-cli` |
+| Fast tests while you work on one crate | `make test-core`, `make test-mcp`, `make test-cli`, `make test-gui` |
+| One test file, or one test | `make test-core FILE=merge`, `make test-core FILE=merge TEST=squash` (`FILE=unit`: the tests in `src/`) |
 | Line coverage (core, MCP, CLI ≥ 90% for each file) | `make coverage` |
 | Check the dependencies (run after you change one) | `make deny` |
 | Build the binary | `make build` |
@@ -23,6 +24,8 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | List all targets | `make` |
 
 `make test-core` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
+
+While you work, run only the test of your change, with `FILE` and `TEST` (about 5 s, build included). Then run the file, then the crate. `make check` takes about 70 s: run it one time, at the end. Tips and times: `docs/development.md`, "Fast development loop".
 
 ## Context budget
 
@@ -69,6 +72,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/quota.rs`, `conflicts.rs` | The usage limit of an agent CLI. The conflicts between the cards. |
 | `crates/core/src/doctor.rs` | The checks of `kartaro doctor`. |
 | `crates/core/src/watch.rs` | The wait for a change of the database. |
+| `crates/core/src/lock.rs` | The lock files of the processes. Use `LockFile`, not a `File` with a lock. |
 | `crates/core/src/platform/`, `crates/gui/src/platform/` | All the code for one operating system. |
 | `crates/core/src/gui_client.rs` | One request to the GUI socket. |
 | `crates/core/src/acp.rs`, `service_acp.rs`, `dispatch/acp.rs` | The conversations with an agent through ACP. `crates/gui/src/app/conversation/` is their view. |

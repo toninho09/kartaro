@@ -3,6 +3,8 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+mod common;
+
 use kartaro_core::config::RunMode;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -126,7 +128,7 @@ fn a_schedule_for_one_time_goes_off() {
     let id = save(&mut s, once(now() + 1)).id;
     fire(&mut s, id, 0);
     assert_eq!((get(&s, id).enabled, get(&s, id).next_at), (false, None));
-    std::thread::sleep(Duration::from_millis(1100));
+    common::next_second();
     assert!(s.set_schedule_enabled(&HUMAN, id, true, &tz).is_err());
     // A new time turns it on again.
     let later = now() + HOUR;
