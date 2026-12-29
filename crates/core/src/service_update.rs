@@ -274,9 +274,15 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
             Some(ids) => ids.clone(),
             None => column(tx, "SELECT waits_on_id FROM task_deps WHERE task_id = ?1", task.id)?,
         };
-        if let Some(message) =
-            cycle(tx, &task.reference, task.id, parent, &ids, !matches!(status, Status::Done | Status::Archived))?
-        {
+        if let Some(message) = cycle(
+            tx,
+            &task.reference,
+            task.id,
+            parent,
+            &ids,
+            !matches!(status, Status::Done | Status::Archived),
+            (status == Status::Archived).then_some(task.id),
+        )? {
             return Err(Error::Invalid(message));
         }
     }

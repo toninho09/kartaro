@@ -752,6 +752,50 @@ fn a_cycle_between_two_shared_plans_names_both() {
 }
 
 #[test]
+fn a_plan_wait_between_shared_plans_cannot_close_a_cycle() {
+    let (mut s, dir) = setup_file("shared-plan-wait");
+    let (p, a) = shared_plan(&mut s, &dir, &["a"]);
+    let (q, b) = shared_plan(&mut s, &dir, &["b"]);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &b[0].reference, waits(&x.reference)).unwrap();
+    s.update_task(&Actor::Human, &x.reference, waits(&a[0].reference)).unwrap();
+    let err = s.set_plan_waits(&Actor::Human, p, &[q]).unwrap_err().to_string();
+    assert!(err.contains(&format!("plan {q} already waits on plan {p}")), "{err}");
+    assert!(err.contains(&format!("plan {p}, plan {q}")), "{err}");
+    assert!(err.contains(&b[0].reference) && err.contains(&x.reference) && err.contains(&a[0].reference), "{err}");
+    assert!(s.plan(p).unwrap().waits_on.is_empty());
+}
+
+#[test]
+fn archiving_a_done_card_with_a_latent_cycle_is_accepted() {
+    let (mut s, dir) = setup_file("shared-archive-done");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b", "t"]);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &cards[2].reference, waits(&x.reference)).unwrap();
+    for card in &cards {
+        set_status(&mut s, &card.reference, Status::Done);
+    }
+    let done_at = cards.iter().map(|c| s.task(&c.reference).unwrap().status_at).max().unwrap();
+    insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
+    s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
+    s.update_task(&Actor::Human, &cards[1].reference, TaskUpdate { status: Some(Status::Todo), ..Default::default() })
+        .unwrap();
+    // The archived card leaves the plan list. The latent path through the plan is not a cycle.
+    let archived = s
+        .update_task(
+            &Actor::Human,
+            &cards[2].reference,
+            TaskUpdate { status: Some(Status::Archived), ..Default::default() },
+        )
+        .unwrap();
+    assert_eq!(archived.status, Status::Archived);
+    assert_eq!(s.task(&cards[1].reference).unwrap().status, Status::Todo);
+    assert_eq!(s.task(&x.reference).unwrap().waits_on.len(), 1);
+}
+
+#[test]
 fn an_approval_that_closes_a_cycle_creates_no_cards() {
     let mut s = setup();
     let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();

@@ -271,7 +271,7 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
     }
     // Only a new subtask can close a cycle: its parent waits on it. The error drops the transaction.
     if parent_id.is_some()
-        && let Some(message) = cycle(tx, &format!("{}#{number}", project.key), id, parent_id, &dep_ids, false)?
+        && let Some(message) = cycle(tx, &format!("{}#{number}", project.key), id, parent_id, &dep_ids, false, None)?
     {
         return Err(Error::Invalid(message));
     }
@@ -319,20 +319,27 @@ struct Waits<'a> {
     in_base: HashMap<i64, bool>,
     forced_open_plan: Option<i64>,
     open_card: Option<i64>,
+    closed_card: Option<i64>,
 }
 
 impl<'a> Waits<'a> {
-    fn new(conn: &'a Connection, forced_open_plan: Option<i64>, open_card: Option<i64>) -> Self {
-        Waits { conn, in_base: HashMap::new(), forced_open_plan, open_card }
+    fn new(
+        conn: &'a Connection,
+        forced_open_plan: Option<i64>,
+        open_card: Option<i64>,
+        closed_card: Option<i64>,
+    ) -> Self {
+        Waits { conn, in_base: HashMap::new(), forced_open_plan, open_card, closed_card }
     }
 
     /// The non-archived cards of a shared-branch plan. When a write reopens a card, the card counts
-    /// before the write too.
+    /// before the write too. When a write archives a card, the card does not count.
     fn shared_plan_cards(&self, plan_id: i64) -> Result<Vec<i64>, Error> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT id FROM tasks WHERE plan_id = ?1 AND (status <> 'archived' OR id = ?2)")?;
-        let rows = stmt.query_map([plan_id, self.open_card.unwrap_or(0)], |r| r.get(0))?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id FROM tasks WHERE plan_id = ?1 AND (status <> 'archived' OR id = ?2) AND id <> ?3",
+        )?;
+        let rows =
+            stmt.query_map([plan_id, self.open_card.unwrap_or(0), self.closed_card.unwrap_or(0)], |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -486,7 +493,8 @@ pub(super) fn shared_cycle_text(
 /// The error of a dependency cycle: a task that the task `reference` waits on (`waits_on`) reaches a
 /// task that waits on the task again. A parent waits on its subtasks (P-30), so `parent` waits on
 /// the task. `None` when there is no cycle. `open_plan` is `true` when a write keeps the task open:
-/// then its shared-branch plan is not in the base branch after the write.
+/// then its shared-branch plan is not in the base branch after the write. `closed_card` is the task
+/// when the write archives it.
 fn cycle(
     conn: &Connection,
     reference: &str,
@@ -494,6 +502,7 @@ fn cycle(
     parent: Option<i64>,
     waits_on: &[i64],
     open_plan: bool,
+    closed_card: Option<i64>,
 ) -> Result<Option<String>, Error> {
     if let Some(id) = parent
         && waits_on.contains(&id)
@@ -509,7 +518,7 @@ fn cycle(
     } else {
         (None, None)
     };
-    let mut waits = Waits::new(conn, forced_open_plan, open_card);
+    let mut waits = Waits::new(conn, forced_open_plan, open_card, closed_card);
     let mut initial = Vec::new();
     for dep in waits_on {
         initial.extend(waits.expand_dep(task_id, *dep)?);
@@ -576,9 +585,6 @@ fn cycle(
                 if let Some(plan) = edge.shared {
                     plans.push(plan);
                 }
-                if edge.node < 0 {
-                    plans.push(-edge.node);
-                }
                 if !route.shared && edge.shared.is_none() {
                     return Ok(Some(format!("{} already waits on {reference}", node_name(conn, route.node)?)));
                 }
@@ -593,9 +599,6 @@ fn cycle(
                 let mut plans = route.plans.clone();
                 if let Some(plan) = edge.shared {
                     plans.push(plan);
-                }
-                if edge.node < 0 {
-                    plans.push(-edge.node);
                 }
                 queue.push_back(Route { node: edge.node, cards, plans, shared: route.shared || edge.shared.is_some() });
             }

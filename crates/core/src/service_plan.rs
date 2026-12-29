@@ -101,7 +101,7 @@ struct ReachInfo {
 fn plan_reaches(conn: &Connection, from: i64, to: i64) -> Result<Option<ReachInfo>, Error> {
     let mut goals: HashSet<i64> = column(conn, "SELECT id FROM tasks WHERE plan_id = ?1", to)?.into_iter().collect();
     goals.insert(-to);
-    let mut waits = Waits::new(conn, None, None);
+    let mut waits = Waits::new(conn, None, None, None);
     let mut seen = HashSet::from([-from]);
     let mut queue = VecDeque::from([Route { node: -from, cards: Vec::new(), plans: vec![from], shared: false }]);
     while let Some(route) = queue.pop_front() {
@@ -251,7 +251,7 @@ pub(super) fn add_card(
         "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
         params![id, items.len() as i64, task.id],
     )?;
-    if let Some(message) = cycle(tx, &task.reference, task.id, None, &[], false)? {
+    if let Some(message) = cycle(tx, &task.reference, task.id, None, &[], false, None)? {
         return Err(Error::Invalid(message));
     }
     tx.execute("UPDATE plans SET items = ?1 WHERE id = ?2", params![json(&items)?, id])?;
@@ -648,7 +648,7 @@ impl Service {
             checks.push((task.reference.clone(), task.id, dep_ids));
         }
         for (reference, task_id, dep_ids) in &checks {
-            if let Some(message) = cycle(&tx, reference, *task_id, None, dep_ids, false)? {
+            if let Some(message) = cycle(&tx, reference, *task_id, None, dep_ids, false, None)? {
                 return Err(Error::Invalid(message));
             }
         }
