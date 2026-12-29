@@ -315,6 +315,15 @@ cur.execute("INSERT INTO plan_changes (plan_id, revision, author, source_id, sou
             (PLAN_D, "The customers also need the wishlist at the checkout.", json.dumps(ops_d), json.dumps(before_d)))
 cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'web#6', 0)",
             (PLAN_D, web6_id))
+# A clean approved plan, without a proposal or a request, for the request dialog capture (P-c150).
+PLAN_F = insert_plan(P, "Add tips to the checkout page",
+                     [item("Show the tip button", tags=["payments"]),
+                      item("Charge the tip with the intent", [1], ["payments"])],
+                     "claude", "approved", ago(days=1), ago(hours=2),
+                     summary="- The tip joins the intent total.")
+f1 = card(P, 33, "Show the tip button", "backlog", tags=["payments"], plan=(PLAN_F, 1))
+f2 = card(P, 34, "Charge the tip with the intent", "backlog", tags=["payments"], plan=(PLAN_F, 2))
+cur.execute("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", (f2, f1))
 
 # The cards that are not from a plan.
 T[13] = card(P, 13, "Fix the race in the cart merge", "review", owner="claude-code", created_by="support", priority=1, tags=["cart", "bug"],

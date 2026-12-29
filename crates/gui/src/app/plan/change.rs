@@ -129,16 +129,7 @@ impl KartaroApp {
         if !groups.created.is_empty() {
             diff.push(heading(format!("New cards ({})", groups.created.len())));
             for card in &groups.created {
-                let mut lines = vec![card.title.clone()];
-                lines.extend(card.priority.map(|p| format!("Priority P{p}")));
-                if !card.tags.is_empty() {
-                    lines.push(format!("Tags {}", card.tags.join(", ")));
-                }
-                lines.extend(
-                    card.waits_on.iter().map(|dep| format!("Waits for {}", dependency_text(dep, &groups.created))),
-                );
-                lines.extend(card.description.lines().filter(|l| !l.trim().is_empty()).map(str::to_string));
-                lines.extend(card.steps.iter().map(|s| format!("Step: {s}")));
+                let lines = card_lines(card, &groups.created);
                 diff.push(
                     v_flex()
                         .gap_0p5()

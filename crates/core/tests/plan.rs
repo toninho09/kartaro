@@ -1328,6 +1328,21 @@ fn the_plan_review_card_is_not_a_card_or_a_finished_card() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn approved_plans_returns_only_the_approved_plans_that_are_not_archived() {
+    let mut s = setup();
+    let (kept, _) = approved(&mut s, &["kept"]);
+    let (archived, _) = approved(&mut s, &["archived"]);
+    s.archive_plan(&Actor::Human, archived).unwrap();
+    let draft = s.start_plan(&Actor::Human, "api", "draft", AgentChoice::of("claude")).unwrap().id;
+    let ids: Vec<i64> = s.approved_plans().unwrap().iter().map(|p| p.id).collect();
+    assert_eq!(ids, [kept]);
+    assert!(!ids.contains(&draft));
+    // A plan of an archived project does not show.
+    s.archive_project("api", true).unwrap();
+    assert!(s.approved_plans().unwrap().is_empty());
+}
+
 fn change_card(task: &Task, card: PlanChangeCard) -> PlanChangeOp {
     PlanChangeOp::Change { reference: task.reference.clone(), card }
 }

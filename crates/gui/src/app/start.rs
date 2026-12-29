@@ -789,9 +789,13 @@ impl KartaroApp {
                             })
                             .map(|p| p.id),
                         "plan-change-error" => pending.iter().max().copied(),
-                        "plan-change-request" => {
-                            this.approved_plans.iter().find(|p| !this.plan_changes.contains_key(&p.id)).map(|p| p.id)
-                        }
+                        "plan-change-request" => this
+                            .approved_plans
+                            .iter()
+                            .find(|p| {
+                                !this.plan_changes.contains_key(&p.id) && !this.plan_change_requests.contains_key(&p.id)
+                            })
+                            .map(|p| p.id),
                         _ => pending.iter().min().copied(),
                     };
                     if let Some(id) = plan_id {
