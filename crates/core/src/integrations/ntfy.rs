@@ -130,7 +130,7 @@ fn level(kind: AlertKind) -> (u8, &'static str) {
         | AlertKind::DayBudget
         | AlertKind::PlanBudget
         | AlertKind::UsageLimit => (4, "warning"),
-        AlertKind::Review | AlertKind::PlanReady => (3, "bell"),
+        AlertKind::Review | AlertKind::PlanReady | AlertKind::PlanChange => (3, "bell"),
     }
 }
 

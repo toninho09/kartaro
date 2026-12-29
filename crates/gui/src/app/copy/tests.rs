@@ -24,6 +24,7 @@ fn task() -> Task {
         parent: None,
         children: (0, 0),
         last_log: None,
+        plan_change_hold: None,
         waiting: false,
         comments: 0,
         created_at: 0,

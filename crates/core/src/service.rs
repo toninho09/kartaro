@@ -61,6 +61,9 @@ mod service_memory;
 mod service_merge;
 #[path = "service_plan.rs"]
 mod service_plan;
+#[path = "service_plan_change.rs"]
+mod service_plan_change;
+pub use service_plan_change::{PlanChange, PlanChangeCard, PlanChangeDependency, PlanChangeOp, PlanChangeState};
 #[path = "service_plan_review.rs"]
 mod service_plan_review;
 #[path = "service_project.rs"]
@@ -703,6 +706,9 @@ fn check_agent_move(conn: &Connection, task: &Task, me: &str, to: Status) -> Res
 /// subtasks (rule 6, P-30).
 fn waiting_text(conn: &Connection, task: &Task) -> String {
     let mut reasons = Vec::new();
+    if let Some(reason) = &task.plan_change_hold {
+        reasons.push(reason.clone());
+    }
     let is_open = |r: &&String| !find_task(conn, r).is_ok_and(|t| t.status.is_finished());
     let open: Vec<&str> = task.waits_on.iter().filter(is_open).map(String::as_str).collect();
     if !open.is_empty() {

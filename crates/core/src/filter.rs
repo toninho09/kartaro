@@ -27,7 +27,8 @@ pub const WAITING_SQL: &str = concat!(
      OR EXISTS (SELECT 1 FROM tasks sub WHERE sub.parent_id = t.id AND sub.status NOT IN ('done', 'archived')) \
      OR EXISTS (SELECT 1 FROM plan_deps d JOIN plans l ON l.id = d.waits_on_id WHERE d.plan_id = t.plan_id AND ",
     open_plan_sql!(),
-    "))"
+    ") OR EXISTS (SELECT 1 FROM plan_change_cards c WHERE c.task_id = t.id AND c.plan_id = t.plan_id \
+       AND c.reference = p.key || '#' || t.number))"
 );
 
 /// The word between two terms that makes one of them sufficient (P-54).

@@ -44,9 +44,9 @@ fn the_message_goes_to_the_root_with_the_token() {
 }
 
 #[test]
-fn only_a_review_and_a_ready_plan_have_the_default_priority() {
+fn review_and_plan_proposals_have_the_default_priority() {
     for kind in AlertKind::ALL {
-        let default = matches!(kind, AlertKind::Review | AlertKind::PlanReady);
+        let default = matches!(kind, AlertKind::Review | AlertKind::PlanReady | AlertKind::PlanChange);
         assert_eq!(message(TOPIC, &alert(kind))["priority"], if default { 3 } else { 4 }, "{kind:?}");
     }
 }

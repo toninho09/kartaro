@@ -132,6 +132,9 @@ pub(super) fn check_shared_order(conn: &Connection, task: &Task, target: &str, k
 
 /// An error when a card of the plan is not finished or has an agent at work.
 pub(super) fn check_plan_finished(conn: &Connection, plan_id: i64) -> Result<(), Error> {
+    if service_plan_change::pending(conn, plan_id)? {
+        return Err(Error::Invalid(format!("plan {plan_id} has a pending change proposal")));
+    }
     let open: i64 = conn.query_row(
         "SELECT count(*) FROM tasks WHERE plan_id = ?1 AND plan_review = 0 AND status NOT IN ('done', 'archived')",
         [plan_id],

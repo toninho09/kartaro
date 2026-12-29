@@ -31,6 +31,7 @@ pub enum AlertKind {
     CardStopped,
     MergeFailed,
     PlanReady,
+    PlanChange,
     PlanFailed,
     ScheduleFailed,
     DayBudget,
@@ -40,7 +41,7 @@ pub enum AlertKind {
 
 impl AlertKind {
     /// All the kinds, in the order of Settings.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Question,
         Self::Review,
         Self::AgentWaiting,
@@ -48,6 +49,7 @@ impl AlertKind {
         Self::CardStopped,
         Self::MergeFailed,
         Self::PlanReady,
+        Self::PlanChange,
         Self::PlanFailed,
         Self::ScheduleFailed,
         Self::DayBudget,
@@ -65,6 +67,7 @@ impl AlertKind {
             Self::CardStopped => "card_stopped",
             Self::MergeFailed => "merge_failed",
             Self::PlanReady => "plan_ready",
+            Self::PlanChange => "plan_change",
             Self::PlanFailed => "plan_failed",
             Self::ScheduleFailed => "schedule_failed",
             Self::DayBudget => "day_budget",
@@ -85,6 +88,7 @@ impl AlertKind {
             Self::CardStopped => ("Card stopped", "A card of an automatic project cannot continue without you."),
             Self::MergeFailed => ("Merge failed", "The merge queue did not merge a card or a plan."),
             Self::PlanReady => ("Plan ready", "The draft of a plan waits for your review."),
+            Self::PlanChange => ("Plan change", "A change to an approved plan waits for your decision."),
             Self::PlanFailed => ("Planning failed", "The agent stopped before it sent a plan."),
             Self::ScheduleFailed => ("Schedule failed", "The agent of a schedule failed."),
             Self::DayBudget => ("Daily budget reached", "No agent of the project starts again today."),
