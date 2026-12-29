@@ -156,6 +156,16 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 - In a plan with one agent (P-72), the agent of the first run of the plan does the next cards with no member. This is the reserve agent when it took that run. A card with a member uses the preset of the member again after the reset. It continues only a conversation that its CLI can open.
 - The agents of the schedules use it too (rule 23). A run of a schedule that reaches the limit goes back to the queue only when the reserve agent can start.
 
+**Escalation agent** (P-c142). `escalation` and `escalation_rounds` of the workflow. The agent is empty by default: the option is off. `escalation_rounds` is 1 to 20, 2 by default.
+
+- Kartaro counts the rounds with the verdict `changes` after the last move of the card by a human, as for `review_rounds`. When the count reaches `escalation_rounds`, the next run of the rule `changes` is of the escalation agent. The next runs of `changes` stay with it until a human moves the card.
+- The escalation agent wins over the agent of the card, the routes and the author of the conversation (P-61). The agent of a plan with one agent (P-72) does not apply to this run. The rules `work` and `review` do not change.
+- The escalation agent starts a new conversation on its first run. With `keep_conversation` on, the next automatic run of `changes` can continue that conversation. A move by a human resets the count and prevents reuse of that escalation conversation.
+- "Send again" (P-71) and "Start over" (P-151) start a new conversation. For `changes`, they select the escalation agent if the count has reached the threshold. They do not reset the count.
+- A return from review for a conflict or a failed check does not count as a request for changes.
+- A plan with one agent ignores escalation runs when it selects the agent and conversation of the next card.
+- The escalation agent is a standalone agent: it cannot be a member of the team. The reserve agent (P-95) applies to its runs in the same way as to the other agents.
+
 **Quiet agents and the time limit** (P-57).
 
 - A headless run of the workflow is quiet when its log, its conversation and its card have no write for `quiet_minutes` (`config.toml`, default 15, 0 = never). The board shows a mark and sends one notification. The run continues: a long build also looks quiet.
@@ -179,6 +189,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
   - The run gets a new conversation when the ID is not known, the folder is different, or the command cannot continue. With worktrees, a conversation of "Run agent" fits only when it worked in the worktree (P-149).
   - While the process of the conversation is open, the card waits: `waits for the terminal of claude to close`. This is the last check. When no other cause holds the card, the board closes the terminal in Kartaro. Kartaro does not stop a "Run agent" that is headless or in another terminal app: the card waits for its end.
   - A new `work` or `changes` run also waits when it makes a new conversation or uses another agent (P-104). Then the board does not close the terminal: the human closes it, or "Close finished terminals" does. A review does not wait.
+  - A run of the escalation agent continues only a conversation of the escalation agent (P-c142). The other runs continue no conversation of the escalation agent.
   - The old run or "Run agent" cannot continue the conversation anymore. The use of the new run is only its own part.
 - **One agent for the cards of a plan** (P-72). `plans.same_agent`, which the human selects when the plan creates its cards. `plan_same_agent` of the workflow is the first value, off by default. It does not change after that.
   - The first run of an author in the plan gives the agent and its options. The next `work` and `changes` runs of the plan continue the last conversation of its authors with this CLI, also with `keep_conversation` off. The conditions are the ones of P-61. When no conversation fits, the run makes a new one, and the next cards continue that one.
