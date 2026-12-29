@@ -266,7 +266,8 @@ impl KartaroMcp {
     fn detail(&self, svc: &Service, reference: &str, run: Option<i64>) -> Result<Reply<DetailOut>, Error> {
         let d = svc.task_detail(reference)?;
         let branch = svc.card_branch(reference)?;
-        let mut text = format::task_detail(&d);
+        let dependencies = svc.dependency_results(d.task.id)?;
+        let mut text = format::task_detail(&d, &dependencies);
         if let Some((name, base)) = &branch {
             text += &format!("\n\nbranch: {name} (base {base})");
         }
@@ -295,7 +296,7 @@ impl KartaroMcp {
         Ok(Reply::new(
             text,
             DetailOut {
-                task: Some(TaskFull::from(&d)),
+                task: Some(TaskFull::new(&d, dependencies)),
                 branch: branch.map(|(name, base)| BranchOut { name, base }),
                 memory,
                 review_history,

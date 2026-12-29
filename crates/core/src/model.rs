@@ -435,6 +435,16 @@ impl Comment {
     }
 }
 
+/// The result of a finished direct dependency (P-c144).
+pub struct DependencyResult {
+    pub reference: String,
+    pub title: String,
+    pub comment: Option<String>,
+    pub comment_cut: bool,
+    pub commits: Vec<(String, String)>,
+    pub commits_more: i64,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct TaskDetail {
     #[serde(flatten)]

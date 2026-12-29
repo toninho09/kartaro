@@ -1214,6 +1214,140 @@ async fn review_points_save_severity_and_get_task_shows_state() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_tasks_show_only_finished_direct_dependency_results() {
+    let db = temp_db("dependency-results");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let author = Actor::Agent("claude".into());
+    let reviewer = Actor::Agent("reviewer".into());
+    let indirect = svc
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: "Indirect result".into(), status: Some(Status::Done), ..Default::default() },
+        )
+        .unwrap();
+    let dep = svc
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: "Add token table".into(), waits_on: vec![indirect.reference], ..Default::default() },
+        )
+        .unwrap()
+        .reference;
+    let open = svc
+        .create_task(&Actor::Human, "api", NewTask { title: "Open work".into(), ..Default::default() })
+        .unwrap()
+        .reference;
+    let no_comment = svc
+        .create_task(&Actor::Human, "api", NewTask { title: "No author comment".into(), ..Default::default() })
+        .unwrap()
+        .reference;
+    let task = svc
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask {
+                title: "Use token table".into(),
+                waits_on: vec![dep.clone(), open.clone(), no_comment.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reference;
+    let move_to = |svc: &mut Service, actor: &Actor, id: &str, status| {
+        svc.update_task(actor, id, TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
+    };
+    let send = |svc: &mut Service, count, comment| {
+        move_to(svc, &author, &dep, Status::Doing);
+        let CodeChange::Round(mut snapshot) = round(None, None) else { unreachable!() };
+        snapshot.commits = (0..count)
+            .map(|i| {
+                (
+                    kartaro_core::CodeCommit {
+                        sha: format!("{i:07x}abcdef"),
+                        subject: format!("Round of {count}, commit {i}"),
+                        author: "claude".into(),
+                        committed_at: 0,
+                    },
+                    String::new(),
+                )
+            })
+            .collect();
+        svc.update_task(
+            &author,
+            &dep,
+            TaskUpdate {
+                status: Some(Status::Review),
+                code: Some(CodeChange::Round(snapshot)),
+                comment: Some(comment),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    send(&mut svc, 1, "Old author comment".into());
+    let long = "a".repeat(1023);
+    send(&mut svc, 12, format!("{long}é not shown"));
+    let candidate = svc.run_candidates("api").unwrap().remove(0);
+    let run = svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
+    svc.review_task(&reviewer, &dep, Verdict::Approve, "Reviewer comment", Some(run.id), &[]).unwrap();
+    move_to(&mut svc, &Actor::Human, &dep, Status::Done);
+    move_to(&mut svc, &author, &no_comment, Status::Doing);
+    svc.ask_human(
+        "claude",
+        &no_comment,
+        &[kartaro_core::Question { question: "Not an author comment?".into(), ..Default::default() }],
+    )
+    .unwrap();
+    move_to(&mut svc, &Actor::Human, &no_comment, Status::Archived);
+
+    let server = KartaroMcp::new(db, std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": task})).await;
+    assert!(!e, "{out}");
+    assert_eq!(data["task"]["waits_on"], json!([dep, open, no_comment]));
+    let results = &data["task"]["dependency_results"];
+    let commits: Vec<_> =
+        (0..10).map(|i| json!({"sha": format!("{i:07x}"), "subject": format!("Round of 12, commit {i}")})).collect();
+    assert_eq!(
+        *results,
+        json!([
+            {"id": dep, "title": "Add token table", "comment": long, "comment_cut": true, "commits": commits, "commits_more": 2},
+            {"id": no_comment, "title": "No author comment"}
+        ])
+    );
+    assert!(out.contains(&format!("- {dep} Add token table\n  Author comment: {long}… (comment cut)")), "{out}");
+    assert!(out.contains("0000009 Round of 12, commit 9\n  … 2 more commits"), "{out}");
+    assert!(out.contains(&format!("- {no_comment} No author comment")), "{out}");
+    for hidden in [
+        "Open work",
+        "Indirect result",
+        "Old author comment",
+        "Reviewer comment",
+        "Not an author comment?",
+        "Round of 1,",
+        "commit 10",
+        "not shown",
+    ] {
+        assert!(!out.contains(hidden), "{hidden}: {out}");
+    }
+
+    move_to(&mut svc, &Actor::Human, &open, Status::Done);
+    let (e, out, data) = call_full(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && data["task"]["id"] == task, "{out}");
+    assert_eq!(&data["task"]["dependency_results"][0], &results[0]);
+    assert_eq!(data["task"]["dependency_results"][1], json!({"id": open, "title": "Open work"}));
+    assert!(out.contains(&format!("- {open} Open work")), "{out}");
+}
+
 /// A code round with the changes `since` the round before it. `range` is the first and the last commit.
 fn round(since: Option<&str>, range: Option<(&str, &str)>) -> CodeChange {
     CodeChange::Round(CodeSnapshot {

@@ -5,8 +5,9 @@
 //! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
 
 use kartaro_core::{
-    Answer, ChangesSince, Comment, CommentKind, MAX_CHANGES_BYTES, Member, MemberNote, Note, Plan, Project, Question,
-    ReviewHistory, Status, Step, TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry, Workflow, now,
+    Answer, ChangesSince, Comment, CommentKind, DependencyResult, MAX_CHANGES_BYTES, Member, MemberNote, Note, Plan,
+    Project, Question, ReviewHistory, Status, Step, TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry,
+    Workflow, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -466,6 +467,40 @@ impl From<&WorkLogEntry> for LogOut {
     }
 }
 
+#[derive(Serialize, JsonSchema)]
+pub struct DependencyOut {
+    pub id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub comment: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub comment_cut: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commits: Vec<DependencyCommitOut>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub commits_more: i64,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DependencyCommitOut {
+    pub sha: String,
+    pub subject: String,
+}
+
+impl From<DependencyResult> for DependencyOut {
+    fn from(dep: DependencyResult) -> Self {
+        Self {
+            id: dep.reference,
+            title: dep.title,
+            comment: dep.comment,
+            comment_cut: dep.comment_cut,
+            commits: dep.commits.into_iter().map(|(sha, subject)| DependencyCommitOut { sha, subject }).collect(),
+            commits_more: dep.commits_more,
+        }
+    }
+}
+
 /// A full task. An absent field is empty. The times are ISO 8601 in UTC.
 #[derive(Serialize, JsonSchema)]
 pub struct TaskFull {
@@ -496,6 +531,8 @@ pub struct TaskFull {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<LinkedTask>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dependency_results: Vec<DependencyOut>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subtasks: Vec<LinkedTask>,
     /// The last changes, newest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -525,8 +562,8 @@ pub struct RequestOut {
     pub message: String,
 }
 
-impl From<&TaskDetail> for TaskFull {
-    fn from(d: &TaskDetail) -> Self {
+impl TaskFull {
+    pub fn new(d: &TaskDetail, dependencies: Vec<DependencyResult>) -> Self {
         let blocks = d.blocks.iter();
         let subtasks = d.subtasks.iter();
         TaskFull {
@@ -565,6 +602,7 @@ impl From<&TaskDetail> for TaskFull {
             blocks: blocks
                 .map(|b| LinkedTask { id: b.reference.clone(), status: b.status.into(), title: None })
                 .collect(),
+            dependency_results: dependencies.into_iter().map(Into::into).collect(),
             subtasks: subtasks
                 .map(|t| LinkedTask { id: t.reference.clone(), status: t.status.into(), title: Some(t.title.clone()) })
                 .collect(),
