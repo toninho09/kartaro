@@ -921,13 +921,23 @@ fn a_plan_waits_for_the_merge_of_the_other_plan() {
             .into_iter()
             .find(|p| p.plan.id == first)
             .unwrap();
-        assert_eq!(progress.branch, None);
+        let plan_branch = format!("kartaro/api-plan{first}");
+        let expected_branch = if same_agent { None } else { Some(plan_branch.clone()) };
+        assert_eq!(progress.branch, expected_branch);
         commit(Path::new(run.folder.as_ref().unwrap()), "b", "one\n");
         s.end_run(run.id, "").unwrap();
-        s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
         let branch = run.branch.unwrap();
-        assert_eq!(blocked(&s), Some(format!("merge {branch} first")));
-        merge::merge(&repo, &branch, "main", MergeKind::Merge, "one").unwrap();
+        let done = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+        if same_agent {
+            s.update_task(&Actor::Human, "api#1", done).unwrap();
+            assert_eq!(blocked(&s), Some(format!("merge {branch} first")));
+            merge::merge(&repo, &branch, "main", MergeKind::Merge, "one").unwrap();
+        } else {
+            merge::merge(&repo, &branch, &plan_branch, MergeKind::Merge, "one").unwrap();
+            s.update_task(&Actor::Human, "api#1", done).unwrap();
+            assert_eq!(blocked(&s), Some(format!("merge {plan_branch} first")));
+            merge::merge(&repo, &plan_branch, "main", MergeKind::Merge, "one").unwrap();
+        }
         assert_eq!(blocked(&s), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -954,10 +964,6 @@ fn a_card_of_a_plan_with_many_agents_merges_into_the_branch_of_the_plan() {
     let items = ["a", "b"].map(|title| PlanItem { title: title.into(), ..Default::default() });
     s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
     s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
-    rusqlite::Connection::open(dir.join("kartaro.db"))
-        .unwrap()
-        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
-        .unwrap();
     rusqlite::Connection::open(dir.join("kartaro.db"))
         .unwrap()
         .execute("UPDATE projects SET merge_prefs = '{\"target\":\"main\",\"kind\":\"squash\"}' WHERE key = 'api'", [])
@@ -1023,10 +1029,6 @@ fn the_check_of_a_card_of_a_plan_with_many_agents_names_both_branches() {
     let items = [PlanItem { title: "a".into(), ..Default::default() }];
     s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
     s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
-    rusqlite::Connection::open(dir.join("kartaro.db"))
-        .unwrap()
-        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
-        .unwrap();
     let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
     let config = config::Config::default();
     let (run, _) = d.tick(&mut s, &config).started.remove(0);
@@ -1048,7 +1050,7 @@ fn the_check_of_a_card_of_a_plan_with_many_agents_names_both_branches() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A project with a plan with many agents (P-152). The SQL sets the flow before the last task does it.
+/// A project with a plan with many agents (P-152). The approval sets the flow.
 fn shared_setup(dir: &Path, repo: &Path, titles: &[&str], parallel: i64) -> (Service, dispatch::Dispatcher, i64) {
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
@@ -1066,10 +1068,6 @@ fn shared_setup(dir: &Path, repo: &Path, titles: &[&str], parallel: i64) -> (Ser
     let items: Vec<PlanItem> = titles.iter().map(|t| PlanItem { title: (*t).into(), ..Default::default() }).collect();
     s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
     s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
-    rusqlite::Connection::open(dir.join("kartaro.db"))
-        .unwrap()
-        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
-        .unwrap();
     let d = dispatch::Dispatcher::new(dir.to_path_buf(), platform::posix_program("true"), true, None);
     (s, d, id)
 }

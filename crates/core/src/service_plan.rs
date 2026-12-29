@@ -10,6 +10,7 @@ use crate::plan::{
     check_summary, match_items,
 };
 use crate::prompts::PromptKind;
+use crate::workflow::Concurrency;
 
 /// The plans that the plan `l` waits for: `14:1 15:0`. 1 = the plan is not finished (P-85).
 const WAITS: &str = concat!(
@@ -668,9 +669,12 @@ impl Service {
         if plan.state != PlanState::Ready {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
         }
+        let project = find_project(&tx, &plan.project)?.id;
+        let workflow = service_workflow::load_workflow(&tx, project)?;
+        let shared_branch = !same_agent && workflow.concurrency == Concurrency::Worktree;
+        tx.execute("UPDATE plans SET shared_branch = ?1 WHERE id = ?2", params![shared_branch, id])?;
         let tasks =
             new.into_iter().map(|new| create_task_tx(&tx, actor, &plan.project, new)).collect::<Result<Vec<_>, _>>()?;
-        let project = find_project(&tx, &plan.project)?.id;
         for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
             // A member that the human archived after the draft does not stop the approval.
             let choice = AgentChoice { member: item.member, ..Default::default() };

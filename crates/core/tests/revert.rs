@@ -524,21 +524,22 @@ fn the_errors_of_the_revert_of_a_plan() {
     assert_eq!(plan_error(&s, id), format!("the server merged plan {id}; revert it there: the git server"));
 
     let many = plan(&mut s, false);
+    // A plan approved before the new flow has no branch, even with many agents.
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 0 WHERE id = ?1", [many])
+        .unwrap();
     assert_eq!(plan_error(&s, many), format!("plan {many} has no single branch; revert its cards"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// An approved plan with many agents and cards that share the branch of the plan (P-152).
-fn shared_plan(dir: &Path, s: &mut Service, titles: &[&str]) -> i64 {
+fn shared_plan(s: &mut Service, titles: &[&str]) -> i64 {
     let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
     let items: Vec<PlanItem> =
         titles.iter().map(|title| PlanItem { title: (*title).into(), ..Default::default() }).collect();
     s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
     s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
-    rusqlite::Connection::open(dir.join("kartaro.db"))
-        .unwrap()
-        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
-        .unwrap();
     id
 }
 
@@ -561,7 +562,7 @@ fn a_shared_plan_of_one_card_reverts_the_card_then_the_plan() {
     let (dir, repo) = repo("shared-one");
     let mut s = service(&dir, &repo);
     let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
-    let id = shared_plan(&dir, &mut s, &["a"]);
+    let id = shared_plan(&mut s, &["a"]);
     assert_eq!(work_shared(&mut s, &mut d, &dir, &repo, "two\n"), "api#1");
     let plan_branch = format!("kartaro/api-plan{id}");
     let card_branch = "kartaro/api-1";
@@ -629,7 +630,7 @@ fn a_shared_plan_reverts_two_merges_and_new_work_reaches_the_base() {
     let (dir, repo) = repo("shared-two");
     let mut s = service(&dir, &repo);
     let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
-    let id = shared_plan(&dir, &mut s, &["a", "b"]);
+    let id = shared_plan(&mut s, &["a", "b"]);
     let plan_branch = format!("kartaro/api-plan{id}");
     assert_eq!(work_shared(&mut s, &mut d, &dir, &repo, "two\n"), "api#1");
     assert_eq!(work_shared(&mut s, &mut d, &dir, &repo, "three\n"), "api#2");

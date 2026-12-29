@@ -177,7 +177,8 @@ The sidebar shows the state of each terminal: a green icon while it works, a mut
 4. To get a better draft, write a comment on a card or on the plan, then click "Ask for changes". The new draft shows what changed.
 5. Click "Create … cards". Until then, the board does not change.
    To do plans one after the other, select the first plan in "Waits for". No agent starts a card of the second plan before the first plan is finished. With worktrees, the code of the first plan must also be merged. You can change this later on the page of the plan.
-6. Follow the plan in the tab "Plans" of the project. "Needs you" shows the cards that wait for your answer, your review or a new start.
+6. When a plan has many agents and the project uses worktrees, the cards work on the branch of the plan. The base branch does not change during the plan. When all cards are finished, a reviewer checks the whole plan. After the approval, the plan merges into the base branch. A plan with one agent does not have the final review and merges as before.
+7. Follow the plan in the tab "Plans" of the project. "Needs you" shows the cards that wait for your answer, your review or a new start.
 
 ### A team of agents (optional)
 

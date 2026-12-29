@@ -668,16 +668,13 @@ fn setup_file(name: &str) -> (Service, std::path::PathBuf) {
     std::fs::create_dir_all(&dir).unwrap();
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
+    s.set_workflow(&Actor::Human, "api", Workflow { concurrency: Concurrency::Worktree, ..Default::default() })
+        .unwrap();
     (s, dir)
 }
 
-fn shared_plan(s: &mut Service, dir: &std::path::Path, titles: &[&str]) -> (i64, Vec<Task>) {
-    let (id, cards) = approved(s, titles);
-    rusqlite::Connection::open(dir.join("kartaro.db"))
-        .unwrap()
-        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
-        .unwrap();
-    (id, cards)
+fn shared_plan(s: &mut Service, titles: &[&str]) -> (i64, Vec<Task>) {
+    approved(s, titles)
 }
 
 fn insert_plan_merge(dir: &std::path::Path, plan: i64, card: &Task, at: i64) {
@@ -693,8 +690,8 @@ fn insert_plan_merge(dir: &std::path::Path, plan: i64, card: &Task, at: i64) {
 
 #[test]
 fn a_dependency_on_a_shared_plan_waits_on_all_its_cards() {
-    let (mut s, dir) = setup_file("shared-expand");
-    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b"]);
+    let (mut s, _dir) = setup_file("shared-expand");
+    let (plan, cards) = shared_plan(&mut s, &["a", "b"]);
     let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
     let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
     // X -> A (plan, A and B), B -> X.
@@ -721,8 +718,8 @@ fn a_dependency_on_a_shared_plan_waits_on_all_its_cards() {
 
 #[test]
 fn a_subtask_of_a_shared_plan_cannot_wait_on_its_cards() {
-    let (mut s, dir) = setup_file("shared-parent");
-    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b"]);
+    let (mut s, _dir) = setup_file("shared-parent");
+    let (plan, cards) = shared_plan(&mut s, &["a", "b"]);
     let err = s
         .create_task(
             &Actor::Human,
@@ -758,8 +755,8 @@ fn a_subtask_of_a_shared_plan_cannot_wait_on_its_cards() {
 
 #[test]
 fn a_plain_subtask_parent_cycle_keeps_the_old_error() {
-    let (mut s, dir) = setup_file("parent-old");
-    let (_, cards) = shared_plan(&mut s, &dir, &["a", "b"]);
+    let (mut s, _dir) = setup_file("parent-old");
+    let (_, cards) = shared_plan(&mut s, &["a", "b"]);
     let waits = |refs: &[&str]| TaskUpdate {
         waits_on: Some(refs.iter().map(|r| (*r).to_string()).collect()),
         ..Default::default()
@@ -785,9 +782,9 @@ fn a_plain_subtask_parent_cycle_keeps_the_old_error() {
 
 #[test]
 fn a_cycle_between_two_shared_plans_names_both() {
-    let (mut s, dir) = setup_file("shared-two");
-    let (p, a) = shared_plan(&mut s, &dir, &["a"]);
-    let (q, b) = shared_plan(&mut s, &dir, &["b"]);
+    let (mut s, _dir) = setup_file("shared-two");
+    let (p, a) = shared_plan(&mut s, &["a"]);
+    let (q, b) = shared_plan(&mut s, &["b"]);
     let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
     s.update_task(&Actor::Human, &a[0].reference, waits(&b[0].reference)).unwrap();
     let err = s.update_task(&Actor::Human, &b[0].reference, waits(&a[0].reference)).unwrap_err().to_string();
@@ -798,9 +795,9 @@ fn a_cycle_between_two_shared_plans_names_both() {
 
 #[test]
 fn a_plan_wait_between_shared_plans_cannot_close_a_cycle() {
-    let (mut s, dir) = setup_file("shared-plan-wait");
-    let (p, a) = shared_plan(&mut s, &dir, &["a"]);
-    let (q, b) = shared_plan(&mut s, &dir, &["b"]);
+    let (mut s, _dir) = setup_file("shared-plan-wait");
+    let (p, a) = shared_plan(&mut s, &["a"]);
+    let (q, b) = shared_plan(&mut s, &["b"]);
     let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
     let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
     s.update_task(&Actor::Human, &b[0].reference, waits(&x.reference)).unwrap();
@@ -814,9 +811,9 @@ fn a_plan_wait_between_shared_plans_cannot_close_a_cycle() {
 
 #[test]
 fn a_cycle_through_a_plan_wait_of_a_shared_plan_names_the_plan() {
-    let (mut s, dir) = setup_file("shared-plan-wait-cycle");
-    let (p, a) = shared_plan(&mut s, &dir, &["a"]);
-    let (q, c) = shared_plan(&mut s, &dir, &["c"]);
+    let (mut s, _dir) = setup_file("shared-plan-wait-cycle");
+    let (p, a) = shared_plan(&mut s, &["a"]);
+    let (q, c) = shared_plan(&mut s, &["c"]);
     s.set_plan_waits(&Actor::Human, p, &[q]).unwrap();
     let t = s.create_task(&Actor::Human, "api", NewTask { title: "t".into(), ..Default::default() }).unwrap();
     let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
@@ -838,7 +835,7 @@ fn a_cycle_through_a_plan_wait_of_a_shared_plan_names_the_plan() {
 #[test]
 fn archiving_a_done_card_with_a_latent_cycle_is_accepted() {
     let (mut s, dir) = setup_file("shared-archive-done");
-    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b", "t"]);
+    let (plan, cards) = shared_plan(&mut s, &["a", "b", "t"]);
     let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
     let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
     s.update_task(&Actor::Human, &cards[2].reference, waits(&x.reference)).unwrap();
@@ -878,7 +875,7 @@ fn an_approval_that_closes_a_cycle_creates_no_cards() {
 #[test]
 fn a_plan_in_the_base_branch_does_not_wait_until_new_work() {
     let (mut s, dir) = setup_file("shared-base");
-    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b"]);
+    let (plan, cards) = shared_plan(&mut s, &["a", "b"]);
     set_status(&mut s, &cards[0].reference, Status::Done);
     set_status(&mut s, &cards[1].reference, Status::Done);
     let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
@@ -904,7 +901,7 @@ fn a_plan_in_the_base_branch_does_not_wait_until_new_work() {
 #[test]
 fn reopening_an_archived_card_of_a_shared_plan_cannot_close_a_cycle() {
     let (mut s, dir) = setup_file("shared-reopen-archived");
-    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "c"]);
+    let (plan, cards) = shared_plan(&mut s, &["a", "c"]);
     let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
     let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
     s.update_task(&Actor::Human, &cards[1].reference, waits(&x.reference)).unwrap();
@@ -931,7 +928,7 @@ fn reopening_an_archived_card_of_a_shared_plan_cannot_close_a_cycle() {
 #[test]
 fn reopening_a_card_with_a_subtask_cannot_close_a_cycle() {
     let (mut s, dir) = setup_file("shared-reopen-subtask");
-    let (plan, cards) = shared_plan(&mut s, &dir, &["a"]);
+    let (plan, cards) = shared_plan(&mut s, &["a"]);
     set_status(&mut s, &cards[0].reference, Status::Done);
     let done_at = s.task(&cards[0].reference).unwrap().status_at;
     insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
@@ -967,7 +964,7 @@ fn reopening_a_card_with_a_subtask_cannot_close_a_cycle() {
 #[test]
 fn adding_a_card_to_a_plan_cannot_close_a_cycle() {
     let (mut s, dir) = setup_file("shared-add-card");
-    let (plan, cards) = shared_plan(&mut s, &dir, &["a"]);
+    let (plan, cards) = shared_plan(&mut s, &["a"]);
     set_status(&mut s, &cards[0].reference, Status::Done);
     let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
     let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
@@ -1267,7 +1264,7 @@ fn plan_reviewers_keep_explicit_choices_and_follow_the_project() {
 #[test]
 fn the_plan_review_card_is_not_a_card_or_a_finished_card() {
     let (mut s, dir) = setup_file("plan-review-card");
-    let (id, cards) = shared_plan(&mut s, &dir, &["a"]);
+    let (id, cards) = shared_plan(&mut s, &["a"]);
     set_status(&mut s, &cards[0].reference, Status::Done);
     let review =
         s.create_task(&Actor::Human, "api", NewTask { title: "Review the plan".into(), ..Default::default() }).unwrap();
