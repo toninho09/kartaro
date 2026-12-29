@@ -1,8 +1,8 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    Answer, CodeRound, Comment, CommentKind, Draft, Member, MemberNote, Note, Plan, ReviewHistory, Status, TalkAnswer,
-    Task, TaskDetail, Workflow, age, lease_expired, memory_text, now, size_text,
+    Answer, CodeRound, Comment, CommentKind, Draft, Member, MemberNote, Note, Plan, PlanContext, ReviewHistory, Status,
+    TalkAnswer, Task, TaskDetail, Workflow, age, lease_expired, memory_text, now, size_text,
 };
 use std::fmt::Write;
 
@@ -144,6 +144,23 @@ pub const MAX_CHANGES: usize = 5;
 pub const PLAN_CONTEXT: &str = "This is context: do only this task.";
 /// How an agent sends the code of a card whose branch has all the cards of its plan (P-73).
 pub const PLAN_BRANCH: &str = "It has the code of all the tasks: send code with the commits of this task.";
+/// How an agent sends the code of a card of a plan with a shared branch (P-149).
+pub const PLAN_BRANCH_SHARED: &str = "The card starts from it. After approval, the code of the card enters it. Send `code` with `branch` and this branch as `base`. Do not commit on it.";
+/// What the final review card of a plan checks (P-154).
+pub const PLAN_REVIEW: &str = "The diff is the whole plan. Send the answer with `review_task`.";
+
+/// The plan context that an agent reads in the structured message.
+pub fn plan_message(p: &PlanContext) -> String {
+    let mut message = PLAN_CONTEXT.to_string();
+    if p.plan_review {
+        message.push(' ');
+        message.push_str(PLAN_REVIEW);
+    } else if p.branch.is_some() {
+        message.push(' ');
+        message.push_str(if p.shared_branch { PLAN_BRANCH_SHARED } else { PLAN_BRANCH });
+    }
+    message
+}
 
 /// The start of the goal of a plan, and `true` when it is cut.
 pub fn goal_start(goal: &str) -> (String, bool) {
@@ -181,14 +198,24 @@ pub fn task_detail(d: &TaskDetail) -> String {
         let _ = write!(s, "\npull request: {} ({}). {REQUEST}", r.url, r.text());
     }
     if let Some(p) = &d.plan {
-        let _ = write!(s, "\nplan {} · task {} of {}. {PLAN_CONTEXT}", p.id, p.position, p.total);
+        if p.plan_review {
+            let _ = write!(s, "\nplan {} · review of the whole plan. {PLAN_CONTEXT} {PLAN_REVIEW}", p.id);
+        } else {
+            let _ = write!(s, "\nplan {} · task {} of {}. {PLAN_CONTEXT}", p.id, p.position, p.total);
+        }
         let (goal, cut) = goal_start(&p.goal);
         let _ = write!(s, "\nplan goal: {goal}");
         if cut {
             let _ = write!(s, "… (get_plan {} has the full text)", p.id);
         }
         if let Some(branch) = &p.branch {
-            let _ = write!(s, "\nplan branch: {branch}. {PLAN_BRANCH}");
+            if p.plan_review {
+                let _ = write!(s, "\nplan branch: {branch}.");
+            } else if p.shared_branch {
+                let _ = write!(s, "\nplan branch: {branch}. {PLAN_BRANCH_SHARED}");
+            } else {
+                let _ = write!(s, "\nplan branch: {branch}. {PLAN_BRANCH}");
+            }
         }
         if !p.summary.is_empty() {
             let _ = write!(s, "\nplan decisions: {}", p.summary);

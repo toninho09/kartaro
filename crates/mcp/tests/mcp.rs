@@ -892,6 +892,43 @@ async fn update_task_sends_code_for_review() {
     let line = format!("round 1 · commits {} · 1 commit · 1 file +1 −0", &sha[..7]);
     assert!(out.contains(&line), "{out}");
 
+    // A code round with the branch of a card and the plan branch as base shows only the card (P-149).
+    let plan = svc.start_plan(&Actor::Human, "api", "Plan", AgentChoice::of("claude")).unwrap();
+    let items = [kartaro_core::PlanItem { title: "Card".into(), ..Default::default() }];
+    svc.propose_plan(&Actor::Agent("claude".into()), plan.id, None, &items).unwrap();
+    svc.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [plan.id])
+        .unwrap();
+    let plan_branch = format!("kartaro/api-plan{}", plan.id);
+    git(&repo, &["branch", &plan_branch, "main"]);
+    git(&repo, &["checkout", "-q", &plan_branch]);
+    std::fs::write(repo.join("plan.txt"), "plan\n").unwrap();
+    git(&repo, &["add", "plan.txt"]);
+    git(&repo, &["commit", "-q", "-m", "Plan change"]);
+    let card_ref = "api#2";
+    let card_branch = "kartaro/api-2";
+    git(&repo, &["checkout", "-q", "-b", card_branch, &plan_branch]);
+    std::fs::write(repo.join("card.txt"), "card\n").unwrap();
+    git(&repo, &["add", "card.txt"]);
+    git(&repo, &["commit", "-q", "-m", "Card change"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    let (e, _, data) = call_full(
+        &client,
+        "update_task",
+        json!({"id": card_ref, "status": "review", "code": {"branch": card_branch, "base": plan_branch}}),
+    )
+    .await;
+    assert!(!e, "{data}");
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": card_ref})).await;
+    assert!(out.contains("card.txt") || !out.contains("plan.txt"), "{out}");
+    let round = &data["task"]["code"][0];
+    assert_eq!(round["branch"], card_branch);
+    assert_eq!(round["base"], plan_branch);
+    assert_eq!(round["file_count"], 1);
+    assert_eq!(round["commit_count"], 1);
+
     // A line note on many lines shows each quoted line, then the body.
     let round_id = svc.task_detail("api#1").unwrap().rounds[0].id;
     let at = LineRef {
@@ -1181,6 +1218,54 @@ async fn propose_plan_sends_a_draft() {
     assert!(out.contains("\nplan branch: kartaro/api-plan3. It has the code of all the tasks"), "{out}");
     assert_eq!(data["task"]["plan"]["branch"], "kartaro/api-plan3");
     assert!(data["task"]["plan"]["message"].as_str().unwrap().contains("the commits of this task"));
+
+    // A plan with a shared branch has a destination branch for its cards (P-149).
+    let shared = svc.start_plan(&Actor::Human, "api", "Shared", AgentChoice::of("claude")).unwrap();
+    svc.propose_plan(&Actor::Agent("claude".into()), shared.id, None, &items).unwrap();
+    let shared_card = svc.approve_plan(&Actor::Human, shared.id, "", &items, Status::Todo, false).unwrap().remove(0);
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [shared.id]).unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": shared_card.reference})).await;
+    let branch = format!("kartaro/api-plan{}", shared.id);
+    assert!(
+        out.contains(&format!("\nplan branch: {branch}. The card starts from it. After approval, the code of the card enters it. Send `code` with `branch` and this branch as `base`. Do not commit on it.")),
+        "{out}"
+    );
+    assert!(!out.contains("It has the code of all the tasks"), "{out}");
+    assert_eq!(data["task"]["plan"]["branch"], json!(branch));
+    assert_eq!(data["task"]["plan"]["shared_branch"], true);
+    let message = data["task"]["plan"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("The card starts from it")
+            && message.contains("Send `code` with `branch` and this branch as `base`")
+            && message.contains("Do not commit on it"),
+        "{message}"
+    );
+    assert!(!message.contains("the commits of this task"), "{message}");
+
+    // The final review card checks the whole plan and the answer uses review_task (P-154).
+    let review = svc
+        .create_task(&Actor::Human, "api", NewTask { title: "Review the plan".into(), ..Default::default() })
+        .unwrap();
+    conn.execute(
+        "UPDATE tasks SET plan_id = ?1, plan_item = NULL, plan_review = 1 WHERE id = ?2",
+        rusqlite::params![shared.id, review.id],
+    )
+    .unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": review.reference})).await;
+    assert!(out.contains("review of the whole plan"), "{out}");
+    assert!(out.contains("The diff is the whole plan. Send the answer with `review_task`."), "{out}");
+    assert!(!out.contains("task 0 of"), "{out}");
+    assert_eq!(data["task"]["plan"]["plan_review"], true);
+    assert_eq!(data["task"]["plan"]["branch"], json!(branch));
+    let message = data["task"]["plan"]["message"].as_str().unwrap();
+    assert!(message.contains("The diff is the whole plan. Send the answer with `review_task`."), "{message}");
+
+    // A card without a plan has no plan context.
+    let alone = svc.create_task(&Actor::Human, "api", NewTask { title: "Alone".into(), ..Default::default() }).unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": alone.reference})).await;
+    assert!(!out.contains("\nplan "), "{out}");
+    assert_eq!(data["task"].get("plan"), None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
