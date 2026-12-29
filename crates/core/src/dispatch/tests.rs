@@ -688,3 +688,58 @@ fn two_starts_run_the_setup_of_a_worktree_one_time() {
     assert!(start(true).is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn an_approved_plan_request_starts_or_resumes_its_agent() {
+    const AGENT: &str = r#"while IFS= read -r line; do
+  id=${line#*\"id\":}; id=${id%%,*}
+  case "$line" in
+    *'"initialize"'*) echo "{\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}" ;;
+    *'"session/new"'*) echo new >> calls; echo "{\"id\":$id,\"result\":{\"sessionId\":\"planner\"}}" ;;
+    *'"session/resume"'*) echo resume >> calls; echo "{\"id\":$id,\"result\":{}}" ;;
+    *'"session/prompt"'*'Check the plan'*) echo prompt >> calls; echo "{\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+  esac
+done
+"#;
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-change-dispatch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("agent.sh"), AGENT).unwrap();
+    let mut config = Config::default();
+    let acp = format!("/bin/sh {}", dir.join("agent.sh").display());
+    config.agent_commands.insert("pi".into(), crate::config::AgentCommands { acp, ..Default::default() });
+    let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let dispatcher = Dispatcher::new(dir.clone(), "true".into(), false, None);
+    let choice = AgentChoice::of("pi");
+    let plan = svc.start_plan(&Actor::Human, "api", "Goal", choice.clone()).unwrap().id;
+    let chat = svc.open_chat("api", &choice, "Goal", &dir).unwrap();
+    let actor = Actor::agent("pi").unwrap();
+    let chat_plan = svc.start_chat_plan(&actor, chat, "Chat goal").unwrap().id;
+    svc.save_talk_id(chat, "planner").unwrap();
+    let items = [crate::plan::PlanItem { title: "Keep this card".into(), ..Default::default() }];
+    for id in [plan, chat_plan] {
+        svc.propose_plan(&actor, id, None, &items).unwrap();
+        svc.approve_plan(&Actor::Human, id, "", &items, crate::Status::Todo, false).unwrap();
+    }
+    svc.end_talk(chat).unwrap();
+    let ended = svc.session(chat).unwrap();
+    session::finish(&mut svc, &Stores::from_env(), &ended, Some(crate::now())).unwrap();
+    for (id, owner) in
+        [(plan, SessionOwner::Plan(plan)), (plan, SessionOwner::Plan(plan)), (chat_plan, SessionOwner::Chat(chat))]
+    {
+        svc.request_plan_change(&Actor::Human, id, "Check the plan").unwrap();
+        dispatcher.start_plan_changes(&mut svc, &config, "api").unwrap();
+        let request = svc.plan_change_request(id).unwrap().unwrap();
+        assert_eq!(request.state, crate::PlanChangeRequestState::Running, "{request:?}");
+        let session = svc.last_session(owner).unwrap().unwrap();
+        exec_talk_with(&mut svc, &dir, session.id, Duration::from_millis(10)).unwrap();
+        let request = svc.plan_change_request(id).unwrap().unwrap();
+        assert_eq!(request.state, crate::PlanChangeRequestState::Failed, "{request:?}");
+        assert!(request.error.contains("without a proposal"), "{request:?}");
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("calls")).unwrap(), "new\nprompt\nresume\nprompt\nresume\nprompt\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}

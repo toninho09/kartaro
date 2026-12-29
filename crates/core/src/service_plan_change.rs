@@ -74,7 +74,8 @@ impl PlanChangeOp {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PlanChangeState {
     Pending,
     Approved,
@@ -93,7 +94,7 @@ impl PlanChangeState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PlanChange {
     pub plan: i64,
     pub revision: i64,
@@ -107,7 +108,7 @@ pub struct PlanChange {
     pub comment: String,
 }
 
-fn load_change(conn: &Connection, plan: i64) -> Result<Option<PlanChange>, Error> {
+pub(super) fn load_change(conn: &Connection, plan: i64) -> Result<Option<PlanChange>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT revision, author, source, reason, operations, before, state, comment FROM plan_changes WHERE plan_id = ?1",
     )?;
@@ -143,7 +144,7 @@ pub(super) fn pending(conn: &Connection, plan: i64) -> Result<bool, Error> {
     )?)
 }
 
-fn approved_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
+pub(super) fn approved_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
     let plan = load_plan(conn, id)?;
     if plan.archived {
         return Err(Error::Invalid(format!("plan {id} is archived")));
@@ -187,6 +188,30 @@ fn source_card(conn: &Connection, actor: &Actor, plan: &Plan, source: Option<&st
     Ok(Some(task))
 }
 
+fn card_can_change(conn: &Connection, task: &Task) -> Result<bool, Error> {
+    if task.owner.is_some() || !matches!(task.status, Status::Backlog | Status::Todo) {
+        return Ok(false);
+    }
+    let started: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND started_at IS NOT NULL)
+         OR EXISTS (SELECT 1 FROM agent_sessions WHERE task_id = ?1)
+         OR EXISTS (SELECT 1 FROM task_changes WHERE task_id = ?1 AND (
+              (field = 'status' AND (old_value = 'review' OR new_value = 'review'))
+              OR (field = 'owner' AND new_value <> 'none')))",
+        [task.id],
+        |r| r.get(0),
+    )?;
+    Ok(!started)
+}
+
+#[derive(Clone, Debug)]
+pub struct PlanChangeTarget {
+    pub position: usize,
+    pub reference: String,
+    pub status: Status,
+    pub can_change: bool,
+}
+
 fn affected_cards(conn: &Connection, plan: i64, ops: &[PlanChangeOp]) -> Result<Vec<Option<Task>>, Error> {
     let mut ids = HashSet::new();
     ops.iter()
@@ -199,16 +224,7 @@ fn affected_cards(conn: &Connection, plan: i64, ops: &[PlanChangeOp]) -> Result<
             if !ids.insert(task.id) {
                 return Err(Error::Invalid(format!("more than one operation on {}", task.reference)));
             }
-            let started: bool = conn.query_row(
-                "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND started_at IS NOT NULL)
-                 OR EXISTS (SELECT 1 FROM agent_sessions WHERE task_id = ?1)
-                 OR EXISTS (SELECT 1 FROM task_changes WHERE task_id = ?1 AND (
-                      (field = 'status' AND (old_value = 'review' OR new_value = 'review'))
-                      OR (field = 'owner' AND new_value <> 'none')))",
-                [task.id],
-                |r| r.get(0),
-            )?;
-            if started || task.owner.is_some() || !matches!(task.status, Status::Backlog | Status::Todo) {
+            if !card_can_change(conn, &task)? {
                 return Err(Error::Invalid(format!("{} is not an unstarted card in backlog or todo", task.reference)));
             }
             Ok(Some(task))
@@ -361,6 +377,7 @@ fn resolve(tx: &Transaction, plan: i64, state: PlanChangeState, comment: &str) -
 }
 
 pub(super) fn cancel(tx: &Transaction, plan: i64) -> Result<(), Error> {
+    service_plan_change_request::cancel(tx, plan)?;
     if pending(tx, plan)? {
         resolve(tx, plan, PlanChangeState::Cancelled, "the plan is archived")?;
     }
@@ -368,6 +385,29 @@ pub(super) fn cancel(tx: &Transaction, plan: i64) -> Result<(), Error> {
 }
 
 impl Service {
+    /// Reads the cards of an approved plan and whether a proposal can change them.
+    pub fn plan_change_targets(&self, id: i64) -> Result<Vec<PlanChangeTarget>, Error> {
+        let plan = load_plan(&self.conn, id)?;
+        if plan.state != PlanState::Approved {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, plan_item FROM tasks WHERE plan_id = ?1 AND plan_item IS NOT NULL ORDER BY plan_item",
+        )?;
+        let rows = stmt.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, u32>(1)?)))?;
+        rows.map(|row| {
+            let (id, position) = row?;
+            let task = load_task(&self.conn, id)?;
+            Ok(PlanChangeTarget {
+                position: position as usize,
+                can_change: !plan.archived && card_can_change(&self.conn, &task)?,
+                reference: task.reference,
+                status: task.status,
+            })
+        })
+        .collect()
+    }
+
     /// Reads the last proposal and its difference, without writing to the board.
     pub fn plan_change(&self, plan: i64) -> Result<Option<PlanChange>, Error> {
         load_plan(&self.conn, plan)?;
@@ -430,6 +470,9 @@ impl Service {
                 "INSERT INTO plan_change_cards (plan_id, task_id, reference) VALUES (?1, ?2, ?3)",
                 params![id, task.id, task.reference],
             )?;
+        }
+        if source_id.is_none() {
+            tx.execute("UPDATE plan_change_requests SET submitted = 1 WHERE plan_id = ?1 AND state = 'running'", [id])?;
         }
         record(&tx, "plan.changed", find_project(&tx, &plan.project)?.id, None)?;
         tx.commit()?;

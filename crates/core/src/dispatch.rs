@@ -125,6 +125,7 @@ impl Dispatcher {
             }
             tick.check("merge queue", &project.key, self.start_merges(svc, &project.key));
             tick.check("pull requests", &project.key, self.start_requests(svc, &project.key));
+            tick.check("plan changes", &project.key, self.start_plan_changes(svc, config, &project.key));
             let result = self.start_project(svc, config, &project.key, &mut tick.started);
             tick.check("project", &project.key, result);
         }
@@ -150,6 +151,73 @@ impl Dispatcher {
         }
         let args = ["request-exec".to_string(), key.to_string()];
         self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot look at the pull requests: {e}")))
+    }
+
+    fn start_plan_changes(&self, svc: &mut Service, config: &Config, key: &str) -> Result<(), Error> {
+        while let Some(request) = svc.claim_plan_change_request(key)? {
+            if let Err(error) = self.start_plan_change(svc, config, &request) {
+                journal::error("plan.change.start", key, &error);
+                svc.fail_plan_change_request(request.id, &error.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn start_plan_change(
+        &self,
+        svc: &mut Service,
+        config: &Config,
+        request: &crate::PlanChangeRequest,
+    ) -> Result<(), Error> {
+        let plan = svc.plan(request.plan)?;
+        if let Some(chat) = plan.chat {
+            return acp::request_chat_change(svc, &self.home, &self.exe, config, chat, request);
+        }
+        let owner = SessionOwner::Plan(plan.id);
+        let last = svc.last_session(owner)?;
+        if let Some(s) = last.as_ref().filter(|s| s.running && s.acp) {
+            return svc.start_plan_change_request(request, s);
+        }
+        let repo = svc
+            .repo_path(&plan.project)?
+            .ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+        let mode = config.schedule_mode(&plan.choice, None);
+        let resume = last.as_ref().is_some_and(|s| s.continues_in(mode));
+        if mode == RunMode::Acp {
+            return acp::start_plan_change(svc, &self.home, &self.exe, config, &plan, &repo, request, resume);
+        }
+        let agent = &plan.choice.agent;
+        let command = config.command_for(agent, mode);
+        if command.is_empty() {
+            return Err(Error::Invalid(format!("{agent} has no headless command")));
+        }
+        let template = session::with_choice(&command, &plan.choice)?;
+        let sandbox = svc.sandbox_policy(&plan.project, &repo, agent, &self.home)?;
+        let prompt = request.prompt();
+        let prompt = if resume { prompt } else { svc.member_prompt(plan.choice.member, &prompt)? };
+        let template = session::prepare(svc, owner, agent, &template, mode, &repo, resume, plan.choice.member)?;
+        let s = svc.last_session(owner)?.ok_or_else(|| Error::NotFound("no conversation".into()))?;
+        let run = RunRequest {
+            reference: &format!("{}-plan-{}", plan.project, plan.id),
+            bin: agent,
+            mode,
+            template: &template,
+            prompt: &prompt,
+            repo: &repo,
+            runs: &runs_dir(&self.home),
+            exe: &self.exe,
+            terminal: config.gui.terminal_app,
+            session: Some(s.id),
+            setup: false,
+            sandbox: sandbox.as_ref(),
+            member: s.member,
+        };
+        let result = svc.start_plan_change_request(request, &s).and_then(|()| run::start(&run).map(|_| ()));
+        if let Err(e) = &result {
+            svc.fail_plan_change_request(request.id, &e.to_string())?;
+            session::finish(svc, &Stores::from_env(), &s, None)?;
+        }
+        result
     }
 
     /// Starts the schedules and the cards of one project that are ready.
@@ -251,6 +319,7 @@ impl Dispatcher {
             || svc.merge_queue()?.iter().any(|q| q.reason.is_empty())
             || svc.plan_merges()?.iter().any(|q| q.reason.is_empty())
             || svc.unfinished_sessions()?.iter().any(|s| s.acp || !matches!(s.owner, SessionOwner::Plan(_)))
+            || svc.plan_change_work()?
             || svc.finished_worktrees()?.iter().any(|(_, _, f)| f.is_dir() && !self.kept.contains(f));
         for project in svc.list_projects()? {
             busy = busy || !svc.run_candidates(&project.key)?.is_empty();
@@ -613,6 +682,14 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
         prompt += "\n\n";
         prompt += &config::fill_prompt(config.prompt(PromptKind::Resume), &run.reference, &instructions);
     }
+    if matches!(run.rule, crate::RuleKind::Work | crate::RuleKind::Changes)
+        && let Some(plan) = svc.task(&run.reference)?.plan
+    {
+        prompt += &format!(
+            "\n\nIf your work shows that another card of plan {plan} is wrong, use propose_plan_change with source {} unless the human refused a proposal from this card and has not asked again.",
+            run.reference
+        );
+    }
     Ok(prompt)
 }
 
@@ -659,7 +736,13 @@ fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<()
             return Ok(());
         }
         // A chat always uses ACP.
-        SessionOwner::Plan(_) | SessionOwner::Chat(_) => return Ok(()),
+        SessionOwner::Plan(_) => {
+            if svc.plan_change_session(s.id)? && !run::session_alive(runs, s.id, s.started_at) {
+                session::finish(svc, &Stores::from_env(), s, None)?;
+            }
+            return Ok(());
+        }
+        SessionOwner::Chat(_) => return Ok(()),
     };
     let run = svc.run(id)?;
     let end = run.ended_at.filter(|end| *end >= s.started_at);

@@ -875,6 +875,29 @@ BEGIN
     UPDATE plan_change_cards SET stale = 1 WHERE task_id = NEW.task_id;
 END;
 "#,
+    // 82: requests for changes to approved plans (P-c149).
+    r#"
+CREATE TABLE plan_change_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    refusal TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued',
+    error TEXT NOT NULL DEFAULT '',
+    claimed_at INTEGER,
+    session_id INTEGER,
+    message_id INTEGER,
+    submitted INTEGER NOT NULL DEFAULT 0,
+    work_secs INTEGER,
+    input INTEGER,
+    output INTEGER,
+    cache_read INTEGER,
+    cache_write INTEGER,
+    cost REAL
+);
+CREATE INDEX plan_change_requests_plan ON plan_change_requests(plan_id, id);
+CREATE INDEX plan_change_requests_message ON plan_change_requests(message_id) WHERE message_id IS NOT NULL;
+"#,
 ];
 
 /// The version of the schema that this program writes.

@@ -213,6 +213,51 @@ pub fn start_chat(
     Ok(id)
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(super) fn start_plan_change(
+    svc: &mut Service,
+    home: &Path,
+    exe: &Path,
+    config: &Config,
+    plan: &crate::plan::Plan,
+    repo: &Path,
+    request: &crate::PlanChangeRequest,
+    resume: bool,
+) -> Result<(), Error> {
+    let owner = SessionOwner::Plan(plan.id);
+    let s = prepare(svc, home, exe, config, owner, &plan.choice, repo, "", None, resume)?;
+    queue_plan_change(svc, home, exe, &s, request)
+}
+
+fn queue_plan_change(
+    svc: &mut Service,
+    home: &Path,
+    exe: &Path,
+    s: &AgentSession,
+    request: &crate::PlanChangeRequest,
+) -> Result<(), Error> {
+    if let Err(e) = svc.start_plan_change_request(request, s) {
+        return cancel_start(svc, s, e);
+    }
+    spawn_talk(svc, home, exe, s)
+}
+
+pub(super) fn request_chat_change(
+    svc: &mut Service,
+    home: &Path,
+    exe: &Path,
+    config: &Config,
+    id: i64,
+    request: &crate::PlanChangeRequest,
+) -> Result<(), Error> {
+    let s = svc.session(id)?;
+    if s.running {
+        return svc.start_plan_change_request(request, &s);
+    }
+    let s = prepare_chat_resume(svc, home, exe, config, s, "")?;
+    queue_plan_change(svc, home, exe, &s, request)
+}
+
 /// The job of the last start of the conversation `id` of a project.
 fn saved_job(home: &Path, id: i64) -> Option<Job> {
     let text = std::fs::read_to_string(runs_dir(home).join(format!("{}.json", talk_stem(id)))).ok()?;
@@ -237,6 +282,19 @@ pub fn continue_chat(
     let message = message.trim();
     check_message(message)?;
     let s = svc.session(id)?;
+    let s = prepare_chat_resume(svc, home, exe, config, s, message)?;
+    spawn_talk(svc, home, exe, &s)
+}
+
+fn prepare_chat_resume(
+    svc: &mut Service,
+    home: &Path,
+    exe: &Path,
+    config: &Config,
+    s: AgentSession,
+    message: &str,
+) -> Result<AgentSession, Error> {
+    let id = s.id;
     let (choice, member_context, context) = saved_job(home, id).map_or_else(
         || (config.resolve(AgentChoice::of(&s.agent), RunMode::Acp), String::new(), String::new()),
         |job| (job.choice, job.member_context, job.context),
@@ -249,7 +307,9 @@ pub fn continue_chat(
         return Err(Error::Invalid("the agent of this conversation still stops; try again in some seconds".into()));
     }
     svc.reopen_chat(id)?;
-    launch_chat(svc, home, exe, config, id, &choice, context, message)
+    let s = svc.session(id)?;
+    write_files(svc, home, exe, config, &s, &choice, context, message).or_else(|e| cancel_start(svc, &s, e))?;
+    Ok(s)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -350,7 +410,9 @@ pub fn exec_talk_with(svc: &mut Service, home: &Path, id: i64, idle: Duration) -
     let owner = s.owner;
     // The human ends the plan: its agent has no more work.
     let finished = |svc: &Service| match owner {
-        SessionOwner::Plan(plan) => !svc.plan(plan).is_ok_and(|p| p.state.open()),
+        SessionOwner::Plan(plan) => {
+            !svc.plan(plan).is_ok_and(|p| p.state.open()) && !svc.plan_change_in_progress(plan).unwrap_or(false)
+        }
         _ => false,
     };
     // A new start or a deleted owner closes the conversation.

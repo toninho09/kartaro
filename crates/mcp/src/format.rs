@@ -455,7 +455,17 @@ pub fn plan_started(id: i64, instructions: &str) -> String {
 }
 
 /// The draft of a plan for its agent. The numbers are the positions for `was`.
-pub fn plan(p: &Plan, team: &[Member], wf: &Workflow) -> String {
+pub fn plan_change_sent(change: &kartaro_core::PlanChange) -> String {
+    format!("plan {} proposal {} waits for the human", change.plan, change.revision)
+}
+
+pub fn plan(
+    p: &Plan,
+    team: &[Member],
+    wf: &Workflow,
+    targets: &[kartaro_core::PlanChangeTarget],
+    proposal: Option<&serde_json::Value>,
+) -> String {
     let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
     if let Some(plans) = p.held_by() {
         let _ = write!(s, "\nwaits for plans: {plans}");
@@ -473,6 +483,10 @@ pub fn plan(p: &Plan, team: &[Member], wf: &Workflow) -> String {
     for (i, d) in draft.items.iter().enumerate() {
         let item = &d.item;
         let _ = write!(s, "\n\n{}. {}", i + 1, one_line(&item.title));
+        if let Some(target) = targets.iter().find(|t| t.position == i + 1) {
+            let editable = if target.can_change { "can change" } else { "cannot change" };
+            let _ = write!(s, " ({} [{}], {editable})", target.reference, target.status.as_str());
+        }
         if let Some(p) = item.priority {
             let _ = write!(s, " P{p}");
         }
@@ -507,6 +521,9 @@ pub fn plan(p: &Plan, team: &[Member], wf: &Workflow) -> String {
         if !d.comment.trim().is_empty() {
             let _ = write!(s, "\nHUMAN COMMENT: {}", d.comment.trim());
         }
+    }
+    if let Some(proposal) = proposal {
+        let _ = write!(s, "\n\nProposal: {proposal}");
     }
     if unsent_changes(p) {
         s.push_str("\n\nThe human has changes that they did not send yet.");

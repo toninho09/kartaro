@@ -50,7 +50,7 @@ pub use args::{
     RememberArgs, ReviewArgs, SeverityArg, StartPlanArgs, StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs,
     WaitChatArgs, WaitTasksArgs,
 };
-use args::{FileArg, plan_item};
+use args::{FileArg, ProposePlanChangeArgs, plan_item};
 use share::Copies;
 
 /// Maximum wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
@@ -705,6 +705,32 @@ impl KartaroMcp {
     }
 
     #[tool(
+        description = "Send a proposal for an approved plan without waiting for the human. Read get_plan first. Give source if you work on a card. Only the planner can omit source. Do not send another proposal after a refusal unless the human asks again.",
+        output_schema = schema_for_output::<output::PlanChangeSent>()
+    )]
+    async fn propose_plan_change(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<ProposePlanChangeArgs>,
+    ) -> ToolResult<output::PlanChangeSent> {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        self.with(|svc| {
+            let operations = args
+                .operations
+                .into_iter()
+                .map(|op| op.into_operation(svc, args.plan))
+                .collect::<Result<Vec<_>, _>>()?;
+            let change =
+                svc.propose_plan_change(&actor, args.plan, args.source.as_deref(), &args.reason, &operations)?;
+            let text = format::plan_change_sent(&change);
+            Ok(Reply::new(
+                text.clone(),
+                output::PlanChangeSent { plan: change.plan, revision: change.revision, message: text },
+            ))
+        })
+    }
+
+    #[tool(
         description = "Read a plan with the changes and the comments of the human. Use it when the human asks for changes, or to see the whole plan of your task.",
         output_schema = schema_for_output::<PlanOut>()
     )]
@@ -713,7 +739,16 @@ impl KartaroMcp {
             let plan = svc.plan(args.plan)?;
             let team = svc.team(&plan.project)?;
             let wf = svc.workflow(&plan.project)?;
-            Ok(Reply::new(format::plan(&plan, &team, &wf), PlanOut::new(&plan, &team, &wf)))
+            let targets = svc.plan_change_targets(plan.id)?;
+            let change = svc.plan_change(plan.id)?.filter(|c| {
+                matches!(c.state, kartaro_core::PlanChangeState::Pending | kartaro_core::PlanChangeState::Refused)
+            });
+            let proposal =
+                change.as_ref().map(serde_json::to_value).transpose().map_err(|e| Error::Invalid(e.to_string()))?;
+            Ok(Reply::new(
+                format::plan(&plan, &team, &wf, &targets, proposal.as_ref()),
+                PlanOut::new(&plan, &team, &wf, &targets, proposal),
+            ))
         })
     }
 

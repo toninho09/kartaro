@@ -63,7 +63,12 @@ mod service_merge;
 mod service_plan;
 #[path = "service_plan_change.rs"]
 mod service_plan_change;
-pub use service_plan_change::{PlanChange, PlanChangeCard, PlanChangeDependency, PlanChangeOp, PlanChangeState};
+#[path = "service_plan_change_request.rs"]
+mod service_plan_change_request;
+pub use service_plan_change::{
+    PlanChange, PlanChangeCard, PlanChangeDependency, PlanChangeOp, PlanChangeState, PlanChangeTarget,
+};
+pub use service_plan_change_request::{PlanChangeRequest, PlanChangeRequestState};
 #[path = "service_plan_review.rs"]
 mod service_plan_review;
 #[path = "service_project.rs"]
