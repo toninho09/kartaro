@@ -83,6 +83,16 @@ pub fn ensure(repo: &Path, root: &Path, name: &str, base: &str) -> Result<(PathB
     Ok((folder, branch))
 }
 
+/// Returns the branch `branch(name)`. A new branch starts at `base`. The branch of a plan has no
+/// worktree (P-152).
+pub(crate) fn ensure_branch(repo: &Path, name: &str, base: &str) -> Result<String, Error> {
+    let branch = branch(name);
+    if !has_branch(repo, &branch) {
+        run(repo, &["branch", &branch, &base_ref(base)])?;
+    }
+    Ok(branch)
+}
+
 /// The file in the git folder of a worktree that has the setup command that passed. It goes away with
 /// the worktree.
 const SETUP_MARK: &str = "kartaro-setup";

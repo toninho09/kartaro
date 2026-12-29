@@ -813,6 +813,10 @@ SELECT task_id, branch, folder, created_at, id AS run_id FROM runs WHERE branch 
 UNION ALL
 SELECT task_id, branch, folder, created_at, NULL FROM agent_sessions WHERE branch IS NOT NULL AND task_id IS NOT NULL;
 "#,
+    // 75: the cards of a plan with many agents share one branch, the branch of the plan (P-152).
+    r#"
+ALTER TABLE plans ADD COLUMN shared_branch INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The version of the schema that this program writes.
