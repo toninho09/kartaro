@@ -225,11 +225,17 @@ impl AgentPicker {
             Err(_) if option == AgentOption::Effort => return,
             Err(_) => Default::default(),
         };
-        let found = if names.contains(&text) { None } else { matches(&names, &text).into_iter().next() };
+        let found = if names.contains(&text) { None } else { self.found(option, &names, &text, cx).into_iter().next() };
         if exact && found.is_none() && !names.contains(&text) {
             return;
         }
         self.pick(option, found.unwrap_or(text), cx);
+    }
+
+    /// The names of the list that have all the words of `text`. In the model list, the favorites come first.
+    fn found(&self, option: AgentOption, names: &[String], text: &str, cx: &gpui::App) -> Vec<String> {
+        let found = matches(names, text);
+        if option == AgentOption::Model { favorites_first(found, &self.favorites(cx)) } else { found }
     }
 
     /// The choice with the defaults of Settings.
@@ -346,7 +352,6 @@ impl AgentPicker {
             Button::new(("agent-value", i))
                 .ghost()
                 .small()
-                .w_full()
                 .child(
                     h_flex()
                         .w_full()
@@ -355,12 +360,11 @@ impl AgentPicker {
                         .when(on, |d| d.child(Icon::new(IconName::Check).xsmall())),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.pick(option, picked.clone(), cx)))
-                .into_any_element()
         };
         let mut items = Vec::new();
         if text.is_empty() {
             let label = if option == AgentOption::Profile { "No profile" } else { "Default" };
-            items.push(row(0, label.into(), String::new(), current.is_empty(), cx));
+            items.push(row(0, label.into(), String::new(), current.is_empty(), cx).w_full().into_any_element());
         }
         let names = self.names(option, cx);
         let closed = match &names {
@@ -368,47 +372,26 @@ impl AgentPicker {
             Err(_) => option == AgentOption::Effort,
         };
         if !text.is_empty() && !closed {
-            items.push(row(1, format!("Use “{text}”"), text.clone(), false, cx));
+            items.push(row(1, format!("Use “{text}”"), text.clone(), false, cx).w_full().into_any_element());
         }
         match names {
             Ok((names, exact)) => {
-                let found = matches(&names, &text);
-                let found = if option == AgentOption::Model { favorites_first(found, &favorites) } else { found };
+                let found = self.found(option, &names, &text, cx);
                 for (i, n) in found.iter().take(SHOWN).enumerate() {
                     if option != AgentOption::Model {
-                        items.push(row(i + 2, n.clone(), n.clone(), *n == current, cx));
+                        items.push(row(i + 2, n.clone(), n.clone(), *n == current, cx).w_full().into_any_element());
                         continue;
                     }
+                    let button = row(i + 2, n.clone(), n.clone(), *n == current, cx).flex_1().min_w_0();
                     let favorite = favorites.contains(n);
                     let icon = if favorite { IconName::StarFill } else { IconName::Star };
                     let tip = if favorite { "Remove from favorites" } else { "Add to favorites" };
-                    let (name, picked) = (n.clone(), n.clone());
+                    let name = n.clone();
                     let star =
                         Button::new(("agent-favorite", i)).icon(Icon::new(icon)).ghost().small().tooltip(tip).on_click(
                             cx.listener(move |this, _, window, cx| this.toggle_favorite(&name, !favorite, window, cx)),
                         );
-                    items.push(
-                        h_flex()
-                            .w_full()
-                            .gap_1()
-                            .child(
-                                Button::new(("agent-value", i + 2))
-                                    .ghost()
-                                    .small()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        h_flex()
-                                            .w_full()
-                                            .gap_2()
-                                            .child(div().flex_1().min_w_0().truncate().child(picked.clone()))
-                                            .when(picked == current, |d| d.child(Icon::new(IconName::Check).xsmall())),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| this.pick(option, picked.clone(), cx))),
-                            )
-                            .child(star)
-                            .into_any_element(),
-                    );
+                    items.push(h_flex().w_full().gap_1().child(button).child(star).into_any_element());
                 }
                 if found.len() > SHOWN {
                     items.push(note(format!("{} more. Write a part of the name.", found.len() - SHOWN)));
