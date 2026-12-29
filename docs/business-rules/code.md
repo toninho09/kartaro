@@ -108,10 +108,11 @@ A card in `review` with a branch of the workflow can merge when a human approves
 
 - A human can revert the last merge of a card in `done`. The last merge must be a merge that Kartaro made with a new commit, and the merge must not be reverted. A card with only code rounds cannot revert. A merge saved before migration 48 has `new_commit = 0` and cannot revert.
 - Only the last merge is reverted. `can_revert` gives the ID of the merge, the branch, the target, the merge commit, the count of older merges with a commit that are not reverted (`older`), and the cards that wait on the card (`dependents`). Kartaro does not move or revert the dependent cards.
+- A card of a plan with many agents (P-152) can revert its merge into the branch of the plan while the plan has no merge into the base. The revert commit goes to the branch of the plan. After the plan merges into the base, the last merge of the card is the merge of the plan: the card cannot revert it, also when the plan has one card. The error tells the human to revert the plan.
 - Kartaro adds one revert commit to the target with `revert::revert`. The revert rewrites no history and does not push. With a conflict, no branch, folder or card changes. The project check command does not run.
-- The old branch `kartaro/<key>-<n>` gets the name `kartaro/<key>-<n>-reverted-<first 7 characters of the merge commit>` with `revert::set_aside`. Thus the next work of the card starts on a new branch from the base. Without this, git sees the old branch as merged and a new merge brings no code.
+- The old branch `kartaro/<key>-<n>` (P-149) gets the name `kartaro/<key>-<n>-reverted-<first 7 characters of the merge commit>` with `revert::set_aside`. Thus the next work of the card starts on a new branch from the base. Without this, git sees the old branch as merged and a new merge brings no code. `set_aside` also succeeds when the branch does not exist.
 - The order is: the git revert commit, the rename of the old branch, then the database. Each git step can run again after a crash. The database write is one `IMMEDIATE` transaction. After a crash, the card is either as before or has all changes: the merge is reverted, the card is in `backlog`, and it has the history line and the comment.
-- `finish_revert` checks the rules of `can_revert` again, and that the merge ID is still the last merge. It saves `revert_commit`, sets `delete_branch = 0` on all merges of the card, and adds a history line with field `revert`, old value = the branch and new value = `<target> (<short revert commit>)`. It moves the card to `backlog` with the comment when it is not empty. This also records the event and clears the owner. `last_merge` ignores reverted merges, so a dependent card waits again.
+- `finish_revert` checks the rules of `can_revert` again, and that the merge ID is still the last merge. It saves `revert_commit`, sets `delete_branch = 0` on all merges of the card, and adds a history line with field `revert`, old value = the branch and new value = `<target> (<short revert commit>)`. It moves the card to `backlog` with the comment when it is not empty. This also records the event and clears the owner. When the card is in a plan, it removes the waiting row of the plan in `plan_merges` (P-84, P-152), so the plan waits for the card again. `last_merge` ignores reverted merges, so a dependent card waits again.
 
 | Cause | Error text |
 |---|---|
@@ -120,21 +121,22 @@ A card in `review` with a branch of the workflow can merge when a human approves
 | The card has no merge | `Kartaro did not merge <id>` |
 | The last merge has `new_commit = 0` | `the merge of <id> has no commit to revert` |
 | The last merge is reverted | `<id> is already reverted` |
-| The merge also has other cards of its plan (P-73, P-87) | `the merge of <id> also has other cards of its plan; revert the plan` |
+| The merge also has other cards of its plan, or it is the merge of a shared plan (P-73, P-87, P-152) | `the merge of <id> also has other cards of its plan; revert the plan` |
 | An agent reverts | `agents cannot revert a card` |
 | The merge is not the last merge any more | `the last merge of <id> changed; try again` |
 
 **Revert of a plan** (P-94). The same files have the rules and the git code.
 
-- A human can revert a plan with one agent when all its cards are in `done` or `archived` and no agent works on them. `can_revert_plan` gives the merges, the branch, the target, the commits, the counts of cards, and the cards and plans that wait on the plan (`dependents`). Kartaro does not change the dependents.
+- A human can revert a plan with one agent or a plan with many agents and one shared branch (`plans.shared_branch = 1`, P-152) when all its cards are in `done` or `archived` and no agent works on them. `can_revert_plan` gives the merges, the branch, the branches, the target, the commits, the counts of cards, and the cards and plans that wait on the plan (`dependents`). Kartaro does not change the dependents.
+- For a plan with many agents, only the merges of the branch of the plan into the base are part of the revert. `merge_ids` does not include the merges of the cards into the branch of the plan. `finish_plan_revert` still saves `revert_commit` on those card merges. `PlanRevert.branches` has the branch of the plan and the branches of its cards that the database knows (P-149). The GUI checks that the worktrees of all these branches are closed, makes one revert commit on the target, and sets aside each branch that still exists.
 - `revert::revert` undoes all the merges that are not reverted, newest first, and adds one commit. With a conflict in one merge, nothing changes. It does not push, and the check command does not run.
 - With many merges, the commit message always has the line `This reverts commit <sha>.` for each merge. After a crash, Kartaro finds these lines in the last commit of the target and makes no second commit.
-- The old branch gets the name `kartaro/<key>-plan<id>-reverted-<first 7 characters of the newest merge commit>`.
-- `finish_plan_revert` checks the rules again. In one transaction, it saves `revert_commit` on all the merges, keeps the branches, adds the history line to the cards with code, and moves all the cards to `backlog` with the comment. It also removes the automatic merge (P-84) and brings back an archived plan.
+- The old branch of the plan, and the old branches of its cards that still exist, get the name `kartaro/<key>-plan<id>-reverted-<first 7 characters of the newest merge commit>` and `kartaro/<key>-<n>-reverted-<first 7 characters of the newest merge commit>` (P-149, P-152).
+- `finish_plan_revert` checks the rules again. In one transaction, it saves `revert_commit` on all the merges of the cards of the plan, keeps the branches, adds the history line to the cards with code, and moves all the cards to `backlog` with the comment. It also removes the automatic merge and the rows in `plan_merges` (P-84), and brings back an archived plan.
 
 | Cause | Error text |
 |---|---|
-| The plan has many agents | `plan <n> has no single branch; revert its cards` |
+| The plan is not a plan with one agent or a shared branch (P-152) | `plan <n> has no single branch; revert its cards` |
 | A card is not finished | `plan <n> has <x> cards that are not finished` |
 | An agent works | `an agent still works on plan <n>` |
 | The plan waits for its automatic merge | `plan <n> waits for its automatic merge` |

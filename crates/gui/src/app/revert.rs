@@ -31,17 +31,17 @@ enum RevertOf {
 }
 
 impl RevertOf {
-    fn branch(&self) -> &str {
-        match self {
-            Self::Card(c) => &c.branch,
-            Self::Plan(_, p) => &p.branch,
-        }
-    }
-
     fn target(&self) -> &str {
         match self {
             Self::Card(c) => &c.target,
             Self::Plan(_, p) => &p.target,
+        }
+    }
+
+    fn branches(&self) -> &[String] {
+        match self {
+            Self::Card(c) => std::slice::from_ref(&c.branch),
+            Self::Plan(_, p) => &p.branches,
         }
     }
 
@@ -110,10 +110,14 @@ pub(super) struct RevertForm {
 
 /// The git part of a revert. The rename is after the commit, so both can run again after a crash.
 fn run_git(repo: &Path, of: &RevertOf, name: &str, message: &str) -> Result<Reverted, kartaro_core::Error> {
-    revert::check_closed(repo, of.branch(), name)?;
+    for branch in of.branches() {
+        revert::check_closed(repo, branch, name)?;
+    }
     let done = revert::revert(repo, of.commits(), of.target(), message)?;
     if let Some(newest) = of.commits().first() {
-        revert::set_aside(repo, of.branch(), newest)?;
+        for branch in of.branches() {
+            revert::set_aside(repo, branch, newest)?;
+        }
     }
     Ok(done)
 }
@@ -447,6 +451,7 @@ mod tests {
         let mut plan = PlanRevert {
             merge_ids: vec![1],
             branch: "b".into(),
+            branches: vec!["b".into()],
             target: "main".into(),
             commits: vec!["c".into()],
             cards: 2,
