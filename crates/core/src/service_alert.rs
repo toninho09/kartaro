@@ -366,6 +366,7 @@ impl Service {
             AlertKind::AgentFailed => Ok(self.failed_runs()?.iter().any(|f| f.key == queued.key)),
             AlertKind::CardStopped => Ok(self.stopped_cards()?.iter().any(|f| f.key == queued.key)),
             AlertKind::DayBudget => Ok(self.spent_budgets()?.iter().any(|f| f.key == queued.key)),
+            AlertKind::PlanBudget => Ok(self.spent_plan_budgets()?.iter().any(|f| f.key == queued.key)),
             AlertKind::UsageLimit => Ok(self.usage_limits()?.iter().any(|f| f.key == queued.key)),
             AlertKind::AgentWaiting => Ok(self.waiting_talks()?.iter().any(|f| f.key == queued.key)),
             AlertKind::PlanReady | AlertKind::PlanFailed => Ok(self.plan_states()?.iter().any(|f| f.key == queued.key)),
@@ -391,6 +392,7 @@ impl Service {
         let mut states = self.failed_runs()?;
         states.extend(self.stopped_cards()?);
         states.extend(self.spent_budgets()?);
+        states.extend(self.spent_plan_budgets()?);
         states.extend(self.usage_limits()?);
         states.extend(self.waiting_talks()?);
         states.extend(self.plan_states()?);
@@ -411,7 +413,9 @@ impl Service {
             // A card or a plan that goes on and stops again gives a new alert.
             let again = [AlertKind::CardStopped, AlertKind::PlanFailed].iter().any(|k| kind == k.as_str());
             let recovered = again && !current.contains(&key);
-            let expired = !pending && created_at < old && !current.contains(&key);
+            // Keep the alert key if the human sets the same plan limit again.
+            let expired =
+                kind != AlertKind::PlanBudget.as_str() && !pending && created_at < old && !current.contains(&key);
             if recovered || expired {
                 changes.delete.push(id);
             } else {
@@ -554,6 +558,24 @@ impl Service {
             project,
         });
         Ok(found.collect())
+    }
+
+    fn spent_plan_budgets(&self) -> Result<Vec<Found>, Error> {
+        let mut found = Vec::new();
+        for project in self.list_projects()? {
+            for hold in service_session::plan_budget_holds(&self.conn, project.id)? {
+                found.push(Found {
+                    key: format!("plan_budget:{}:{}:{}", hold.plan, hold.unit, hold.limit),
+                    kind: AlertKind::PlanBudget,
+                    title: notice::plan_budget_title(&project.key, hold.plan),
+                    body: hold.reason,
+                    mark: 0,
+                    task_id: None,
+                    project: project.key.clone(),
+                });
+            }
+        }
+        Ok(found)
     }
 
     /// The runs that wait for the end of a usage limit (P-56). One CLI and one time are one limit.

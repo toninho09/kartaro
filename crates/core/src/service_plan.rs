@@ -31,7 +31,7 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE (s.plan_id = l.id OR s.id = l.chat_id) AND s.closed = 0 AND s.session <> '' \
                 AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL, {WAITS}, \
                 (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0), l.member_id, \
-                l.shared_branch, l.reviewers \
+                l.shared_branch, l.reviewers, l.cost_limit_cents, l.token_limit \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -70,6 +70,8 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
                 .collect(),
             chat: r.get(20)?,
             shared_branch: r.get(22)?,
+            cost_limit_cents: r.get(24)?,
+            token_limit: r.get(25)?,
             reviewers: match r.get::<_, Option<String>>(23)? {
                 Some(text) => Some(serde_json::from_str(&text).map_err(|e| {
                     rusqlite::Error::FromSqlConversionFailure(23, rusqlite::types::Type::Text, Box::new(e))
@@ -819,6 +821,33 @@ impl Service {
             tx.execute("INSERT OR IGNORE INTO plan_deps (plan_id, waits_on_id) VALUES (?1, ?2)", [id, *wait])?;
         }
         tx.execute("UPDATE plans SET updated_at = ?1 WHERE id = ?2", [now(), id])?;
+        record(&tx, "plan.changed", find_project(&tx, &plan.project)?.id, None)?;
+        let plan = load_plan(&tx, id)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// Replaces the limits of a draft or approved plan. Only the human can change them (P-c145).
+    pub fn set_plan_budget(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        cost_limit_cents: Option<i64>,
+        token_limit: Option<i64>,
+    ) -> Result<Plan, Error> {
+        need_human(actor)?;
+        if [cost_limit_cents, token_limit].into_iter().flatten().any(|limit| limit <= 0) {
+            return Err(Error::Invalid("plan budget limits must be positive".into()));
+        }
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if plan.archived || !(plan.state.open() || plan.state == PlanState::Approved) {
+            return Err(Error::Invalid(format!("plan {id} is not a draft or an active approved plan")));
+        }
+        tx.execute(
+            "UPDATE plans SET cost_limit_cents = ?1, token_limit = ?2, updated_at = ?3 WHERE id = ?4",
+            params![cost_limit_cents, token_limit, now(), id],
+        )?;
         record(&tx, "plan.changed", find_project(&tx, &plan.project)?.id, None)?;
         let plan = load_plan(&tx, id)?;
         tx.commit()?;

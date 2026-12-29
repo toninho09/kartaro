@@ -98,6 +98,10 @@ pub mod notice {
         format!("The schedule {name} failed")
     }
 
+    pub fn plan_budget_title(project: &str, plan: i64) -> String {
+        format!("Plan {plan} in {project} reached its budget")
+    }
+
     pub fn budget_title(project: &str) -> String {
         format!("{project} reached its budget of today")
     }

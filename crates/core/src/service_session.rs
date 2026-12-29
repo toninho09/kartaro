@@ -158,6 +158,48 @@ pub(super) fn day_budget(conn: &Connection, project_id: i64, wf: &Workflow) -> R
     Ok(spent.over(wf.day_cost_cents, wf.day_tokens).map(|over| format!("day budget ({over})")))
 }
 
+pub(super) struct PlanBudgetHold {
+    pub plan: i64,
+    pub unit: &'static str,
+    pub limit: i64,
+    pub reason: String,
+}
+
+/// The limits in use for a project. Each limit can give a separate alert (P-c145).
+pub(super) fn plan_budget_holds(conn: &Connection, project: i64) -> Result<Vec<PlanBudgetHold>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, cost_limit_cents, token_limit FROM plans WHERE project_id = ?1 AND archived_at IS NULL
+         AND state IN ('planning', 'ready', 'approved') AND (cost_limit_cents IS NOT NULL OR token_limit IS NOT NULL)",
+    )?;
+    let rows = stmt.query_map([project], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?))
+    })?;
+    let mut holds = Vec::new();
+    for row in rows {
+        let (plan, cents, tokens) = row?;
+        let spent = plan_spent(conn, plan)?;
+        for (unit, limit, over) in [
+            ("cost", cents, cents.and_then(|limit| spent.over(limit, 0))),
+            ("tokens", tokens, tokens.and_then(|limit| spent.over(0, limit))),
+        ] {
+            if let (Some(limit), Some(over)) = (limit, over) {
+                holds.push(PlanBudgetHold { plan, unit, limit, reason: format!("plan budget ({over})") });
+            }
+        }
+    }
+    Ok(holds)
+}
+
+/// The use of a plan: its planner and the agents of its cards.
+fn plan_spent(conn: &Connection, plan_id: i64) -> Result<Spent, Error> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.plan_id = ?1 OR s.run_id IN \
+         (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1 AND t.plan_review = 0) \
+         OR s.task_id IN (SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0)"
+    ))?;
+    Ok(stmt.query_row([plan_id], spent_row)?)
+}
+
 impl Service {
     pub(super) fn sessions(&self, tail: &str, params: impl rusqlite::Params) -> Result<Vec<AgentSession>, Error> {
         let mut stmt = self.conn.prepare_cached(&format!("SELECT {SESSION_COLUMNS} {tail}"))?;
@@ -383,12 +425,7 @@ impl Service {
 
     /// The use of a plan: its planner and the agents of its cards.
     pub(super) fn plan_spent(&self, plan_id: i64) -> Result<Spent, Error> {
-        let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.plan_id = ?1 OR s.run_id IN \
-             (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1 AND t.plan_review = 0) \
-             OR s.task_id IN (SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0)"
-        ))?;
-        Ok(stmt.query_row([plan_id], spent_row)?)
+        plan_spent(&self.conn, plan_id)
     }
 
     /// The use of each agent CLI in the conversations that started at `since` or later (P-40).

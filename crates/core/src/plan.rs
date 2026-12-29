@@ -188,6 +188,10 @@ pub struct Plan {
     pub waits_on: Vec<PlanWait>,
     /// The conversation of the project whose agent makes the plan (P-105). `None` after its delete.
     pub chat: Option<i64>,
+    /// The cost limit in cents. `None`: no limit.
+    pub cost_limit_cents: Option<i64>,
+    /// The token limit. `None`: no limit.
+    pub token_limit: Option<i64>,
 }
 
 /// A plan with no more work (G-154).

@@ -2311,6 +2311,54 @@ fn a_budget_stops_the_new_runs() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn a_plan_budget_stops_only_new_automatic_runs_in_that_plan() {
+    let dir = temp("plan-budget");
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    let wf = Workflow { concurrency: Concurrency::Parallel, ..all_on() };
+    let human = Actor::Human;
+    s.set_workflow(&human, "api", wf).unwrap();
+    let approve = |s: &mut Service, titles: &[&str]| {
+        let id = s.start_plan(&human, "api", "goal", AgentChoice::of("pi")).unwrap().id;
+        let items: Vec<_> = titles.iter().map(|t| PlanItem { title: (*t).into(), ..Default::default() }).collect();
+        s.propose_plan(&agent("pi"), id, None, &items).unwrap();
+        (id, s.approve_plan(&human, id, "", &items, Status::Todo, false).unwrap())
+    };
+    let (id, cards) = approve(&mut s, &["a", "b"]);
+    let (_, other) = approve(&mut s, &["other"]);
+    let run = claim_ref(&mut s, &cards[0].reference);
+    let check = |s: &Service, task: &Task| {
+        s.run_candidates("api").unwrap().into_iter().find(|c| c.task_id == task.id).unwrap().blocked
+    };
+    s.set_plan_budget(&human, id, Some(500), Some(100)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    conn.execute(
+        "INSERT INTO agent_sessions (project_id, kind, plan_id, agent, session, folder, created_at, started_at, cost)
+         VALUES (?1, 'plan', ?2, 'pi', '', '/', ?3, ?3, 4.0)",
+        (cards[0].project_id, id, now()),
+    )
+    .unwrap();
+    spend(&dir, &cards[0], now(), 1.0, 100);
+    assert_eq!(check(&s, &cards[1]).as_deref(), Some("plan budget ($5.00/$5.00)"));
+    assert_eq!(check(&s, &other[0]), None);
+    assert_eq!(state(&s, &run), RunState::Running);
+    s.end_run(run.id, "test").unwrap();
+    mv(&mut s, &human, &cards[0].reference, Status::Doing);
+    mv(&mut s, &human, &cards[0].reference, Status::Todo);
+    assert_eq!(check(&s, &cards[0]).as_deref(), Some("plan budget ($5.00/$5.00)"));
+    s.set_plan_budget(&human, id, Some(501), Some(100)).unwrap();
+    assert_eq!(check(&s, &cards[1]).as_deref(), Some("plan budget (100/100 tokens)"));
+    s.set_plan_budget(&human, id, Some(501), Some(101)).unwrap();
+    assert_eq!(check(&s, &cards[1]), None);
+    s.set_plan_budget(&human, id, None, Some(100)).unwrap();
+    assert!(check(&s, &cards[1]).is_some());
+    s.set_plan_budget(&human, id, None, None).unwrap();
+    assert_eq!(check(&s, &cards[1]), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A program that does nothing.
 fn nothing() -> String {
     platform::posix_program("true").display().to_string()

@@ -219,6 +219,8 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 - `archived` is a finished status. Thus a card outside the plan that waits on a card of an archived plan can start. The workflow cancels a review run of a moved card. It does not stop the process of an author that already works.
 - Unarchive brings back only the plan. The cards stay in `archived`, because Kartaro does not keep their old statuses.
 - `project_plans` also returns the archived plans.
+- **Plan budget** (P-c145). Only the human can set or clear the cost and token limits with `Service::set_plan_budget`. Set them on a draft or an approved plan that is not archived. There is no project default. An empty limit does not stop runs.
+- The budget uses the same totals as plan progress: the planner and all plan cards. The final review card does not count. The cost limit counts only known cost. The token limit counts input and output tokens.
 - **A plan waits for other plans** (P-85). The table `plan_deps` has the plans that the human selected with `set_plan_waits`, for a draft or an approved plan. No agent starts a card of the plan before all those plans finish: the cards wait as with `waits_on` (rule 6).
   - The plans are in the same project and can have any state, but not `discarded`. A plan that is not approved holds the other plan. A discarded plan leaves `plan_deps`.
   - A plan is finished when all its cards are in `done` or `archived`. With worktrees, the workflow also waits until their code is in the base branch (rule 20).
