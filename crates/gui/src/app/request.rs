@@ -18,7 +18,7 @@ use kartaro_core::forge::{CiState, Client, ForgeKind, ForgeSettings, NewRequest,
 use kartaro_core::journal::OrLog;
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::request::{self, OpenRequest, Opened};
-use kartaro_core::{Actor, CardRequest, RequestOf, RequestStart, db, dispatch, merge_check};
+use kartaro_core::{Actor, CardRequest, PlanReviewState, RequestOf, RequestStart, db, dispatch, merge_check};
 
 use super::dialogs::DialogSpec;
 use super::merge::{count, option_menu};
@@ -53,6 +53,8 @@ pub(super) struct RequestForm {
     preview: Option<Result<Preview, String>>,
     failed: Option<CheckOutcome>,
     busy: bool,
+    /// The state of the final review of the plan (P-154).
+    plan_review: Option<PlanReviewState>,
 }
 
 impl RequestForm {
@@ -162,6 +164,10 @@ impl KartaroApp {
         let settings = start.settings.clone();
         let opened = start.open.as_ref().map(|q| q.target.clone());
         let (description, closes) = (start.description.clone(), start.closes.clone());
+        let plan_review = match of {
+            RequestOf::Plan(id) => self.svc.plan_review_state(id).or_log("read.plan_review_state"),
+            RequestOf::Card(_) => None,
+        };
         self.request_form = Some(RequestForm {
             mark: mark.clone(),
             stop: Arc::default(),
@@ -181,6 +187,7 @@ impl KartaroApp {
             preview: None,
             failed: None,
             busy: false,
+            plan_review,
         });
         let work = cx.background_executor().spawn(async move {
             let targets = merge::targets(&repo);
@@ -412,6 +419,14 @@ impl KartaroApp {
                     .child(outcome.tail.clone()),
             );
         }
+        let review_warning =
+            (matches!(form.of, RequestOf::Plan(_)) && form.plan_review != Some(PlanReviewState::Approved)).then(|| {
+                line(
+                    IconName::TriangleAlert.into(),
+                    theme::question_color(),
+                    "The final review of the plan is not approved. You can continue anyway.".into(),
+                )
+            });
         let other_target = form.default_branch.as_ref().is_some_and(|b| *b != form.target);
         if !form.start.closes.is_empty() && other_target {
             let text = format!("{} is not the default branch, so the merge can leave the issue open.", form.target);
@@ -481,6 +496,7 @@ impl KartaroApp {
             .gap_4()
             .py_1()
             .child(branches)
+            .children(review_warning)
             .child(summary)
             .children(fields)
             .child(div().text_xs().text_color(muted).child(format!(

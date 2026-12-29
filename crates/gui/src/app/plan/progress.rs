@@ -12,7 +12,7 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
 use kartaro_core::plan_graph::PlanGraph;
 use kartaro_core::timeline::{milestone, newest_first};
-use kartaro_core::{Actor, PlanProgress, PlanState, Service, Status, Task, age, db, now};
+use kartaro_core::{Actor, Concurrency, PlanProgress, PlanReviewState, PlanState, Service, Status, Task, age, db, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
 use super::graph::{Click as GraphClick, GraphLine, GraphNode};
@@ -23,6 +23,22 @@ use super::timeline::{ChartRow, Click, Place, chart, period};
 use crate::app::detail::segment;
 use crate::theme;
 use crate::theme::px;
+
+/// The text of the final review state of a plan (P-154).
+fn review_text(review: PlanReviewState, card_status: Option<Status>) -> &'static str {
+    match review {
+        PlanReviewState::NoReview => "The final review has not started.",
+        PlanReviewState::InProgress => "The final review is in progress.",
+        PlanReviewState::Approved => "The final review approved the plan.",
+        PlanReviewState::ChangesRequested if card_status == Some(Status::Todo) => {
+            "The reviewers asked for changes. A correction card is in progress."
+        }
+        PlanReviewState::ChangesRequested => {
+            "The reviewers asked for changes at the round limit. The plan waits for you."
+        }
+        PlanReviewState::Failed => "The final review failed. The plan waits for you.",
+    }
+}
 
 /// The cards and the plans that hold the card. `None` after its start: they do not stop it any more.
 fn waits_text(t: &Task) -> Option<String> {
@@ -121,6 +137,51 @@ impl KartaroApp {
         let summary = p.plan.summary.trim().to_string();
         let archive = (p.plan.state == PlanState::Approved).then(|| self.archive_button(p, true, cx));
         let waits = (!p.plan.archived && !p.finished()).then(|| self.plan_waits_menu(&p.plan, cx));
+        let workflow = self.current_workflow.as_ref().filter(|(key, _)| key == &p.plan.project).map(|(_, wf)| wf);
+        let can_edit_reviewers = workflow.is_some_and(|wf| wf.concurrency == Concurrency::Worktree)
+            && !p.plan.same_agent
+            && !p.plan.archived
+            && !p.finished();
+        let show_review = !p.plan.same_agent
+            && (can_edit_reviewers
+                || p.plan.shared_branch
+                || p.review_card.is_some()
+                || p.review != PlanReviewState::NoReview);
+        let review = show_review.then(|| {
+            let waiting = matches!(p.review, PlanReviewState::ChangesRequested | PlanReviewState::Failed);
+            let color = if waiting { theme::question_color() } else { muted };
+            let mut row = h_flex().flex_wrap().items_center().gap_2().child(section_label("Final review", cx)).child(
+                div()
+                    .text_xs()
+                    .text_color(color)
+                    .child(review_text(p.review, p.review_card.as_ref().map(|t| t.status))),
+            );
+            if p.review != PlanReviewState::NoReview
+                && let Some(card) = &p.review_card
+            {
+                let reference = card.reference.clone();
+                let title = card.title.clone();
+                row = row.child(
+                    Button::new(("plan-review-card", card.id as u64))
+                        .label(format!("Review card · {}", card.reference))
+                        .outline()
+                        .xsmall()
+                        .tooltip(title)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            let _ = this.open_reference(&reference, window, cx);
+                        })),
+                );
+            }
+            let mut section = v_flex().gap_1().child(row);
+            if can_edit_reviewers
+                && p.review == PlanReviewState::NoReview
+                && let Some(wf) = workflow
+            {
+                section =
+                    section.child(self.render_plan_final_reviewers(&p.plan.project, wf, p.plan.reviewers.as_ref(), cx));
+            }
+            section.into_any_element()
+        });
         let top = v_flex()
             .id("plan-progress-top")
             .flex_none()
@@ -217,6 +278,7 @@ impl KartaroApp {
                         .child(format!("The plan cannot merge now: {}", p.merge_blocked)),
                 )
             })
+            .children(review)
             .child(progress_bar(p, cx))
             .child(
                 h_flex()
@@ -582,6 +644,27 @@ impl KartaroApp {
 mod tests {
     use super::*;
     use crate::app::undo::tests::task;
+
+    #[test]
+    fn the_final_review_text_tells_when_it_waits_for_the_human() {
+        assert_eq!(review_text(PlanReviewState::NoReview, None), "The final review has not started.");
+        assert_eq!(review_text(PlanReviewState::InProgress, None), "The final review is in progress.");
+        assert_eq!(review_text(PlanReviewState::Approved, None), "The final review approved the plan.");
+        assert_eq!(
+            review_text(PlanReviewState::ChangesRequested, Some(Status::Todo)),
+            "The reviewers asked for changes. A correction card is in progress."
+        );
+        for status in [Some(Status::Review), None] {
+            assert_eq!(
+                review_text(PlanReviewState::ChangesRequested, status),
+                "The reviewers asked for changes at the round limit. The plan waits for you."
+            );
+        }
+        assert_eq!(
+            review_text(PlanReviewState::Failed, Some(Status::Review)),
+            "The final review failed. The plan waits for you."
+        );
+    }
 
     #[test]
     fn only_a_card_that_did_not_start_shows_what_it_waits_for() {

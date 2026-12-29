@@ -428,6 +428,10 @@ pub struct KartaroApp {
     plan_reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
     /// The "Reviewers" field of the "New card" dialog.
     new_reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
+    /// The "Final review" reviewers field of a plan (P-154).
+    plan_final_reviewer_picker: Entity<reviewer_picker::ReviewerPicker>,
+    /// The workflow of the project of the board. The renders run no SQL (G-67).
+    current_workflow: Option<(String, kartaro_core::Workflow)>,
     /// The workflow of the open card and its reviewers.
     detail_reviewers: Option<(kartaro_core::Workflow, kartaro_core::EffectiveReviewers)>,
     /// The models and the profiles that the agent CLIs gave (P-44).

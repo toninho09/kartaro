@@ -18,7 +18,8 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::{
-    Actor, CardBranch, CheckCommand, Concurrency, MergeOrder, RequestOf, RuleKind, Service, Status, TaskUpdate, db,
+    Actor, CardBranch, CheckCommand, Concurrency, MergeOrder, PlanReviewState, RequestOf, RuleKind, Service, Status,
+    TaskUpdate, db,
 };
 
 use super::dialogs::{DialogSpec, PendingDiscard};
@@ -108,6 +109,8 @@ pub(super) struct MergeForm {
     busy: bool,
     /// The number of the last calculation. An older result is not shown.
     seq: u64,
+    /// The state of the final review of the plan (P-154).
+    plan_review: Option<PlanReviewState>,
 }
 
 /// A button with a menu. Each option has a label and a value.
@@ -154,8 +157,11 @@ impl KartaroApp {
     pub(super) fn approve(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
         // Read the branch again: the board can be older than the database.
-        let branch =
-            self.svc.review_branches().or_log("read.review_branches").and_then(|mut list| list.remove(&task.id));
+        let branch = (!task.plan_review)
+            .then(|| {
+                self.svc.review_branches().or_log("read.review_branches").and_then(|mut list| list.remove(&task.id))
+            })
+            .flatten();
         if branch.is_none() {
             // The approval closes the task dialog, so edited fields ask first.
             if window.has_active_dialog(cx) && self.has_unsaved_changes(cx) {
@@ -267,6 +273,10 @@ impl KartaroApp {
         let checks = checks_of(&self.svc, of, &reference)
             .or_log("read.check_for_merge")
             .is_some_and(|(check, _)| check.is_some());
+        let plan_review = match of {
+            MergeOf::Plan(id) => self.svc.plan_review_state(id).or_log("read.plan_review_state"),
+            MergeOf::Card(_) => None,
+        };
         let message = merge::message(&title, &reference);
         let message = cx.new(|cx| InputState::new(window, cx).default_value(message));
         let spec = DialogSpec {
@@ -310,6 +320,7 @@ impl KartaroApp {
             started: Instant::now(),
             busy: false,
             seq: 0,
+            plan_review,
         });
         let work = cx.background_executor().spawn(async move {
             let (repo, card) = read;
@@ -598,6 +609,13 @@ impl KartaroApp {
         let mut ready = false;
         let mut conflict = false;
         let is_plan = matches!(form.target_of, MergeOf::Plan(_));
+        let review_warning = (is_plan && form.plan_review != Some(PlanReviewState::Approved)).then(|| {
+            line(
+                IconName::TriangleAlert.into(),
+                theme::question_color(),
+                "The final review of the plan is not approved. You can continue anyway.".into(),
+            )
+        });
         let next = match (is_plan, form.changes_rule) {
             (false, true) => "The card can go back to Todo, and the workflow starts the agent.",
             (false, false) => "The card can go back to Todo, but the stage \"Changes\" is off: no agent starts.",
@@ -762,6 +780,7 @@ impl KartaroApp {
                     .child(format!("{} {}", form.reference, form.title)),
             )
             .child(branches)
+            .children(review_warning)
             .child(summary)
             .children(other_base)
             .child(v_flex().gap_1p5().child(section_label("Type", cx)).child(kind).child(small(kind_text.into())))

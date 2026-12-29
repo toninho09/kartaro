@@ -541,7 +541,11 @@ impl KartaroApp {
         let (id, project_id) = (t.plan?, t.project_id);
         // The views of all the projects do not have the goals of all the plans.
         let tooltip = match self.project_plans.iter().find(|p| p.plan.id == id) {
+            Some(p) if t.plan_review => {
+                format!("Final review of Plan #{id}: {}", p.plan.goal.lines().next().unwrap_or_default())
+            }
             Some(p) => format!("Plan #{id}: {}", p.plan.goal.lines().next().unwrap_or_default()),
+            None if t.plan_review => format!("Final review of Plan #{id}"),
             None => format!("Plan #{id}"),
         };
         let hover = cx.theme().accent;
@@ -561,7 +565,11 @@ impl KartaroApp {
                 this.open_plan_of_card(id, project_id, window, cx);
             }))
             .child(Icon::new(gpui_kit_assets::IconName::ListOrdered).xsmall())
-            .child(div().font_family(cx.theme().mono_font_family.clone()).child(format!("#{id}")));
+            .child(div().font_family(cx.theme().mono_font_family.clone()).child(if t.plan_review {
+                format!("Review #{id}")
+            } else {
+                format!("#{id}")
+            }));
         Some(mark.into_any_element())
     }
 }
