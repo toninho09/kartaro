@@ -118,7 +118,7 @@ impl KartaroApp {
 
     fn review_row(&self, t: &Task, cx: &mut Context<Self>) -> Row {
         let (approve, request) = (t.reference.clone(), t.reference.clone());
-        let label = self.approve_label(&t.project, t.id);
+        let label = self.approve_label(&t.project, t.id, t.plan_review);
         let request = Button::new(("review-request", t.id as u64))
             .label("Request changes")
             .ghost()

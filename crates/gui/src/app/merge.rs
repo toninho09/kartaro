@@ -281,8 +281,13 @@ impl KartaroApp {
         let (plan_review, plan_final_review) = match of {
             MergeOf::Plan(id) => {
                 let review = self.svc.plan_review_state(id).or_log("read.plan_review_state");
-                let final_review =
-                    self.svc.plan(id).or_log("read.plan").is_some_and(|plan| plan.shared_branch && !plan.same_agent);
+                let final_review = self.svc.plan(id).or_log("read.plan").is_some_and(|plan| {
+                    if !plan.shared_branch || plan.same_agent {
+                        return false;
+                    }
+                    let team = self.svc.team(&project).or_log("read.team").unwrap_or_default();
+                    !wf.card_reviewers(plan.reviewers.as_ref(), &team).is_empty()
+                });
                 (review, final_review)
             }
             MergeOf::Card(_) => (None, false),

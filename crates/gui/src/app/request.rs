@@ -87,11 +87,11 @@ impl KartaroApp {
     }
 
     /// The label of "Approve" for a card.
-    pub(super) fn approve_label(&self, project: &str, task_id: i64) -> SharedString {
-        let task = self.svc.task_by_id(task_id).or_log("read.task").flatten();
-        if task.as_ref().is_some_and(|task| task.plan_review) || !self.review_branches.contains_key(&task_id) {
+    pub(super) fn approve_label(&self, project: &str, task_id: i64, plan_review: bool) -> SharedString {
+        if plan_review || !self.review_branches.contains_key(&task_id) {
             return "Approve".into();
         }
+        let task = self.svc.task_by_id(task_id).or_log("read.task").flatten();
         let shared = task.is_some_and(|task| {
             self.svc.shared_plan_branch_of(&task.reference).or_log("read.shared_plan_branch").flatten().is_some()
         });
@@ -145,7 +145,8 @@ impl KartaroApp {
         let Some(Some(repo)) = self.svc.repo_path(&project).or_log("read.repo_path") else {
             return self.error("The repository folder does not exist.", cx);
         };
-        let base = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default().base_branch;
+        let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
+        let base = wf.base_branch.clone();
         let title = cx.new(|cx| InputState::new(window, cx).default_value(start.title.clone()));
         let body = cx.new(|cx| TextareaState::new(window, cx).auto_grow(5, 12));
         let spec = DialogSpec {
@@ -170,8 +171,13 @@ impl KartaroApp {
         let (plan_review, plan_final_review) = match of {
             RequestOf::Plan(id) => {
                 let review = self.svc.plan_review_state(id).or_log("read.plan_review_state");
-                let final_review =
-                    self.svc.plan(id).or_log("read.plan").is_some_and(|plan| plan.shared_branch && !plan.same_agent);
+                let final_review = self.svc.plan(id).or_log("read.plan").is_some_and(|plan| {
+                    if !plan.shared_branch || plan.same_agent {
+                        return false;
+                    }
+                    let team = self.svc.team(&project).or_log("read.team").unwrap_or_default();
+                    !wf.card_reviewers(plan.reviewers.as_ref(), &team).is_empty()
+                });
                 (review, final_review)
             }
             RequestOf::Card(_) => (None, false),

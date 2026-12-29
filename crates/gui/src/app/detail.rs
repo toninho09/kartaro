@@ -524,7 +524,7 @@ impl KartaroApp {
         if review {
             let approve_ref = t.reference.clone();
             let changes_ref = t.reference.clone();
-            let approve = self.approve_label(&t.project, t.id);
+            let approve = self.approve_label(&t.project, t.id, t.plan_review);
             actions = actions
                 .child(
                     Button::new("request-changes-task")
