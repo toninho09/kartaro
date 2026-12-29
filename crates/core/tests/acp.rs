@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 
 use kartaro_core::config::{self, RunMode};
 use kartaro_core::{
-    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, AlertSettings, Answer, CostKind, MemberDraft,
-    NewTask, PlanItem, PlanState, Question, QuestionOption, Rule, RunState, Service, SessionOwner, Status, TalkAnswer,
-    TalkQuestion, TaskUpdate, Workflow, acp, dispatch,
+    AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, AlertSettings, Answer, Concurrency, CostKind,
+    MemberDraft, NewTask, PlanItem, PlanState, Question, QuestionOption, Rule, RunState, Service, SessionOwner, Status,
+    TalkAnswer, TalkQuestion, TaskUpdate, Workflow, acp, dispatch,
 };
 use serde_json::json;
 
@@ -380,6 +380,30 @@ fn a_run_waits_for_a_message_and_fails_when_the_human_closes_it() {
     let ended = b.svc.run(run).unwrap();
     assert_eq!(ended.state, RunState::Failed);
     assert!(ended.reason.contains("did not finish the card"), "{}", ended.reason);
+}
+
+#[test]
+fn the_conversation_tells_when_the_worktree_setup_runs() {
+    let mut b = Board::new("run-setup");
+    let repo = b.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [&["init", "-q", "-b", "main"][..], &["commit", "-q", "--allow-empty", "-m", "one"]] {
+        let identity = ["-c", "user.email=a@b.c", "-c", "user.name=a"];
+        let done = std::process::Command::new("git").arg("-C").arg(&repo).args(identity).args(args).status();
+        assert!(done.unwrap().success(), "git {args:?}");
+    }
+    b.svc.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
+    b.svc.set_setup(&Actor::Human, "api", "exit 0", 60).unwrap();
+    let work = Rule { enabled: true, mode: Some(RunMode::Acp), prompt: "boom".into(), choice: AgentChoice::of("fake") };
+    let workflow = Workflow { work, concurrency: Concurrency::Worktree, ..Default::default() };
+    b.svc.set_workflow(&Actor::Human, "api", workflow).unwrap();
+    let mut dispatcher = dispatch::Dispatcher::new(b.dir.clone(), "true".into(), false, None);
+    let run = dispatcher.tick(&mut b.svc, &b.config).started[0].0.id;
+    exec_run(&b, run).join().unwrap();
+    let id = b.svc.last_session(SessionOwner::Run(run)).unwrap().unwrap().id;
+    let events = b.events(id);
+    let at = |text: &str| events.find(text).unwrap_or_else(|| panic!("no {text}: {events}"));
+    assert!(at(r#""on":true"#) < at(r#""on":false"#), "{events}");
 }
 
 #[test]

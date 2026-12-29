@@ -46,6 +46,12 @@ pub(crate) fn write_failure(events: &Path, output: &str) -> std::io::Result<()> 
     platform::open_log(events)?.write_all(lines.as_bytes())
 }
 
+/// Tells the conversation that the setup of its worktree starts (`on`) or ends.
+pub(crate) fn write_setup(events: &Path, on: bool) -> std::io::Result<()> {
+    let line = format!("{}\n", json!({"kind": "worktree_setup", "on": on, "at": crate::now()}));
+    platform::open_log(events)?.write_all(line.as_bytes())
+}
+
 /// The end of the first message to an agent with the tools in its own settings. It can have another question
 /// tool, which fails in a conversation. The conversation does not show this text.
 const ASK_HINT: &str = "To ask the human a question in this conversation, use only the Kartaro tool `ask_in_chat`. \

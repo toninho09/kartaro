@@ -386,6 +386,7 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 **Setup of a worktree** (P-64). `setup_command` (empty = no setup) and `setup_timeout_s` (1 to 3600, default 600) of the project. `set_setup` changes them.
 
 - The process of the run executes the command in the worktree before the agent starts. `KARTARO_REPO` has the folder of the repository, for example `cp "$KARTARO_REPO/.env" . && npm ci`.
+- An ACP conversation with no messages shows `Running the worktree setup…` during the command, not `The agent starts…`.
 - It runs one time in each worktree. The file `kartaro-setup` in the git folder of the worktree has the command that passed. Another command runs again.
 - A failure ends the run as `failed`, with the reason `setup failed (exit <code>, <n> s)`. The work log of the card gets the last 40 lines of the output. "Try again" runs the setup again.
 - The setup does not use the time limit of the agent. A stop of the run ends the setup.

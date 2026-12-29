@@ -73,9 +73,10 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
         Ok(r) => !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at,
         Err(e) => deleted(&e),
     };
+    let talk = svc.last_session(SessionOwner::Run(id))?.filter(|s| s.acp).map(|s| s.id);
     let setup = match (&run.folder, &run.branch) {
         (Some(folder), Some(_)) => {
-            set_up(svc, home, &run.project, Path::new(folder), run.in_background(), || stopped(svc))
+            set_up(svc, home, &run.project, Path::new(folder), run.in_background(), talk, || stopped(svc))
         }
         _ => Ok(Some(CheckOutcome { passed: true, ..Default::default() })),
     };
@@ -200,7 +201,7 @@ pub(super) fn set_up_session(svc: &mut Service, home: &Path, s: &AgentSession, b
     let reference = svc.task_by_id(task).map_err(|e| e.to_string())?.ok_or("the card does not exist")?.reference;
     // A new start or a deleted card closes the conversation.
     let stop = || !svc.last_session(s.owner).is_ok_and(|l| l.is_some_and(|l| l.id == s.id));
-    let setup = set_up(svc, home, &s.project, &s.folder, background, stop);
+    let setup = set_up(svc, home, &s.project, &s.folder, background, s.acp.then_some(s.id), stop);
     save_setup(svc, &reference, setup)
 }
 
@@ -211,6 +212,7 @@ fn set_up(
     project: &str,
     folder: &Path,
     background: bool,
+    talk: Option<i64>,
     stop: impl Fn() -> bool,
 ) -> Result<Option<CheckOutcome>, Error> {
     let Some(command) = svc.setup_for(project)? else {
@@ -221,7 +223,17 @@ fn set_up(
         println!("kartaro: setup of the worktree: {}", command.0);
     }
     let sandbox = svc.project_sandbox(project)?.map(|s| s.policy(folder, "", home, Some(&repo))).transpose()?;
-    one_setup(home, &repo, folder, &command, sandbox.as_ref(), stop)
+    // The conversation shows why the agent does not start yet.
+    let events = talk.map(|id| crate::acp::events_path(home, id));
+    let show = |on| {
+        events.iter().for_each(|path| {
+            crate::acp::write_setup(path, on).or_log("acp.events");
+        })
+    };
+    show(true);
+    let outcome = one_setup(home, &repo, folder, &command, sandbox.as_ref(), stop);
+    show(false);
+    outcome
 }
 
 /// Runs `worktree::set_up` in one process at a time for each worktree: the reviewers of a card can start

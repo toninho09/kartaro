@@ -36,7 +36,11 @@ impl Render for Conversation {
         let empty = self.log.items.is_empty();
         let muted = cx.theme().muted_foreground;
         let body = if empty {
-            let text = if self.running() { "The agent starts…" } else { "The conversation has no messages." };
+            let text = match (self.running(), self.log.preparing) {
+                (true, true) => "Running the worktree setup…",
+                (true, false) => "The agent starts…",
+                (false, _) => "The conversation has no messages.",
+            };
             div().p_4().text_sm().text_color(muted).child(text).into_any_element()
         } else {
             list(self.list.clone(), cx.processor(|this, ix, _, cx| this.render_item(ix, cx)))
