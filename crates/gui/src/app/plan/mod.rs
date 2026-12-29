@@ -5,6 +5,7 @@
 
 mod archive;
 mod budget;
+mod change;
 mod goal;
 mod graph;
 mod list;
@@ -30,7 +31,9 @@ use kartaro_core::config::{NotificationKind, RunMode};
 use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
-use kartaro_core::{AcpRequestKind, Actor, Plan, PlanState, SessionOwner, connect, db, dispatch, run};
+use kartaro_core::{
+    AcpRequestKind, Actor, Plan, PlanChange, PlanChangeState, PlanState, SessionOwner, connect, db, dispatch, run,
+};
 
 use super::KartaroApp;
 use crate::theme;
@@ -273,10 +276,42 @@ impl KartaroApp {
             Some(id) => self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default(),
             None => Vec::new(),
         };
+        self.reload_plan_changes();
         // The charts are on the screen of the tab "Plans" only.
         if self.plans_open() {
             self.load_plan_timelines();
         }
+    }
+
+    /// Reads the change proposals and requests of the approved plans. A new proposal sends a notification.
+    fn reload_plan_changes(&mut self) {
+        self.approved_plans = self.svc.approved_plans().or_log("read.approved_plans").unwrap_or_default();
+        self.plan_changes.clear();
+        self.plan_change_requests.clear();
+        self.plan_change_refusals.clear();
+        let mut pending: Vec<(Plan, PlanChange)> = Vec::new();
+        for plan in &self.approved_plans {
+            match self.svc.plan_change(plan.id) {
+                Ok(Some(change)) if change.state == PlanChangeState::Pending => pending.push((plan.clone(), change)),
+                Ok(Some(change)) if change.state == PlanChangeState::Refused => {
+                    self.plan_change_refusals.insert(plan.id, change.comment);
+                }
+                _ => {}
+            }
+            if let Ok(Some(request)) = self.svc.plan_change_request(plan.id) {
+                self.plan_change_requests.insert(plan.id, request);
+            }
+        }
+        let key_of = |plan: &Plan, change: &PlanChange| format!("plan_change:{}:{}", plan.id, change.revision);
+        let new = self.alerts.plan_changes.update(pending.iter().map(|(plan, change)| key_of(plan, change)));
+        for (plan, change) in pending {
+            if new.contains(&key_of(&plan, &change)) {
+                let title = notice::plan_change_title(&plan.project, plan.id);
+                self.notify_if(NotificationKind::PlanChange, title, change.reason.clone());
+            }
+            self.plan_changes.insert(plan.id, change);
+        }
+        self.plan_change_errors.retain(|id, _| self.plan_changes.contains_key(id));
     }
 
     pub(in crate::app) fn load_plan_timelines(&mut self) {
@@ -295,35 +330,82 @@ impl KartaroApp {
         let (muted, border, card) = (theme.muted_foreground, theme.border, theme.background);
         let danger = theme.danger;
         let plans = self.waiting_plans().filter(|p| self.in_view(&p.project));
-        plans
-            .map(|p| {
-                let id = p.id;
-                let ready = p.state == PlanState::Ready;
-                let (icon, color, text) = if ready {
-                    (
-                        Lucide::ListOrdered,
-                        theme::question_color(),
-                        match &p.asked {
-                            Some(_) => "You asked the agent for changes.".to_string(),
-                            None => format!("A draft of {} waits for you.", cards(p.items.len())),
-                        },
-                    )
-                } else {
-                    (Lucide::ListOrdered, danger, format!("The plan failed: {}", p.reason))
-                };
-                let goal = p.goal.lines().next().unwrap_or_default().to_string();
-                let main = if ready {
-                    Button::new(("plan-open", id as u64))
-                        .label("Open")
-                        .primary()
-                        .on_click(cx.listener(move |this, _, window, cx| this.open_plan(id, PlanTab::Card, window, cx)))
-                } else {
-                    self.plan_retry_button(p, cx)
-                };
-                let over =
-                    (!ready && p.can_continue && p.chat.is_none()).then(|| self.plan_start_over_button(id, cx).small());
+        let mut items: Vec<AnyElement> =
+            plans
+                .map(|p| {
+                    let id = p.id;
+                    let ready = p.state == PlanState::Ready;
+                    let (icon, color, text) = if ready {
+                        (
+                            Lucide::ListOrdered,
+                            theme::question_color(),
+                            match &p.asked {
+                                Some(_) => "You asked the agent for changes.".to_string(),
+                                None => format!("A draft of {} waits for you.", cards(p.items.len())),
+                            },
+                        )
+                    } else {
+                        (Lucide::ListOrdered, danger, format!("The plan failed: {}", p.reason))
+                    };
+                    let goal = p.goal.lines().next().unwrap_or_default().to_string();
+                    let main = if ready {
+                        Button::new(("plan-open", id as u64)).label("Open").primary().on_click(
+                            cx.listener(move |this, _, window, cx| this.open_plan(id, PlanTab::Card, window, cx)),
+                        )
+                    } else {
+                        self.plan_retry_button(p, cx)
+                    };
+                    let over = (!ready && p.can_continue && p.chat.is_none())
+                        .then(|| self.plan_start_over_button(id, cx).small());
+                    h_flex()
+                        .id(("plan", id as u64))
+                        .flex_none()
+                        .w_full()
+                        .gap_3()
+                        .px_4()
+                        .py_3()
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_color(border)
+                        .bg(card)
+                        .child(Icon::new(icon).small().text_color(color))
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .truncate()
+                                        .child(format!("Plan for {}: {goal}", p.project)),
+                                )
+                                .child(div().text_xs().text_color(muted).child(text)),
+                        )
+                        .when(!ready, |d| {
+                            d.child(Button::new(("plan-discard", id as u64)).label("Discard").ghost().small().on_click(
+                                cx.listener(move |this, _, window, cx| this.ask_discard_plan(id, window, cx)),
+                            ))
+                        })
+                        .children(over)
+                        .child(main.small())
+                        .into_any_element()
+                })
+                .collect();
+        // The change proposals of approved plans wait here too (P-c150).
+        for p in &self.approved_plans {
+            let Some(change) = self.plan_changes.get(&p.id) else { continue };
+            if !self.in_view(&p.project) {
+                continue;
+            }
+            let id = p.id;
+            let key = p.project.clone();
+            let goal = p.goal.lines().next().unwrap_or_default().to_string();
+            let text = format!("A change to plan #{id} waits for you: {}", change.reason);
+            let open_key = key.clone();
+            items.push(
                 h_flex()
-                    .id(("plan", id as u64))
+                    .id(("plan-change", id as u64))
                     .flex_none()
                     .w_full()
                     .gap_3()
@@ -333,7 +415,7 @@ impl KartaroApp {
                     .border_1()
                     .border_color(border)
                     .bg(card)
-                    .child(Icon::new(icon).small().text_color(color))
+                    .child(Icon::new(Lucide::ListOrdered).small().text_color(theme::question_color()))
                     .child(
                         v_flex()
                             .flex_1()
@@ -343,22 +425,23 @@ impl KartaroApp {
                                     .text_sm()
                                     .font_weight(FontWeight::MEDIUM)
                                     .truncate()
-                                    .child(format!("Plan for {}: {goal}", p.project)),
+                                    .child(format!("Plan for {key}: {goal}")),
                             )
                             .child(div().text_xs().text_color(muted).child(text)),
                     )
-                    .when(!ready, |d| {
-                        d.child(
-                            Button::new(("plan-discard", id as u64)).label("Discard").ghost().small().on_click(
-                                cx.listener(move |this, _, window, cx| this.ask_discard_plan(id, window, cx)),
-                            ),
-                        )
-                    })
-                    .children(over)
-                    .child(main.small())
-                    .into_any_element()
-            })
-            .collect()
+                    .child(Button::new(("plan-change-open", id as u64)).label("Open").primary().small().on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            if let Some(project) = this.projects.iter().find(|p| p.key == open_key) {
+                                let project_id = project.id;
+                                this.open_project(project_id, window, cx);
+                            }
+                            this.show_plans(Some(id), cx);
+                        }),
+                    ))
+                    .into_any_element(),
+            );
+        }
+        items
     }
 }
 

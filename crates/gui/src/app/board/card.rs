@@ -430,6 +430,9 @@ pub(super) fn card(
                             if t.children.0 < t.children.1 {
                                 parts.push("Waits on its subtasks".to_string());
                             }
+                            if let Some(hold) = &t.plan_change_hold {
+                                parts.push(hold.clone());
+                            }
                             let waits =
                                 if parts.is_empty() { "Waits on another task".to_string() } else { parts.join(". ") };
                             d.child(

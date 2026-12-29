@@ -373,6 +373,11 @@ impl KartaroApp {
             plan_page: None,
             guide: Default::default(),
             project_plans: Vec::new(),
+            approved_plans: Vec::new(),
+            plan_changes: Default::default(),
+            plan_change_requests: Default::default(),
+            plan_change_refusals: Default::default(),
+            plan_change_errors: Default::default(),
             plan_updating: None,
             plan_timelines: Default::default(),
             plans_view: None,
@@ -764,6 +769,49 @@ impl KartaroApp {
                             _ => plan::PlansMode::Stages,
                         };
                         this.show_plan_mode(mode, cx);
+                    }
+                }
+                "plan-change" | "plan-change-request" | "plan-change-working" | "plan-change-error" => {
+                    let pending: Vec<i64> = this.plan_changes.keys().copied().collect();
+                    let plan_id = match target.as_str() {
+                        "plan-change-working" => this
+                            .approved_plans
+                            .iter()
+                            .find(|p| {
+                                this.plan_change_requests.get(&p.id).is_some_and(|r| {
+                                    matches!(
+                                        r.state,
+                                        kartaro_core::PlanChangeRequestState::Queued
+                                            | kartaro_core::PlanChangeRequestState::Starting
+                                            | kartaro_core::PlanChangeRequestState::Running
+                                    )
+                                })
+                            })
+                            .map(|p| p.id),
+                        "plan-change-error" => pending.iter().max().copied(),
+                        "plan-change-request" => {
+                            this.approved_plans.iter().find(|p| !this.plan_changes.contains_key(&p.id)).map(|p| p.id)
+                        }
+                        _ => pending.iter().min().copied(),
+                    };
+                    if let Some(id) = plan_id {
+                        if let Some(plan) = this.approved_plans.iter().find(|p| p.id == id).cloned()
+                            && this.project().map(|p| p.key.as_str()) != Some(plan.project.as_str())
+                            && let Some(project) = this.projects.iter().find(|p| p.key == plan.project)
+                        {
+                            let project_id = project.id;
+                            this.open_project(project_id, window, cx);
+                        }
+                        this.show_plans(Some(id), cx);
+                        match target.as_str() {
+                            "plan-change-request" => this.open_plan_change_request(id, None, window, cx),
+                            "plan-change-error" => {
+                                if let Some(change) = this.plan_changes.get(&id).cloned() {
+                                    this.answer_plan_change(id, change.revision, "Approved.", true, cx);
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 "plans-timeline" => {

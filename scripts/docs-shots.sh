@@ -84,6 +84,10 @@ run_captures() {
         capture plan-progress --project checkout --open plan-progress
         capture plan-timeline --project checkout --open plan-timeline
         capture plan-graph --project checkout --open plan-graph
+        capture plan-change --project checkout --open plan-change
+        capture plan-change-request --project checkout --open plan-change-request
+        capture plan-change-working --project checkout --open plan-change-working
+        capture plan-change-error --project web --open plan-change-error
         capture costs --open costs
         capture schedules --open schedules
         capture schedules-month --open schedules-month

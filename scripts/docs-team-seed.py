@@ -166,6 +166,13 @@ PLAN_E_ITEMS = [
 ]
 
 
+def change_card(title, waits=(), tags=(), priority=None, steps=(), description=""):
+    # A card of a proposal. A wait is a card reference or an int: the position of a new card, from 1.
+    return {"title": title, "description": description, "steps": list(steps), "tags": list(tags),
+            "priority": priority, "waits_on": [{"card": w} if isinstance(w, str) else {"new": w} for w in waits],
+            "member": None, "reviewers": None}
+
+
 def insert_plan(project, goal, items, agent, state, created, updated, *, summary="", revision=1, edits=None, previous=()):
     cur.execute(
         "INSERT INTO plans (project_id, goal, agent, state, items, revision, created_at, updated_at, summary, edits, previous, model, effort) \
@@ -270,6 +277,44 @@ for i, it in enumerate(PLAN_D_ITEMS, 1):
     status = "done" if i <= 3 else "todo" if i <= 5 else "backlog"
     card(WEB, 3 + i, it["title"], status, owner="pi" if i <= 3 else None, created_by="human", tags=it["tags"], plan=(PLAN_D, i), created=ago(days=5),
          status_at=ago(days=4, hours=3 * i) if status == "done" else None)
+
+# The change proposals of the approved plans (P-c150). One waits in checkout; the one in web changes a done card.
+checkout8 = PLAN_A_ITEMS[7]
+checkout12 = PLAN_A_ITEMS[11]
+before_a = {
+    "checkout#8": change_card(checkout8["title"], ["checkout#3"], checkout8["tags"], checkout8["priority"], checkout8["steps"], checkout8["description"]),
+    "checkout#12": change_card(checkout12["title"], ["checkout#10", "checkout#11"], checkout12["tags"], checkout12["priority"], checkout12["steps"], checkout12["description"]),
+}
+ops_a = [
+    {"op": "create", "card": change_card("Reconcile the refunds at midnight", ["checkout#7"], ["payments"], None,
+                                          ["Match each refund with its intent", "Report the differences"],
+                                          "The nightly job compares each refund with its intent and reports the differences.")},
+    {"op": "change", "reference": "checkout#8", "card": change_card("Delete expired intents in the nightly job", ["checkout#3"], ["payments", "infra"], 1,
+                                                                      ["Write the query", "Run it once at night", "Log the deleted intents"],
+                                                                      "The job deletes the intents with status `requires_payment_method` after 24 hours.")},
+    {"op": "remove", "reference": "checkout#12"},
+]
+cur.execute("INSERT INTO plan_changes (plan_id, revision, author, source_id, source, reason, operations, before, state, comment) "
+            "VALUES (?, 1, 'claude-code', NULL, NULL, ?, ?, ?, 'pending', '')",
+            (PLAN_A, "The refund needs its own nightly reconciliation, and the rollout card leaves this plan.",
+             json.dumps(ops_a), json.dumps(before_a)))
+cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'checkout#8', 0), (?, ?, 'checkout#12', 0)",
+            (PLAN_A, T[8], PLAN_A, T[12]))
+# A request in progress in plan C.
+cur.execute("INSERT INTO plan_change_requests (plan_id, text, refusal, state, error, claimed_at) VALUES (?, ?, '', 'running', '', ?)",
+            (PLAN_C, "The settlement report needs a card for the monthly close.", ago(minutes=3)))
+# A proposal in web changes a done card. The approval fails with the card reference and the reason.
+web6 = PLAN_D_ITEMS[2]
+cur.execute("SELECT id FROM tasks WHERE project_id = ? AND number = 6", (WEB,))
+web6_id = cur.fetchone()[0]
+before_d = {"web#6": change_card(web6["title"], ["web#4"], web6["tags"], web6["priority"], web6["steps"], web6["description"])}
+ops_d = [{"op": "change", "reference": "web#6",
+          "card": change_card("Show the wishlist in the account menu and the checkout", ["web#4"], web6["tags"], web6["priority"], web6["steps"], web6["description"])}]
+cur.execute("INSERT INTO plan_changes (plan_id, revision, author, source_id, source, reason, operations, before, state, comment) "
+            "VALUES (?, 1, 'pi', NULL, NULL, ?, ?, ?, 'pending', '')",
+            (PLAN_D, "The customers also need the wishlist at the checkout.", json.dumps(ops_d), json.dumps(before_d)))
+cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'web#6', 0)",
+            (PLAN_D, web6_id))
 
 # The cards that are not from a plan.
 T[13] = card(P, 13, "Fix the race in the cart merge", "review", owner="claude-code", created_by="support", priority=1, tags=["cart", "bug"],

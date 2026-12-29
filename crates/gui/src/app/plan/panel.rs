@@ -502,7 +502,7 @@ fn lines(item: &PlanItem, all: &[PlanItem]) -> Vec<String> {
 }
 
 /// The lines that are only in `before`, then the lines that are only in `after`.
-fn diff_lines(before: &[String], after: &[String], cx: &gpui::App) -> AnyElement {
+pub(super) fn diff_lines(before: &[String], after: &[String], cx: &gpui::App) -> AnyElement {
     let row = |sign: &'static str, text: &String, color: Hsla| {
         h_flex()
             .items_start()

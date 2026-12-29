@@ -583,6 +583,15 @@ impl Service {
         )
     }
 
+    /// The approved plans that are not archived, newest first. The GUI reads the change proposals of these plans.
+    pub fn approved_plans(&self) -> Result<Vec<Plan>, Error> {
+        load_plans(
+            &self.conn,
+            "l.id > ?1 AND l.state = 'approved' AND l.archived_at IS NULL AND p.archived = 0 ORDER BY l.id DESC",
+            0,
+        )
+    }
+
     /// The approved plans with all their cards finished, oldest first (G-154). A plan needs a card in
     /// `done`: a plan with only archived cards is not complete.
     pub fn finished_plans(&self) -> Result<Vec<FinishedPlan>, Error> {
