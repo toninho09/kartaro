@@ -558,6 +558,11 @@ impl Service {
         Ok(found.collect())
     }
 
+    /// The active plan budget notices for the local GUI.
+    pub fn plan_budget_notices(&self) -> Result<Vec<(String, String, String)>, Error> {
+        Ok(self.spent_plan_budgets()?.into_iter().map(|f| (f.key, f.title, f.body)).collect())
+    }
+
     fn spent_plan_budgets(&self) -> Result<Vec<Found>, Error> {
         let mut found = Vec::new();
         for project in self.list_projects()? {

@@ -254,6 +254,17 @@ fn new_tasks(items: &[PlanItem], status: Status) -> Result<Vec<NewTask>, Error> 
         .collect()
 }
 
+fn write_plan_budget(conn: &Connection, id: i64, cents: Option<i64>, tokens: Option<i64>) -> Result<(), Error> {
+    if [cents, tokens].into_iter().flatten().any(|limit| limit <= 0) {
+        return Err(Error::Invalid("plan budget limits must be positive".into()));
+    }
+    conn.execute(
+        "UPDATE plans SET cost_limit_cents = ?1, token_limit = ?2, updated_at = ?3 WHERE id = ?4",
+        params![cents, tokens, now(), id],
+    )?;
+    Ok(())
+}
+
 /// Adds a card to an approved plan. The approval of its last merge is not valid anymore.
 pub(super) fn add_card(
     tx: &Transaction,
@@ -696,6 +707,20 @@ impl Service {
         status: Status,
         same_agent: bool,
     ) -> Result<Vec<Task>, Error> {
+        self.approve_plan_with_budget(actor, id, summary, items, (status, same_agent), None)
+    }
+
+    /// Creates the cards and sets the optional budget in the same transaction.
+    /// No budget argument keeps the saved limits.
+    pub fn approve_plan_with_budget(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        summary: &str,
+        items: &[PlanItem],
+        (status, same_agent): (Status, bool),
+        budget: Option<(Option<i64>, Option<i64>)>,
+    ) -> Result<Vec<Task>, Error> {
         need_human(actor)?;
         if !matches!(status, Status::Backlog | Status::Todo) {
             return Err(Error::Invalid("a plan creates cards in backlog or todo".into()));
@@ -706,6 +731,9 @@ impl Service {
         let plan = load_plan(&tx, id)?;
         if plan.state != PlanState::Ready {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        }
+        if let Some((cents, tokens)) = budget {
+            write_plan_budget(&tx, id, cents, tokens)?;
         }
         let project = find_project(&tx, &plan.project)?.id;
         let workflow = service_workflow::load_workflow(&tx, project)?;
@@ -836,18 +864,12 @@ impl Service {
         token_limit: Option<i64>,
     ) -> Result<Plan, Error> {
         need_human(actor)?;
-        if [cost_limit_cents, token_limit].into_iter().flatten().any(|limit| limit <= 0) {
-            return Err(Error::Invalid("plan budget limits must be positive".into()));
-        }
         let tx = self.write()?;
         let plan = load_plan(&tx, id)?;
         if plan.archived || !(plan.state.open() || plan.state == PlanState::Approved) {
             return Err(Error::Invalid(format!("plan {id} is not a draft or an active approved plan")));
         }
-        tx.execute(
-            "UPDATE plans SET cost_limit_cents = ?1, token_limit = ?2, updated_at = ?3 WHERE id = ?4",
-            params![cost_limit_cents, token_limit, now(), id],
-        )?;
+        write_plan_budget(&tx, id, cost_limit_cents, token_limit)?;
         record(&tx, "plan.changed", find_project(&tx, &plan.project)?.id, None)?;
         let plan = load_plan(&tx, id)?;
         tx.commit()?;

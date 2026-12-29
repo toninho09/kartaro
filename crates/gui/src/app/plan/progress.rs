@@ -130,6 +130,7 @@ impl KartaroApp {
     }
 
     pub(super) fn render_plan_progress(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
+        let budget = self.render_plan_budget(p, cx);
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
         let (column_bg, radius) = (theme.muted.opacity(0.5), theme.radius_lg);
@@ -289,6 +290,7 @@ impl KartaroApp {
                     .child(div().flex_1())
                     .children(p.spent.text()),
             )
+            .child(budget)
             .when(!summary.is_empty(), |d| {
                 d.child(section_label("Decisions for all the cards", cx)).child(
                     div().text_sm().child(

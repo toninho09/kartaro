@@ -488,6 +488,31 @@ fn only_the_human_sets_the_plan_budget() {
 }
 
 #[test]
+fn approval_saves_the_budget_with_the_cards() {
+    let mut s = setup();
+    let id = s.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("pi")).unwrap().id;
+    let items = [item("a", &[])];
+    s.propose_plan(&agent(), id, None, &items).unwrap();
+    s.set_plan_budget(&Actor::Human, id, Some(50), None).unwrap();
+
+    let mut invalid = items.clone();
+    invalid[0].member = Some(-1);
+    assert!(
+        s.approve_plan_with_budget(&Actor::Human, id, "", &invalid, (Status::Todo, false), Some((None, Some(100))))
+            .is_err()
+    );
+    let ready = s.plan(id).unwrap();
+    assert_eq!((ready.state, ready.cost_limit_cents, ready.token_limit), (PlanState::Ready, Some(50), None));
+
+    s.approve_plan_with_budget(&Actor::Human, id, "", &items, (Status::Todo, false), Some((None, Some(100)))).unwrap();
+    let approved = s.plan(id).unwrap();
+    assert_eq!(
+        (approved.state, approved.cost_limit_cents, approved.token_limit),
+        (PlanState::Approved, None, Some(100))
+    );
+}
+
+#[test]
 fn a_new_card_goes_in_an_approved_plan() {
     let mut s = setup();
     let id = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;

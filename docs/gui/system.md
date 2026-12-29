@@ -43,6 +43,7 @@ Settings → Notifications → "Notifications" turns them all off (`[gui] notifi
 | `schedule_failed` | The agent of a schedule failed. |
 | `plan_failed` | The agent stopped before it sent a plan. |
 | `day_budget` | A project reached its budget of today (P-55). One time for each project and day. |
+| `plan_budget` | A plan reaches a cost or token limit (G-c147). |
 | `usage_limit` | The CLI of a run is at its usage limit (P-56). The run waits, or the reserve agent continues it (P-95). One time for each CLI and time. |
 | `card_conflict` | Two cards change the same files (P-59). One time for each pair, until the GUI stops. |
 | `request_problem` | The CI of a pull request failed, a person asks for changes, there is a conflict, or the server closed it (P-93). One time for each problem. |
@@ -111,7 +112,7 @@ For `open <reference>`, the GUI shows the board window when it is hidden (G-15),
 Builds with the `screenshot` feature can save a PNG of the window. On macOS, GPUI draws the frame to an image (`Window::render_to_image`), so the screen recording permission is not necessary. On Linux, `crates/gui/src/x11_shot.rs` reads the window from the X server (T-18).
 
 - `cmd-shift-s` saves `screenshots/kartaro-<unix time>.png` in the current directory and shows a notification.
-- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|git-server|issues|request|plan|plan-page|plan-page-graph|plan-progress|plan-timeline|plan-graph|plan-revert|plans|plans-timeline|costs|chats|chat|schedules|schedules-month|schedules-week|schedule|agents|new-project|help|quick-add|my-tasks|waiting|review|switcher|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
+- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|git-server|issues|request|plan|plan-page|plan-page-graph|plan-approval|plan-progress|plan-timeline|plan-graph|plan-revert|plans|plans-timeline|costs|chats|chat|schedules|schedules-month|schedules-week|schedule|agents|new-project|help|quick-add|my-tasks|waiting|review|switcher|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits. It does not send `show` to an open GUI (G-74). `<id>@<path>` opens the task and shows the image `path` of its code round large. With `quick-add`, the capture takes the quick-add window.
 - `make shot`, `make docs-shots`: see [development.md](../development.md#screenshots).
 
 ## Start time

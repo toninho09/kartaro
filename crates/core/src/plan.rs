@@ -284,6 +284,14 @@ pub struct PlanProgress {
 }
 
 impl PlanProgress {
+    /// The budget reason when the plan is at a limit and is not archived.
+    pub fn budget_hold(&self) -> Option<String> {
+        if self.plan.archived {
+            return None;
+        }
+        self.spent.over(self.plan.cost_limit_cents.unwrap_or_default(), self.plan.token_limit.unwrap_or_default())
+    }
+
     /// The finished cards and all the cards. A deleted card does not count.
     pub fn done(&self) -> (usize, usize) {
         let cards = self.cards.iter().flatten();
