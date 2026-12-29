@@ -22,6 +22,7 @@ const IDLE_SECS: i64 = 30;
 pub(super) struct Alerts {
     plans: Seen<i64>,
     pub(super) failed_plans: Seen<i64>,
+    pub(super) plan_changes: Seen<String>,
     budgets: Seen<String>,
     plan_budgets: Seen<String>,
     limits: Seen<String>,

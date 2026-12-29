@@ -45,6 +45,14 @@ fn waits_text(t: &Task) -> Option<String> {
     if !t.waiting || !matches!(t.status, Status::Backlog | Status::Todo) {
         return None;
     }
+    if let Some(hold) = &t.plan_change_hold {
+        let mut chars = hold.chars();
+        let text = match chars.next() {
+            Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            None => String::new(),
+        };
+        return Some(text);
+    }
     let plans = t.waits_on_plans.iter().map(|id| format!("plan #{id}"));
     let waits: Vec<_> = t.waits_on.iter().cloned().chain(plans).collect();
     (!waits.is_empty()).then(|| format!("Waits for {}", waits.join(", ")))
@@ -183,10 +191,11 @@ impl KartaroApp {
             }
             section.into_any_element()
         });
+        let top_max = if self.plan_changes.contains_key(&p.plan.id) { px(720.) } else { px(260.) };
         let top = v_flex()
             .id("plan-progress-top")
             .flex_none()
-            .max_h(px(260.))
+            .max_h(top_max)
             .overflow_y_scroll()
             .gap_2()
             .px_4()
@@ -290,6 +299,7 @@ impl KartaroApp {
                     .child(div().flex_1())
                     .children(p.spent.text()),
             )
+            .children(self.render_plan_change(p, cx))
             .child(budget)
             .when(!summary.is_empty(), |d| {
                 d.child(section_label("Decisions for all the cards", cx)).child(
