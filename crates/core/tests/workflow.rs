@@ -1226,6 +1226,12 @@ fn a_fresh_start_uses_the_new_cli_of_the_card_its_mode_and_no_old_owner() {
     mv(&mut s, &agent("claude"), "api#1", Status::Doing);
     assert_eq!(s.task("api#1").unwrap().owner.as_deref(), Some("claude"));
     s.end_run(run.id, "x").unwrap();
+    // A usage limit for each CLI. "Start over" deletes only the limit of the new agent (P-56).
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    for agent in ["pi", "claude"] {
+        conn.execute("INSERT INTO agent_limits (agent, until) VALUES (?1, ?2)", (agent, now() + 3600)).unwrap();
+    }
+    drop(conn);
 
     // The human selects pi on the card. The run gets pi and its mode.
     let up = TaskUpdate { agent: Some(Some(AgentChoice::of("pi"))), ..Default::default() };
@@ -1233,6 +1239,7 @@ fn a_fresh_start_uses_the_new_cli_of_the_card_its_mode_and_no_old_owner() {
     s.retry_run(&Actor::Human, run.id, Some(&config)).unwrap();
     let over = s.run(run.id).unwrap();
     assert_eq!((over.state, over.choice.agent.as_str(), over.mode), (RunState::Queued, "pi", RunMode::Acp));
+    assert_eq!((s.agent_limit("pi").unwrap().is_some(), s.agent_limit("claude").unwrap().is_some()), (false, true));
     // A new conversation. The card has no owner, so pi can take it. The folder and the branch stay.
     assert!(s.last_session(owner).unwrap().is_none());
     assert_eq!(s.task("api#1").unwrap().owner, None);
@@ -1273,13 +1280,16 @@ fn a_fresh_start_uses_the_present_preset_of_the_member() {
 #[test]
 fn a_fresh_start_of_the_first_card_of_a_plan_calculates_its_agent_again() {
     let mut k = Kept::new("plan-over", false);
+    // claude has a default model, so the first run saves it.
+    k.config.agent_defaults.get_mut("claude").unwrap().model = "sonnet".into();
     mv(&mut k.s, &Actor::Human, "api#1", Status::Done);
     let r = one_agent_plan(&mut k.s, &["a", "b"]);
     let first = k.tick().unwrap();
-    assert_eq!((first.reference.as_str(), first.choice.text()), (r[0].as_str(), "claude".into()));
+    assert_eq!((first.reference.as_str(), first.choice.text()), (r[0].as_str(), "claude (sonnet)".into()));
     k.s.end_run(first.id, "x").unwrap();
 
-    // The defaults of claude change. The card has no agent: the fresh start gets them, not the old values of the run.
+    // The default model of claude changes. The card has no agent: the fresh start gets the present default,
+    // not the old values of the first run.
     k.config.agent_defaults.get_mut("claude").unwrap().model = "opus".into();
     k.s.retry_run(&Actor::Human, first.id, Some(&k.config)).unwrap();
     assert_eq!(k.s.run(first.id).unwrap().choice.text(), "claude (opus)");
