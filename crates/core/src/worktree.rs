@@ -29,6 +29,15 @@ pub fn base_error(repo: &Path, base: &str) -> Option<String> {
     (!base.is_empty() && !has_branch(repo, base)).then(|| format!("the base branch {base} does not exist"))
 }
 
+/// The commit of the base of the worktrees. An empty `base` is the `HEAD` of the repository.
+pub(crate) fn base_commit(repo: &Path, base: &str) -> Option<String> {
+    if base.is_empty() {
+        git(repo, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).map(|s| s.trim().to_string())
+    } else {
+        branch_commit(repo, base)
+    }
+}
+
 /// The git folder that all the worktrees of a repository share.
 pub(crate) fn git_dir(dir: &Path) -> Option<PathBuf> {
     let path = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;

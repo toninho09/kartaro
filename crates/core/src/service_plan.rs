@@ -84,8 +84,8 @@ pub(super) fn load_plan_context(conn: &Connection, task_id: i64) -> Result<Optio
         })
         .optional()?;
     let Some((id, position)) = link else { return Ok(None) };
-    let Plan { goal, summary, items, .. } = load_plan(conn, id)?;
-    let branch = service_merge::plan_branch(conn, id)?.map(|b| b.branch);
+    let Plan { goal, summary, items, shared_branch, .. } = load_plan(conn, id)?;
+    let branch = if shared_branch { None } else { service_merge::plan_branch(conn, id)?.map(|b| b.branch) };
     Ok(Some(PlanContext { id, goal, summary, position: position as usize, total: items.len(), branch }))
 }
 

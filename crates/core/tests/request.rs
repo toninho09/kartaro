@@ -664,3 +664,53 @@ fn a_card_of_a_plan_with_many_agents_merges_into_the_plan_branch() {
     assert!(merge::branch_commit(&b.repo, &plan_branch).is_some());
     assert!(!b.repo.join("p").exists());
 }
+
+#[test]
+fn a_plan_with_many_agents_has_one_request() {
+    let mut b = Bench::new("plan-shared-request", |s| s.on_problem = OnProblem::Agent);
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = ["p"].map(|title| PlanItem { title: title.into(), ..Default::default() });
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    rusqlite::Connection::open(b.dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .unwrap();
+    let run = b.d.tick(&mut b.s, &Config::default()).started.remove(0).0;
+    commit(Path::new(run.folder.as_ref().unwrap()), "p", "x\n");
+    b.s.end_run(run.id, "").unwrap();
+    let card = b.s.task(&run.reference).unwrap();
+    let to = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+    b.s.update_task(&Actor::Human, &run.reference, to).unwrap();
+    let e = b.s.can_request(RequestOf::Card(card.id)).unwrap_err().to_string();
+    assert_eq!(e, "the plan has the pull request");
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let sha = merge::branch_commit(&b.repo, &format!("kartaro/api-{}", card.number)).unwrap();
+    b.s.queue_plan_card(&Actor::Human, &run.reference, &sha).unwrap();
+    dispatch::exec_merges(&mut b.s, &b.dir, "api").unwrap();
+    assert_eq!(b.s.task(&run.reference).unwrap().status, Status::Done);
+
+    let of = RequestOf::Plan(id);
+    let start = b.s.can_request(of).unwrap();
+    assert_eq!(start.branch, plan_branch);
+    assert_eq!(start.card.branch, plan_branch);
+    assert!(start.card.folder.is_none());
+    assert_eq!(b.s.check_for_request(of).unwrap(), (None, None));
+    let new = NewRequest { branch: start.branch, target: "main".into(), title: start.title, ..Default::default() };
+    let order = OpenRequest { repo: b.repo.clone(), settings: start.settings, branch: start.card.branch, new };
+    let opened = request::open(&b.client, &order).unwrap();
+    let q = b.s.save_request(&Actor::Human, of, "main", false, &opened).unwrap();
+
+    let other = b.dir.join("other");
+    git(&b.dir, &["clone", "-q", "server.git", other.to_str().unwrap()]);
+    user(&other);
+    git(&other, &["checkout", "-q", "main"]);
+    git(&other, &["merge", "-q", "--no-ff", "-m", "merge", &format!("origin/{plan_branch}")]);
+    git(&other, &["push", "-q", "origin", "HEAD:main"]);
+    let main = git(&other, &["rev-parse", "HEAD"]);
+    std::fs::write(b.dir.join("mr"), merged(&main, &q.pushed)).unwrap();
+    dispatch::look_at_request(&mut b.s, &b.client, &q).unwrap();
+    let merged = b.s.last_merge("api", card.number).unwrap().unwrap();
+    assert!(merged.on_server);
+    assert_eq!(merged.target, "main");
+}
