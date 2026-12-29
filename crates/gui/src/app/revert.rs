@@ -1,4 +1,5 @@
 //! The revert dialog of a card in done (P-77) and of a merged plan (P-94).
+//! Doc: docs/gui/task-dialog/other.md
 
 use std::path::{Path, PathBuf};
 

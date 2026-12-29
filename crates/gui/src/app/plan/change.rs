@@ -1,4 +1,5 @@
 //! The change proposal of an approved plan (P-c150): ask for changes, see the difference, approve or refuse it.
+//! Doc: docs/gui/agents/plan-draft.md
 
 use std::rc::Rc;
 

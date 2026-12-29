@@ -1,4 +1,5 @@
 //! The merge dialog of a card in review (P-34, G-108) and of a plan with one agent (P-73).
+//! Doc: docs/gui/task-dialog/other.md
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -1,4 +1,5 @@
 //! The saved conversations of the agents (P-39).
+//! Doc: docs/business-rules/workflow/conversations.md
 
 use super::*;
 use crate::schedule::{hour_start, local_date, local_zone};

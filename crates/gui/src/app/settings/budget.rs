@@ -1,4 +1,5 @@
 //! The page Budget of the project settings (P-55, P-57, G-124).
+//! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};

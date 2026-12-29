@@ -1,4 +1,5 @@
 //! The page of a plan with cards (P-38): the progress, what needs the user and the stages with the real cards.
+//! Doc: docs/gui/agents/plan-progress.md
 
 use std::collections::HashMap;
 use std::rc::Rc;

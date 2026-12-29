@@ -1,5 +1,6 @@
 //! The page Team of a project (P-136): the members, the form of a member and the archived members.
 //! `team_memory.rs` has the memory of a member.
+//! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div};

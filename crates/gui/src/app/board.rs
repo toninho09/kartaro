@@ -1,4 +1,5 @@
 //! The board: seven columns of cards, drag and drop, the "new card" input and the empty state.
+//! Doc: docs/gui/layout/board.md
 
 use std::cell::Cell;
 use std::ops::Range;

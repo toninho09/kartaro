@@ -1,4 +1,5 @@
 //! The memory of one member on the page Team (P-137): the notes, their edit and the history.
+//! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Entity, SharedString, Window, div};

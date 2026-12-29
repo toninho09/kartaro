@@ -34,63 +34,28 @@ All the text that you read stays in your context. Find the place first, then rea
 - For code, call `codegraph_explore` first, with the exact names of the symbols and `maxFiles` from 3 to 5. Do not read again the source that it shows.
 - Do not read a full file of more than 300 lines. Find the line with `grep -n`, then read that range. This applies to `cat` and `sed` too.
 - Do not print many large files in one command.
-- In `docs/`, read the index, then only the file of your area.
+- In `docs/`, read only the file that the `//! Doc:` line names. With no code yet, run `grep -rn '<term>' docs/business-rules docs/gui`, or read the index of the area.
 - In `docs/decisions/`, each decision is in its own file `<ID>.md`. Find the file with the ID and read only that file.
 - For a diff, start with `git diff --stat`, then read one file at a time. A review still reads the full diff.
 - These limits are for text that you do not need. Read more when the change needs it.
 
 ## Map
 
+The entry points. To find the code of a feature, call `codegraph_explore`. Each module of a feature names its doc in a `//! Doc:` line: read only that file.
+
 | Path | Content |
 |---|---|
 | `crates/core/src/service.rs` | All reads, writes and business rules. Start here: it has the create, the claim and the delete of the tasks. `service_query.rs` has the reads, `service_update.rs` the changes, `service_rows.rs` the SQL rows. `service_{project,reviewers,question,attachment,code,comment,event,team,team_memory}.rs` have the other parts of the board. |
-| `crates/core/src/journal.rs` | The service log: errors, warnings and operations. |
 | `crates/core/src/model.rs` | Types: `Status`, `Task`, `TaskUpdate`, `Actor`. `model/`: questions, code rounds, activity, dates. |
 | `crates/core/src/db.rs` | Schema and migrations. |
-| `crates/core/src/backup.rs` | Daily copies of the database, restore. |
-| `crates/core/src/service_workflow.rs` | Rules of the workflow. `dispatch.rs` starts the agents (`dispatch/exec.rs` is the process of one run), `worktree.rs` makes the worktrees. |
-| `crates/core/src/filter.rs` | Search syntax → SQL. |
 | `crates/mcp/src/lib.rs` | MCP tools. `args.rs` has their arguments, `format.rs` makes the text replies, `output.rs` the structured content, `schema.rs` the small tool schemas. |
 | `crates/gui/src/app.rs` | GUI state and the main render. `app/start.rs` makes the state, `navigation.rs` moves between the views, `keys.rs` has the shortcuts, `widgets.rs` the small shared elements. |
-| `crates/gui/src/app/{actions,reload,undo,prefs,filter_box,header,bench}.rs` | Writes, reads of the board, Undo, changes of `config.toml`, filter box, header and toast, scroll bench. |
-| `crates/gui/src/app/windows.rs` | The extra board windows, and what they share with the main window. |
-| `crates/gui/src/app/alerts.rs` | The notifications that compare the board with the last read. |
-| `crates/gui/src/app/*.rs` | GUI views: `sidebar`, `switcher` (the project switcher), `board`, `detail`, `question` (answer form), `dialogs`, `settings`, `palette`, `agents` (all the agents at work), `review` (list "To review"), `revert` (revert dialog), `schedules/` (list, dialog, calendar), `costs` (costs of a project), `chats` (conversations of a project), `guide` ("Getting started"), `answer_window` (small window of the menu bar item). |
-| `crates/gui/src/app/{detail,board}/` | Parts of the task dialog (`agent`, `attachments`, `new_card`, `fields`, `menus`, `text`) and of the board (`card`, `column`, `lanes`). |
-| `crates/gui/src/theme.rs` | Themes, status and priority colors, icons. Colors are in `crates/gui/themes/kartaro.json`. |
-| `crates/core/src/config.rs` | `config.toml`. `config/gui.rs` has the `[gui]` section, `config/agents.rs` the agent CLIs. `prompts.rs` has the default prompts. |
 | `crates/cli/src/main.rs` | CLI commands. `args.rs` has their arguments, `watch.rs` has `kartaro watch`. |
 | `packaging/`, `scripts/package-*.sh` | The files of a release for each OS: the archives, the AppImage, the Windows installer, `Kartaro.app` and the Homebrew cask (`docs/development.md`). |
-| `crates/core/src/plan.rs`, `service_plan.rs`, `plan_graph.rs` | Plan with an agent: the draft of the cards. `plan_graph.rs`: columns, lines and chains of the dependency graph. |
-| `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs, to continue an agent. |
-| `crates/core/src/models.rs` | The models and the profiles that the agent CLIs know. |
-| `crates/core/src/usage.rs` | The time, tokens and cost of the agents. |
-| `crates/core/src/schedule.rs`, `service_schedule.rs` | The schedules of a project. |
-| `crates/core/src/timeline.rs`, `service_timeline.rs` | When the cards of the plans were in each phase, the milestones and the marks of a time axis. `crates/gui/src/app/plan/timeline.rs` is the chart, `roadmap.rs` the chart of all the plans. |
-| `crates/core/src/service_memory.rs` | The memory of a project. |
-| `crates/core/src/service_storage.rs` | The space of the data folder and the cleanup of old content. |
-| `crates/core/src/quota.rs`, `conflicts.rs` | The usage limit of an agent CLI. The conflicts between the cards. |
-| `crates/core/src/doctor.rs` | The checks of `kartaro doctor`. |
-| `crates/core/src/watch.rs` | The wait for a change of the database. |
-| `crates/core/src/lock.rs` | The lock files of the processes. Use `LockFile`, not a `File` with a lock. |
 | `crates/core/src/platform/`, `crates/gui/src/platform/` | All the code for one operating system. |
-| `crates/core/src/gui_client.rs` | One request to the GUI socket. |
-| `crates/core/src/acp.rs`, `service_acp.rs`, `dispatch/acp.rs` | The conversations with an agent through ACP. `crates/gui/src/app/conversation/` is their view. |
-| `crates/core/src/service_chat.rs` | The conversations of a project, with no card. |
-| `crates/core/src/first_commit.rs` | The git state of a folder and its first commit, for a new project. |
-| `crates/core/src/merge.rs`, `service_merge.rs`, `service_revert.rs` | Merge of the branch of a card and its revert. `revert.rs` has the git code of the revert. `service_queue.rs` has the merge queue, `dispatch/merges.rs` its process. |
-| `crates/core/src/service_check.rs`, `dispatch/checks.rs` | The check of a card after its move to `review`, and its process. |
-| `crates/core/src/alert.rs`, `service_alert.rs`, `dispatch/alerts.rs` | The external alerts: the command, the queue and the process that sends. |
-| `crates/core/src/integrations/`, `http.rs`, `secrets.rs` | Telegram, Slack and ntfy, their HTTP client and `secrets.toml`. `crates/gui/src/app/settings/integrations.rs` is the page, with one file for each form. |
-| `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`. The issues. `crates/gui/src/app/issues.rs` is their dialog. |
-| `crates/core/src/request.rs`, `service_request.rs`, `dispatch/requests.rs` | The pull requests and merge requests of the cards. `crates/gui/src/app/request.rs` is their dialog. |
-| `crates/core/src/service_approval.rs`, `crates/gui/src/app/autonomy.rs` | The automatic approval of cards and plans. The choice of the autonomy of a project. |
-| `crates/core/src/service_digest.rs`, `crates/gui/src/app/away.rs` | "While you were away". |
 | `<file>/tests.rs`, `crates/*/tests/` | Unit tests of a file with many tests (else they are at its end), integration tests. |
 | `docs/` | Documentation. `gui.md` and `business-rules.md` are indexes of the files in `docs/gui/` and `docs/business-rules/`. `docs/pending.md` lists open work. |
 | `docs/decisions/` | Decisions with dates. Each decision is in its own file `<ID>.md` (`make decisions` lists them, `scripts/decisions.sh` checks them). |
-
-Read the doc for the area before you change it. Start at `docs/business-rules.md` or `docs/gui.md` (indexes), `docs/mcp.md` or `docs/data-model.md`, and read only the part for your area.
 
 ## Rules
 
@@ -102,7 +67,7 @@ Read the doc for the area before you change it. Start at `docs/business-rules.md
 6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
 7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
 8. When you make a decision, add it to its own file `docs/decisions/<ID>.md` with the date, status, decision, reason and consequence. The ID uses the group prefix and the card number (for example `P-c141`); a second decision of the same group in the same card adds `-2` (for example `P-c141-2`). With no card, the ID uses the date (for example `P-d20261229`). Do not edit the file of another decision. Use `make decisions` to list the decisions. When you add open work, update `docs/pending.md`. When you finish it, move it to `docs/pending-done.md`.
-9. When you change behaviour, update the doc for that area in `docs/` in the same change.
+9. When you change behaviour, update the doc for that area in `docs/` in the same change. When you add or move a doc, update its index and the `//! Doc:` lines. Keep a reference doc below about 10 KB.
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.
 12. Put code for one operating system only in a `platform` folder (A-27). `make platform-check` finds the errors.

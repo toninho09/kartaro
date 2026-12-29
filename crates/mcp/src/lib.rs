@@ -2,6 +2,8 @@
 //!
 //! The server talks stdio. It opens the same SQLite file as the GUI.
 //! Each reply has a compact text and the same data as structured content (M-29).
+//! Doc: docs/mcp/tools.md
+//! Doc: docs/mcp/flows.md
 
 mod format;
 mod output;

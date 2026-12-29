@@ -1,5 +1,6 @@
 //! The diagram of the page Workflow (G-105): the columns, and in Todo and Review the stages that start
 //! an agent. The diagram has a fixed size, so each part has a fixed place. `px` applies the zoom.
+//! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Hsla, div};

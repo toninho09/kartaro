@@ -1,5 +1,6 @@
 //! The form of ntfy in the page "Integrations" (G-183): the server, the topic, the token, the test and the
 //! events.
+//! Doc: docs/gui/settings/general.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Window, div};

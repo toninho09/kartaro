@@ -1,4 +1,5 @@
 //! The business rules of the merge of a card (P-34).
+//! Doc: docs/business-rules/code/merge.md
 
 use super::service_workflow::OPEN_PLAN_SQL;
 use super::*;

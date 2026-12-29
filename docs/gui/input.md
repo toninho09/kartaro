@@ -4,7 +4,8 @@ Index: [gui.md](../gui.md).
 
 ## Mouse
 
-The user can do all work with the mouse. The keyboard and the palette are shortcuts.
+The user can do all work with the mouse.
+The keyboard and the palette are shortcuts.
 
 | Work | Control |
 |---|---|
@@ -38,17 +39,32 @@ The user can do all work with the mouse. The keyboard and the palette are shortc
 
 ### Selection
 
-Cmd-click a card to add or remove it from the batch selection. Shift-click a card selects the range in that column from the cursor to the clicked card. The key `x` adds or removes the focused card. `Esc` or the "×" button of the selection bar clears the selection. A plain click clears the selection and opens the task.
+Cmd-click a card to add or remove it from the batch selection.
+Shift-click a card selects the range in that column from the cursor to the clicked card.
+The key `x` adds or removes the focused card.
+`Esc` or the "×" button of the selection bar clears the selection.
+A plain click clears the selection and opens the task.
 
 ![Selection bar](../images/select-light.png)
 
-A selected card has a blue border and a check mark. While there is a selection, the header shows the selection bar: "N selected", "Move to" (status menu), "Tag", "Priority" (None, P0–P3), "Delete" and "×". The search box and "Plan with agent" hide while the selection is active.
+A selected card has a blue border and a check mark.
+While there is a selection, the header shows the selection bar: "N selected", "Move to" (status menu), "Tag", "Priority" (None, P0–P3), "Delete" and "×".
+The search box and "Plan with agent" hide while the selection is active.
 
-- **Move to** moves all selected cards to the end of the column of the status. A drag of a selected card moves all selected cards as one block to the drop place, in board order. The drop clears the selection.
-- **Tag** opens a dialog with one tag field and "Add tag" / "Remove tag". It adds the tag to or removes the tag from all selected cards. Each card is one `Service::toggle_tag` transaction, so an edit of the tags of an agent at the same time is not lost. The input stays plain text.
+- **Move to** moves all selected cards to the end of the column of the status.
+  A drag of a selected card moves all selected cards as one block to the drop place, in board order.
+  The drop clears the selection.
+- **Tag** opens a dialog with one tag field and "Add tag" / "Remove tag".
+  It adds the tag to or removes the tag from all selected cards.
+  Each card is one `Service::toggle_tag` transaction, so an edit of the tags of an agent at the same time is not lost.
+  The input stays plain text.
 - **Priority** sets the priority of all selected cards.
-- **Delete** asks `Delete N cards?` (G-162). Then it deletes the selected cards.
-- Each card of a batch is one `Service::update_task` or `delete_task` call with `Actor::Human`: one transaction and one event per card (A-03). A batch action is not atomic as a whole. One `cmd-z` reverts the last batch move or field edit. It skips cards that changed since the batch.
+- **Delete** asks `Delete N cards?` (G-162).
+  Then it deletes the selected cards.
+- Each card of a batch is one `Service::update_task` or `delete_task` call with `Actor::Human`: one transaction and one event per card (A-03).
+  A batch action is not atomic as a whole.
+  One `cmd-z` reverts the last batch move or field edit.
+  It skips cards that changed since the batch.
 
 ## Keyboard
 
@@ -75,17 +91,26 @@ A selected card has a blue border and a check mark. While there is a selection, 
 | `Esc` | Close the palette or the dialog, or clear the batch selection. |
 | `cmd-q` | Quit. With running terminals, a dialog asks first (G-87). |
 
-In the "Waiting for me" feed, the keys of the cards have no effect: the arrows, `Enter`, `m` and `x`. In "All projects", `n` shows the toast "select a project first" (G-64).
+In the "Waiting for me" feed, the keys of the cards have no effect: the arrows, `Enter`, `m` and `x`.
+In "All projects", `n` shows the toast "select a project first" (G-64).
 
-`?` or `cmd-/` opens the "Keyboard shortcuts" dialog. It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card, `Shift+A` approves, `Shift+R` requests changes), Palette (`up`/`down` and `Enter`) and General. The palette also has the item "Keyboard shortcuts". `Esc` closes the dialog.
+`?` or `cmd-/` opens the "Keyboard shortcuts" dialog.
+It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card, `Shift+A` approves, `Shift+R` requests changes), Palette (`up`/`down` and `Enter`) and General.
+The palette also has the item "Keyboard shortcuts".
+`Esc` closes the dialog.
 
 ![Keyboard shortcuts dialog](../images/help-light.png)
 
 ## Command palette
 
-Type to filter. `up`/`down` select, `Enter` runs. A click outside the palette closes it. The list scrolls, and it has a title for each group: the selected card, "Go to", "Create", "Project" and "App" (G-132).
+Type to filter.
+`up`/`down` select, `Enter` runs.
+A click outside the palette closes it.
+The list scrolls, and it has a title for each group: the selected card, "Go to", "Create", "Project" and "App" (G-132).
 
-From 2 characters, the group "Cards" shows up to 8 cards of all the projects that match the text. An ID, for example `api#12`, finds that card. `Enter` opens it.
+From 2 characters, the group "Cards" shows up to 8 cards of all the projects that match the text.
+An ID, for example `api#12`, finds that card.
+`Enter` opens it.
 
 - Move the selected card to a status.
 - Release the card (move to `todo`, clear the owner).
@@ -113,21 +138,42 @@ From 2 characters, the group "Cards" shows up to 8 cards of all the projects tha
 ## Drag and drop
 
 - Drag a card to another column or to a new place in the same column.
-- A drop on a card puts the dragged card before it. A line above the card shows the drop place.
+- A drop on a card puts the dragged card before it.
+  A line above the card shows the drop place.
 - A drop on the empty part of a column moves the card to that column.
 - The new `position` is the middle value between the neighbours.
-- Drag a project row in the project switcher to reorder the projects. A drop on a row puts the project before it. A drop below the last project moves it to the end. Archived projects do not count in the order.
+- Drag a project row in the project switcher to reorder the projects.
+  A drop on a row puts the project before it.
+  A drop below the last project moves it to the end.
+  Archived projects do not count in the order.
 
 ## Undo
 
-`cmd-z` or "Undo last change" in the palette reverts the last human change of a card: a move (status and position) or a field edit (title, description, tags, priority, waits on, human-only). The stack keeps all changes of the session, newest last. Each undo is a normal `Service::update_task` with `Actor::Human` and records an event.
+`cmd-z` or "Undo last change" in the palette reverts the last human change of a card: a move (status and position) or a field edit (title, description, tags, priority, waits on, human-only).
+The stack keeps all changes of the session, newest last.
+Each undo is a normal `Service::update_task` with `Actor::Human` and records an event.
 
-An undo runs only when the card still has the values that the change set. If an agent moved the card or changed the same field since, the undo does nothing and shows "api#12 moved since; nothing to undo" (or "changed since"). A move undo shows "Moved back api#12 to Todo"; an edit undo shows "Restored api#12".
+An undo runs only when the card still has the values that the change set.
+If an agent moved the card or changed the same field since, the undo does nothing and shows "api#12 moved since; nothing to undo" (or "changed since").
+A move undo shows "Moved back api#12 to Todo"; an edit undo shows "Restored api#12".
 
 ## Quick add
 
-The global shortcut from `[gui] quick_add_shortcut` opens a small window in the style of the answer window (G-28). It has a title field, a project selector and an "Add" button. `Enter` or "Add" makes the card in the project and closes the window. The new card has the status `backlog`. `Esc` or a click outside of the window closes it without a card.
+The global shortcut from `[gui] quick_add_shortcut` opens a small window in the style of the answer window (G-28).
+It has a title field, a project selector and an "Add" button.
+`Enter` or "Add" makes the card in the project and closes the window.
+The new card has the status `backlog`.
+`Esc` or a click outside of the window closes it without a card.
 
 ![Quick add window](../images/quick-add-light.png)
 
-The default project is the current project. The selector shows the name of each project and changes it for this window. An error shows in the window and the window stays open. The shortcut is off by default. Settings → "Quick add" sets it. The field shows the keys as key caps (for example ⌘ ⇧ K). A click on the field starts the record: the field shows "Press the keys…" and the next key combination with cmd, ctrl or alt becomes the shortcut. `Esc` cancels the record. `Backspace` clears the shortcut. "Clear" turns it off (G-57).
+The default project is the current project.
+The selector shows the name of each project and changes it for this window.
+An error shows in the window and the window stays open.
+The shortcut is off by default.
+Settings → "Quick add" sets it.
+The field shows the keys as key caps (for example ⌘ ⇧ K).
+A click on the field starts the record: the field shows "Press the keys…" and the next key combination with cmd, ctrl or alt becomes the shortcut.
+`Esc` cancels the record.
+`Backspace` clears the shortcut.
+"Clear" turns it off (G-57).

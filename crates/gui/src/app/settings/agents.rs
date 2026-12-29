@@ -1,4 +1,5 @@
 //! The Agents page of Settings: Connect (G-40) and the commands of "Run agent" (G-86, G-89).
+//! Doc: docs/gui/settings/agents.md
 
 use std::path::PathBuf;
 

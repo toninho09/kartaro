@@ -1,5 +1,6 @@
 //! The "Agents" view (G-110): each agent at work in all the projects, the runs that need the
 //! human, the cards in the queue and the last ended runs.
+//! Doc: docs/gui/agents/views.md
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;

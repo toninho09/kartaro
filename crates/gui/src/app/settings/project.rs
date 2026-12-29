@@ -1,4 +1,5 @@
 //! The pages Project, Columns and Archived projects of Settings (G-94).
+//! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, div};

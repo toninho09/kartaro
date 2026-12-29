@@ -1,4 +1,5 @@
 //! One card of the board.
+//! Doc: docs/gui/layout/board.md
 
 use super::*;
 

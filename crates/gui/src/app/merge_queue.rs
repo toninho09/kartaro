@@ -1,4 +1,5 @@
 //! The merge queue in the board (P-67): the marks of the cards and the dialog for some selected cards.
+//! Doc: docs/gui/task-dialog/other.md
 
 use std::path::Path;
 

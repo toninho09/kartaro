@@ -1,5 +1,6 @@
 //! The sidebar (G-159): the project switcher, the pages and the views of the project, the terminals and the
 //! settings. "All projects" has the views of all the projects.
+//! Doc: docs/gui/layout/window.md
 
 use gpui::FontWeight;
 use gpui::prelude::*;

@@ -1,4 +1,6 @@
 //! The team of a project (P-130): the members are presets of an agent. Only the human changes them.
+//! Doc: docs/business-rules/projects/team.md
+//! Doc: docs/business-rules/workflow/agents.md
 
 use super::service_workflow::{load_workflow, save_workflow};
 use super::*;

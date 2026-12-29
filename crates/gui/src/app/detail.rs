@@ -1,4 +1,6 @@
 //! The task dialog and the "New card" dialog. Both use the same task fields.
+//! Doc: docs/gui/task-dialog/fields.md
+//! Doc: docs/gui/task-dialog/activity.md
 
 use gpui::FontWeight;
 use gpui::prelude::*;

@@ -1,4 +1,5 @@
 //! The swimlanes: the groups of the cards and their rows.
+//! Doc: docs/gui/layout/look.md
 
 use super::*;
 

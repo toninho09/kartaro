@@ -1,5 +1,6 @@
 //! The panel at the right of the stages (G-113): the selected card, the whole plan, or the terminal
 //! of the agent.
+//! Doc: docs/gui/agents/plan-draft.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Hsla, Window, div};

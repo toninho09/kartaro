@@ -1,4 +1,5 @@
 //! The header of the board, the toast and the celebration.
+//! Doc: docs/gui/layout/window.md
 
 use std::time::{Duration, Instant};
 

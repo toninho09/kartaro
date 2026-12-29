@@ -1,4 +1,5 @@
 //! Undo for the changes of the human (G-24).
+//! Doc: docs/gui/input.md
 
 use gpui::{Context, Window};
 use kartaro_core::{Actor, Task, TaskUpdate};

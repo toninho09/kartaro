@@ -1,6 +1,7 @@
 //! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
 //! `integrations`, `agents`, `budget`, `server` (Git server), `sandbox`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `team`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
+//! Doc: docs/gui/settings/general.md
 
 mod agents;
 pub(in crate::app) mod budget;

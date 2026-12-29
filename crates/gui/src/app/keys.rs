@@ -1,4 +1,5 @@
 //! The keyboard shortcuts.
+//! Doc: docs/gui/input.md
 
 use super::*;
 

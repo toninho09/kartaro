@@ -1,4 +1,6 @@
 //! The business rules of the plans (P-35).
+//! Doc: docs/business-rules/code/plan.md
+//! Doc: docs/business-rules/code/plan-draft.md
 
 use super::service_reviewers::{check_card_reviewers, check_reviewer_count, set_task_reviewers};
 use super::*;

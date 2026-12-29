@@ -1,4 +1,5 @@
 //! The reads of the board: the lists, the inbox and the activity.
+//! Doc: docs/business-rules/tasks/details.md
 
 use super::*;
 

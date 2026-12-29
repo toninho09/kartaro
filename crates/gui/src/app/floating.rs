@@ -1,4 +1,5 @@
 //! The floating card window: one card in a small window above other apps (G-48).
+//! Doc: docs/gui/system.md
 
 use gpui::prelude::*;
 use gpui::{

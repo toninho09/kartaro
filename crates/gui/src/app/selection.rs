@@ -1,4 +1,5 @@
 //! The multi-select: marks, the selection bar in the header and the batch actions.
+//! Doc: docs/gui/input.md
 
 use gpui::FontWeight;
 use gpui::prelude::*;

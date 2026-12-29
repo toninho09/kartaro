@@ -1,4 +1,5 @@
 //! The questions of the agents to the human, and the answers.
+//! Doc: docs/business-rules/tasks/lifecycle.md
 
 use super::*;
 

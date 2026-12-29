@@ -1,4 +1,5 @@
 //! The comments and the work log of the tasks.
+//! Doc: docs/business-rules/tasks/details.md
 
 use super::*;
 

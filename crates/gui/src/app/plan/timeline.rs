@@ -1,4 +1,5 @@
 //! A chart of rows on a time axis (G-185) with a scale (G-187). It does not know what a row is.
+//! Doc: docs/gui/agents/plan-progress.md
 
 use std::cell::Cell;
 use std::rc::Rc;

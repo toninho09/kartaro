@@ -1,4 +1,5 @@
 //! The columns of the board: open, collapsed, hidden and archived.
+//! Doc: docs/gui/layout/board.md
 
 use super::*;
 

@@ -1,5 +1,6 @@
 //! The form of Slack in the page "Integrations" (G-182): the two ways to connect, the channel of the bot,
 //! the test and the events.
+//! Doc: docs/gui/settings/general.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Window, div};

@@ -1,4 +1,5 @@
 //! The reviewers of the step "Reviewer" on the Workflow page (P-122).
+//! Doc: docs/gui/settings/project.md
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};

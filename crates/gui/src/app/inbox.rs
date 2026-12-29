@@ -1,5 +1,6 @@
 //! The "Waiting for me" feed: the open questions of the agents, newest first. Each item shows
 //! the answer form, so the user answers from the feed (G-64).
+//! Doc: docs/gui/layout/views.md
 
 use gpui::FontWeight;
 use gpui::prelude::*;

@@ -1,4 +1,5 @@
 //! The projects: the list, the settings, the order and the repositories.
+//! Doc: docs/business-rules/projects/general.md
 
 use super::*;
 use crate::platform::{self, real_path, user_home};

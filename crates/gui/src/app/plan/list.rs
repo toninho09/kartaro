@@ -1,4 +1,5 @@
 //! The tab "Plans" of a project (P-38): the drafts, the plans in progress and the finished plans.
+//! Doc: docs/gui/agents/plan-progress.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Hsla, Window, div};

@@ -1,5 +1,6 @@
 //! The merge of the branch of a card (P-34). Git calculates the result with no change to a
 //! folder, so a conflict changes nothing.
+//! Doc: docs/business-rules/code/merge.md
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

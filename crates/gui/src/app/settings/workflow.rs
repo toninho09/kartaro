@@ -1,5 +1,6 @@
 //! The page Workflow of the project settings (P-32, G-103, G-105): the diagram of `workflow_flow`,
 //! the options of the selected stage, and the limits.
+//! Doc: docs/gui/settings/project.md
 
 use std::ops::RangeInclusive;
 

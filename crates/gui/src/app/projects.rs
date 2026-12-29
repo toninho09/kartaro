@@ -1,5 +1,6 @@
 //! The organization of many projects (G-93): pins, groups, the project search and the full delete
 //! of a project. The pins and the groups are in `config.toml` (`gui.pinned`, `[[gui.groups]]`).
+//! Doc: docs/gui/layout/views.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div};

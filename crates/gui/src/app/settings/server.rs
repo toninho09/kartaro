@@ -1,4 +1,5 @@
 //! The page "Git server" of the project settings (P-90, G-163).
+//! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Window, div};

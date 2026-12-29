@@ -1,4 +1,5 @@
 //! The business rules of the revert of a merged card (P-77) and of a merged plan (P-94).
+//! Doc: docs/business-rules/code/queue-revert.md
 
 use super::*;
 use crate::revert::Reverted;

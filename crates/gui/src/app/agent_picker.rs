@@ -1,6 +1,7 @@
 //! The fields that select an agent CLI and its profile, model and effort (P-44). Settings, the
 //! workflow, the card and the plan use the same fields. Each change sends `AgentPicked`.
 //! A picker with a team also offers the members of the project (P-138).
+//! Doc: docs/gui/settings/agents.md
 
 use std::path::PathBuf;
 

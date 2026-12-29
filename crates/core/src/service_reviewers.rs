@@ -1,4 +1,6 @@
 //! The reviewers of one card (P-142): the checks of the choice, its text and the read for the GUI.
+//! Doc: docs/business-rules/workflow/rules.md
+//! Doc: docs/business-rules/workflow/review.md
 
 use super::service_team::{Member, active_team};
 use super::service_workflow::load_workflow;

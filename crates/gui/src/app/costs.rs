@@ -1,4 +1,5 @@
 //! The tab "Costs" of a project (P-52, G-123): the use of all its agents.
+//! Doc: docs/gui/agents/views.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, relative};

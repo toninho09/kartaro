@@ -1,6 +1,7 @@
 //! The reviewers of one card (P-142): a button with a menu of check boxes, first the reviewers of the
 //! project, then the members of the team. Each change sends `ReviewersPicked`. The core decides which
 //! reviewers a choice gives (`Workflow::card_reviewers`).
+//! Doc: docs/gui/task-dialog/fields.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, EventEmitter, WeakEntity, Window, div};

@@ -1,5 +1,6 @@
 //! Modal dialogs. The board stays open behind them, and only one dialog is open at a time. Only the
 //! question before a delete opens over another dialog (G-162).
+//! Doc: docs/gui/settings/dialogs.md
 
 use std::cell::Cell;
 use std::path::Path;

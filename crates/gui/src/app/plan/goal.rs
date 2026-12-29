@@ -1,4 +1,5 @@
 //! "Plan with agent…": the dialog that asks for the goal and the agent.
+//! Doc: docs/gui/agents/plan-draft.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Window, div};

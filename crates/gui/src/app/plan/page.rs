@@ -1,5 +1,6 @@
 //! The page of a plan (G-113). It takes the place of the board: the header, the notes, the stages,
 //! the panel and the footer. Each change of the user saves itself (P-36).
+//! Doc: docs/gui/agents/plan-draft.md
 
 use std::collections::HashMap;
 use std::rc::Rc;

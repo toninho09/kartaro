@@ -2,6 +2,8 @@
 //! `goal` is the dialog of the goal. `page` is the page of a draft, with `stages` and `panel`.
 //! `list` is the tab "Plans" of a project, and `progress` the page of a plan with cards (P-38).
 //! `archive` is the archive of a plan. `waits` selects the plans that a plan waits for (P-85).
+//! Doc: docs/gui/agents/plan-draft.md
+//! Doc: docs/gui/agents/plan-progress.md
 
 mod archive;
 mod budget;

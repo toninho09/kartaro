@@ -1,5 +1,6 @@
 //! The workflow in the board (P-32, G-103): the dispatcher, the mark of a card and the runs in
 //! the task dialog.
+//! Doc: docs/gui/agents/workflow.md
 
 use kartaro_core::alert::notice;
 use std::collections::{HashMap, HashSet};

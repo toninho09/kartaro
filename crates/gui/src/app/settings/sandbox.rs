@@ -1,4 +1,5 @@
 //! The page Sandbox of a project (A-38).
+//! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, SharedString, Window, div};

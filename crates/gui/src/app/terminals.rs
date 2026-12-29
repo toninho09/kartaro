@@ -1,5 +1,6 @@
 //! The terminals of the Kartaro window (G-87): start, show, rename and close a terminal, the
 //! sidebar items with the state of each terminal (G-88), the header and the confirmation at quit.
+//! Doc: docs/gui/agents/workflow.md
 
 use std::path::Path;
 use std::rc::Rc;
