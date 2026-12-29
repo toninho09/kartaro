@@ -93,6 +93,13 @@ fn matches(names: &[String], text: &str) -> Vec<String> {
     names.iter().filter(found).cloned().collect()
 }
 
+/// The favorites first, then the other names. Each group keeps the order of `found`.
+fn favorites_first(found: Vec<String>, favorites: &[String]) -> Vec<String> {
+    let (mut yes, no): (Vec<String>, Vec<String>) = found.into_iter().partition(|n| favorites.contains(n));
+    yes.extend(no);
+    yes
+}
+
 impl AgentPicker {
     pub(super) fn new(menu: AgentMenu, window: &mut Window, cx: &mut Context<KartaroApp>) -> Entity<Self> {
         let app = cx.weak_entity();
@@ -218,11 +225,17 @@ impl AgentPicker {
             Err(_) if option == AgentOption::Effort => return,
             Err(_) => Default::default(),
         };
-        let found = if names.contains(&text) { None } else { matches(&names, &text).into_iter().next() };
+        let found = if names.contains(&text) { None } else { self.found(option, &names, &text, cx).into_iter().next() };
         if exact && found.is_none() && !names.contains(&text) {
             return;
         }
         self.pick(option, found.unwrap_or(text), cx);
+    }
+
+    /// The names of the list that have all the words of `text`. In the model list, the favorites come first.
+    fn found(&self, option: AgentOption, names: &[String], text: &str, cx: &gpui::App) -> Vec<String> {
+        let found = matches(names, text);
+        if option == AgentOption::Model { favorites_first(found, &self.favorites(cx)) } else { found }
     }
 
     /// The choice with the defaults of Settings.
@@ -269,6 +282,18 @@ impl AgentPicker {
         // The popover takes the focus when it opens.
         cx.defer_in(window, |this, window, cx| this.search.update(cx, |s, cx| s.focus(window, cx)));
         cx.notify();
+    }
+
+    fn favorites(&self, cx: &gpui::App) -> Vec<String> {
+        let Some(app) = self.app.upgrade() else { return Vec::new() };
+        app.read(cx).config.favorite_models(&self.choice.agent).to_vec()
+    }
+
+    /// Marks or unmarks a favorite model. The list stays open and the search keeps the focus.
+    fn toggle_favorite(&self, name: &str, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.app.update(cx, |app, cx| app.set_favorite_model(&self.choice.agent, name, on, cx));
+        cx.notify();
+        cx.defer_in(window, |this, window, cx| this.search.update(cx, |s, cx| s.focus(window, cx)));
     }
 
     fn load(&mut self, option: AgentOption, again: bool, cx: &mut Context<Self>) {
@@ -321,12 +346,12 @@ impl AgentPicker {
         let text = self.search.read(cx).value().trim().to_string();
         let current = value(&self.choice, option).clone();
         let muted = cx.theme().muted_foreground;
+        let favorites = self.favorites(cx);
         let note = |text: String| div().px_2().py_1().text_xs().text_color(muted).child(text).into_any_element();
         let row = |i: usize, label: String, picked: String, on: bool, cx: &mut Context<Self>| {
             Button::new(("agent-value", i))
                 .ghost()
                 .small()
-                .w_full()
                 .child(
                     h_flex()
                         .w_full()
@@ -335,12 +360,11 @@ impl AgentPicker {
                         .when(on, |d| d.child(Icon::new(IconName::Check).xsmall())),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| this.pick(option, picked.clone(), cx)))
-                .into_any_element()
         };
         let mut items = Vec::new();
         if text.is_empty() {
             let label = if option == AgentOption::Profile { "No profile" } else { "Default" };
-            items.push(row(0, label.into(), String::new(), current.is_empty(), cx));
+            items.push(row(0, label.into(), String::new(), current.is_empty(), cx).w_full().into_any_element());
         }
         let names = self.names(option, cx);
         let closed = match &names {
@@ -348,13 +372,26 @@ impl AgentPicker {
             Err(_) => option == AgentOption::Effort,
         };
         if !text.is_empty() && !closed {
-            items.push(row(1, format!("Use “{text}”"), text.clone(), false, cx));
+            items.push(row(1, format!("Use “{text}”"), text.clone(), false, cx).w_full().into_any_element());
         }
         match names {
             Ok((names, exact)) => {
-                let found = matches(&names, &text);
+                let found = self.found(option, &names, &text, cx);
                 for (i, n) in found.iter().take(SHOWN).enumerate() {
-                    items.push(row(i + 2, n.clone(), n.clone(), *n == current, cx));
+                    if option != AgentOption::Model {
+                        items.push(row(i + 2, n.clone(), n.clone(), *n == current, cx).w_full().into_any_element());
+                        continue;
+                    }
+                    let button = row(i + 2, n.clone(), n.clone(), *n == current, cx).flex_1().min_w_0();
+                    let favorite = favorites.contains(n);
+                    let icon = if favorite { IconName::StarFill } else { IconName::Star };
+                    let tip = if favorite { "Remove from favorites" } else { "Add to favorites" };
+                    let name = n.clone();
+                    let star =
+                        Button::new(("agent-favorite", i)).icon(Icon::new(icon)).ghost().small().tooltip(tip).on_click(
+                            cx.listener(move |this, _, window, cx| this.toggle_favorite(&name, !favorite, window, cx)),
+                        );
+                    items.push(h_flex().w_full().gap_1().child(button).child(star).into_any_element());
                 }
                 if found.len() > SHOWN {
                     items.push(note(format!("{} more. Write a part of the name.", found.len() - SHOWN)));
@@ -544,5 +581,12 @@ mod tests {
         assert_eq!(matches(&names, "OPUS claude"), ["anthropic/claude-opus"]);
         assert_eq!(matches(&names, "").len(), 3);
         assert!(matches(&names, "x").is_empty());
+    }
+
+    #[test]
+    fn favorites_come_first() {
+        let found = ["a", "b", "c", "d"].map(String::from).to_vec();
+        let favorites = ["d".to_string(), "b".to_string(), "x".to_string()];
+        assert_eq!(favorites_first(found, &favorites), ["b", "d", "a", "c"]);
     }
 }

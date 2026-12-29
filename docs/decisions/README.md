@@ -1,8 +1,31 @@
 # Decisions
 
-Each decision has an ID, a date, a status and a group file. Add new decisions at the end of the group file and to this table.
+Each decision has an ID, a date, a status, a title and a group prefix.
 
 Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (waits for an answer).
+
+## New decisions
+
+Add each new decision in its own file `docs/decisions/<ID>.md`. The ID uses the group prefix and the card number: for example `P-c141`. A second decision of the same group in the same card adds `-2`: for example `P-c141-2`. For work with no card, the ID uses the date: for example `P-d20261229`.
+
+The file format:
+
+```markdown
+# P-c141 — Title of the decision
+
+- **Date**: 2026-12-29 · **Status**: Accepted
+- **Decision**: The rule.
+- **Reason**: Why the human decided it.
+- **Consequence**: What changes.
+```
+
+`make decisions` lists the new decisions with ID, date, status and title. The script fails with a clear message when a field is missing.
+
+Do not edit the old group files or the old table for a new decision. Two cards with decisions in different files merge with no conflict.
+
+## Old decisions
+
+The decisions in the group files are the old decisions. Their IDs and the table do not change.
 
 ## Groups
 
@@ -183,6 +206,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-42 | 2026-12-25 | Accepted | The agent in a sandbox uses only its project. |
 | M-43 | 2026-12-25 | Accepted | The sandbox hides the data folder. |
 | M-44 | 2026-12-26 | Accepted | A member of a team has one tool for its memory, `my_memory`. |
+| M-45 | 2026-12-29 | Accepted | Each code round has all the commits of the task. The MCP instructions say this. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |
@@ -424,6 +448,9 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-194 | 2026-12-27 | Accepted | The prompt fields of a project show the default. |
 | G-195 | 2026-12-27 | Accepted | A project opens with its last page. |
 | G-196 | 2026-12-27 | Accepted | "Open" and "Show in folder" on the attachments of a card. |
+| G-197 | 2026-12-28 | Accepted | A star on each row of the model list of the agent picker marks the favorite models of each CLI. |
+| G-198 | 2026-12-28 | Accepted | The progress page of a plan has the selector "Stages \| Timeline \| Graph", with the dependencies of the cards in columns and lines. |
+| G-199 | 2026-12-28 | Accepted | The page of a draft has the selector "Stages \| Graph" with the dependencies of the draft on the screen. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |
@@ -475,3 +502,6 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-148 | 2026-12-28 | Accepted | The field "Effort" shows only the efforts of the model. The default effort applies only with the default model. |
 | P-149 | 2026-12-28 | Accepted | "Run agent" on a card works in the worktree of the card when the project uses worktrees. |
 | P-150 | 2026-12-28 | Accepted | "Run agent" warns when the worktree can miss the code of a dependency, and starts. |
+| P-151 | 2026-12-28 | Accepted | "Start over" of an author run selects the agent, its options, its mode and its member again, as a new run. A review run keeps them. |
+| P-152 | 2026-12-28 | Accepted | A plan with many agents has one branch. Each card starts at the branch of the plan. |
+| P-155 | 2026-12-29 | Accepted | Kartaro gives the base of the branch of a card. It replaces another base from the agent and tells the agent. |

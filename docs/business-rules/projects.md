@@ -136,7 +136,7 @@ A local time that does not exist (daylight saving time) moves forward. A local t
 The core has the settings, the send of one alert (`crates/core/src/alert.rs`), the queue (`service_alert.rs`) and the process that sends (`dispatch/alerts.rs`).
 
 - The alerts are off by default: no destination is ready (P-108, P-118). A destination is `command`, `telegram`, `slack` or `ntfy`. `architecture.md` says when each one is ready. 
-- The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. All are on. Each destination has its own `muted` list, which turns off an event for it; `[alerts] muted` is for the command. `[alerts] command_off` turns the command off and keeps its text (G-180). It is independent of the local notifications. `when` and `delay_minutes` apply to all destinations.
+- The events are `question`, `review`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_ready`, `plan_change`, `plan_failed`, `schedule_failed`, `day_budget`, `plan_budget` and `usage_limit`. All are on. Each destination has its own `muted` list, which turns off an event for it; `[alerts] muted` is for the command. `[alerts] command_off` turns the command off and keeps its text (G-180). It is independent of the local notifications. `when` and `delay_minutes` apply to all destinations.
 - The command runs with the shell of the platform in the data folder. The time limit is 30 s, and then the whole process tree ends.
 - The command gets the alert only in variables: `KARTARO_ALERT_KIND`, `_PROJECT`, `_CARD` (empty with no card), `_TITLE`, `_BODY`, `_TEXT` (title, new line, body) and `_SLACK` (`{"text": ...}` with `&`, `<` and `>` escaped). Each value has no NUL and a maximum of 1000 characters. The text passes through the service that the user selects.
 - A failure gives only `exit code N`, `timed out` or `no exit code`, also in the service log. The command and its output can have tokens. The command is plain text in `config.toml`.
@@ -159,7 +159,7 @@ ntfy (`integrations/ntfy.rs`, P-121):
 
 - A send is a POST of JSON (topic, title, message, priority, tags) to the root of the server, so a title can have any character. The message is the text and the card, or the project with no card.
 - The server starts with `https://` or `http://` (for a server in the local network). The access token is optional and goes in the `Authorization` header.
-- Priority high (4): `question`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_failed`, `schedule_failed`, `day_budget` and `usage_limit`. Default (3): `review` and `plan_ready`.
+- Priority high (4): `question`, `agent_waiting`, `agent_failed`, `card_stopped`, `merge_failed`, `plan_failed`, `schedule_failed`, `day_budget`, `plan_budget` and `usage_limit`. Default (3): `review`, `plan_ready` and `plan_change`.
 - A topic has letters, digits, `-` and `_`, 64 at most. `random_topic` gives `kartaro-` and 24 random characters: on a public server the name is the only protection.
 - The errors say: the token is not valid, no access to the topic, the limit is reached (429), the server is not found, the server refuses the request. Only a 429, a status 500 or more and a failure of the connection have another attempt. No error has the topic, the token, a URL or a text of the service.
 
@@ -167,15 +167,17 @@ The queue (`Service::collect_alerts`, P-109):
 
 | Event | Source | One alert for each |
 |---|---|---|
-| `question`, `review` | The last `task.moved` of a card, to `awaiting_human` or `review`. A move of the human sends none. A review that the reviewer agent approves sends none. | event |
+| `question`, `review` | The last `task.moved` of a card, to `awaiting_human` or `review`. A move of the human sends none. A review that the reviewer agent approves sends none. A card that waits for its check sends `review` at `check.passed` (P-d20261229-2). | event |
 | `merge_failed` | `merge.failed`, `plan.merge_failed` | event |
 | `agent_failed` | A run in `failed` | run and time of its end |
-| `card_stopped` | `stalled_cards` | card and reason. A card that goes on and stops again gives a new one. |
+| `card_stopped` | `stalled_cards`: also a card of any project whose check cannot run or failed 3 times | card and reason. A card that goes on and stops again gives a new one. |
 | `day_budget` | `over_day_budget` | project and day |
+| `plan_budget` | A plan reaches a limit (P-c145) | plan, limit type and value |
 | `usage_limit` | A queued run with a later `resume_at` | CLI and time |
 | `agent_waiting` | A permission or a question with no answer in an open ACP conversation of a run, "Run agent", a plan or a schedule | request |
 | `agent_waiting` | A turn on a card that ended and waits for a message (`notice::card_waits_for_message`), with no message in the queue | turn |
 | `plan_ready` | A plan in `ready` | plan and revision |
+| `plan_change` | A proposal that waits for the human (P-c148) | plan and proposal revision |
 | `plan_failed` | A plan in `failed` | plan and the start of its last agent. A plan that starts again and fails again gives a new one. |
 | `schedule_failed` | A run of a schedule in `failed` | run of the schedule |
 
@@ -188,6 +190,7 @@ The queue (`Service::collect_alerts`, P-109):
 - When the cursor is older than the events, the collect goes on from the last event.
 - A collect reads with no lock. It writes only for news, in one `IMMEDIATE` transaction. A unique key gives one alert for each event, also with two processes.
 - `alert_is_current` tells if a waiting alert is still true: the card, the run, the budget, the limit, the request, the conversation, the draft or the failure did not change.
+- A proposal alert is not current after replacement, approval, refusal or cancellation. Do not send it after any of these actions.
 - A finished alert goes away after 7 days, when its state is not there.
 
 The send (P-110):

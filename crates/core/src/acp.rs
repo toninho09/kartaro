@@ -46,6 +46,12 @@ pub(crate) fn write_failure(events: &Path, output: &str) -> std::io::Result<()> 
     platform::open_log(events)?.write_all(lines.as_bytes())
 }
 
+/// Tells the conversation that the setup of its worktree starts (`on`) or ends.
+pub(crate) fn write_setup(events: &Path, on: bool) -> std::io::Result<()> {
+    let line = format!("{}\n", json!({"kind": "worktree_setup", "on": on, "at": crate::now()}));
+    platform::open_log(events)?.write_all(line.as_bytes())
+}
+
 /// The end of the first message to an agent with the tools in its own settings. It can have another question
 /// tool, which fails in a conversation. The conversation does not show this text.
 const ASK_HINT: &str = "To ask the human a question in this conversation, use only the Kartaro tool `ask_in_chat`. \
@@ -119,6 +125,7 @@ pub(crate) struct Talk<'a> {
     input: ChildStdin,
     lines: Receiver<String>,
     events: File,
+    events_file: PathBuf,
     limits: Limits<'a>,
     skip: bool,
     next: i64,
@@ -168,6 +175,7 @@ impl<'a> Talk<'a> {
             input,
             lines,
             events: platform::open_log(events)?,
+            events_file: events.to_path_buf(),
             limits,
             skip,
             next: 0,
@@ -312,24 +320,36 @@ impl<'a> Talk<'a> {
         let mut hint = if self.asks == Asks::Env { ASK_HINT } else { "" };
         let mut message = Some(job.prompt.clone()).filter(|p| !p.is_empty());
         let mut idle = Instant::now();
+        let mut message_id = None;
         loop {
             if let Some(text) = message.take_if(|m| self.is_command(m)) {
                 // A command goes first: only the context of the member goes with it, after it. The context of the
                 // project, the news and the hint wait for a normal message.
+                message_id = None;
                 self.turn("", &text, &std::mem::take(&mut member), "")?;
                 idle = Instant::now();
             } else if let Some(text) = message.take() {
                 let news = self.svc.take_chat_news(self.row).map_err(failed)?;
                 let before = [std::mem::take(&mut member), std::mem::take(&mut context), news];
                 let before = before.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
-                self.turn(&before, &text, "", std::mem::take(&mut hint))?;
+                let hint = std::mem::take(&mut hint);
+                if let Some(id) = message_id.take()
+                    && self.svc.is_plan_change_message(id).map_err(failed)?
+                {
+                    self.plan_change_turn(id, &before, &text, hint)?;
+                } else {
+                    self.turn(&before, &text, "", hint)?;
+                }
                 idle = Instant::now();
             }
             self.svc.set_talk_turn(self.row, "idle").map_err(failed)?;
             let mut close = false;
             for r in self.svc.acp_requests(self.row).map_err(failed)? {
                 match r.kind {
-                    AcpRequestKind::Message if message.is_none() => message = Some(r.body),
+                    AcpRequestKind::Message if message.is_none() => {
+                        message = Some(r.body);
+                        message_id = Some(r.id);
+                    }
                     // The next turn takes it.
                     AcpRequestKind::Message => continue,
                     AcpRequestKind::Question => {
@@ -357,6 +377,35 @@ impl<'a> Talk<'a> {
                 self.wait(POLL)?;
             }
         }
+    }
+
+    fn plan_change_turn(&mut self, id: i64, context: &str, text: &str, hint: &str) -> Result<(), End> {
+        let s = self.svc.session(self.row).map_err(failed)?;
+        if !matches!(s.owner, crate::session::SessionOwner::Chat(_)) {
+            let result = self.turn(context, text, "", hint);
+            self.svc.finish_plan_change_message(id, None).map_err(failed)?;
+            return result;
+        }
+        let stores = crate::session::Stores::from_env();
+        let events = self.events_file.clone();
+        let read = || {
+            let mut usage = crate::usage::read(&stores, &s.agent, &s.session).unwrap_or_default();
+            usage.cost = usage.cost.or_else(|| last_cost(&events));
+            usage
+        };
+        let start = Instant::now();
+        let before = read();
+        let result = self.turn(context, text, "", hint);
+        let after = read();
+        let usage = crate::usage::Usage {
+            input: (after.input - before.input).max(0),
+            output: (after.output - before.output).max(0),
+            cache_read: (after.cache_read - before.cache_read).max(0),
+            cache_write: (after.cache_write - before.cache_write).max(0),
+            cost: after.cost.map(|cost| (cost - before.cost.unwrap_or_default()).max(0.0)),
+        };
+        self.svc.finish_plan_change_message(id, Some((start.elapsed().as_secs() as i64, usage))).map_err(failed)?;
+        result
     }
 
     /// The message starts with `/` and the name of a command that the agent has.

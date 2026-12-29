@@ -110,7 +110,7 @@ impl Bench {
 
     fn verdict(&mut self, r: &str, verdict: Verdict) {
         self.tick();
-        self.s.review_task(&Actor::Agent("codex".into()), r, verdict, "text", None).unwrap();
+        self.s.review_task(&Actor::Agent("codex".into()), r, verdict, "text", None, &[]).unwrap();
         self.s.settle_runs(|_| false).unwrap();
     }
 
@@ -270,6 +270,22 @@ fn a_card_with_no_branch_goes_to_done() {
     b.verdict(&r, Verdict::Approve);
     b.tick();
     assert_eq!(b.status(&r), Status::Done);
+}
+
+#[test]
+fn a_second_approval_of_the_same_stay_in_review_still_merges() {
+    let mut b = Bench::new("twice", Autonomy::Automatic);
+    let r = b.card("a");
+    b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    // The human asks for another review before Kartaro uses the first approval.
+    b.s.send_to_agent(&Actor::Human, &r, RuleKind::Review, &config()).unwrap();
+    b.verdict(&r, Verdict::Approve);
+    let runs = b.s.runs(b.s.task(&r).unwrap().id).unwrap();
+    assert_eq!(runs.iter().filter(|run| run.verdict == Some(Verdict::Approve)).count(), 2);
+    b.merge();
+    assert_eq!(b.status(&r), Status::Done);
+    assert_eq!(std::fs::read_to_string(b.repo.join("f")).unwrap(), "x\n");
 }
 
 #[test]
@@ -514,7 +530,7 @@ fn parallel_approvals_approve_the_card_in_any_order() {
     assert_eq!(runs.len(), 2);
     for run in runs.iter().rev() {
         assert_eq!(b.status(&r), Status::Review);
-        b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Approve, "ok", Some(run.id)).unwrap();
+        b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Approve, "ok", Some(run.id), &[]).unwrap();
         b.s.settle_runs(|_| false).unwrap();
     }
     b.merge();
@@ -540,7 +556,7 @@ fn a_card_that_goes_back_to_the_author_is_not_stalled_by_a_failed_reviewer() {
     b.tick();
     let runs = b.s.active_runs().unwrap();
     b.s.end_run(runs[1].id, "exit 1").unwrap();
-    b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Changes, "fix", Some(runs[0].id)).unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Changes, "fix", Some(runs[0].id), &[]).unwrap();
     assert_eq!(b.status(&r), Status::Todo);
     assert!(b.s.stalled_cards().unwrap().is_empty());
 }
@@ -611,7 +627,7 @@ fn round_of_reviews(b: &mut Bench, r: &str, changes: Option<i64>) -> Vec<i64> {
         for run in runs {
             let verdict = if changes == Some(run.reviewer) { Verdict::Changes } else { Verdict::Approve };
             let agent = Actor::Agent("codex".into());
-            b.s.review_task(&agent, r, verdict, "text", Some(run.id)).unwrap();
+            b.s.review_task(&agent, r, verdict, "text", Some(run.id), &[]).unwrap();
             ran.push(run.reviewer);
         }
         b.s.settle_runs(|_| false).unwrap();
@@ -669,8 +685,13 @@ fn a_planned_card_goes_from_the_draft_to_the_merge_with_its_reviewers() {
         assert!(b.s.merge_queue().unwrap().is_empty());
         let id = b.s.task(&nobody).unwrap().id;
         assert_eq!(b.s.stalled_cards().unwrap()[&id], "no reviewer; the card waits for your approval");
-        // Each card of the plan merged alone: the plan has no agent of its own.
-        assert!(b.repo.join("f").exists() && b.repo.join("g").exists() && !b.repo.join("h").exists());
+        // Each card of the plan merges into the plan branch. The plan does not merge until all its cards finish.
+        let plan = b.s.task(&nobody).unwrap().plan.unwrap();
+        let plan_branch = format!("kartaro/api-plan{plan}");
+        let files = git(&b.repo, &["ls-tree", "--name-only", &plan_branch]);
+        assert!(files.lines().any(|line| line == "f") && files.lines().any(|line| line == "g"));
+        assert!(!files.lines().any(|line| line == "h"));
+        assert!(!b.repo.join("f").exists() && !b.repo.join("g").exists() && !b.repo.join("h").exists());
     }
 }
 
@@ -721,4 +742,609 @@ fn with_the_step_changes_off_a_planned_card_waits_in_review() {
     assert!(b.last_run(&r).rule == RuleKind::Review, "an author started again");
     let id = b.s.task(&r).unwrap().id;
     assert_eq!(b.s.stalled_cards().unwrap()[&id], "the reviewer still asks for changes");
+}
+
+#[test]
+fn an_automatic_project_merges_the_cards_of_a_plan_into_the_plan_branch() {
+    let mut b = Bench::new("plan-shared", Autonomy::Automatic);
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [
+        PlanItem { title: "a".into(), ..Default::default() },
+        PlanItem { title: "b".into(), waits_on: vec![1], ..Default::default() },
+    ];
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    rusqlite::Connection::open(b.dir.join("kartaro.db"))
+        .unwrap()
+        .execute(r#"UPDATE plans SET reviewers = '{"project":[],"members":[]}' WHERE id = ?1"#, [id])
+        .unwrap();
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let approve = |b: &mut Bench, r: &str, file: &str| {
+        b.work(r, file, "x\n");
+        b.verdict(r, Verdict::Approve);
+        b.merge();
+        assert_eq!(b.status(r), Status::Done);
+    };
+    approve(&mut b, "api#1", "f1");
+    assert!(merge::branch_commit(&b.repo, "kartaro/api-1").is_some());
+    assert!(merge::branch_commit(&b.repo, &plan_branch).is_some());
+    assert!(!b.repo.join("f1").exists());
+    let last = b.s.last_merge("api", 1).unwrap().unwrap();
+    assert_eq!(last.target, plan_branch);
+    assert!(git(&b.repo, &["show", &format!("{plan_branch}:f1")]).contains('x'));
+    approve(&mut b, "api#2", "f2");
+    assert!(git(&b.repo, &["show", &format!("{plan_branch}:f2")]).contains('x'));
+    assert!(!b.repo.join("f1").exists() && !b.repo.join("f2").exists());
+    let prefs = b.s.merge_prefs("api").unwrap();
+    assert_ne!(prefs.target, plan_branch);
+    // The plan merges into the base branch with the type of the project.
+    rusqlite::Connection::open(b.dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE projects SET merge_prefs = '{\"target\":\"main\",\"kind\":\"squash\"}' WHERE key = 'api'", [])
+        .unwrap();
+    b.merge();
+    assert_eq!(std::fs::read_to_string(b.repo.join("f1")).unwrap(), "x\n");
+    assert_eq!(std::fs::read_to_string(b.repo.join("f2")).unwrap(), "x\n");
+    for n in [1, 2] {
+        assert_eq!(b.s.last_merge("api", n).unwrap().unwrap().target, "main");
+    }
+}
+
+#[test]
+fn a_conflict_of_a_shared_plan_creates_a_card_that_merges_the_base() {
+    let mut b = Bench::new("plan-shared-conflict", Autonomy::Automatic);
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [PlanItem { title: "a".into(), ..Default::default() }];
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    rusqlite::Connection::open(b.dir.join("kartaro.db"))
+        .unwrap()
+        .execute(r#"UPDATE plans SET reviewers = '{"project":[],"members":[]}' WHERE id = ?1"#, [id])
+        .unwrap();
+    b.work("api#1", "f", "from card\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status("api#1"), Status::Done);
+    assert!(!b.repo.join("f").exists());
+    // The base branch changes the same file before the plan merges.
+    commit(&b.repo, "f", "from main\n");
+    b.merge();
+    let detail = b.s.task_detail("api#2").unwrap();
+    assert_eq!(detail.task.title, "Fix the merge into main");
+    let text = &detail.task.description;
+    assert!(text.contains("Merge `main` into the branch `kartaro/api-2`"), "{text}");
+    assert_eq!(detail.task.status, Status::Todo);
+
+    // The agent of the fix card merges the base branch into its card branch and resolves the conflict.
+    b.tick();
+    let run = b.last_run("api#2");
+    let folder = PathBuf::from(run.folder.unwrap());
+    let out = Command::new("git").arg("-C").arg(&folder).args(["merge", "--no-edit", "main"]).output().unwrap();
+    assert!(!out.status.success(), "the merge has no conflict");
+    std::fs::write(folder.join("f"), "both\n").unwrap();
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-q", "-m", "fix"]);
+    let sha = git(&folder, &["rev-parse", "HEAD"]);
+    let agent = Actor::Agent("claude".into());
+    let to = |status| TaskUpdate { status: Some(status), ..Default::default() };
+    b.s.update_task(&agent, "api#2", to(Status::Doing)).unwrap();
+    let snap = repo::snapshot(&folder, &CodeSpec::Commits(vec![sha])).unwrap();
+    let up = TaskUpdate { code: Some(CodeChange::Round(snap)), check: Some(1), ..to(Status::Review) };
+    b.s.update_task(&agent, "api#2", up).unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    b.verdict("api#2", Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status("api#2"), Status::Done);
+    assert_eq!(b.s.last_merge("api", 2).unwrap().unwrap().target, format!("kartaro/api-plan{id}"));
+    b.merge();
+    assert_eq!(std::fs::read_to_string(b.repo.join("f")).unwrap(), "both\n");
+    assert_eq!(b.s.last_merge("api", 2).unwrap().unwrap().target, "main");
+}
+
+#[test]
+fn the_plan_reviews_its_whole_code_before_the_merge() {
+    let mut b = Bench::new("plan-review", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    wf.auto_approve = true;
+    wf.changes.enabled = true;
+    wf.review_rounds = 2;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let it = PlanItem { title: "a".into(), ..Default::default() };
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, Some("Use cookies"), std::slice::from_ref(&it)).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "Use cookies", &[it], Status::Todo, false).unwrap();
+    let choice = b.s.plan_reviewers(id, &["Reviewer".into()]).unwrap();
+    b.s.set_plan_reviewers(&Actor::Human, id, Some(&choice)).unwrap();
+    assert_eq!(b.s.plan(id).unwrap().reviewers, Some(choice));
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::NoReview);
+
+    let r = "api#1";
+    b.work(r, "f", "x\n");
+    b.verdict(r, Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status(r), Status::Done);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::InProgress);
+    let card = b.s.task("api#2").unwrap();
+    assert_eq!(card.title, "Review the plan");
+    assert!(card.plan_review && card.status == Status::Review);
+    assert_eq!(b.s.shared_plan_branch_of(&card.reference).unwrap(), None);
+    let err = b.s.queue_plan_card(&Actor::Human, &card.reference, "abc").unwrap_err().to_string();
+    assert!(err.contains("not a card of a plan with one branch"), "{err}");
+    let run = {
+        b.tick();
+        let runs = b.s.active_runs().unwrap();
+        runs.into_iter().find(|run| run.reference == "api#2" && run.rule == RuleKind::Review).unwrap()
+    };
+    let moves = b.s.run_moves(&run).unwrap();
+    assert!(moves.contains("whole plan"), "{moves}");
+    assert!(moves.contains("goal") && moves.contains("Use cookies"), "{moves}");
+    // The automatic merge of the plan waits for the approval of the review.
+    for _ in 0..4 {
+        b.tick();
+        b.merge();
+    }
+    assert!(!b.repo.join("f").exists());
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "ok", Some(run.id), &[]).unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    assert_eq!(b.status("api#2"), Status::Done);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::Approved);
+    for _ in 0..4 {
+        b.tick();
+        b.merge();
+    }
+    assert_eq!(std::fs::read_to_string(b.repo.join("f")).unwrap(), "x\n");
+    assert_eq!(b.status("api#1"), Status::Done);
+    assert_eq!(b.status("api#2"), Status::Done);
+}
+
+#[test]
+fn a_plan_with_parallel_cards_runs_the_whole_git_flow() {
+    let mut b = Bench::new("plan-full-flow", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    wf.auto_approve = true;
+    wf.changes.enabled = true;
+    wf.review_rounds = 3;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let base = git(&b.repo, &["rev-parse", "main"]);
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [
+        PlanItem { title: "one".into(), ..Default::default() },
+        PlanItem { title: "two".into(), ..Default::default() },
+        PlanItem { title: "three".into(), waits_on: vec![1, 2], ..Default::default() },
+    ];
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    let choice = b.s.plan_reviewers(id, &["Reviewer".into()]).unwrap();
+    b.s.set_plan_reviewers(&Actor::Human, id, Some(&choice)).unwrap();
+    let plan_branch = format!("kartaro/api-plan{id}");
+
+    // Two cards start together. The dependent card waits for both of them.
+    b.work("api#1", "one", "one\n");
+    let active: Vec<String> = b.s.active_runs().unwrap().into_iter().map(|r| r.reference).collect();
+    assert!(active.iter().any(|r| r == "api#2"), "the second card is not active: {active:?}");
+    assert!(!active.iter().any(|r| r == "api#3"), "the dependent card starts early");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status("api#1"), Status::Done);
+    assert_eq!(b.status("api#2"), Status::Todo);
+
+    b.work("api#2", "two", "two\n");
+    b.verdict("api#2", Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status("api#2"), Status::Done);
+
+    b.work("api#3", "three", "three\n");
+    b.verdict("api#3", Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status("api#3"), Status::Done);
+    // The base does not change while the plan is open.
+    assert_eq!(git(&b.repo, &["rev-parse", "main"]), base);
+    for file in ["one", "two", "three"] {
+        assert!(!b.repo.join(file).exists(), "{file} is in the base during the plan");
+        assert!(git(&b.repo, &["show", &format!("{plan_branch}:{file}")]).contains(file));
+    }
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::InProgress);
+
+    // The reviewer asks for changes. The correction merges into the plan branch, and the review starts again.
+    let review = review_card_of(&b, id).unwrap();
+    let review_ref = review.reference;
+    b.tick();
+    let run =
+        b.s.active_runs()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.reference == review_ref && r.rule == RuleKind::Review)
+            .unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), &review_ref, Verdict::Changes, "fix the files", Some(run.id), &[])
+        .unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::ChangesRequested);
+    let fix =
+        b.s.list_tasks(None, "", None)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.plan == Some(id) && t.title.contains("Fix"))
+            .unwrap();
+    let fix_ref = fix.reference.clone();
+    assert!(fix.title.contains("Fix") && fix.description.contains("fix the files"));
+
+    b.work(&fix_ref, "fixed", "fixed\n");
+    b.verdict(&fix_ref, Verdict::Approve);
+    b.merge();
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::InProgress);
+    b.tick();
+    let next =
+        b.s.active_runs()
+            .unwrap()
+            .into_iter()
+            .find(|r| r.reference == review_ref && r.rule == RuleKind::Review)
+            .unwrap();
+    assert_ne!(next.id, run.id);
+
+    // The reviewer approves the plan. The plan merge brings all code to the base.
+    b.s.review_task(&Actor::Agent("codex".into()), &review_ref, Verdict::Approve, "ok", Some(next.id), &[]).unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::Approved);
+    for _ in 0..4 {
+        b.tick();
+        b.merge();
+    }
+    assert_ne!(git(&b.repo, &["rev-parse", "main"]), base);
+    for file in ["one", "two", "three", "fixed"] {
+        assert!(b.repo.join(file).exists(), "{file} is not in the base");
+    }
+    assert_eq!(b.status("api#1"), Status::Done);
+    assert_eq!(b.status("api#2"), Status::Done);
+    assert_eq!(b.status("api#3"), Status::Done);
+    assert_eq!(b.status(&fix_ref), Status::Done);
+    assert_eq!(b.status(&review_ref), Status::Done);
+
+    // The branches and the worktrees are clean.
+    let mut branches = vec![plan_branch];
+    for reference in ["api#1", "api#2", "api#3", fix_ref.as_str()] {
+        let number = b.s.task(reference).unwrap().number;
+        branches.push(format!("kartaro/api-{number}"));
+    }
+    for branch in branches {
+        assert!(merge::branch_commit(&b.repo, &branch).is_none(), "the branch {branch} stays");
+    }
+    let root = b.dir.join("worktrees");
+    if root.exists() {
+        assert!(std::fs::read_dir(&root).unwrap().next().is_none(), "the worktrees stay in {}", root.display());
+    }
+}
+
+#[test]
+fn a_plan_review_request_creates_a_correction_card_and_another_round() {
+    let mut b = Bench::new("plan-review-changes", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    wf.changes.enabled = true;
+    wf.review_rounds = 1;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let it = PlanItem { title: "a".into(), ..Default::default() };
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, std::slice::from_ref(&it)).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &[it], Status::Todo, false).unwrap();
+    let choice = b.s.plan_reviewers(id, &["Reviewer".into()]).unwrap();
+    b.s.set_plan_reviewers(&Actor::Human, id, Some(&choice)).unwrap();
+    b.work("api#1", "f", "x\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    b.tick();
+    let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "fix the file", Some(run.id), &[])
+        .unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    let first = b.s.run(run.id).unwrap();
+    assert_ne!(first.state, kartaro_core::RunState::Cancelled);
+    assert_ne!(first.reason, "the plan changed");
+    assert_eq!(b.status("api#2"), Status::Todo);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::ChangesRequested);
+    let fix = b.s.task("api#3").unwrap();
+    assert!(fix.title.contains("Fix") && fix.description.contains("fix the file"));
+    assert!(fix.status == Status::Todo && fix.plan == Some(id));
+    assert!(b.s.task("api#2").unwrap().waiting);
+
+    // The correction enters the plan branch: the review starts again with all reviewers.
+    b.work("api#3", "f", "y\n");
+    b.verdict("api#3", Verdict::Approve);
+    b.merge();
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::InProgress);
+    b.tick();
+    let second = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    assert_ne!(second.id, run.id);
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "again", Some(second.id), &[]).unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    // The round limit is reached: the plan waits for the human and makes no new correction card.
+    assert_eq!(b.status("api#2"), Status::Review);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::ChangesRequested);
+    assert_eq!(b.s.list_tasks(None, "", None).unwrap().len(), 3);
+
+    // The human merges without the approval of the review.
+    let branch = b.s.can_merge_plan(id).unwrap();
+    let merged = merge::merge(&b.repo, &branch.branch, "main", merge::MergeKind::Merge, "The plan").unwrap();
+    b.s.finish_plan_merge(&Actor::Human, id, &merged, true).unwrap();
+    assert_eq!(b.status("api#2"), Status::Done);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::Approved);
+}
+
+fn shared_bench_plan(b: &mut Bench, set: Option<Option<Vec<String>>>, item_reviewers: Option<CardReviewers>) -> i64 {
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let it = PlanItem { title: "a".into(), reviewers: item_reviewers, ..Default::default() };
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, std::slice::from_ref(&it)).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &[it], Status::Todo, false).unwrap();
+    if let Some(names) = set {
+        let choice = names.map(|names| b.s.plan_reviewers(id, &names).unwrap());
+        b.s.set_plan_reviewers(&Actor::Human, id, choice.as_ref()).unwrap();
+    }
+    id
+}
+
+fn review_card_of(b: &Bench, plan: i64) -> Option<Task> {
+    b.s.list_tasks(None, "", None).unwrap().into_iter().find(|t| t.plan == Some(plan) && t.plan_review)
+}
+
+fn explicit_item() -> Option<CardReviewers> {
+    Some(CardReviewers { project: Some(vec![0]), members: Vec::new() })
+}
+
+#[test]
+fn the_plan_review_follows_the_project_and_the_explicit_choice() {
+    let mut b = Bench::new("plan-review-values", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    wf.review.enabled = false;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let item = explicit_item();
+
+    // The step is off and the plan follows the project: no review.
+    let off = shared_bench_plan(&mut b, None, item.clone());
+    b.work("api#1", "file1", "a\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    assert!(review_card_of(&b, off).is_none());
+    assert_eq!(b.s.plan_review_state(off).unwrap(), PlanReviewState::NoReview);
+
+    // An explicit choice reviews even with the step off.
+    // The step is on and the choice is empty: no review.
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.review.enabled = true;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let empty = shared_bench_plan(&mut b, Some(Some(Vec::new())), item.clone());
+    let created = b.s.list_tasks(None, "", None).unwrap().into_iter().find(|t| t.plan == Some(empty) && !t.plan_review);
+    let created = created.unwrap();
+    b.work(&created.reference, "file2", "c\n");
+    b.verdict(&created.reference, Verdict::Approve);
+    b.merge();
+    assert!(review_card_of(&b, empty).is_none());
+    assert_eq!(b.s.plan_review_state(empty).unwrap(), PlanReviewState::NoReview);
+
+    // An explicit choice reviews even with the step off.
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.review.enabled = false;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let on = shared_bench_plan(&mut b, Some(Some(vec!["Reviewer".into()])), item.clone());
+    let created = b.s.list_tasks(None, "", None).unwrap().into_iter().find(|t| t.plan == Some(on) && !t.plan_review);
+    let created = created.unwrap();
+    b.work(&created.reference, "file3", "d\n");
+    b.verdict(&created.reference, Verdict::Approve);
+    b.merge();
+    let card = review_card_of(&b, on).unwrap();
+    assert_eq!(card.status, Status::Review);
+    assert_eq!(b.s.plan_review_state(on).unwrap(), PlanReviewState::InProgress);
+
+    // The step is on and the plan follows the project: review.
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.review.enabled = true;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let follow = shared_bench_plan(&mut b, None, item);
+    let created =
+        b.s.list_tasks(None, "", None).unwrap().into_iter().find(|t| t.plan == Some(follow) && !t.plan_review);
+    let created = created.unwrap();
+    b.work(&created.reference, "file4", "e\n");
+    b.verdict(&created.reference, Verdict::Approve);
+    b.merge();
+    assert_eq!(review_card_of(&b, follow).unwrap().status, Status::Review);
+    assert_eq!(b.s.plan_review_state(follow).unwrap(), PlanReviewState::InProgress);
+}
+
+#[test]
+fn a_plan_change_stops_the_review_and_late_verdicts_fail() {
+    let mut b = Bench::new("plan-review-change", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    wf.changes.enabled = true;
+    wf.review_rounds = 2;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = shared_bench_plan(&mut b, Some(Some(vec!["Reviewer".into()])), explicit_item());
+    b.work("api#1", "f", "x\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    b.tick();
+    let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+
+    // A card is added during the review: the run stops and a late verdict fails.
+    b.s.add_plan_card(&Actor::Human, id, "extra", "").unwrap();
+    assert_eq!(b.s.run(run.id).unwrap().state, kartaro_core::RunState::Cancelled);
+    assert_eq!(b.s.task("api#2").unwrap().status, Status::Todo);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::NoReview);
+    assert!(
+        b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "late", Some(run.id), &[]).is_err()
+    );
+    assert_eq!(b.s.task("api#2").unwrap().status, Status::Todo);
+
+    // The added card finishes: the review starts again and the stop spent no round.
+    b.work("api#3", "f", "y\n");
+    b.verdict("api#3", Verdict::Approve);
+    b.merge();
+    b.tick();
+    let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "fix", Some(run.id), &[]).unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    let fix =
+        b.s.list_tasks(None, "", None)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.plan == Some(id) && t.title.contains("Fix"))
+            .unwrap();
+    assert_eq!(fix.status, Status::Todo);
+    assert!(b.s.task("api#2").unwrap().waiting);
+
+    // The correction enters the plan branch and the review starts again.
+    b.work(&fix.reference, "f", "z\n");
+    b.verdict(&fix.reference, Verdict::Approve);
+    b.merge();
+    b.tick();
+    let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+
+    // A card is reopened during the review: the run stops and a late verdict fails.
+    b.s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Todo), ..Default::default() }).unwrap();
+    assert_eq!(b.s.run(run.id).unwrap().state, kartaro_core::RunState::Cancelled);
+    assert_eq!(b.s.task("api#2").unwrap().status, Status::Todo);
+    assert!(b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "late", None, &[]).is_err());
+
+    // The reopened card is done again: the review starts again and the stop spent no round.
+    b.s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
+    b.tick();
+    let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "reopened fix", Some(run.id), &[])
+        .unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    let second =
+        b.s.list_tasks(None, "", None)
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.plan == Some(id) && t.title.contains("Fix"))
+            .count();
+    assert_eq!(second, 2);
+}
+
+#[test]
+fn a_reverted_card_stops_the_review_without_spending_a_round() {
+    let mut b = Bench::new("plan-review-revert", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    wf.changes.enabled = true;
+    wf.review_rounds = 1;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = shared_bench_plan(&mut b, Some(Some(vec!["Reviewer".into()])), explicit_item());
+    b.work("api#1", "f", "x\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    b.tick();
+    let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+
+    // Revert the card merge in the plan branch during the review.
+    let card = b.s.can_revert("api#1").unwrap();
+    let commits = [card.commit.clone()];
+    let message = revert::message("a", "api#1", &commits);
+    let done = revert::revert(&b.repo, &commits, &card.target, &message).unwrap();
+    b.s.finish_revert(&Actor::Human, "api#1", card.merge_id, &done, None).unwrap();
+    assert_eq!(b.s.run(run.id).unwrap().state, kartaro_core::RunState::Cancelled);
+    assert_eq!(b.s.task("api#2").unwrap().status, Status::Todo);
+    assert_eq!(b.status("api#1"), Status::Backlog);
+
+    // The card works again and enters the plan branch: the review restarts and spends its first round now.
+    b.s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Todo), ..Default::default() }).unwrap();
+    b.work("api#1", "f", "z\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    b.tick();
+    let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "reverted fix", Some(run.id), &[])
+        .unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    let fix =
+        b.s.list_tasks(None, "", None)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.plan == Some(id) && t.title.contains("Fix"))
+            .unwrap();
+    assert_eq!(fix.status, Status::Todo);
+}
+
+#[test]
+fn a_failed_plan_review_run_gives_the_failed_state() {
+    let mut b = Bench::new("plan-review-failed", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    wf.changes.enabled = true;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = shared_bench_plan(&mut b, Some(Some(vec!["Reviewer".into()])), explicit_item());
+    b.work("api#1", "f", "x\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    b.tick();
+    let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    b.s.end_run(run.id, "exit 1").unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    assert_eq!(b.s.run(run.id).unwrap().state, kartaro_core::RunState::Failed);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::Failed);
+}
+
+#[test]
+fn the_human_merge_finishes_the_plan_review_and_stops_its_run() {
+    let mut b = Bench::new("plan-review-human-merge", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = shared_bench_plan(&mut b, Some(Some(vec!["Reviewer".into()])), explicit_item());
+    b.work("api#1", "f", "x\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    b.tick();
+    let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    let branch = b.s.can_merge_plan(id).unwrap();
+    let merged = merge::merge(&b.repo, &branch.branch, "main", merge::MergeKind::Merge, "The plan").unwrap();
+    b.s.finish_plan_merge(&Actor::Human, id, &merged, true).unwrap();
+    assert_eq!(b.status("api#2"), Status::Done);
+    assert_eq!(b.s.run(run.id).unwrap().state, kartaro_core::RunState::Cancelled);
+    assert_eq!(b.s.run(run.id).unwrap().reason, "the plan merged");
+
+    // A revert of the plan resets the review card to todo with no review.
+    let plan_revert = b.s.can_revert_plan(id).unwrap();
+    let message = revert::message("a", &format!("plan {id}"), &plan_revert.commits);
+    let reverted = revert::revert(&b.repo, &plan_revert.commits, &plan_revert.target, &message).unwrap();
+    b.s.finish_plan_revert(&Actor::Human, id, &plan_revert.merge_ids, &reverted, None).unwrap();
+    assert_eq!(b.status("api#2"), Status::Todo);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::NoReview);
+}
+
+#[test]
+fn a_new_card_after_the_approval_starts_a_new_review() {
+    let mut b = Bench::new("plan-review-new-card", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = shared_bench_plan(&mut b, Some(Some(vec!["Reviewer".into()])), explicit_item());
+    b.work("api#1", "f", "x\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    b.tick();
+    let old = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "ok", Some(old.id), &[]).unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::Approved);
+
+    // A new card invalidates the approval and stops the automatic merge.
+    b.s.add_plan_card(&Actor::Human, id, "extra", "").unwrap();
+    assert_eq!(b.status("api#2"), Status::Todo);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::NoReview);
+    b.tick();
+    b.merge();
+    assert!(!b.repo.join("f").exists());
+    assert_eq!(b.status("api#3"), Status::Todo);
+
+    // The new card finishes: a new review round starts.
+    b.work("api#3", "g", "y\n");
+    b.verdict("api#3", Verdict::Approve);
+    b.merge();
+    b.tick();
+    assert_eq!(b.status("api#2"), Status::Review);
+    let new = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    assert_ne!(new.id, old.id);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::InProgress);
 }

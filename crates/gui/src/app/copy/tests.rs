@@ -20,9 +20,11 @@ fn task() -> Task {
         waits_on: vec!["api#3".into()],
         waits_on_plans: vec![14],
         plan: None,
+        plan_review: false,
         parent: None,
         children: (0, 0),
         last_log: None,
+        plan_change_hold: None,
         waiting: false,
         comments: 0,
         created_at: 0,
@@ -32,6 +34,7 @@ fn task() -> Task {
         lease_at: None,
         code_stat: None,
         checked: false,
+        check: None,
         agent: None,
         reviewers: None,
     }
@@ -50,6 +53,7 @@ fn comment(author: &str, body: &str, created_at: i64) -> Comment {
         edited_at: None,
         note: None,
         resolved: None,
+        severity: None,
     }
 }
 

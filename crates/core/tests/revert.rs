@@ -174,7 +174,13 @@ fn service(dir: &Path, repo: &Path) -> Service {
     s.create_project("api", "API").unwrap();
     s.link_repo("api", &format!("path:{}", repo.display()), Some(repo)).unwrap();
     let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
-    let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
+    let wf = Workflow {
+        work,
+        concurrency: Concurrency::Worktree,
+        max_parallel: 1,
+        base_branch: "main".into(),
+        ..Default::default()
+    };
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
     s
 }
@@ -518,6 +524,170 @@ fn the_errors_of_the_revert_of_a_plan() {
     assert_eq!(plan_error(&s, id), format!("the server merged plan {id}; revert it there: the git server"));
 
     let many = plan(&mut s, false);
+    // A plan approved before the new flow has no branch, even with many agents.
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 0 WHERE id = ?1", [many])
+        .unwrap();
     assert_eq!(plan_error(&s, many), format!("plan {many} has no single branch; revert its cards"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An approved plan with many agents and cards that share the branch of the plan (P-152).
+fn shared_plan(s: &mut Service, titles: &[&str]) -> i64 {
+    let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items: Vec<PlanItem> =
+        titles.iter().map(|title| PlanItem { title: (*title).into(), ..Default::default() }).collect();
+    s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    id
+}
+
+/// The agent works on a card of a shared plan, and the card merges into the branch of its plan.
+fn work_shared(s: &mut Service, d: &mut dispatch::Dispatcher, dir: &Path, repo: &Path, text: &str) -> String {
+    let run = d.tick(s, &config::Config::default()).started.remove(0).0;
+    commit(Path::new(run.folder.as_ref().unwrap()), "a", text);
+    s.end_run(run.id, "").unwrap();
+    s.update_task(&Actor::Human, &run.reference, to(Status::Review)).unwrap();
+    let branch = format!("kartaro/{}", run.reference.replace('#', "-"));
+    let sha = merge::branch_commit(repo, &branch).unwrap();
+    s.queue_plan_card(&Actor::Human, &run.reference, &sha).unwrap();
+    dispatch::exec_merges(s, dir, "api").unwrap();
+    assert_eq!(s.task(&run.reference).unwrap().status, Status::Done);
+    run.reference
+}
+
+#[test]
+fn a_shared_plan_of_one_card_reverts_the_card_then_the_plan() {
+    let (dir, repo) = repo("shared-one");
+    let mut s = service(&dir, &repo);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    let id = shared_plan(&mut s, &["a"]);
+    assert_eq!(work_shared(&mut s, &mut d, &dir, &repo, "two\n"), "api#1");
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let card_branch = "kartaro/api-1";
+
+    // The card merges into the branch of the plan, before the merge of the plan.
+    let card = s.can_revert("api#1").unwrap();
+    assert_eq!((card.branch.as_str(), card.target.as_str()), (card_branch, plan_branch.as_str()));
+    let db = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    db.execute(
+        "INSERT INTO plan_merges (plan_id, target, kind, message, branch_commit, approved_by, created_at) \
+         VALUES (?1, ?2, 'merge', '', '', 'claude', 0)",
+        rusqlite::params![id, plan_branch],
+    )
+    .unwrap();
+    d.tick(&mut s, &config::Config::default());
+    let msg = revert::message("a", "api#1", std::slice::from_ref(&card.commit));
+    let done = revert::revert(&repo, std::slice::from_ref(&card.commit), &card.target, &msg).unwrap();
+    assert_eq!(revert::revert(&repo, std::slice::from_ref(&card.commit), &card.target, &msg).unwrap(), done);
+    revert::set_aside(&repo, &card.branch, &card.commit).unwrap();
+    let task = s.finish_revert(&Actor::Human, "api#1", card.merge_id, &done, None).unwrap();
+    assert_eq!(task.status, Status::Backlog);
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "one\n");
+    assert_eq!(git(&repo, &["show", &format!("{plan_branch}:a")]), "one");
+    assert!(s.last_merge("api", 1).unwrap().is_none());
+    // The card leaves the plan merge queue, and the plan waits for the card again.
+    let waiting: i64 = db.query_row("SELECT count(*) FROM plan_merges WHERE plan_id = ?1", [id], |r| r.get(0)).unwrap();
+    assert_eq!(waiting, 0);
+    assert_eq!(plan_error(&s, id), format!("plan {id} has 1 cards that are not finished"));
+    assert!(merge::branch_commit(&repo, card_branch).is_none());
+
+    // New work of the card merges into the plan branch, and the plan merges into the base.
+    s.update_task(&Actor::Human, "api#1", to(Status::Todo)).unwrap();
+    assert_eq!(work_shared(&mut s, &mut d, &dir, &repo, "three\n"), "api#1");
+    let merged = merge_plan(&mut s, &repo, id);
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "three\n");
+    // After the merge of the plan, only the plan reverts, also with one card.
+    let e = s.can_revert("api#1").unwrap_err().to_string();
+    assert_eq!(e, "the merge of api#1 also has other cards of its plan; revert the plan");
+    s.archive_plan(&Actor::Human, id).unwrap();
+    let plan = s.can_revert_plan(id).unwrap();
+    assert_eq!(plan.commits, [merged.commit]);
+    assert_eq!((plan.branch.as_str(), plan.target.as_str()), (plan_branch.as_str(), "main"));
+    assert_eq!(plan.merge_ids.len(), 1);
+    assert_eq!(plan.branches, [plan_branch.clone(), card_branch.into()]);
+    assert!(plan.archived);
+    d.tick(&mut s, &config::Config::default());
+    let done = revert::revert(&repo, &plan.commits, &plan.target, "rv").unwrap();
+    for branch in &plan.branches {
+        revert::set_aside(&repo, branch, &plan.commits[0]).unwrap();
+    }
+    assert_eq!(revert::revert(&repo, &plan.commits, &plan.target, "rv").unwrap(), done);
+    s.finish_plan_revert(&Actor::Human, id, &plan.merge_ids, &done, None).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "one\n");
+    assert!(!s.plan(id).unwrap().archived);
+    assert_eq!(s.task("api#1").unwrap().status, Status::Backlog);
+    assert!(s.last_merge("api", 1).unwrap().is_none());
+    assert!(s.old_branches().unwrap().is_empty());
+    assert!(merge::branch_commit(&repo, &plan_branch).is_none());
+    assert!(merge::branch_commit(&repo, card_branch).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_shared_plan_reverts_two_merges_and_new_work_reaches_the_base() {
+    let (dir, repo) = repo("shared-two");
+    let mut s = service(&dir, &repo);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    let id = shared_plan(&mut s, &["a", "b"]);
+    let plan_branch = format!("kartaro/api-plan{id}");
+    assert_eq!(work_shared(&mut s, &mut d, &dir, &repo, "two\n"), "api#1");
+    assert_eq!(work_shared(&mut s, &mut d, &dir, &repo, "three\n"), "api#2");
+    let first = merge_plan(&mut s, &repo, id);
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "three\n");
+    let fix = s.add_plan_card(&Actor::Human, id, "fix", "").unwrap();
+    assert_eq!(work_shared(&mut s, &mut d, &dir, &repo, "four\n"), fix.reference);
+    let second = merge_plan(&mut s, &repo, id);
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "four\n");
+
+    let plan = s.can_revert_plan(id).unwrap();
+    assert_eq!(plan.commits, [second.commit, first.commit]);
+    assert_eq!((plan.branch.as_str(), plan.target.as_str()), (plan_branch.as_str(), "main"));
+    assert_eq!(
+        plan.branches,
+        [plan_branch.clone(), "kartaro/api-1".into(), "kartaro/api-2".into(), "kartaro/api-3".into()]
+    );
+    let db = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    let targets: Vec<String> = plan
+        .merge_ids
+        .iter()
+        .map(|merge_id| db.query_row("SELECT target FROM merges WHERE id = ?1", [merge_id], |r| r.get(0)).unwrap())
+        .collect();
+    assert!(targets.iter().all(|target| target == "main"), "{targets:?}");
+    let card_merges: i64 = db
+        .query_row("SELECT count(*) FROM merges WHERE target = ?1 AND revert_commit = ''", [&plan_branch], |r| r.get(0))
+        .unwrap();
+    assert_eq!(card_merges, 3);
+
+    d.tick(&mut s, &config::Config::default());
+    let done = revert::revert(&repo, &plan.commits, &plan.target, "rv").unwrap();
+    for branch in &plan.branches {
+        revert::set_aside(&repo, branch, &plan.commits[0]).unwrap();
+    }
+    s.finish_plan_revert(&Actor::Human, id, &plan.merge_ids, &done, Some("the reason".into())).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "one\n");
+    let merges: i64 = db.query_row("SELECT count(*) FROM merges WHERE revert_commit = ''", [], |r| r.get(0)).unwrap();
+    assert_eq!(merges, 0);
+    for reference in ["api#1", "api#2", fix.reference.as_str()] {
+        let detail = s.task_detail(reference).unwrap();
+        assert_eq!(detail.task.status, Status::Backlog, "{reference}");
+        assert_eq!(detail.comment_list.last().unwrap().body, "the reason");
+        assert!(detail.changes.iter().any(|c| c.field == "revert"), "{reference}");
+    }
+    assert!(s.old_branches().unwrap().is_empty());
+    assert!(merge::branch_commit(&repo, &plan_branch).is_none());
+    for branch in &plan.branches[1..] {
+        assert!(merge::branch_commit(&repo, branch).is_none(), "{branch}");
+    }
+
+    // New work starts at the base, merges into the plan branch, and reaches the base.
+    s.update_task(&Actor::Human, "api#2", to(Status::Archived)).unwrap();
+    s.update_task(&Actor::Human, &fix.reference, to(Status::Archived)).unwrap();
+    s.update_task(&Actor::Human, "api#1", to(Status::Todo)).unwrap();
+    assert_eq!(work_shared(&mut s, &mut d, &dir, &repo, "five\n"), "api#1");
+    let third = merge_plan(&mut s, &repo, id);
+    assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "five\n");
+    assert_eq!(s.can_revert_plan(id).unwrap().commits, [third.commit]);
     let _ = std::fs::remove_dir_all(&dir);
 }

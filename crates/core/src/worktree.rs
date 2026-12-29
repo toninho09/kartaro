@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::check::{self, CheckOutcome};
-use crate::merge::{branch_commit, has_changes, is_ancestor};
+use crate::merge::{branch_commit, current_branch, has_changes, is_ancestor};
 use crate::repo::{git, run};
 use crate::sandbox::Policy;
 use crate::{CardMerge, CheckCommand, Error};
@@ -24,9 +24,40 @@ fn base_ref(base: &str) -> String {
     if base.is_empty() { "HEAD".into() } else { format!("refs/heads/{base}") }
 }
 
+/// The git config key that has the base of `branch` (P-155). It follows the branch in a rename.
+pub(crate) fn base_key(branch: &str) -> String {
+    format!("branch.{branch}.kartaroBase")
+}
+
+/// Saves the name of the base of a new branch (P-155). An empty `base` is the open branch of the
+/// repository. An error does not stop the start: `Service::code_base` has other sources.
+fn save_base(repo: &Path, branch: &str, base: &str) {
+    let name = if base.is_empty() { current_branch(repo) } else { Some(base.to_string()) };
+    let key = base_key(branch);
+    let _ = match name {
+        Some(name) => git(repo, &["config", "--local", "--replace-all", &key, &name]),
+        // A detached HEAD has no name. Remove the value of an old branch with the same name.
+        None => git(repo, &["config", "--local", "--unset-all", &key]),
+    };
+}
+
+/// The base that Kartaro saved when it made `branch` (P-155).
+pub(crate) fn saved_base(repo: &Path, branch: &str) -> Option<String> {
+    git(repo, &["config", "--local", "--get", &base_key(branch)]).map(|s| s.trim().to_string())
+}
+
 /// Why the worktrees cannot start at `base`.
 pub fn base_error(repo: &Path, base: &str) -> Option<String> {
     (!base.is_empty() && !has_branch(repo, base)).then(|| format!("the base branch {base} does not exist"))
+}
+
+/// The commit of the base of the worktrees. An empty `base` is the `HEAD` of the repository.
+pub(crate) fn base_commit(repo: &Path, base: &str) -> Option<String> {
+    if base.is_empty() {
+        git(repo, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).map(|s| s.trim().to_string())
+    } else {
+        branch_commit(repo, base)
+    }
 }
 
 /// The git folder that all the worktrees of a repository share.
@@ -79,8 +110,20 @@ pub fn ensure(repo: &Path, root: &Path, name: &str, base: &str) -> Result<(PathB
         run(repo, &["worktree", "add", "--lock", &path, &branch])?;
     } else {
         run(repo, &["worktree", "add", "--lock", "-b", &branch, &path, &base_ref(base)])?;
+        save_base(repo, &branch, base);
     }
     Ok((folder, branch))
+}
+
+/// Returns the branch `branch(name)`. A new branch starts at `base`. The branch of a plan has no
+/// worktree (P-152).
+pub(crate) fn ensure_branch(repo: &Path, name: &str, base: &str) -> Result<String, Error> {
+    let branch = branch(name);
+    if !has_branch(repo, &branch) {
+        run(repo, &["branch", &branch, &base_ref(base)])?;
+        save_base(repo, &branch, base);
+    }
+    Ok(branch)
 }
 
 /// The file in the git folder of a worktree that has the setup command that passed. It goes away with

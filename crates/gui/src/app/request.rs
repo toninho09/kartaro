@@ -18,7 +18,7 @@ use kartaro_core::forge::{CiState, Client, ForgeKind, ForgeSettings, NewRequest,
 use kartaro_core::journal::OrLog;
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::request::{self, OpenRequest, Opened};
-use kartaro_core::{Actor, CardRequest, RequestOf, RequestStart, db, dispatch, merge_check};
+use kartaro_core::{Actor, CardRequest, PlanReviewState, RequestOf, RequestStart, db, dispatch, merge_check};
 
 use super::dialogs::DialogSpec;
 use super::merge::{count, option_menu};
@@ -53,6 +53,10 @@ pub(super) struct RequestForm {
     preview: Option<Result<Preview, String>>,
     failed: Option<CheckOutcome>,
     busy: bool,
+    /// The state of the final review of the plan (P-154).
+    plan_review: Option<PlanReviewState>,
+    /// `true` when the plan has a final review: one shared branch and many agents.
+    plan_final_review: bool,
 }
 
 impl RequestForm {
@@ -83,9 +87,16 @@ impl KartaroApp {
     }
 
     /// The label of "Approve" for a card.
-    pub(super) fn approve_label(&self, project: &str, task_id: i64) -> SharedString {
-        if !self.review_branches.contains_key(&task_id) {
+    pub(super) fn approve_label(&self, project: &str, task_id: i64, plan_review: bool) -> SharedString {
+        if plan_review || !self.review_branches.contains_key(&task_id) {
             return "Approve".into();
+        }
+        let task = self.svc.task_by_id(task_id).or_log("read.task").flatten();
+        let shared = task.is_some_and(|task| {
+            self.svc.shared_plan_branch_of(&task.reference).or_log("read.shared_plan_branch").flatten().is_some()
+        });
+        if shared {
+            return "Approve and merge…".into();
         }
         let open = self.requests.get(&RequestOf::Card(task_id)).is_some_and(|q| q.state == RequestState::Open);
         match self.request_name(project) {
@@ -134,7 +145,8 @@ impl KartaroApp {
         let Some(Some(repo)) = self.svc.repo_path(&project).or_log("read.repo_path") else {
             return self.error("The repository folder does not exist.", cx);
         };
-        let base = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default().base_branch;
+        let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
+        let base = wf.base_branch.clone();
         let title = cx.new(|cx| InputState::new(window, cx).default_value(start.title.clone()));
         let body = cx.new(|cx| TextareaState::new(window, cx).auto_grow(5, 12));
         let spec = DialogSpec {
@@ -156,6 +168,20 @@ impl KartaroApp {
         let settings = start.settings.clone();
         let opened = start.open.as_ref().map(|q| q.target.clone());
         let (description, closes) = (start.description.clone(), start.closes.clone());
+        let (plan_review, plan_final_review) = match of {
+            RequestOf::Plan(id) => {
+                let review = self.svc.plan_review_state(id).or_log("read.plan_review_state");
+                let final_review = self.svc.plan(id).or_log("read.plan").is_some_and(|plan| {
+                    if !plan.shared_branch || plan.same_agent {
+                        return false;
+                    }
+                    let team = self.svc.team(&project).or_log("read.team").unwrap_or_default();
+                    !wf.card_reviewers(plan.reviewers.as_ref(), &team).is_empty()
+                });
+                (review, final_review)
+            }
+            RequestOf::Card(_) => (None, false),
+        };
         self.request_form = Some(RequestForm {
             mark: mark.clone(),
             stop: Arc::default(),
@@ -175,6 +201,8 @@ impl KartaroApp {
             preview: None,
             failed: None,
             busy: false,
+            plan_review,
+            plan_final_review,
         });
         let work = cx.background_executor().spawn(async move {
             let targets = merge::targets(&repo);
@@ -406,6 +434,16 @@ impl KartaroApp {
                     .child(outcome.tail.clone()),
             );
         }
+        let review_warning = (matches!(form.of, RequestOf::Plan(_))
+            && form.plan_final_review
+            && form.plan_review != Some(PlanReviewState::Approved))
+        .then(|| {
+            line(
+                IconName::TriangleAlert.into(),
+                theme::question_color(),
+                "The final review of the plan is not approved. You can continue anyway.".into(),
+            )
+        });
         let other_target = form.default_branch.as_ref().is_some_and(|b| *b != form.target);
         if !form.start.closes.is_empty() && other_target {
             let text = format!("{} is not the default branch, so the merge can leave the issue open.", form.target);
@@ -475,6 +513,7 @@ impl KartaroApp {
             .gap_4()
             .py_1()
             .child(branches)
+            .children(review_warning)
             .child(summary)
             .children(fields)
             .child(div().text_xs().text_color(muted).child(format!(

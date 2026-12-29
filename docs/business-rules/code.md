@@ -5,11 +5,13 @@ Index: [business-rules.md](../business-rules.md).
 ## 16. Code review
 
 - `update_task` with `code` adds a code round to the task (M-21): the round number, the author, the branch and base or the commit list, the files with their counts, and the patches. A round is an edit: the owner rule applies. The history line is `code round <n>`, in the event of the update (`task.updated`, or `task.moved` when the status changes in the same call).
+- Kartaro gives the base of the branch of a card, `kartaro/<key>-<number>` (P-155, `Service::code_base`). It uses the first that exists: the branch of the plan with many agents, the base saved when Kartaro made the branch, the base branch of the project, the open branch of the repository, the base that the agent sent. A different base from the agent does not count, and the reply tells the agent. A merge into another target does not change the diff of a round.
 - In a project with at least one linked repo, an agent move to `review` needs a round sent after the last time the task left `review`. Else the error is: `<id> needs code: send code with commits, or branch and base, or none: true`. `code` with `none: true` skips the rule. A human move is free.
 - A line note is a `note` comment with the round, the file, the line, the side (`old` or `new`) and the quoted line. A note can be on many lines (G-82): it has the first line and its side too, and quotes all the lines, at most 50 (`a line note quotes at most 50 lines`). The notes of one update save in the same transaction, at most 200 (`too many line notes; the limit is 200`). A note body has the comment limit.
 - In the GUI, a line note saves at "Add note" (G-81). "Request changes" needs a comment, or a line note of the human with `created_at >= status_at` of the task (added since the task entered `review`).
 - In a project with a check command, an agent move to `review` also needs a passed check (rule 17).
 - **Changes since the last round** (P-58): Kartaro calculates them when the round comes, because the old commits can go away after a rebase. After a rebase, git makes the last round again on the new base, so the changes of other cards do not show. There are none when this gives a conflict, when the commits are not one chain, when an old commit is not there, with git older than 2.40, or when the last round is from before P-58.
+- **Review points** (P-c139): `review_task` takes an optional list of points with `file`, `line`, an optional `end_line`, a `severity` (`blocker`, `major` or `minor`) and `text`, in both verdicts. In the same transaction as the verdict, `Service::review_task` makes one line note for each point on the last code round. `diff::line_ref` finds the line and its side in the patch of that round. A point whose file or line is not in the diff keeps its text and enters the review comment as `file:line: text`; the call does not fail. The limits of line notes apply: at most 200 points, each text within the comment limit, a range at most 50 lines. The severity is saved in the `data` JSON of the note and informs only: it never rejects or changes the verdict. A note without severity (human or old) stays valid. The reviewer and author prompts name the points, and a custom prompt gets the same instruction as a separate part when it does not contain it already.
 - **State of a line note** (P-58): open or resolved. The human resolves a note and opens it again. An agent resolves the notes of the card that it owns, also in the call that takes the card. Else the error is `only the owner of <id> can resolve its notes`, or `only the human can open a note again`. An open note does not stop the approval.
 - `code_patches(round_id)` gives the combined patch and the patch of each commit, for the diff view.
 - A round also keeps a copy of each image of the commits (M-22): the new version only (the version in the last commit; a deleted image gives the version before). An image is a file with an `image/*` MIME type from its extension. The copy goes to `files/` with the attachments. Limits: 5 MB for one image, 20 MB for all the images of one round. An image past a limit keeps only its counts ("not shown"). Rounds sent before M-22 have no copy. `delete_task` and `delete_project` also remove these files.
@@ -18,14 +20,27 @@ Index: [business-rules.md](../business-rules.md).
 
 - A project has `check_command` (empty = no check) and `check_timeout_s` (default 300) (P-29).
 - Only a human sets them with `set_check(actor, key, command, timeout_s)`. An agent gives `agents cannot change the check command`. A time limit out of 1 to 3600 gives `the check time limit must be 1 to 3600 seconds`. The write is one `IMMEDIATE` transaction with the event `project.check`.
-- `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`. The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`). The server does not hold the database lock while the check runs.
+- `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`. For a card of the workflow with its own branch, Kartaro runs the check after the move (see below). The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`). The server does not hold the database lock while the check runs.
 - With the sandbox of the project on (rule 28), each run of the check command and of the setup command is in a sandbox (A-41): the check of a move to `review`, the setup of a worktree, and the check and the setup of a merge, of the merge queue and of a pull or merge request. A revert runs no command.
     - The command can write in its folder, in the common git folder, in the caches of the toolchains and in the extra folders of the human. It has no state folder of an agent CLI and no MCP socket. The secrets and the data folder of Kartaro are hidden, except the worktree of the command.
     - The setup cannot write in the repository of `KARTARO_REPO`, except in its git folder. An extra folder that has the repository, or is in it, does not change this.
     - When the sandbox cannot start, the command does not run, and the check or the merge fails with the reason.
 - Fail (exit code not 0, or the time limit): the card does not move. The work log gets one line from the agent: `check failed (exit <code>, <n> s)` or `check timed out after <n> s`, and the last 40 lines of the output. The reply to the agent is `error: ` and the same text.
 - Pass: the update continues. The latest code round of the task keeps the run time (`check_secs`). `get_task` shows `check passed (<n> s)` on the round line. The card in Review shows a check mark next to the line counts.
-- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. Only the MCP server runs the check. The check does not run when the task belongs to a different agent, or when the move needs code (rule 16). A human move skips the check.
+- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. The check does not run when the task belongs to a different agent, or when the move needs code (rule 16). A human move skips the check.
+
+**Check after the move** (P-d20261229-2). `crates/core/src/service_check.rs` has the rules. `crates/core/src/dispatch/checks.rs` is the process `kartaro check-exec <key>`.
+
+- It applies when the card has an active run of `work` or `changes`, has its own worktree and branch, and is not in a plan with one agent. The other cards have the check before the move, because they share a folder or a branch with other work.
+- The move goes through at once, and the latest code round waits for its check (`check pending`). No reviewer starts before the check passes.
+- The dispatcher starts the process. One check works at a time in each project. The check waits until the process of the author ends. It runs on the last commit of the round, in the worktree of the card when this has no changes, else in a temporary folder.
+- Pass: the round keeps the run time, and the reviewers can start. A merge of the same code does not run the check again.
+- Fail: the card goes to `todo` with the end of the output in a comment and in the work log. The rule `changes` starts the author. This return is not a request for changes.
+- After 3 failed checks in sequence, the card stays in `todo`: `check failed 3 times; move the card to start again`. A passed check or a move by the human starts the count again.
+- When Kartaro cannot run the check (the sandbox does not start, the setup fails, the command does not start or a signal ends it), the card stays in `review` with `cannot run the check: <reason>`. This is not a failure. A new code round, a new check command or a move by the human ends this state.
+- The human can approve, merge or move the card during the check. The check then stops. A merge runs its own check.
+- After a crash of the process, the dispatcher starts the check again. With no dispatcher, the check waits.
+- A project with no check command has no check that waits.
 
 ## 20. Merge of a card
 
@@ -51,6 +66,8 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - A dependency is merged when its branch, or its saved merge commit, is in the base branch.
 - Undo does not revert a merge. A move to `done` in another way does not merge. See **Revert of a card** below.
 
+**Conflict before review** (P-c138). `crates/core/src/dispatch.rs` calls `merge::preview_card` before the first review run of a round. It uses `Service::automatic_target` or the branch of a shared plan. The check is outside the transactions of `Service`. On a conflict, `Service::return_conflict` uses the common return path of `Service::return_merge`: it cancels queued or active review runs with the reason `the card left review`, adds the comment and the history `not merged: <reason>`, and moves the card to `todo`. A git error goes to the journal and does not block the review. The dispatcher keeps the result for the pair of the card commit and the target commit.
+
 **Merge of a plan** (P-73). With worktrees, a plan with one agent (P-72) has one worktree and one branch for all its cards: `kartaro/<key>-plan<id>`.
 
 - The approval of a card moves it to `done` with no merge. The card cannot merge alone and cannot go in the merge queue: `the code of <id> merges with its plan`.
@@ -61,9 +78,44 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - A code round needs `commits`. A round with `branch` gives `send code with commits: the branch has all the cards of the plan`.
 - The worktree and the branch stay until all the cards of the plan are finished.
 
+**Plan with many agents** (P-152). With worktrees, a plan with many agents has one branch for all its cards: `kartaro/<key>-plan<id>`. Each card keeps its own worktree and branch `kartaro/<key>-<number>`, which starts at the branch of the plan.
+
+- New plans with many agents in a project with worktrees use this flow by default. `Service::approve_plan` sets `plans.shared_branch = 1` in the transaction of the approval, before it checks the dependencies for cycles. A plan with one agent, a plan in a project without worktrees, and a plan that was approved before this change keep `plans.shared_branch = 0` and use the old flow (P-73).
+
+- The branch of the plan can take the code of the base branch (P-153). `Service::update_plan_branch` makes one merge commit of the base branch into the branch of the plan in the repository folder, with `merge::merge` (P-149). It does not run the check command. A conflict or an error leaves the branch as it was.
+
+**Final review of the plan** (P-154). A shared-branch plan (`plans.shared_branch = 1`) with many agents gets one final review by agents before its automatic merge.
+- `plans.reviewers` is the JSON `CardReviewers` of the final review (P-142). NULL follows the project. When the step "Reviewer" is off, the plan has no review. An empty choice is no review. An explicit nonempty choice reviews with the step off. `Service::set_plan_reviewers` validates the choice with the rules of the reviewers of a card and needs the human.
+- Kartaro starts the review when all cards of the plan are in `done` or `archived`, `check_plan_merge` passes, and the plan has code. A plan with no code has no review. The review card is a task of the plan with `plan_review = 1` and no `plan_item`. Its title is `Review the plan`. Its code round has the branch of the plan and the base branch of the workflow. `Service::plan_review_state` gives `NoReview`, `InProgress`, `Approved`, `ChangesRequested` or `Failed`.
+- All required reviewers must approve. Then the review card is `done` with no merge of its own. An automatic merge of the plan waits for the approval; a human merge and a pull request do not wait.
+- A `changes` verdict opens a correction card with the reviewer comment through `add_card`. The review card returns to `todo` and waits for the correction card. The correction card does not start an author agent on the review card. When the correction enters the plan branch, a new review round starts with all reviewers.
+- After `review_rounds` changes verdicts, the plan waits for the human. The review card stays in `review`. A pause does not count as a round.
+- A card added, reopened or reverted invalidates the approval. Active review runs stop and their late verdicts fail. The review starts again when all cards are finished. An update of the plan branch from the base branch does not invalidate the approval. A card that enters the plan branch, or a card reverted there, invalidates the approval.
+- The review card is not an open card of the plan. It does not block `check_plan_finished`, the check of done cards without a merge, or the cycle check. It gets no author agent, and the progress, costs, revert and finished plans handle it.
+- The prompt of the review says that the diff is the whole plan branch against its base, and the moves give the goal and the decisions of the plan.
+- When a card of the plan depends on a card out of the plan and the base branch is not in the branch of the plan (P-73), the dispatcher (`dispatch::start_project`) calls the update before it starts the card. A conflict keeps the card waiting. The cause text is `merge <base> into <branch> first: <files>`, with the sorted conflict files. The dispatcher saves `conflict_base`, `conflict_branch` and `conflict_files` in `plans`. It does not try the update again while those commits do not change. An update with no conflict clears them. The update records `plan.changed`.
+- A human can update the branch with `update_plan_branch`. An agent gets `agents cannot update the plan branch`. The other errors are `plan <n> has no branch`, `the branch <b> is already in <base>`, and `the branch <b> already has the code of <base>`. The function returns `PlanUpdate`: the branch, the base, the commit, `new_commit`, and the conflict files. A conflict returns the files and does not change the branch.
+- The update takes the merge queue lock of the project (`merge-<key>`). When the queue works, the automatic update waits and the card stays blocked; a human request gives `a merge of <key> works already`.
+- A plan with one agent keeps the old flow and has no branch to update. A plan that was approved before this change also keeps the old flow.
+
+- The approval of a card of the plan puts it in the merge queue with `queue_plan_card` (P-67). The target is the branch of the plan, the type is a merge commit, the message is the message of the card, and the branch of the card is deleted. The human does not select the target or the type. The approval has the commit that the human saw.
+- In an automatic project (P-84), the approval of a reviewer agent uses the same target and type (`approve_cards`). The merge does not change the last target and type of the project (`merge_prefs`).
+- A project that makes pull or merge requests (P-92) merges these cards in the local repository into the branch of the plan. `need_local` does not stop `can_merge`, `queue_merge` and the automatic approval of a card of the plan. The request is for the plan: `can_request` of a card of the plan gives `the plan has the pull request`.
+- `queue_merge` and `finish_merge` refuse another target or a squash for a card of the plan. The errors are `<id> merges into the branch of its plan: <branch>` and `<id> merges into the branch of its plan with a merge commit`.
+- The check runs on the merged code, with the code of the card and the branch of the plan. It uses the worktree of the card (P-149), as the merge of a card does.
+- With a conflict or a failed check, the card goes to `todo`. The comment names the two branches and tells the agent to merge the branch of the plan into the branch of the card. It tells the agent not to change the branch of the plan. The agent fixes the branch of the card and sends the card to review again.
+- A card without a branch (the project does not use worktrees) goes to `done` as before.
+- The plan merges into the base branch when all its cards are done or archived, as above. A card in `done` with commits in its last code round needs a merge into the branch of the plan that is not reverted and is equal to or later than that round. A card has a branch when it has a worktree or when the round names one. Else the plan merge stops with an error that names the card. An `archived` card does not stop the merge.
+- `open_plan_merge` counts only merges whose branch is the branch of the plan. A merge of a card does not make the plan look integrated. The merge of the plan selects the cards that have a non-reverted merge into the branch of the plan, also when the card is archived.
+- The branch of the plan stays while the plan has work. Kartaro can delete an integrated branch of a card.
+- After the plan merges into the base branch, new work starts from the current base branch. When a new or reopened card starts, Kartaro recreates the branch of the plan from the current base branch only when the branch is still at the commit of the last plan merge. When the branch has more commits, Kartaro does not change it: the card waits and the reason names the branch. Kartaro also recreates an integrated branch of an old card. The plan needs one more merge at the end.
+- When a card needs a fix for a conflict or a failed check, its comment asks the agent to merge the base branch into the branch of the card. The card enters the branch of the plan through the usual flow.
+- In an automatic project (P-84), the approval of a card by an agent also sets `plans.auto_merge` and removes the old row in `plan_merges` when the card enters the branch of the plan.
+- A human can open one pull request for the plan, with the branch of the plan. `can_request` accepts the plan.
+
 **Merge queue** (P-67). `crates/core/src/service_queue.rs` has the rules. `crates/core/src/dispatch/merges.rs` is the process `kartaro merge-exec <key>`.
 
-- A human adds and removes a card (`queue_merge`, `unqueue_merge`). The dispatcher adds a card that the reviewer approved in an automatic project (P-84): the target is the base branch, or the open branch of the repository, and the type is the last one of the project. No tool of an agent merges. The card must be able to merge.
+- A human adds and removes a card (`queue_merge`, `unqueue_merge`). The dispatcher adds a card that the reviewer approved in an automatic project (P-84): the target is the base branch, or the open branch of the repository, and the type is the last one of the project. For a plan with many agents, see **Plan with many agents** (P-152). No tool of an agent merges. The card must be able to merge.
 - The approval has the commit of the branch and the stay in `review`. When the card leaves `review`, the approval is not valid. When the branch has a new commit, the card does not merge.
 - One merge works at a time in each project, in the order of the approvals. A card with an agent at work waits, and the next card merges. The pause of the project does not stop the queue.
 - The dispatcher starts the process when a card can merge. After a crash, it starts the process again.
@@ -91,10 +143,11 @@ A card in `review` with a branch of the workflow can merge when a human approves
 
 - A human can revert the last merge of a card in `done`. The last merge must be a merge that Kartaro made with a new commit, and the merge must not be reverted. A card with only code rounds cannot revert. A merge saved before migration 48 has `new_commit = 0` and cannot revert.
 - Only the last merge is reverted. `can_revert` gives the ID of the merge, the branch, the target, the merge commit, the count of older merges with a commit that are not reverted (`older`), and the cards that wait on the card (`dependents`). Kartaro does not move or revert the dependent cards.
+- A card of a plan with many agents (P-152) can revert its merge into the branch of the plan while the plan has no merge into the base. The revert commit goes to the branch of the plan. After the plan merges into the base, the last merge of the card is the merge of the plan: the card cannot revert it, also when the plan has one card. The error tells the human to revert the plan.
 - Kartaro adds one revert commit to the target with `revert::revert`. The revert rewrites no history and does not push. With a conflict, no branch, folder or card changes. The project check command does not run.
-- The old branch `kartaro/<key>-<n>` gets the name `kartaro/<key>-<n>-reverted-<first 7 characters of the merge commit>` with `revert::set_aside`. Thus the next work of the card starts on a new branch from the base. Without this, git sees the old branch as merged and a new merge brings no code.
+- The old branch `kartaro/<key>-<n>` (P-149) gets the name `kartaro/<key>-<n>-reverted-<first 7 characters of the merge commit>` with `revert::set_aside`. Thus the next work of the card starts on a new branch from the base. Without this, git sees the old branch as merged and a new merge brings no code. `set_aside` also succeeds when the branch does not exist.
 - The order is: the git revert commit, the rename of the old branch, then the database. Each git step can run again after a crash. The database write is one `IMMEDIATE` transaction. After a crash, the card is either as before or has all changes: the merge is reverted, the card is in `backlog`, and it has the history line and the comment.
-- `finish_revert` checks the rules of `can_revert` again, and that the merge ID is still the last merge. It saves `revert_commit`, sets `delete_branch = 0` on all merges of the card, and adds a history line with field `revert`, old value = the branch and new value = `<target> (<short revert commit>)`. It moves the card to `backlog` with the comment when it is not empty. This also records the event and clears the owner. `last_merge` ignores reverted merges, so a dependent card waits again.
+- `finish_revert` checks the rules of `can_revert` again, and that the merge ID is still the last merge. It saves `revert_commit`, sets `delete_branch = 0` on all merges of the card, and adds a history line with field `revert`, old value = the branch and new value = `<target> (<short revert commit>)`. It moves the card to `backlog` with the comment when it is not empty. This also records the event and clears the owner. When the card is in a plan, it removes the waiting row of the plan in `plan_merges` (P-84, P-152), so the plan waits for the card again. `last_merge` ignores reverted merges, so a dependent card waits again.
 
 | Cause | Error text |
 |---|---|
@@ -103,21 +156,22 @@ A card in `review` with a branch of the workflow can merge when a human approves
 | The card has no merge | `Kartaro did not merge <id>` |
 | The last merge has `new_commit = 0` | `the merge of <id> has no commit to revert` |
 | The last merge is reverted | `<id> is already reverted` |
-| The merge also has other cards of its plan (P-73, P-87) | `the merge of <id> also has other cards of its plan; revert the plan` |
+| The merge also has other cards of its plan, or it is the merge of a shared plan (P-73, P-87, P-152) | `the merge of <id> also has other cards of its plan; revert the plan` |
 | An agent reverts | `agents cannot revert a card` |
 | The merge is not the last merge any more | `the last merge of <id> changed; try again` |
 
 **Revert of a plan** (P-94). The same files have the rules and the git code.
 
-- A human can revert a plan with one agent when all its cards are in `done` or `archived` and no agent works on them. `can_revert_plan` gives the merges, the branch, the target, the commits, the counts of cards, and the cards and plans that wait on the plan (`dependents`). Kartaro does not change the dependents.
+- A human can revert a plan with one agent or a plan with many agents and one shared branch (`plans.shared_branch = 1`, P-152) when all its cards are in `done` or `archived` and no agent works on them. `can_revert_plan` gives the merges, the branch, the branches, the target, the commits, the counts of cards, and the cards and plans that wait on the plan (`dependents`). Kartaro does not change the dependents.
+- For a plan with many agents, only the merges of the branch of the plan into the base are part of the revert. `merge_ids` does not include the merges of the cards into the branch of the plan. `finish_plan_revert` still saves `revert_commit` on those card merges. `PlanRevert.branches` has the branch of the plan and the branches of its cards that the database knows (P-149). The GUI checks that the worktrees of all these branches are closed, makes one revert commit on the target, and sets aside each branch that still exists.
 - `revert::revert` undoes all the merges that are not reverted, newest first, and adds one commit. With a conflict in one merge, nothing changes. It does not push, and the check command does not run.
 - With many merges, the commit message always has the line `This reverts commit <sha>.` for each merge. After a crash, Kartaro finds these lines in the last commit of the target and makes no second commit.
-- The old branch gets the name `kartaro/<key>-plan<id>-reverted-<first 7 characters of the newest merge commit>`.
-- `finish_plan_revert` checks the rules again. In one transaction, it saves `revert_commit` on all the merges, keeps the branches, adds the history line to the cards with code, and moves all the cards to `backlog` with the comment. It also removes the automatic merge (P-84) and brings back an archived plan.
+- The old branch of the plan, and the old branches of its cards that still exist, get the name `kartaro/<key>-plan<id>-reverted-<first 7 characters of the newest merge commit>` and `kartaro/<key>-<n>-reverted-<first 7 characters of the newest merge commit>` (P-149, P-152).
+- `finish_plan_revert` checks the rules again. In one transaction, it saves `revert_commit` on all the merges of the cards of the plan, keeps the branches, adds the history line to the cards with code, and moves all the cards to `backlog` with the comment. It also removes the automatic merge and the rows in `plan_merges` (P-84), and brings back an archived plan.
 
 | Cause | Error text |
 |---|---|
-| The plan has many agents | `plan <n> has no single branch; revert its cards` |
+| The plan is not a plan with one agent or a shared branch (P-152) | `plan <n> has no single branch; revert its cards` |
 | A card is not finished | `plan <n> has <x> cards that are not finished` |
 | An agent works | `an agent still works on plan <n>` |
 | The plan waits for its automatic merge | `plan <n> waits for its automatic merge` |
@@ -131,7 +185,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 
 A project can merge on its git server ([rule 26](projects.md#26-git-server-of-a-project)). `crates/core/src/service_request.rs` has the rules, `request.rs` the push, and `dispatch/requests.rs` the follow-up.
 
-- Only the human opens a request and pushes, also in an automatic project. No MCP tool does it. The local merge, the merge queue and the automatic approval of code are off in this project. The card waits in `review`.
+- Only the human opens a request and pushes, also in an automatic project. No MCP tool does it. The local merge, the merge queue and the automatic approval of code are off in this project. The card waits in `review`. A card of a plan with many agents merges into the branch of the plan in the local repository (P-152).
 - The check command runs on the merged code first. The human can push after a failed check.
 - The push never uses force. A message of the server, for example about the branch name, shows in full.
 - Kartaro looks for an open request of the branch before it makes a new one. Thus a second try after a crash makes no duplicate.
@@ -178,11 +232,24 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 - `archived` is a finished status. Thus a card outside the plan that waits on a card of an archived plan can start. The workflow cancels a review run of a moved card. It does not stop the process of an author that already works.
 - Unarchive brings back only the plan. The cards stay in `archived`, because Kartaro does not keep their old statuses.
 - `project_plans` also returns the archived plans.
+- **Changes to an approved plan** (P-c148). The planner or the agent that owns a card in `doing` in the plan can send a proposal.
+  - A proposal has a reason and operations to change, remove or create cards. A change supplies all editable fields. A dependency uses the reference of an existing card or the position among new cards, from 1.
+  - Only cards in `backlog` or `todo` that did not start can change or leave. A card that returned from review cannot change or leave.
+  - One proposal waits per plan. Only the same agent name and source card can replace it. A replacement increases the revision.
+  - Affected cards show the reason for the hold. The dispatcher and `next_task` skip them. Other cards continue. The plan merge waits.
+  - Only the human can approve or refuse a revision. The answer has a comment. Approval checks all operations again and applies them in one transaction. If an affected card changed or started after submission, the error names the card.
+  - Approval moves removed cards to `archived` and takes them out of the plan. No open card can still depend on a removed card. New cards start in `todo`. Approval invalidates the current approval of the final merge, as adding a card does.
+  - Refusal releases the cards. The source card cannot send a new proposal until the human asks again. The error gives the refusal comment. A different source card can still send a proposal.
+  - The plan stays `approved`. Archiving cancels a pending proposal. An archived plan does not accept a proposal.
+- **Request a proposal** (P-c149). The human calls `Service::request_plan_change` with text. The dispatcher starts the planner and continues its conversation when it can. A plan from a project conversation uses that conversation. A request after a refusal includes the human comment and lets the source card send a new proposal. The plan budget does not stop the request. Its usage counts in the plan. If the agent ends without a proposal, the request fails and the human can try again. The request does not change the approved plan or its cards.
+- **Plan budget** (P-c145). Only the human can set or clear the cost and token limits with `Service::set_plan_budget`. Set them on a draft or an approved plan that is not archived. There is no project default. An empty limit does not stop runs. During approval, `Service::approve_plan_with_budget` saves the limits in the same transaction as the cards.
+- The budget uses the same totals as plan progress: the planner and all plan cards. The final review card does not count. The cost limit counts only known cost. The token limit counts input and output tokens.
 - **A plan waits for other plans** (P-85). The table `plan_deps` has the plans that the human selected with `set_plan_waits`, for a draft or an approved plan. No agent starts a card of the plan before all those plans finish: the cards wait as with `waits_on` (rule 6).
   - The plans are in the same project and can have any state, but not `discarded`. A plan that is not approved holds the other plan. A discarded plan leaves `plan_deps`.
   - A plan is finished when all its cards are in `done` or `archived`. With worktrees, the workflow also waits until their code is in the base branch (rule 20).
   - A new or reopened card in the first plan holds the other plan again. A card that works already continues.
   - Plans, cards and subtasks cannot wait for each other in a cycle.
+  - A dependency on a card of a shared-branch plan also waits on all non-archived cards of that plan (P-152). A shared-branch plan in the base branch with no new work does not wait.
 - When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
 
 - **A plan of a conversation** (P-105). `start_chat_plan` opens it for the agent of an open conversation of a project (P-89).
@@ -192,6 +259,18 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
   - The agent learns the approval, with the cards, or the discard before the next message of the human. Kartaro starts no turn for it. The conversation shows this text closed.
   - The approval and the discard do not end the conversation. Its use does not enter the cost of the plan.
   - When the conversation ends before the first draft, the plan is `failed`.
+
+**Estimate of a draft plan** (P-c146)
+
+- `Service::draft_estimate(project, cards)` estimates the cost and the tokens of a draft with `cards` cards. The read writes nothing.
+- It uses the last 20 cards in `done` of the project that have usage data. The usage of a card includes its runs and "Run agent" (P-40).
+- Each card gives one cost and one token count. The token count is the new input and the output, without the cache.
+- The cost estimate uses only the cards with cost data. A card without cost data still counts for the tokens.
+- The planner does not enter the estimate.
+- The estimate has a range with the first quartile (`low`), the median (`median`) and the third quartile (`high`). Each value is the value of the cards, multiplied by `cards`.
+- The quartiles use linear interpolation between the closest ranks.
+- With fewer than 5 cards with data of one type, there is no value for that type.
+- With 0 cards in the draft, the values are 0 when the history has enough data.
 
 **Members of the team in a plan** (P-135)
 - A draft card can have a member (`PlanItem.member`). The agent suggests it with `propose_plan`, and the human can change it. A change of the member is a change of the card. The member is an active member of the project of the plan.
@@ -225,3 +304,4 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 | A plan waits for itself | `a plan cannot wait on itself` |
 | A plan waits for a plan of another project | `plan <n> is in another project` |
 | The plans or their cards wait for each other | `plan <n> already waits on plan <m>` |
+| The plans or their cards wait for each other through a shared-branch plan (P-152) | `plan <n> already waits on plan <m> through plan <p>: <ids>` |

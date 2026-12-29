@@ -1,6 +1,8 @@
 //! The code rounds of the tasks and the line notes.
 
+use super::service_workflow::same_agent_plan;
 use super::*;
+use crate::{CodeSpec, RuleKind, merge, worktree};
 
 /// Resolves or opens a line note again (P-58). The caller checks the owner.
 pub(super) fn set_resolved(
@@ -30,7 +32,9 @@ pub(super) fn set_resolved(
 pub(super) fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<CodeRound>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, round, author, author_kind, branch, base, files, added, removed, patch IS NOT NULL, created_at,
-                check_secs, since_patch IS NOT NULL
+                check_secs, since_patch IS NOT NULL,
+                CASE WHEN check_state = 'failed' OR (SELECT status FROM tasks WHERE id = task_id) = 'review'
+                     THEN check_state ELSE '' END, check_note
          FROM code_rounds WHERE task_id = ?1 ORDER BY round",
     )?;
     let mut rounds = stmt
@@ -54,6 +58,7 @@ pub(super) fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Resu
                 created_at: r.get(10)?,
                 check_secs: r.get(11)?,
                 since: r.get(12)?,
+                check: RoundCheck::from_db(&r.get::<_, String>(13)?, &r.get::<_, String>(14)?),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -133,6 +138,7 @@ pub(super) fn insert_note(
     task_id: i64,
     actor: &Actor,
     note: &LineNote,
+    severity: Option<Severity>,
     ts: i64,
 ) -> Result<(), Error> {
     let at = &note.at;
@@ -144,10 +150,11 @@ pub(super) fn insert_note(
     if !ok {
         return Err(Error::Invalid("a line note is for a code round of another task".into()));
     }
+    let data = severity.map(|s| format!("{{\"severity\":\"{}\"}}", s.as_str()));
     tx.execute(
-        "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at, round_id, path, line, side, code,
+        "INSERT INTO comments (task_id, author_kind, author, kind, body, data, created_at, round_id, path, line, side, code,
                                start_line, start_side)
-         VALUES (?1, ?2, ?3, ?11, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?12, ?13)",
+         VALUES (?1, ?2, ?3, ?11, ?4, ?14, ?5, ?6, ?7, ?8, ?9, ?10, ?12, ?13)",
         params![
             task_id,
             actor.kind(),
@@ -161,7 +168,8 @@ pub(super) fn insert_note(
             at.code,
             CommentKind::Note.as_str(),
             at.start,
-            at.start_side.as_str()
+            at.start_side.as_str(),
+            data
         ],
     )?;
     Ok(())
@@ -189,6 +197,127 @@ impl Service {
             Ok(r.get::<_, Option<String>>(0)?.zip(r.get(1)?))
         });
         Ok(row.optional()?.flatten())
+    }
+
+    /// The changes of the code rounds after the one that the reviewer `reviewer` read last (P-c141). The base
+    /// is the code round of the last verdict of the reviewer. `None`: the card has no code round, or the
+    /// reviewer gave no verdict on one. The changes are `None` when Kartaro does not know the changes of a
+    /// round after the base, or when they are over `MAX_CHANGES_BYTES`.
+    pub fn changes_since(&self, task_id: i64, reviewer: i64) -> Result<Option<ChangesSince>, Error> {
+        let last: Option<(i64, i64, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT id, round, to_sha FROM code_rounds WHERE task_id = ?1 ORDER BY round DESC LIMIT 1",
+                [task_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((_, last_round, to)) = last else { return Ok(None) };
+        let base: Option<(i64, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT c.round, c.to_sha FROM runs r JOIN code_rounds c ON c.id = r.code_round \
+             WHERE r.task_id = ?1 AND r.reviewer = ?2 AND r.verdict IS NOT NULL ORDER BY r.id DESC LIMIT 1",
+                params![task_id, reviewer],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((base_round, from)) = base else { return Ok(None) };
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT since_patch FROM code_rounds WHERE task_id = ?1 AND round > ?2 ORDER BY round")?;
+        let patches = stmt
+            .query_map(params![task_id, base_round], |r| r.get::<_, Option<String>>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut change = ChangesSince { base_round, last_round, text: None, bytes: 0, too_large: false, command: None };
+        // One round with unknown changes makes all the changes unknown: the review is complete (P-c141).
+        if patches.iter().any(|p| p.is_none()) {
+            return Ok(Some(change));
+        }
+        let text: String = patches.into_iter().flatten().collect();
+        change.bytes = text.len();
+        if text.len() > MAX_CHANGES_BYTES {
+            change.too_large = true;
+            change.command = from.zip(to).map(|(from, to)| format!("git diff {from}..{to}"));
+        } else {
+            change.text = Some(text);
+        }
+        Ok(Some(change))
+    }
+
+    /// The changes since the code round that the reviewer of the run `run` read last (P-c141). The run must
+    /// be a review run of the card.
+    pub fn run_changes_since(&self, reference: &str, run: i64) -> Result<Option<ChangesSince>, Error> {
+        let task = find_task(&self.conn, reference)?;
+        let found: Option<(i64, String)> = self
+            .conn
+            .query_row("SELECT reviewer, rule FROM runs WHERE id = ?1 AND task_id = ?2", params![run, task.id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let wrong = |why: &str| Error::Invalid(format!("the run {run} {why}"));
+        let (reviewer, rule) = found.ok_or_else(|| wrong(&format!("is not a run of {reference}")))?;
+        if rule != RuleKind::Review.as_str() {
+            return Err(wrong("is not a review run"));
+        }
+        self.changes_since(task.id, reviewer)
+    }
+
+    /// The base of `branch`, when it is the branch that Kartaro makes for the card (P-155). The first
+    /// that exists: the branch of the plan, the saved base, the base branch of the project, the open
+    /// branch of the repository. `None`: another branch, or no base exists.
+    pub fn code_base(&self, reference: &str, branch: &str) -> Result<Option<String>, Error> {
+        if branch != worktree::branch(&self.card_worktree(reference)?) {
+            return Ok(None);
+        }
+        let task = find_task(&self.conn, reference)?;
+        let Some(repo) = self.repo_path(&task.project)? else { return Ok(None) };
+        let bases = [
+            self.shared_plan(task.id)?.map(|plan| worktree::branch(&plan)),
+            worktree::saved_base(&repo, branch),
+            Some(self.workflow(&task.project)?.base_branch),
+            merge::current_branch(&repo),
+        ];
+        Ok(bases
+            .into_iter()
+            .flatten()
+            .find(|base| !base.is_empty() && base != branch && merge::branch_commit(&repo, base).is_some()))
+    }
+
+    /// The code to read for `branch`. The base of Kartaro replaces the base `sent` (P-155). The second
+    /// value tells the sender about a different base.
+    pub fn branch_code(
+        &self,
+        reference: &str,
+        branch: String,
+        sent: Option<String>,
+    ) -> Result<(CodeSpec, Option<String>), Error> {
+        let branch = branch.trim().to_string();
+        let sent = sent.map(|base| base.trim().to_string());
+        let known = self.code_base(reference, &branch)?;
+        let notice = match (&known, &sent) {
+            (Some(known), Some(sent)) if known != sent => Some(format!("base: {known} (not {sent})")),
+            _ => None,
+        };
+        let base = known
+            .or(sent)
+            .ok_or_else(|| Error::Invalid("code with a branch needs base: the branch where the work started".into()))?;
+        Ok((CodeSpec::Branch { branch, base }, notice))
+    }
+
+    /// The branch that Kartaro made for the card, and its base (P-155). `None`: no such branch, or the
+    /// branch has the work of a whole plan.
+    pub fn card_branch(&self, reference: &str) -> Result<Option<(String, String)>, Error> {
+        let task = find_task(&self.conn, reference)?;
+        if task.plan_review || same_agent_plan(&self.conn, task.id)?.is_some() {
+            return Ok(None);
+        }
+        let branch = worktree::branch(&self.card_worktree(reference)?);
+        let Some(repo) = self.repo_path(&task.project)? else { return Ok(None) };
+        if merge::branch_commit(&repo, &branch).is_none() {
+            return Ok(None);
+        }
+        Ok(self.code_base(reference, &branch)?.map(|base| (branch, base)))
     }
 
     /// Marks a line note as resolved, or opens it again (P-58). An agent resolves the notes of the

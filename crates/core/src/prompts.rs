@@ -1,6 +1,48 @@
 //! The default prompts of the agents. The user can change each one in `[prompts]` of
 //! `config.toml` (G-112).
 
+/// The instruction for the points of a review. Kartaro adds it to a custom prompt (P-c139).
+macro_rules! review_points {
+    () => {
+        "Send each defect in `points` of review_task: give the file, the line, `end_line` for a range, \
+         `severity` (`blocker`, `major` or `minor`) and `text`. Use `comment` for the summary. Approve \
+         when the only points are `minor`."
+    };
+}
+pub const REVIEW_POINTS: &str = review_points!();
+
+/// The instruction to resolve the corrected line notes. Kartaro adds it to a custom prompt (P-c139).
+macro_rules! resolve_notes {
+    () => {
+        "Resolve the line notes that you solved with their IDs in `resolve_notes` of update_task."
+    };
+}
+pub const RESOLVE_NOTES: &str = resolve_notes!();
+
+/// The review of a card that the same reviewer reviewed before (P-c141). Kartaro adds it to the prompt of the
+/// review. `{ref}` is the task and `{run}` the number of the run of the reviewer.
+macro_rules! review_again {
+    () => {
+        "You reviewed this card before. Now do a short review. \
+         1. Read each point of your last review in the comments of the task. Check that the code solves each point. \
+         2. Call get_task with the id of the task and your run: {\"id\": \"{ref}\", \"run\": {run}}. The reply has \
+         the changes since the code round that you read last. Read only these changes. \
+         3. Read other code only when a change affects it. \
+         When the reply does not show the changes, do as the reply says. \
+         Then call review_task as the moves of the card say."
+    };
+}
+pub const REVIEW_AGAIN: &str = review_again!();
+
+/// The instruction that a custom review or changes prompt must also have.
+pub fn custom_instruction(kind: PromptKind) -> Option<&'static str> {
+    match kind {
+        PromptKind::Review => Some(REVIEW_POINTS),
+        PromptKind::Changes => Some(RESOLVE_NOTES),
+        _ => None,
+    }
+}
+
 /// A default prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptKind {
@@ -73,25 +115,33 @@ impl PromptKind {
                  complete while the task is in doing. If the move fails, fix the cause and move it again.\n\n{project_instructions}"
             }
             Self::Changes => {
-                "The review of {ref} in Kartaro asks for changes. Read the latest comments and the line notes \
-                 with get_task {\"id\": \"{ref}\"}, then move it to doing. Handle each point and change \
-                 nothing else. If you do not agree with a point or it is not clear, call ask_human. Run \
-                 the tests of the project, commit only the files of this task and do not merge. If the \
-                 human decides something that later tasks need and the repository does not say, call \
-                 remember.\n\n{moves}\n\nWhen the work is done, you must move the task to review with \
-                 update_task: send the code, a comment with what you did for each point, and in \
-                 resolve_notes the IDs of the line notes that you solved. The work is not complete while \
-                 the task is in doing. If the move fails, fix the cause and move it again.\n\n{project_instructions}"
+                concat!(
+                    "The review of {ref} in Kartaro asks for changes. Read the latest comments and the line notes \
+                     with get_task {\"id\": \"{ref}\"}, then move it to doing. Handle each point and change \
+                     nothing else. If you do not agree with a point or it is not clear, call ask_human. Run \
+                     the tests of the project, commit only the files of this task and do not merge. If the \
+                     human decides something that later tasks need and the repository does not say, call \
+                     remember.\n\n{moves}\n\nWhen the work is done, you must move the task to review with \
+                     update_task: send the code and a comment with what you did for each point. ",
+                    resolve_notes!(),
+                    " The work is not complete while the task is in doing. If the move fails, fix the cause \
+                     and move it again.\n\n{project_instructions}"
+                )
             }
             Self::Review => {
-                "Review the code of {ref} in Kartaro. Read the task with get_task {\"id\": \"{ref}\"}, \
-                 then the commits of its latest code round and the code around them. Check that the code \
-                 does all that the task asks and nothing else, has no bugs, has tests, follows the rules \
-                 of the repository, and solves each point of the reviews before. Run the tests if you \
-                 can, but do not change files. Report only problems that you confirmed in the code. Then \
-                 call review_task with the id {ref}: use changes only when something must change before \
-                 the merge, else approve. In the comment, give the file, the line, the problem and the \
-                 fix of each point, the most important first, and mark the optional ones.\n\n{moves}\n\n{project_instructions}"
+                concat!(
+                    "Review the code of {ref} in Kartaro. Read the task with get_task {\"id\": \"{ref}\"}, \
+                     then the commits of its latest code round and the code around them. If this is the final \
+                     review of a plan, the latest code round is the whole plan branch against its base, and \
+                     the moves give the goal and the decisions of the plan. Check that the code does all that \
+                     the task asks and nothing else, has no bugs, has tests, follows the rules of the \
+                     repository, and solves each point of the reviews before. Run the tests if you can, but do \
+                     not change files. Report only problems that you confirmed in the code. Then call \
+                     review_task with the id {ref}: use changes only when something must change before the \
+                     merge, else approve. ",
+                    review_points!(),
+                    "\n\n{moves}\n\n{project_instructions}"
+                )
             }
             Self::Resume => {
                 "You worked on this task before, but you do not have that conversation. Read the latest \
@@ -186,6 +236,18 @@ fn only_the_five_default_prompts_end_with_the_project_instructions_field() {
     for kind in [PromptKind::Task, PromptKind::Work, PromptKind::Changes, PromptKind::Review, PromptKind::Plan] {
         assert!(kind.builtin().ends_with("\n\n{project_instructions}"), "{}", kind.as_str());
     }
+}
+
+#[test]
+fn review_and_changes_prompts_name_points_and_resolution() {
+    for kind in [PromptKind::Review, PromptKind::Changes] {
+        let instruction = custom_instruction(kind).unwrap();
+        assert_eq!(kind.builtin().matches(instruction).count(), 1, "{}", kind.as_str());
+    }
+    assert!(PromptKind::Review.builtin().contains("points"));
+    assert!(PromptKind::Review.builtin().contains("minor"));
+    assert!(PromptKind::Changes.builtin().contains("resolve_notes"));
+    assert_eq!(custom_instruction(PromptKind::Task), None);
 }
 
 #[test]

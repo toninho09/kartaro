@@ -178,12 +178,20 @@ pub struct Plan {
     pub summary: String,
     /// The authors of the cards work in one conversation (P-72).
     pub same_agent: bool,
+    /// The cards of the plan share one branch, the branch of the plan (P-152).
+    pub shared_branch: bool,
+    /// The reviewers of the final review of the plan (P-154). `None`: follow the project.
+    pub reviewers: Option<CardReviewers>,
     /// The human archived the plan (P-82). Its state stays `approved`.
     pub archived: bool,
     /// The plans that must finish before a card of this plan starts (P-85).
     pub waits_on: Vec<PlanWait>,
     /// The conversation of the project whose agent makes the plan (P-105). `None` after its delete.
     pub chat: Option<i64>,
+    /// The cost limit in cents. `None`: no limit.
+    pub cost_limit_cents: Option<i64>,
+    /// The token limit. `None`: no limit.
+    pub token_limit: Option<i64>,
 }
 
 /// A plan with no more work (G-154).
@@ -215,8 +223,40 @@ pub struct PlanContext {
     /// The position of the card, from 1.
     pub position: usize,
     pub total: usize,
-    /// The branch that has the code of all the cards of the plan (P-73).
+    /// The branch of the plan (P-73). With one agent, it has the code of all the cards.
+    /// With a shared branch, it is the destination of the cards after approval (P-149).
     pub branch: Option<String>,
+    /// `true` when `branch` is the destination branch of a plan with many agents (P-149).
+    pub shared_branch: bool,
+    /// `true` when the card is the final review card of its plan (P-154).
+    pub plan_review: bool,
+}
+
+/// The state of the final review of a plan (P-154).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanReviewState {
+    NoReview,
+    InProgress,
+    Approved,
+    ChangesRequested,
+    Failed,
+}
+
+impl PlanReviewState {
+    pub const NONE: Self = Self::NoReview;
+    pub const RUNNING: Self = Self::InProgress;
+    pub const CHANGES: Self = Self::ChangesRequested;
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoReview => "none",
+            Self::InProgress => "in_progress",
+            Self::Approved => "approved",
+            Self::ChangesRequested => "changes_requested",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 /// A plan with the cards that it created (P-38).
@@ -227,15 +267,31 @@ pub struct PlanProgress {
     pub cards: Vec<Option<crate::Task>>,
     /// The use of the planner and of the runs of the cards (P-40).
     pub spent: crate::Spent,
+    /// The branch of the plan when it has one (P-152).
+    pub branch: Option<String>,
     /// The branch of the plan, when the human can merge it and did not do it yet (P-73).
     pub merge: Option<crate::CardBranch>,
+    /// Why the plan cannot merge now (P-152). Empty = no block.
+    pub merge_blocked: String,
     /// Why the automatic merge of the plan stopped (P-84). Empty = it did not stop.
     pub merge_stopped: String,
     /// The human can revert the merges of the plan (P-94).
     pub revertable: bool,
+    /// The state of the final review of the plan (P-154).
+    pub review: PlanReviewState,
+    /// The card of the final review (P-154).
+    pub review_card: Option<crate::Task>,
 }
 
 impl PlanProgress {
+    /// The budget reason when the plan is at a limit and is not archived.
+    pub fn budget_hold(&self) -> Option<String> {
+        if self.plan.archived {
+            return None;
+        }
+        self.spent.over(self.plan.cost_limit_cents.unwrap_or_default(), self.plan.token_limit.unwrap_or_default())
+    }
+
     /// The finished cards and all the cards. A deleted card does not count.
     pub fn done(&self) -> (usize, usize) {
         let cards = self.cards.iter().flatten();
@@ -361,25 +417,7 @@ fn same_card(before: &PlanItem, after: &PlanItem, old: &[Option<usize>]) -> bool
 /// The stage of each card, from 1. A card of stage 1 waits for no card. Another card is one stage
 /// after the last card that it waits for. A card that is left out holds no card. 0: a cycle.
 pub fn stages(items: &[DraftItem]) -> Vec<usize> {
-    let mut stages = vec![0; items.len()];
-    // Each pass finds at least one card, or the rest is a cycle.
-    loop {
-        let mut found = false;
-        for i in 0..items.len() {
-            if stages[i] > 0 {
-                continue;
-            }
-            let mut deps = items[i].item.waits_on.iter().filter(|n| items.get(**n - 1).is_some_and(|d| !d.skip));
-            let last = deps.try_fold(0, |max, n| (stages[n - 1] > 0).then(|| stages[n - 1].max(max)));
-            if let Some(last) = last {
-                stages[i] = last + 1;
-                found = true;
-            }
-        }
-        if !found {
-            return stages;
-        }
-    }
+    crate::plan_graph::columns(&crate::plan_graph::draft_deps(items))
 }
 
 /// `true` when the card `i` can wait for the card `on` (indexes) with no cycle.

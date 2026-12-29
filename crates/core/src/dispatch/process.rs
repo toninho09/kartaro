@@ -3,7 +3,7 @@
 use super::*;
 use crate::lock::{self, LockFile};
 
-pub(super) fn lock_file(runs: &Path, stem: &str) -> std::io::Result<LockFile> {
+pub(crate) fn lock_file(runs: &Path, stem: &str) -> std::io::Result<LockFile> {
     let path = runs.join(format!("{stem}.lock"));
     OpenOptions::new().create(true).truncate(false).write(true).open(path).map(LockFile::new)
 }

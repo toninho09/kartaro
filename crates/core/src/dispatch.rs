@@ -24,6 +24,7 @@ use crate::{
 
 mod acp;
 mod alerts;
+mod checks;
 mod exec;
 mod logs;
 mod merges;
@@ -33,13 +34,16 @@ mod requests;
 pub(crate) use acp::chat_choice;
 pub use acp::{continue_chat, exec_talk, exec_talk_with, start_chat, start_talk};
 pub use alerts::exec_alerts;
+pub use checks::exec_checks;
+use checks::{check_stem, next_check};
 pub use exec::{exec, exec_schedule, exec_session_setup, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
 pub use merges::exec_merges;
-use merges::{approve_cards, merge_stem, next_merge, next_plan_merge};
-pub(crate) use process::alive;
-use process::{lock_file, pid_file};
+pub(crate) use merges::merge_stem;
+use merges::{approve_cards, next_merge, next_plan_merge};
+use process::pid_file;
+pub(crate) use process::{alive, lock_file};
 pub use process::{quiet_runs, stop_orphan, stop_schedule_orphan};
 use requests::request_stem;
 pub use requests::{exec_requests, look_at_request, update_from_server};
@@ -66,6 +70,8 @@ pub struct Dispatcher {
     kept: Vec<PathBuf>,
     /// The time of the last look at the old entries of `git stash`.
     stashes: Option<Instant>,
+    /// The conflict files of the review checks, by the commits of the card and the target (P-c138).
+    review_checks: HashMap<(String, String), Vec<String>>,
 }
 
 /// The result of `Dispatcher::tick`.
@@ -94,7 +100,7 @@ pub type TerminalStart = (Run, (String, Vec<String>));
 
 impl Dispatcher {
     pub fn new(home: PathBuf, exe: PathBuf, terminals: bool, project: Option<String>) -> Self {
-        Self { home, exe, terminals, project, kept: Vec::new(), stashes: None }
+        Self { home, exe, terminals, project, kept: Vec::new(), stashes: None, review_checks: HashMap::new() }
     }
 
     /// One step: updates the runs, removes the worktrees of finished cards and starts the cards
@@ -121,7 +127,9 @@ impl Dispatcher {
                 tick.check("approvals", &project.key, approve_cards(svc, &project.key));
             }
             tick.check("merge queue", &project.key, self.start_merges(svc, &project.key));
+            tick.check("checks", &project.key, self.start_checks(svc, &project.key));
             tick.check("pull requests", &project.key, self.start_requests(svc, &project.key));
+            tick.check("plan changes", &project.key, self.start_plan_changes(svc, config, &project.key));
             let result = self.start_project(svc, config, &project.key, &mut tick.started);
             tick.check("project", &project.key, result);
         }
@@ -140,6 +148,15 @@ impl Dispatcher {
         self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot start the merge queue: {e}")))
     }
 
+    /// Starts the process that checks the cards in review, when one waits for its check (P-d20261229-2).
+    fn start_checks(&self, svc: &Service, key: &str) -> Result<(), Error> {
+        if next_check(svc, &self.home, key)?.is_none() || alive(&runs_dir(&self.home), &check_stem(key)) {
+            return Ok(());
+        }
+        let args = ["check-exec".to_string(), key.to_string()];
+        self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot start the check: {e}")))
+    }
+
     /// Starts the process that looks at the pull requests, when one is due (P-93).
     fn start_requests(&self, svc: &Service, key: &str) -> Result<(), Error> {
         if svc.due_requests(key)?.is_empty() || alive(&runs_dir(&self.home), &request_stem(key)) {
@@ -149,9 +166,76 @@ impl Dispatcher {
         self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot look at the pull requests: {e}")))
     }
 
+    fn start_plan_changes(&self, svc: &mut Service, config: &Config, key: &str) -> Result<(), Error> {
+        while let Some(request) = svc.claim_plan_change_request(key)? {
+            if let Err(error) = self.start_plan_change(svc, config, &request) {
+                journal::error("plan.change.start", key, &error);
+                svc.fail_plan_change_request(request.id, &error.to_string())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn start_plan_change(
+        &self,
+        svc: &mut Service,
+        config: &Config,
+        request: &crate::PlanChangeRequest,
+    ) -> Result<(), Error> {
+        let plan = svc.plan(request.plan)?;
+        if let Some(chat) = plan.chat {
+            return acp::request_chat_change(svc, &self.home, &self.exe, config, chat, request);
+        }
+        let owner = SessionOwner::Plan(plan.id);
+        let last = svc.last_session(owner)?;
+        if let Some(s) = last.as_ref().filter(|s| s.running && s.acp) {
+            return svc.start_plan_change_request(request, s);
+        }
+        let repo = svc
+            .repo_path(&plan.project)?
+            .ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+        let mode = config.schedule_mode(&plan.choice, None);
+        let resume = last.as_ref().is_some_and(|s| s.continues_in(mode));
+        if mode == RunMode::Acp {
+            return acp::start_plan_change(svc, &self.home, &self.exe, config, &plan, &repo, request, resume);
+        }
+        let agent = &plan.choice.agent;
+        let command = config.command_for(agent, mode);
+        if command.is_empty() {
+            return Err(Error::Invalid(format!("{agent} has no headless command")));
+        }
+        let template = session::with_choice(&command, &plan.choice)?;
+        let sandbox = svc.sandbox_policy(&plan.project, &repo, agent, &self.home)?;
+        let prompt = request.prompt();
+        let prompt = if resume { prompt } else { svc.member_prompt(plan.choice.member, &prompt)? };
+        let template = session::prepare(svc, owner, agent, &template, mode, &repo, resume, plan.choice.member)?;
+        let s = svc.last_session(owner)?.ok_or_else(|| Error::NotFound("no conversation".into()))?;
+        let run = RunRequest {
+            reference: &format!("{}-plan-{}", plan.project, plan.id),
+            bin: agent,
+            mode,
+            template: &template,
+            prompt: &prompt,
+            repo: &repo,
+            runs: &runs_dir(&self.home),
+            exe: &self.exe,
+            terminal: config.gui.terminal_app,
+            session: Some(s.id),
+            setup: false,
+            sandbox: sandbox.as_ref(),
+            member: s.member,
+        };
+        let result = svc.start_plan_change_request(request, &s).and_then(|()| run::start(&run).map(|_| ()));
+        if let Err(e) = &result {
+            svc.fail_plan_change_request(request.id, &e.to_string())?;
+            session::finish(svc, &Stores::from_env(), &s, None)?;
+        }
+        result
+    }
+
     /// Starts the schedules and the cards of one project that are ready.
     fn start_project(
-        &self,
+        &mut self,
         svc: &mut Service,
         config: &Config,
         key: &str,
@@ -163,8 +247,13 @@ impl Dispatcher {
                 svc.end_schedule_run(run.id, Some(&e.to_string()))?;
             }
         }
+        // A card of a plan with many agents updates its plan branch from the base first (P-152).
+        self.update_plan_branches(svc, config, key)?;
         // Each start changes the slots, so the list is read again after it.
         while let Some(candidate) = self.next(svc, key, config)? {
+            if self.conflict_before_review(svc, key, &candidate)? {
+                continue;
+            }
             let Some(run) = svc.claim_run(&candidate, config)? else { break };
             match self.start(svc, config, &run, &candidate) {
                 Ok(program) => started.push((svc.run(run.id)?, program)),
@@ -172,6 +261,63 @@ impl Dispatcher {
                     journal::error("run.start", &run.reference, &e);
                     svc.end_run(run.id, &e.to_string())?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends a card back to `todo` when its branch conflicts with the target before the first review run
+    /// of a round (P-c138). Returns `true` when the card went back.
+    fn conflict_before_review(&mut self, svc: &mut Service, key: &str, candidate: &Candidate) -> Result<bool, Error> {
+        let Some(card) = svc.review_branches()?.remove(&candidate.task_id) else { return Ok(false) };
+        if !svc.first_review_of_round(candidate)? {
+            return Ok(false);
+        }
+        let Some(repo) = svc.repo_path(key)? else { return Ok(false) };
+        let target = match svc.shared_plan_branch_of(&candidate.reference)? {
+            Some(branch) => branch,
+            None => svc.automatic_target(key)?,
+        };
+        let pair = (
+            merge::branch_commit(&repo, &card.branch).unwrap_or_default(),
+            merge::branch_commit(&repo, &target).unwrap_or_default(),
+        );
+        let conflicts = if let Some(conflicts) = self.review_checks.get(&pair) {
+            conflicts.clone()
+        } else {
+            match merge::preview_card(&repo, &card, &target) {
+                Ok(preview) => {
+                    let pair = (preview.branch_commit.clone(), preview.target_commit.clone());
+                    self.review_checks.insert(pair, preview.conflicts.clone());
+                    preview.conflicts
+                }
+                Err(e) => {
+                    journal::error("review.conflict", &candidate.reference, &e);
+                    return Ok(false);
+                }
+            }
+        };
+        if conflicts.is_empty() {
+            return Ok(false);
+        }
+        let why = format!("conflict with {target}");
+        let comment = merge::conflict_comment_into("this card", &target, Some(&card.branch), &conflicts);
+        let actor = Actor::Agent("kartaro".into());
+        svc.return_conflict(&actor, &candidate.reference, &card.branch, &why, &comment)
+    }
+
+    /// Updates the plan branches that hold a card for the base branch (P-152, P-149). A conflict
+    /// keeps the card blocked; a busy merge queue makes it wait. A successful update starts the card.
+    fn update_plan_branches(&self, svc: &mut Service, config: &Config, key: &str) -> Result<(), Error> {
+        let base = svc.workflow(key)?.base_branch;
+        let base_name = if base.is_empty() { "the base branch" } else { base.as_str() };
+        for c in checked_candidates(svc, key, config)? {
+            let (Some(branch), Some(why)) = (svc.shared_plan_branch_of(&c.reference)?, c.blocked.as_deref()) else {
+                continue;
+            };
+            let cause = format!("merge {base_name} into {branch} first");
+            if why == cause || why.starts_with(&format!("{cause}: ")) {
+                svc.update_plan_branch_auto_for_task(c.task_id)?;
             }
         }
         Ok(())
@@ -186,9 +332,11 @@ impl Dispatcher {
             || svc.merge_queue()?.iter().any(|q| q.reason.is_empty())
             || svc.plan_merges()?.iter().any(|q| q.reason.is_empty())
             || svc.unfinished_sessions()?.iter().any(|s| s.acp || !matches!(s.owner, SessionOwner::Plan(_)))
+            || svc.plan_change_work()?
             || svc.finished_worktrees()?.iter().any(|(_, _, f)| f.is_dir() && !self.kept.contains(f));
         for project in svc.list_projects()? {
-            busy = busy || !svc.run_candidates(&project.key)?.is_empty();
+            busy =
+                busy || !svc.run_candidates(&project.key)?.is_empty() || !svc.pending_checks(&project.key)?.is_empty();
         }
         if busy {
             return Ok(BUSY_PAUSE);
@@ -407,8 +555,51 @@ fn ensure_worktree(
     reference: &str,
 ) -> Result<(PathBuf, String), Error> {
     let name = svc.card_worktree(reference)?;
-    let base = svc.workflow(project)?.base_branch;
+    let mut base = svc.workflow(project)?.base_branch;
     let root = home.join("worktrees");
+    let task_id = svc.task(reference)?.id;
+    // The cards of a plan with one branch start at the branch of the plan (P-152). The first start
+    // of a plan makes its branch. A branch with that name and its own commits is old work (P-100).
+    if let Some(plan) = svc.shared_plan(task_id)? {
+        let plan_branch = worktree::branch(&plan);
+        if let Some(tip) = merge::branch_commit(repo, &plan_branch)
+            && let Some((last, last_id)) = svc.last_plan_merge(task_id, &plan_branch)?
+        {
+            let base_commit = worktree::base_commit(repo, &base).ok_or_else(|| {
+                if base.is_empty() {
+                    Error::Invalid("the repository has no commit".into())
+                } else {
+                    Error::Invalid(format!("the base branch {base} does not exist"))
+                }
+            })?;
+            let clean = tip == last || merge::is_ancestor(repo, &tip, &base_commit);
+            let card = svc.last_card_merge_into_plan(task_id, &plan_branch)?;
+            let new_card_work = matches!(card, Some((ref commit, id)) if id > last_id && *commit == tip);
+            if !clean && !new_card_work {
+                return Err(Error::Invalid(format!(
+                    "the branch {plan_branch} has commits after the last merge of the plan"
+                )));
+            }
+            if clean && tip != base_commit {
+                merge::move_branch(repo, &plan_branch, &tip, &base_commit, "kartaro: plan branch")?;
+            }
+        }
+        if !svc.plan_started(task_id)? {
+            worktree::check_unused(repo, &root, &plan, &base)?;
+        }
+        base = worktree::ensure_branch(repo, &plan, &base)?;
+        let card_branch = worktree::branch(&name);
+        if let Some(tip) = merge::branch_commit(repo, &card_branch)
+            && svc.card_merge_commit(task_id, &card_branch, &plan_branch)?.as_deref() == Some(tip.as_str())
+        {
+            if let Some(folder) = merge::open_in(repo, &card_branch) {
+                worktree::remove(&folder)?;
+            }
+            if !merge::delete_branch(repo, &card_branch, &tip) {
+                return Err(Error::Invalid(format!("the branch {card_branch} stays")));
+            }
+        }
+    }
     if !svc.knows_branch(project, &worktree::branch(&name))? {
         worktree::check_unused(repo, &root, &name, &base)?;
     }
@@ -472,6 +663,24 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
     let mut prompt = config::fill_project_instructions(text, &instructions, |part| {
         part.replace("{ref}", &run.reference).replace("{moves}", &moves)
     });
+    // A custom prompt gets the instruction of Kartaro as a separate part (P-c139).
+    if !resume
+        && let Some(instruction) = crate::prompts::custom_instruction(run.rule.prompt_kind())
+        && !prompt.contains(instruction)
+    {
+        prompt += "\n\n";
+        prompt += instruction;
+    }
+    // The second review of a card by the same reviewer reads only the changes since its last review
+    // (P-c141). A custom prompt also gets the text.
+    let again = !resume
+        && run.rule == crate::RuleKind::Review
+        && svc.changes_since(run.task_id, run.reviewer)?.is_some_and(|c| c.text.is_some() || c.too_large);
+    if again {
+        let text = crate::prompts::REVIEW_AGAIN.replace("{ref}", &run.reference).replace("{run}", &run.id.to_string());
+        prompt += "\n\n";
+        prompt += &text;
+    }
     // A prompt with no `{moves}` must still have the number: reviewers can work at the same time.
     if moves.is_empty() && run.rule == crate::RuleKind::Review && svc.parallel_review(run.task_id)? {
         prompt += "\n\n";
@@ -486,6 +695,14 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
     {
         prompt += "\n\n";
         prompt += &config::fill_prompt(config.prompt(PromptKind::Resume), &run.reference, &instructions);
+    }
+    if matches!(run.rule, crate::RuleKind::Work | crate::RuleKind::Changes)
+        && let Some(plan) = svc.task(&run.reference)?.plan
+    {
+        prompt += &format!(
+            "\n\nIf your work shows that another card of plan {plan} is wrong, use propose_plan_change with source {} unless the human refused a proposal from this card and has not asked again.",
+            run.reference
+        );
     }
     Ok(prompt)
 }
@@ -533,7 +750,13 @@ fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<()
             return Ok(());
         }
         // A chat always uses ACP.
-        SessionOwner::Plan(_) | SessionOwner::Chat(_) => return Ok(()),
+        SessionOwner::Plan(_) => {
+            if svc.plan_change_session(s.id)? && !run::session_alive(runs, s.id, s.started_at) {
+                session::finish(svc, &Stores::from_env(), s, None)?;
+            }
+            return Ok(());
+        }
+        SessionOwner::Chat(_) => return Ok(()),
     };
     let run = svc.run(id)?;
     let end = run.ended_at.filter(|end| *end >= s.started_at);
@@ -600,23 +823,29 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
     if let Some(c) = queue.iter().find(|c| c.blocked.is_none()) {
         return Ok(Some(c.task_id));
     }
-    // The dependency check runs git, only for worktrees. The empty base is the default and is
-    // valid: it is the `HEAD` of the repository. With no linked folder, or when the base branch
-    // was deleted, no card waits on a merge: the first card stays the next card.
+    // The checks run git. The empty base is the default and is valid: it is the `HEAD` of the
+    // repository. With no linked folder, or when the base branch was deleted, no card waits on a
+    // merge: the first card stays the next card.
     let mut repo = None;
     let mut base = String::new();
-    if queue.iter().any(|c| !c.held && c.concurrency == Concurrency::Worktree) {
+    if queue.iter().any(|c| !c.held) {
         repo = svc.repo_path(key)?;
         base = svc.workflow(key)?.base_branch;
     }
     // The base is the same for all the cards: one check of it, like `checked_candidates`.
-    let base_error = repo.as_ref().and_then(|repo| worktree::base_error(repo, &base));
+    let worktrees = queue.iter().any(|c| !c.held && c.concurrency == Concurrency::Worktree);
+    let base_error = repo.as_ref().filter(|_| worktrees).and_then(|repo| worktree::base_error(repo, &base));
     let mut found = Unmerged::default();
     for c in queue.iter().filter(|c| !c.held) {
         let waits_merge = match (&repo, &base_error, c.concurrency) {
             (Some(repo), None, Concurrency::Worktree) => {
-                unmerged_dependency(svc, repo, &base, c.task_id, &mut found)?.is_some()
+                plan_branch_error(svc, repo, &base, c.task_id)?.is_some()
+                    || unmerged_dependency(svc, repo, &base, c.task_id, &mut found)?.is_some()
             }
+            // With no base branch, no card waits on a merge.
+            (Some(_), _, Concurrency::Worktree) => false,
+            // A card of a plan with one branch cannot start in a project with no worktrees now (P-152).
+            (Some(repo), _, _) => left_worktrees(svc, repo, c.task_id)?.is_some(),
             _ => false,
         };
         if !waits_merge {
@@ -626,20 +855,60 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
     Ok(None)
 }
 
+/// Why a card of a plan with one branch cannot start: the branch of the plan has commits after the
+/// last merge of the plan (P-152). `None`: the card can start.
+fn plan_branch_error(svc: &Service, repo: &Path, base: &str, task_id: i64) -> Result<Option<String>, Error> {
+    let Some(plan) = svc.shared_plan(task_id)? else { return Ok(None) };
+    let branch = worktree::branch(&plan);
+    let Some(tip) = merge::branch_commit(repo, &branch) else { return Ok(None) };
+    let Some((last, last_id)) = svc.last_plan_merge(task_id, &branch)? else { return Ok(None) };
+    let base_commit = worktree::base_commit(repo, base);
+    if tip == last || base_commit.as_deref().is_some_and(|base| merge::is_ancestor(repo, &tip, base)) {
+        return Ok(None);
+    }
+    if let Some((commit, id)) = svc.last_card_merge_into_plan(task_id, &branch)?
+        && id > last_id
+        && commit == tip
+    {
+        return Ok(None);
+    }
+    Ok(Some(format!("the branch {branch} has commits after the last merge of the plan")))
+}
+
+/// Why a card of a plan with one branch cannot start in a project with no worktrees now: the branch
+/// of the plan exists (P-152). `None`: the card can start.
+fn left_worktrees(svc: &Service, repo: &Path, task_id: i64) -> Result<Option<String>, Error> {
+    let Some(plan) = svc.shared_plan(task_id)? else { return Ok(None) };
+    let branch = worktree::branch(&plan);
+    Ok(merge::branch_commit(repo, &branch)
+        .map(|_| format!("the plan has its branch {branch}; use worktrees again, or archive the cards of the plan")))
+}
+
 /// The candidates of `Service::start_candidates` with the branch check of the worktrees.
 fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
     let mut list = svc.start_candidates(key, config)?;
-    let ready = |c: &Candidate| c.blocked.is_none() && c.concurrency == Concurrency::Worktree;
-    if !list.iter().any(ready) {
+    let free = |c: &Candidate| c.blocked.is_none();
+    let worktree = |c: &Candidate| free(c) && c.concurrency == Concurrency::Worktree;
+    if !list.iter().any(free) {
         return Ok(list);
     }
     let Some(repo) = svc.repo_path(key)? else { return Ok(list) };
     let base = svc.workflow(key)?.base_branch;
-    let error = worktree::base_error(&repo, &base);
+    // The base is the same for all the cards: one check of it, like `next_card`.
+    let error = if list.iter().any(worktree) { worktree::base_error(&repo, &base) } else { None };
     let mut found = Unmerged::default();
-    for c in list.iter_mut().filter(|c| ready(c)) {
+    for c in list.iter_mut().filter(|c| free(c)) {
+        if !worktree(c) {
+            // A card of a plan with one branch starts in a worktree. In a project with no worktrees now, it waits (P-152).
+            c.blocked = left_worktrees(svc, &repo, c.task_id)?;
+            continue;
+        }
         c.blocked = error.clone();
         if error.is_some() {
+            continue;
+        }
+        if let Some(text) = plan_branch_error(svc, &repo, &base, c.task_id)? {
+            c.blocked = Some(text);
             continue;
         }
         if let Some(text) = unmerged_dependency(svc, &repo, &base, c.task_id, &mut found)? {
@@ -666,23 +935,36 @@ fn unmerged_dependency(
     if dependencies.is_empty() {
         return Ok(None);
     }
-    // The branch of a plan can be older than the merge of the dependency (P-73).
-    let plan = svc.plan_worktree(task_id)?.map(|name| worktree::branch(&name));
-    let plan = plan.filter(|branch| merge::branch_commit(repo, branch).is_some());
+    // The branch of a plan can be older than the merge of the dependency (P-73, P-152).
+    let plan = svc.plan_branch(task_id)?;
+    let plan = plan.as_deref().filter(|branch| merge::branch_commit(repo, branch).is_some());
     for d in dependencies {
         let merge = svc.last_merge(&d.project, d.number)?;
         let mut unmerged = |target: &str| {
             let key = (d.name.clone(), merge.as_ref().map(|m| m.commit.clone()), target.to_string());
             found.entry(key).or_insert_with(|| worktree::unmerged(repo, &d.name, merge.as_ref(), target)).clone()
         };
+        // The code of a dependency in the same plan goes into the branch of the plan, not into the base (P-152).
+        if d.same_plan {
+            if let Some(branch) = plan.and_then(&mut unmerged) {
+                return Ok(Some(format!("merge {branch} first")));
+            }
+            continue;
+        }
         if let Some(branch) = unmerged(base) {
             return Ok(Some(format!("merge {branch} first")));
         }
         if let Some(plan) = &plan
             && unmerged(plan).is_some()
         {
-            let base = if base.is_empty() { "the base branch" } else { base };
-            return Ok(Some(format!("merge {base} into {plan} first")));
+            let mut text =
+                format!("merge {} into {plan} first", if base.is_empty() { "the base branch" } else { base });
+            if let Some(files) = svc.plan_conflict_files(task_id, repo, base, plan)?
+                && !files.is_empty()
+            {
+                text = format!("{text}: {}", files.join(", "));
+            }
+            return Ok(Some(text));
         }
     }
     Ok(None)

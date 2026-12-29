@@ -149,10 +149,10 @@ pub(super) enum Cmd {
         /// Only these commits (SHAs), also on a branch with other work.
         #[arg(long, num_args = 1.., conflicts_with = "branch", required_unless_present = "branch")]
         commits: Vec<String>,
-        /// A branch whose commits after --base are the work of the task.
-        #[arg(long, requires = "base")]
+        /// A branch whose commits after its base are the work of the task.
+        #[arg(long)]
         branch: Option<String>,
-        /// The base of --branch, for example main.
+        /// The branch where the work of --branch started. Not necessary for the branch that Kartaro made for the task.
         #[arg(long, requires = "branch", conflicts_with = "commits")]
         base: Option<String>,
     },
@@ -227,6 +227,9 @@ pub(super) enum Cmd {
     /// The process that sends the alerts. Kartaro starts it.
     #[command(hide = true)]
     AlertExec,
+    /// The process that checks the cards in review of a project. Kartaro starts it.
+    #[command(hide = true)]
+    CheckExec { key: String },
     /// The process of the merge queue of a project. Kartaro starts it.
     #[command(hide = true)]
     MergeExec { key: String },

@@ -112,7 +112,7 @@ pub(super) fn author_session(conn: &Connection, task_id: i64) -> Result<Option<A
 }
 
 /// The last conversation of the authors of a plan with the CLI `agent` and the member `member` (P-72,
-/// P-134). No member: a conversation with no member.
+/// P-134). No member: a conversation with no member. The runs of the escalation agent do not count (P-c142).
 pub(super) fn plan_session(
     conn: &Connection,
     plan_id: i64,
@@ -121,7 +121,7 @@ pub(super) fn plan_session(
 ) -> Result<Option<AgentSession>, Error> {
     let sql = format!(
         "SELECT {SESSION_COLUMNS} JOIN runs r ON r.id = s.run_id JOIN tasks t ON t.id = r.task_id \
-         WHERE t.plan_id = ?1 AND r.rule <> 'review' AND s.agent = ?2 AND s.closed = 0 \
+         WHERE t.plan_id = ?1 AND r.rule <> 'review' AND r.escalation = 0 AND s.agent = ?2 AND s.closed = 0 \
          AND (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL) IS ?3 \
          ORDER BY s.started_at DESC, s.id DESC LIMIT 1"
     );
@@ -156,6 +156,55 @@ pub(super) fn day_budget(conn: &Connection, project_id: i64, wf: &Workflow) -> R
     ))?;
     let spent = stmt.query_row([project_id, midnight], spent_row)?;
     Ok(spent.over(wf.day_cost_cents, wf.day_tokens).map(|over| format!("day budget ({over})")))
+}
+
+pub(super) struct PlanBudgetHold {
+    pub plan: i64,
+    pub unit: &'static str,
+    pub limit: i64,
+    pub reason: String,
+}
+
+/// The limits in use for a project. Each limit can give a separate alert (P-c145).
+pub(super) fn plan_budget_holds(conn: &Connection, project: i64) -> Result<Vec<PlanBudgetHold>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, cost_limit_cents, token_limit FROM plans WHERE project_id = ?1 AND archived_at IS NULL
+         AND state IN ('planning', 'ready', 'approved') AND (cost_limit_cents IS NOT NULL OR token_limit IS NOT NULL)",
+    )?;
+    let rows = stmt.query_map([project], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?))
+    })?;
+    let mut holds = Vec::new();
+    for row in rows {
+        let (plan, cents, tokens) = row?;
+        let spent = plan_spent(conn, plan)?;
+        for (unit, limit, over) in [
+            ("cost", cents, cents.and_then(|limit| spent.over(limit, 0))),
+            ("tokens", tokens, tokens.and_then(|limit| spent.over(0, limit))),
+        ] {
+            if let (Some(limit), Some(over)) = (limit, over) {
+                holds.push(PlanBudgetHold { plan, unit, limit, reason: format!("plan budget ({over})") });
+            }
+        }
+    }
+    Ok(holds)
+}
+
+/// The use of a plan: its planner and the agents of its cards.
+fn plan_spent(conn: &Connection, plan_id: i64) -> Result<Spent, Error> {
+    let mut stmt = conn.prepare_cached(&format!(
+        "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.plan_id = ?1 OR s.run_id IN \
+         (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1 AND t.plan_review = 0) \
+         OR s.task_id IN (SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0)"
+    ))?;
+    let mut spent = stmt.query_row([plan_id], spent_row)?;
+    let chat = conn.query_row(
+        &format!("SELECT {SPENT_COLUMNS} FROM plan_change_requests s WHERE plan_id = ?1 AND work_secs IS NOT NULL"),
+        [plan_id],
+        spent_row,
+    )?;
+    spent.add(&chat);
+    Ok(spent)
 }
 
 impl Service {
@@ -292,6 +341,9 @@ impl Service {
                 params![end, id],
             )?;
         }
+        if ended {
+            super::service_plan_change_request::end_session(&tx, id, false)?;
+        }
         record_session(&tx, id)?;
         tx.commit()?;
         Ok(())
@@ -383,12 +435,7 @@ impl Service {
 
     /// The use of a plan: its planner and the agents of its cards.
     pub(super) fn plan_spent(&self, plan_id: i64) -> Result<Spent, Error> {
-        let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.plan_id = ?1 OR s.run_id IN \
-             (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1) \
-             OR s.task_id IN (SELECT id FROM tasks WHERE plan_id = ?1)"
-        ))?;
-        Ok(stmt.query_row([plan_id], spent_row)?)
+        plan_spent(&self.conn, plan_id)
     }
 
     /// The use of each agent CLI in the conversations that started at `since` or later (P-40).
@@ -422,7 +469,8 @@ impl Service {
     }
 
     /// The quality of each agent and model in the cards that were approved at `since` or later (P-66). A card
-    /// belongs to the agent of its last run that is not a review. `tag`: only the cards with this tag.
+    /// belongs to the agent of its last run that is not a review. The use of each run goes to its own agent
+    /// and model (P-d20261229). `tag`: only the cards with this tag.
     pub fn project_quality(
         &self,
         key: &str,
@@ -430,12 +478,19 @@ impl Service {
         tag: Option<&str>,
     ) -> Result<Vec<AgentQuality>, Error> {
         let project = find_project(&self.conn, key)?;
-        let costs = self.card_costs()?;
-        // `a.id` is the last approval of the card.
+        let mut used = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, r.agent, r.model, MAX(r.rule = 'review'), \
+               COALESCE(SUM(s.work_secs) FILTER (WHERE s.work_secs > 0 AND s.cost IS NOT NULL), 0), \
+               COALESCE(SUM(s.cost) FILTER (WHERE s.work_secs > 0), 0.0) \
+             FROM agent_sessions s JOIN runs r ON r.id = s.run_id WHERE r.task_id = ?1 GROUP BY r.agent, r.model"
+        ))?;
+        // `a.id` is the last approval of the card. A return for a failed check is a failed check, not a return.
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.id, w.agent, w.model, \
                (SELECT COUNT(*) FROM task_changes c WHERE c.task_id = t.id AND c.field = 'status' \
-                AND c.old_value = 'review' AND c.new_value = 'todo' AND c.id < a.id), \
+                AND c.old_value = 'review' AND c.new_value = 'todo' AND c.id < a.id \
+                AND NOT EXISTS (SELECT 1 FROM task_changes k WHERE k.id = (SELECT MAX(id) FROM task_changes \
+                WHERE task_id = t.id AND id < c.id) AND k.field = 'check' AND k.new_value NOT LIKE 'check passed%')), \
                (SELECT COUNT(*) FROM work_log l WHERE l.task_id = t.id AND l.created_at <= a.created_at \
                 AND (l.body LIKE 'check failed (%' OR l.body LIKE 'check timed out after %')) \
              FROM tasks t JOIN task_changes a ON a.id = (SELECT MAX(id) FROM task_changes WHERE task_id = t.id \
@@ -448,20 +503,31 @@ impl Service {
         let mut rows = stmt.query(params![project.id, since.unwrap_or(0), tag])?;
         let mut all: BTreeMap<(String, String), AgentQuality> = BTreeMap::new();
         while let Some(r) = rows.next()? {
-            let (agent, model): (String, String) = (r.get(1)?, r.get(2)?);
-            let new = || AgentQuality { agent: agent.clone(), model: model.clone(), ..Default::default() };
-            let q = all.entry((agent.clone(), model.clone())).or_insert_with(new);
+            let author: (String, String) = (r.get(1)?, r.get(2)?);
+            let mut author_ran = false;
+            let mut uses = used.query([r.get::<_, i64>(0)?])?;
+            while let Some(u) = uses.next()? {
+                let worker = (u.get(9)?, u.get(10)?);
+                author_ran |= worker == author;
+                let q = all.entry(worker).or_default();
+                q.cards += 1;
+                q.reviewed += u.get::<_, i64>(11)?;
+                q.spent.add(&spent_row(u)?);
+                q.timed_secs += u.get::<_, i64>(12)?;
+                q.timed_cost += u.get::<_, f64>(13)?;
+            }
+            let q = all.entry(author).or_default();
+            // The author has the card also when no conversation of its runs is saved.
+            q.cards += i64::from(!author_ran);
             let returned: i64 = r.get(3)?;
             q.approved += 1;
             q.first_try += i64::from(returned == 0);
             q.returned += returned;
             q.failed_checks += r.get::<_, i64>(4)?;
-            if let Some(spent) = costs.get(&r.get(0)?) {
-                q.spent.add(spent);
-            }
         }
-        let mut list: Vec<_> = all.into_values().collect();
-        list.sort_by_key(|q| std::cmp::Reverse(q.approved));
+        let named = |((agent, model), q)| AgentQuality { agent, model, ..q };
+        let mut list: Vec<_> = all.into_iter().map(named).collect();
+        list.sort_by_key(|q| std::cmp::Reverse((q.approved, q.cards)));
         Ok(list)
     }
 

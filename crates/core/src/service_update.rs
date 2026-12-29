@@ -182,16 +182,25 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
     Ok(())
 }
 
-/// The check that an update must pass (P-29). See `Service::check_for`.
+/// The check of an agent move to `review`.
+pub(super) enum NeededCheck {
+    No,
+    /// The update needs a passed check before it writes (P-29): the command and the time limit.
+    Now(String, Duration),
+    /// Kartaro runs the check after the move (P-d20261229-2).
+    Later,
+}
+
+/// The check that an update needs. See `Service::check_for`.
 pub(super) fn needed_check(
     conn: &Connection,
     actor: &Actor,
     task: &Task,
     up: &TaskUpdate,
-) -> Result<Option<(String, Duration)>, Error> {
-    let Actor::Agent(me) = actor else { return Ok(None) };
+) -> Result<NeededCheck, Error> {
+    let Actor::Agent(me) = actor else { return Ok(NeededCheck::No) };
     if up.status != Some(Status::Review) || task.status == Status::Review || matches!(up.code, Some(CodeChange::None)) {
-        return Ok(None);
+        return Ok(NeededCheck::No);
     }
     // A move that the agent cannot make does not run the check or write in the work log.
     check_agent_move(conn, task, me, Status::Review)?;
@@ -208,9 +217,12 @@ pub(super) fn needed_check(
             Ok((r.get(0)?, r.get(1)?))
         })?;
     if command.is_empty() {
-        return Ok(None);
+        return Ok(NeededCheck::No);
     }
-    Ok(Some((command, Duration::from_secs(timeout.max(1) as u64))))
+    if service_check::runs_later(conn, task.id)? {
+        return Ok(NeededCheck::Later);
+    }
+    Ok(NeededCheck::Now(command, Duration::from_secs(timeout.max(1) as u64)))
 }
 
 /// The body of `update_task`, in the transaction `tx`. Does not commit.
@@ -259,8 +271,13 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     {
         check_subtask_actor(tx, actor, id)?;
     }
-    // A write that only removes dependencies or the parent cannot make a cycle.
-    if dep_ids.as_ref().is_some_and(|ids| !ids.is_empty()) || matches!(parent_id, Some(Some(_))) {
+    let status = up.status.unwrap_or(task.status);
+    // A write that only removes dependencies or the parent cannot make a cycle. A status change can
+    // make a shared-branch plan not in the base branch, so it checks the cycle too.
+    if dep_ids.as_ref().is_some_and(|ids| !ids.is_empty())
+        || matches!(parent_id, Some(Some(_)))
+        || status != task.status
+    {
         let parent = match parent_id {
             Some(id) => id,
             None => tx.query_row("SELECT parent_id FROM tasks WHERE id = ?1", [task.id], |r| r.get(0))?,
@@ -269,13 +286,20 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
             Some(ids) => ids.clone(),
             None => column(tx, "SELECT waits_on_id FROM task_deps WHERE task_id = ?1", task.id)?,
         };
-        if let Some(message) = cycle(tx, &task.reference, task.id, parent, &ids)? {
+        if let Some(message) = cycle(
+            tx,
+            &task.reference,
+            task.id,
+            parent,
+            &ids,
+            !matches!(status, Status::Done | Status::Archived),
+            (status == Status::Archived).then_some(task.id),
+        )? {
             return Err(Error::Invalid(message));
         }
     }
 
     // Status rules and the new owner.
-    let status = up.status.unwrap_or(task.status);
     let mut owner = task.owner.clone();
     if status != task.status {
         if let Actor::Agent(me) = actor {
@@ -286,7 +310,8 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
                 moved.waits_on = open_refs(tx, ids)?;
                 moved.waiting = !moved.waits_on.is_empty()
                     || !moved.waits_on_plans.is_empty()
-                    || moved.children.0 < moved.children.1;
+                    || moved.children.0 < moved.children.1
+                    || moved.plan_change_hold.is_some();
             }
             check_agent_move(tx, &moved, me, status)?;
         }
@@ -319,7 +344,7 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     // An agent move to `review` needs new code (M-21) and, in a project with a check command, a
     // passed check (P-29).
     let check = needed_check(tx, actor, &task, &up)?;
-    if check.is_some() && up.check.is_none() {
+    if matches!(check, NeededCheck::Now(..)) && up.check.is_none() {
         return Err(Error::Invalid(format!("{} needs a passed check", task.reference)));
     }
 
@@ -403,12 +428,13 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         }
     }
     for note in &up.notes {
-        insert_note(tx, task.id, actor, note, ts)?;
+        insert_note(tx, task.id, actor, note, None, ts)?;
     }
     if !up.notes.is_empty() {
         record(tx, "comment.added", task.project_id, Some(task.id))?;
     }
     let mut changes: Vec<(&str, String, String)> = Vec::new();
+    let mut again = false;
     if let Some(CodeChange::Round(snap)) = &up.code {
         if snap.branch.is_some()
             && let Some(id) = service_workflow::same_agent_plan(tx, task.id)?
@@ -416,11 +442,17 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         {
             return Err(Error::Invalid("send code with commits: the branch has all the cards of the plan".into()));
         }
+        // New code for a card that waits for its check: the check starts again.
+        again = status == Status::Review && matches!(task.check, Some(RoundCheck::Pending | RoundCheck::Error(_)));
         let round = insert_round(tx, task.id, actor, snap, ts)?;
         changes.push(("code", String::new(), format!("round {round}")));
     }
     // A passed check goes on the latest round: the round of this update, or the round before it.
-    if let (Some(_), Some(secs)) = (&check, up.check) {
+    let later = matches!(check, NeededCheck::Later) && up.check.is_none();
+    if status != task.status || again {
+        service_check::set_pending(tx, task.id, later || again)?;
+    }
+    if let (NeededCheck::Now(..) | NeededCheck::Later, Some(secs)) = (&check, up.check) {
         tx.execute(
             "UPDATE code_rounds SET check_secs = ?1
              WHERE id = (SELECT id FROM code_rounds WHERE task_id = ?2 ORDER BY round DESC LIMIT 1)",
@@ -472,6 +504,15 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         let kind = if status != task.status { "task.moved" } else { "task.updated" };
         record(tx, kind, task.project_id, Some(task.id))?;
     }
+    let was_finished = task.status.finished();
+    let plan_id = task.plan;
+    let was_review_card = task.plan_review;
     let task = load_task(tx, task.id)?;
+    if !was_review_card
+        && was_finished != status.finished()
+        && let Some(plan_id) = plan_id
+    {
+        service_plan_review::plan_changed(tx, plan_id)?;
+    }
     Ok(task)
 }

@@ -1,13 +1,14 @@
 //! The reads of the board: the watcher, the sounds and the reload of the cards.
 
 use kartaro_core::alert::notice;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{Context, Window};
 use kartaro_core::config::NotificationKind;
 use kartaro_core::journal::{self, OrLog};
-use kartaro_core::{Status, Task, TaskDetail, TaskState, now};
+use kartaro_core::{RoundCheck, Status, Task, TaskDetail, TaskState, now};
 
 use crate::{notify, sound};
 
@@ -29,6 +30,7 @@ impl KartaroApp {
         // The tasks that a human moved in another process (the CLI), and the ones that need no human. Their
         // moves do not sound.
         let mut human_moved = Vec::new();
+        let mut told = HashSet::new();
         match self.svc.events_since(self.cursor_seq) {
             Ok(Some(events)) => {
                 for ev in &events {
@@ -45,7 +47,9 @@ impl KartaroApp {
                         self.notify_if(NotificationKind::MergeFailed, title.into(), body.into());
                         continue;
                     }
-                    if ev.kind != "task.moved" {
+                    // The end of the check makes the card ready for the review (P-d20261229-2).
+                    let checked = ev.kind == "check.passed";
+                    if ev.kind != "task.moved" && !checked {
                         continue;
                     }
                     let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) else { continue };
@@ -59,9 +63,17 @@ impl KartaroApp {
                         human_moved.push(t.reference);
                         continue;
                     }
+                    if checked && (t.status != Status::Review || told.contains(&t.id)) {
+                        continue;
+                    }
+                    // `notify_stalled` tells when Kartaro cannot run the check.
+                    if matches!(t.check, Some(RoundCheck::Pending | RoundCheck::Error(_))) {
+                        continue;
+                    }
                     if self.is_extra() || !self.config.gui.notifies_status(t.status) {
                         continue;
                     }
+                    told.insert(t.id);
                     let body = if t.status == Status::AwaitingHuman {
                         self.first_question(&t.reference, t.title.clone())
                     } else {

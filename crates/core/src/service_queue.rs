@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::merge::MergeKind;
+use crate::{RuleKind, RunState};
 
 /// What the human approved.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +111,17 @@ pub(super) fn approver(name: &str) -> Actor {
     if name.is_empty() { Actor::Human } else { Actor::Agent(name.into()) }
 }
 
+/// The merge order of a card of a plan that shares one branch (P-152).
+fn plan_card_order(task: &Task, branch: &str, commit: &str) -> MergeOrder {
+    MergeOrder {
+        target: branch.into(),
+        kind: MergeKind::Merge,
+        message: crate::merge::message(&task.title, &task.reference),
+        delete_branch: true,
+        branch_commit: commit.into(),
+    }
+}
+
 impl Service {
     /// The cards in the queues of all the projects, the next one first.
     pub fn merge_queue(&self) -> Result<Vec<QueuedMerge>, Error> {
@@ -124,12 +136,33 @@ impl Service {
         }
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
-        service_merge::need_local(&tx, task.project_id)?;
+        if service_merge::shared_plan_branch(&tx, task.id)?.is_none() {
+            service_merge::need_local(&tx, task.project_id)?;
+        }
+        service_merge::check_shared_order(&tx, &task, &order.target, order.kind)?;
         service_merge::check_merge(&tx, &task)?;
         if load_queue(&tx, "t.id = ?1", task.id)?.iter().any(|q| q.working) {
             return Err(Error::Invalid(format!("a merge of {} works already", task.reference)));
         }
         insert_merge_order(&tx, &task, order, "")?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Adds a card of a plan that shares one branch to the merge queue, into the branch of the plan
+    /// (P-152). `commit` is the commit of the card that the human saw.
+    pub fn queue_plan_card(&mut self, actor: &Actor, reference: &str, commit: impl AsRef<str>) -> Result<(), Error> {
+        need_human(actor)?;
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let branch = service_merge::shared_plan_branch(&tx, task.id)?
+            .ok_or_else(|| Error::Invalid(format!("{} is not a card of a plan with one branch", task.reference)))?;
+        service_merge::check_merge(&tx, &task)?;
+        if load_queue(&tx, "t.id = ?1", task.id)?.iter().any(|q| q.working) {
+            return Err(Error::Invalid(format!("a merge of {} works already", task.reference)));
+        }
+        let order = plan_card_order(&task, &branch, commit.as_ref());
+        insert_merge_order(&tx, &task, &order, "")?;
         tx.commit()?;
         Ok(())
     }
@@ -194,19 +227,65 @@ impl Service {
         let branch = service_merge::card_branches(&tx, &format!("t.id = {}", q.task_id))?;
         let branch = branch.get(&q.task_id).map(|b| b.branch.as_str()).unwrap_or_default();
         let actor = q.actor();
-        record_change(&tx, q.task_id, "merge", branch, &format!("{MERGE_FAILED}{why}"), &actor, now())?;
-        // A long list of files must not stop the return: the queue tries again without an end.
-        let comment = service_forge::start(comment, MAX_TEXT_BYTES).to_string();
-        let up = TaskUpdate { comment: Some(comment), ..Default::default() };
-        let task = update_task_tx(&tx, &actor, &q.reference, up)?;
-        // After an automatic approval, the return is not a move by the human. Else the limits of the card
-        // start again each time, and a check that always fails has no end (P-84).
-        let task = service_workflow::move_by_workflow(&tx, &task, Status::Todo, &actor)?;
+        let task = return_card_tx(&tx, &actor, &q.reference, q.task_id, not_merged(branch, why), comment)?;
         tx.execute("DELETE FROM merge_queue WHERE id = ?1", [id])?;
         record(&tx, "merge.failed", task.project_id, Some(task.id))?;
         tx.commit()?;
         Ok(())
     }
+
+    /// Sends a card in `review` back to `todo` before its first review run, when its branch conflicts
+    /// with the target. Returns `true` when the card went back. Nothing changes when the card left `review`.
+    pub(crate) fn return_conflict(
+        &mut self,
+        actor: &Actor,
+        reference: &str,
+        branch: &str,
+        why: &str,
+        comment: &str,
+    ) -> Result<bool, Error> {
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        if task.status != Status::Review {
+            return Ok(false);
+        }
+        let branches = service_merge::card_branches(&tx, &format!("t.id = {}", task.id))?;
+        if branches.get(&task.id).is_none_or(|b| b.branch != branch) {
+            return Ok(false);
+        }
+        let task = return_card_tx(&tx, actor, reference, task.id, not_merged(branch, why), comment)?;
+        record(&tx, "review.conflict", task.project_id, Some(task.id))?;
+        tx.commit()?;
+        Ok(true)
+    }
+}
+
+/// Sends a card back to `todo` with the history of the return and the comment for the agent. The
+/// return is not a move by the human, so the limits of the card do not start again (P-84). `history` is the
+/// field, the old value and the new value.
+pub(super) fn return_card_tx(
+    tx: &Transaction,
+    actor: &Actor,
+    reference: &str,
+    task_id: i64,
+    (field, old_value, new_value): (&str, String, String),
+    comment: &str,
+) -> Result<Task, Error> {
+    let runs = service_workflow::load_runs(tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task_id)?;
+    for run in runs.iter().filter(|r| r.rule == RuleKind::Review && r.state.active()) {
+        service_workflow::set_state(tx, run, RunState::Cancelled, "the card left review")?;
+        service_workflow::keep_slot(tx, run)?;
+    }
+    record_change(tx, task_id, field, &old_value, &new_value, actor, now())?;
+    // A long list of files must not stop the return.
+    let comment = service_forge::start(comment, MAX_TEXT_BYTES).to_string();
+    let up = TaskUpdate { comment: Some(comment), ..Default::default() };
+    let task = update_task_tx(tx, actor, reference, up)?;
+    service_workflow::move_by_workflow(tx, &task, Status::Todo, actor)
+}
+
+fn not_merged(branch: &str, why: &str) -> (&'static str, String, String) {
+    ("merge", branch.into(), format!("{MERGE_FAILED}{why}"))
 }
 
 /// The start of the history value of a card that the queue sent back.

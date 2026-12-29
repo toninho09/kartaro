@@ -21,7 +21,7 @@ Open it with `Enter` or a click on a card.
   - Warnings come from `Service::card_reviewers` and do not stop the choice: the member of the card can review their own work, the limit of runs is too small for one round, or a request for changes does not go back to an agent.
   - For a card in `review`, a line tells that a change applies to the next review round (P-143).
 - **Steps**: one checkbox for each step, a field and "Add" for a new step, and an "×" button to remove a step. `Enter` in the step field adds the step. The changes save with "Save"; the GUI sends the whole list.
-- **Workflow** (G-103): the runs of the card, newest first, with the rule, the agent, the state, the reason and the age. "Log" opens the output of a headless run. "Stop" stops an active run. "Start now" starts a run that waits for a usage limit (P-56). "Continue" starts a failed run again in the same conversation and "Start over" with a new one (P-39). When the agent cannot continue, there is only "Try again". Under each run are its time, tokens and cost (P-40), and the total of the card when there is more than one run or a conversation of "Run agent" (P-52). A run whose agent started in the sandbox has the mark "Sandbox" (G-174). It shows the last start of the run, not the option of the project now.
+- **Workflow** (G-103): the runs of the card, newest first, with the rule, the agent, the state, the reason and the age. "Log" opens the output of a headless run. "Stop" stops an active run. "Start now" starts a run that waits for a usage limit (P-56). "Continue" starts a failed run again in the same conversation and "Start over" with a new one. For a run of an author, "Start over" also uses the present agent and model of the card (P-39, P-151). When the agent cannot continue, there is only "Try again". Under each run are its time, tokens and cost (P-40), and the total of the card when there is more than one run or a conversation of "Run agent" (P-52). A run whose agent started in the sandbox has the mark "Sandbox" (G-174). It shows the last start of the run, not the option of the project now.
 - "Workflow", with 2 or more reviewers on a card in `review` (P-124): before the runs, one line for each reviewer with the name, the agent and the state ("to do", "working", "approved", "asked for changes" or "failed"). Each reviewer of the present round has its own last run, so "Log", "Stop" and "Try again" work on the run of that reviewer.
 - **Conversation** (P-45): the last conversation of "Run agent", with the agent, the state and the age. While the agent runs in Kartaro, "Show terminal" goes to its terminal: a closed task dialog does not stop the agent. After the end, "Continue" opens the conversation again in a terminal tab of the dialog, and you write the next message.
 - **Question** (G-121): when an agent waits for an answer, the answer form is the first thing in the dialog, above the title field. Activity shows the open question as "Answer it at the top".
@@ -43,12 +43,13 @@ When the task has a code round (M-21) or a terminal (G-90), the dialog is wide a
 
 The right panel has tabs (G-90): `Code` (when the task has a code round), then one tab for each terminal of the task (a terminal of "Run agent … In Kartaro"), with the state icon of G-88. The `+` at the end of the tab bar has one item for each agent: a click runs the agent in Kartaro for the task and selects its tab. It is disabled for a human-only or finished task. A terminal tab has a header (state, "Close") and the terminal. The terminal is the same as in the sidebar TERMINALS: closing the dialog does not stop it, and the task dialog shows it again. When the main area shows the same terminal, the main area shows `Shown in the task dialog`, because a terminal draws in one place only. The chosen tab stays when the task opens again; when its terminal is closed, the panel shows `Code`, else the first terminal, else it hides.
 
-- Header: a button that hides or shows the file list (for the session, for more space for the diff, G-122), the round menu (`Round 2 · claude-code · 1h ago`, newest first), the source (`feat/x → main` or `3 commits`), the counts and Unified / Split. Under it, the commit chips: "All", "Since round N" when Kartaro knows the changes since the last round (P-58), and one chip for each commit (`a1b2c3d subject`). "N open notes" lists the open line notes of all the rounds; a click shows the round and the file. A new round shows when it comes. When a line note has text in edit, the round of the note stays; select the new round in the menu.
+- Header: a button that hides or shows the file list (for the session, for more space for the diff, G-122), the round menu (`Round 2 · claude-code · 1h ago`, newest first), the source (`feat/x → main` or `3 commits`), the result of the check (`check passed (30 s)`, `check pending`, the failure, or why Kartaro cannot run it; P-d20261229-2), the counts and Unified / Split. For a card in Review, the footer of the dialog shows a check that did not pass too: the human can approve during the check. Under it, the commit chips: "All", "Since round N" when Kartaro knows the changes since the last round (P-58), and one chip for each commit (`a1b2c3d subject`). "N open notes" lists the open line notes of all the rounds; a click shows the round and the file. A new round shows when it comes. When a line note has text in edit, the round of the note stays; select the new round in the menu.
 - File list: each file with its counts. A click scrolls the diff to the file. An image file shows a 72 px thumbnail with the label "image"; a click shows the image large in the place of the diff: it fits the area, with "Back to the diff", its path and `Esc` to return (G-83). A file that does not show (binary, large, lock file or past 2 MB) is dimmed with "not shown". The "Viewed" check in the file header folds the file and adds a check in the list (session only).
 - Diff: syntax colors for Rust, TypeScript, TSX, JavaScript, Python, Go, TOML and Markdown.
 - Line notes: only in "All". A click on the `+` of a line opens a note box with "Add note" and "Cancel". For a note on many lines, select text over the lines with the mouse, then click the `+` at the end of the selection (G-82). The lines stay selected while the note box is open. A selection of more than 50 lines gives the toast "Select at most 50 lines for one note." The note shows under the last line with `lines 10-14`; Activity shows `on <file>:10-14` and all the quoted lines. "Add note" saves the note as a comment at once (G-81). It shows under its line and in Activity, where "Edit" and "Delete" work as for other comments. A note box with text counts as an unsaved change. A note with a text moves to the new lines when you click another `+`. Add or cancel it before you show another part or round (G-168).
 - "Save to memory" on a line note saves its text in the memory of the project (P-65).
 - "Resolve" on a line note marks it as resolved, and "Reopen" opens it again (P-58). A resolved note is pale and shows who resolved it.
+- A note of a review point shows its severity in a label after the author (P-c140): `Blocker` in red, `Major` in orange, `Minor` in amber. These are the colors of the priorities. A note of a human and an old note have no label. A resolved note is pale and shows its label.
 - In Activity, a line note shows `on <file>:<line> · round <n> · open` and the quoted line with a green (new side) or red (old side) bar.
 - A card shows `+a −r` of the latest round.
 
@@ -68,10 +69,10 @@ Open it with "+" on a column (that status), "New card" in the menu of the arrow 
 
 `crates/gui/src/app/merge.rs`. "Approve" of a card with a branch is "Approve and merge…", in the task dialog and on the card. It opens a dialog:
 
-- The branch, the target (a menu of the local branches), and a summary: commits, files and lines, or the files with a conflict.
+- The branch, the target (a menu of the local branches), and a summary: commits, files and lines, or the files with a conflict. For a plan, a warning shows when the final review is not approved (P-154). The human can continue anyway.
 - The type ("Merge commit" or "Squash"), the commit message, and "Delete the branch" (on).
 - "Add to queue" (P-67) approves the card and closes the dialog. The queue merges it after the cards before it.
-- "Approve without merge" only moves the card. A drag to Done does the same.
+- "Approve without merge" only moves the card. A drag to Done does the same. For a card of a plan with a shared branch, both add the card to the merge queue instead, and the target is the plan branch (P-149, P-152). This card does not open the merge dialog or the pull request dialog.
 - With a conflict, the main button is "Ask the agent to fix".
 - When the project has a check command (P-42), the dialog shows the seconds of the check and "Stop the check". After a failure it shows the end of the output, "Ask the agent to fix" and "Merge anyway". The merge continues when the user closes the dialog.
 - The other cards that have a conflict with this branch or change the same files (P-59).
@@ -84,6 +85,7 @@ Git runs on a background thread. The base branch is in Settings of the project �
 `crates/gui/src/app/merge_queue.rs`.
 
 - "Merge" in the selection bar shows when a selected card has a branch and is in Review. The dialog has the cards, one target, the type and "Delete the branches". It tells how many selected cards are left out. The cards must be from one project.
+- In a plan with a shared branch, each card of the plan uses its plan branch as the target and a merge commit (P-149, P-152). The other cards use the target and the type that you selected.
 - A card in the queue has a merge icon. Its tooltip has the place in the queue, "Merging into…", or why the card did not merge (red).
 - The task dialog shows the same text with "Remove from queue".
 - A notification tells when a card did not merge.
@@ -92,17 +94,18 @@ Git runs on a background thread. The base branch is in Settings of the project �
 
 `crates/gui/src/app/request.rs`. In a project that merges on its git server, "Approve" of a card with a branch is "Approve and open PR…" (GitHub) or "Approve and open MR…" (GitLab). After the request opens, it is "Push changes…".
 
-- The branch on the server, the target, and the summary of the changes or the conflict.
+- The branch on the server, the target, and the summary of the changes or the conflict. For a plan, a warning shows when the final review is not approved (P-154). The human can continue anyway.
 - "Title", "Text", "Draft" and, on GitLab, "Squash the commits". The text starts with the template of the repository, the description of the card and `Closes #<n>`.
 - A warning when the target is not the default branch: the issue can stay open.
 - After a failed check: the end of the output and "Push anyway".
 - The card shows an icon with `#12` or `!12`. It is orange when there is a problem. The tooltip has the state.
 - The task dialog has the section "Pull request" or "Merge request": the state, "Send to agent" when there is a new problem, "Refresh" and "Open in the browser".
 - The page of a plan with one agent opens the same dialog.
+- A card of a plan with a shared branch has no pull request or merge request. It goes to the merge queue (P-149, P-152).
 
 ## Revert dialog (P-77)
 
-`crates/gui/src/app/revert.rs`. "Revert…" of a card in `done` opens a dialog. Edited fields of the task dialog ask "Discard changes?" first. The dialogs of the merge, the pull request and the revert ask the same before they close with a text that you changed (G-170).
+`crates/gui/src/app/revert.rs`. "Revert…" of a card in `done` opens a dialog. Edited fields of the task dialog ask "Discard changes?" first. The dialogs of the merge, the pull request and the revert ask the same before they close with a text that you changed (G-170). For a card of a plan with a shared branch, the target is the plan branch (P-149, P-152). When the merge already has other cards of the plan, Service tells to revert the plan. "Revert plan…" shows on the progress page when the plan can revert (P-152).
 
 - The title "Revert api#12", the short merge commit, the target, and the counts of files and lines.
 - The commit message, with the suggested text of `revert::message`, and an optional "Reason", which becomes a comment on the card.
@@ -110,6 +113,7 @@ Git runs on a background thread. The base branch is in Settings of the project �
 - A warning with the cards that wait on this card: they can need the code, and they do not change. Another warning when older merges of the card are not reverted: only the last one is.
 - With a conflict: at most 8 files and the count of the others, and "Revert" is disabled.
 - When the target does not have the code any more, there is no new commit and the card only moves.
+- The card of the final review of a plan has no merge, pull request or revert action (P-154). In its task dialog, "Plan" says "final review", and the card shows no queue or pull request section.
 
 Git runs on a background thread. The revert continues and saves when the user closes the dialog. While a folder has the branch of the card open, the dialog shows `the worktree of <id> is still open; try again after it closes` and changes nothing. After success, the notice is `Reverted api#12 in main`. After an error, the card stays in `done` and the user can try again.
 

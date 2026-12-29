@@ -24,7 +24,7 @@ The server of the socket is limited to the project of the agent (M-42). Each too
 
 The handshake sends these instructions to the agent:
 
-> Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.
+> Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. Each new code replaces the one that the task shows: always send all the commits of the task, also those of earlier rounds (after a rebase or amend, their new SHAs), never only the new ones. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. If the reply says `check pending`, end your work: Kartaro runs the check, and a failure sends the card back to todo. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.
 
 ## Tools
 
@@ -36,21 +36,30 @@ The tools that take the `id` of a card also accept the name `task` (M-38). The s
 | `focus` | — | `the human is looking at <id>` when the human has a task dialog open in the GUI, or `no card open` (GUI closed, no socket or no card dialog). A selected card on the board does not count. |
 | `next_task` | `project?`, `query?` | Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), `project '<key>' is paused by the human; no task` when the project is paused, or `project '<key>' is at its WIP limit (<doing>/<limit>)` when the project is at its WIP limit. |
 | `list_tasks` | `query?`, `project?`, `limit?` (default 200, minimum 1) | One line per task, up to `limit` lines. `limit: 0` gives `limit must be 1 or more`. When the reply cuts the list, the last line is `... <N> more; add a query`. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
-| `get_task` | `id` | Full task with description, attachments and comments. The first task of each project in a connection (also from `next_task`) ends with the memory of the project (P-43). During a review, it ends with the review notes of the other cards (M-32). A card with an active or failed run of the workflow has the line `workflow: <rule> by <agent> <state>`. A card from an issue has the line `issue: <url>`, and a card with a pull request has `pull request: <url> (<state>). The human pushes: do not push.` (`issue` and `pull_request` in the structured content, P-92). An answer comment shows the value of each question. |
+| `get_task` | `id` | Full task with description, attachments and comments. The first task of each project in a connection (also from `next_task`) ends with the memory of the project (P-43). During a review, it ends with the review notes of the other cards (M-32). A card with an active or failed run of the workflow has the line `workflow: <rule> by <agent> <state>`. A card from an issue has the line `issue: <url>`, and a card with a pull request has `pull request: <url> (<state>). The human pushes: do not push.` (`issue` and `pull_request` in the structured content, P-92). A reviewer that reviewed the card before sends also `run`, its review run: the reply has a part with the changes since the code round that it read last ([below](#changes-since-the-last-review-p-c141), P-c141). An answer comment shows the value of each question. |
 | `remember` | `note`, `project?` | `the note waits for the human in <key>`. Suggests a note for the memory of the project (P-43, M-27). |
 | `get_memory` | `project?` | The accepted notes of the project, or `the memory of <key> is empty`. |
 | `my_memory` | `add?`, `change?` (`id`, `note`), `delete?` (ID) | Only for a member of a team, see [The memory of a member](#the-memory-of-a-member). With no argument, it reads. With one of them, it makes one change with no approval. The reply is always the present list: `your memory:` and one line `- [<id>] <note>` for each note, or `your memory is empty`. Two changes in one call are an error. |
 | `create_task` | `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P2), `status?` (`todo`/`backlog`), `waits_on?`, `steps?`, `parent?`, `project?` | The new task line. `parent` makes the task a subtask, for example `api#3` (P-30). |
 | `update_task` | `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `priority?`, `waits_on?`, `steps?`, `parent?`, `attachments?`, `code?`, `resolve_notes?` | The task line. `resolve_notes` has the comment IDs of the line notes that the owner solved (P-58). `parent` sets the parent task; an empty value removes it. The task change and attachment rows commit together. If a file fails, the task change does not commit. `steps` replaces the whole list. `attachments` adds local files (max 10 MB each). `code` sends a code round, see [Code](#code). |
-| `review_task` | `id`, `verdict` (`approve`/`changes`), `comment`, `run` (optional) | The task line. For the reviewer agent that the workflow started (M-23). Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`. `run` is the number of the run from the prompt; it is necessary when the card has more than one review run at work (P-124). A `run` of another card, of an author, with a verdict or not active is an error. `approve` keeps the card in `review` for the human. In an automatic project, Kartaro then merges the card (P-84). `changes` moves it to `todo` while the project has review rounds left, after the other reviewers at work end. |
+| `review_task` | `id`, `verdict` (`approve`/`changes`), `comment`, `points?` (`file`, `line`, `end_line?`, `severity` (`blocker`/`major`/`minor`), `text`), `run` (optional) | The task line. For the reviewer agent that the workflow started (M-23). Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`. `run` is the number of the run from the prompt; it is necessary when the card has more than one review run at work (P-124). A `run` of another card, of an author, with a verdict or not active is an error. `comment` is the summary. Each point becomes a line note on the last code round, in the same transaction as the verdict. A point whose file or line is not in the diff stays in the review comment as `file:line: text` and does not fail the call. `severity` informs the human and the author: it never changes the verdict. There are at most 200 points, and a range quotes at most 50 lines. `approve` keeps the card in `review` for the human. In an automatic project, Kartaro then merges the card (P-84). `changes` moves it to `todo` while the project has review rounds left, after the other reviewers at work end. |
 | `propose_plan` | `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50: `title`, `description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `was?`, `member?`, `reviewers?`) | `plan <id> has <n> tasks and waits for the human`. For the agent that the human started with "Plan with agent…" (M-24), or that has a number from `start_plan` (M-40). Kartaro does not compare the agent name: the prompt gives the plan number. `waits_on` has positions in the list, from 1. A new call replaces the draft; `was` gives the old position of each task that stays. `member` is the name of an active member of the team that fits the task, with no difference of case; an unknown name is an error with the valid names (P-135). `reviewers` is the exact list of names of reviewers of the project and of members; absent = the task follows the project, empty = no reviewer (P-144). No card is created before the human approves. |
-| `get_plan` | `plan` | The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25). The numbers are the positions for `was`. A task with a member of the team shows its name (`member:Ana`, structured `member`). A task with its own reviewers shows them (`reviewers:Reviewer,Ana` or `reviewers:none`, structured `reviewers`); with no such field, it follows the project (P-144). An approved plan shows its final tasks. The line `waits for plans` gives the open plans that must finish first (P-85). |
+| `propose_plan_change` | `plan`, `source?`, `reason`, `operations` | Send a proposal for an approved plan. Give the reference of the card you own in `doing` as `source`. Only the planner can omit it. The tool returns the revision and does not wait for the human. |
+| `get_plan` | `plan` | The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25). The numbers are the positions for `was`. A task with a member of the team shows its name (`member:Ana`, structured `member`). A task with its own reviewers shows them (`reviewers:Reviewer,Ana` or `reviewers:none`, structured `reviewers`); with no such field, it follows the project (P-144). An approved plan shows the card references, states, and which cards can change. It shows a pending or refused proposal and its human comment. The line `waits for plans` gives the open plans that must finish first (P-85). |
 | `log` | `id`, `text` | `logged <id>`. Adds one short line to the work log of the task. The log is append-only. A line of the owner renews the lease. |
 | `ask_human` | `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks. The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`. See [Questions](#questions). |
 | `wait_for_decision` | `id`, `timeout_s?` (default 120, range 0–300; 0 = no limit) | The answer of your last `ask_human`, at once when the human already answered. Use it also after `ask_human` ended without the answer, for example when your client ended the call. Without an answer: `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`. When the human moves the task out of `awaiting_human` without an answer, the wait ends at once: `<id> left awaiting_human without an answer`. When the task has no question comment (also a task that never asked), the wait ends at once: `<id> has no question to answer`. |
 | `wait_for_tasks` | `ids`, `timeout_s?` (default 120, range 0–300; 0 = no limit) | Blocks until all the tasks change status, or the timeout. One line per task: `api#7 doing→review` (status at the call → first new status, even if the task moves back) or `api#7 timeout`. An ID that does not exist gives `api#99 not found` before the wait. A task that the human deletes during the wait gives an error with its ID. |
 
-The tool schemas define enum values for `create_task.status`, `update_task.status` and `review_task.verdict`, and the size and range limits from `kartaro-core`. A text limit above 1000 characters is not in the schema, but the core checks it. An optional field has no `null` in the schema, but the server accepts it. The schemas are small because a client can send them to the model in each session (M-30). JSON Schema counts text in characters, and `kartaro-core` counts bytes: for text that is not ASCII, the core can refuse a text that the schema accepts. Unknown fields are rejected (`additionalProperties: false`). `priority` stays a string field and `code` stays a flat object. `timeout_s` above 300 is clamped to 300.
+For `propose_plan_change`, use `op: "change"` with `reference` and `card`,
+`op: "remove"` with `reference`, or `op: "create"` with `card`. For a change,
+include the complete card details. Set `card.waits_on` to card references or
+positions in the list of create operations, from 1. Do not send another
+proposal from the same source after a refusal unless the human asks again.
+`propose_plan` stays for drafts.
+
+
+The tool schemas define enum values for `create_task.status`, `update_task.status`, `review_task.verdict` and `review_task.points.severity`, and the size and range limits from `kartaro-core`. A text limit above 1000 characters is not in the schema, but the core checks it. An optional field has no `null` in the schema, but the server accepts it. The schemas are small because a client can send them to the model in each session (M-30). JSON Schema counts text in characters, and `kartaro-core` counts bytes: for text that is not ASCII, the core can refuse a text that the schema accepts. Unknown fields are rejected (`additionalProperties: false`). `priority` stays a string field and `code` stays a flat object. `timeout_s` above 300 is clamped to 300.
 
 `tags` and `waits_on` replace the full list. `waits_on` takes visible IDs (`api#3`).
 
@@ -102,21 +111,27 @@ api#2 answered by human:
 `update_task` takes `code` in one of three forms (M-21):
 
 - `{"commits": ["a1b2c3d", ...]}`: only these commits, also when the branch has other work.
-- `{"branch": "feat/x", "base": "main"}`: the commits of `branch` after its merge base with `base`. `base` is required.
+- `{"branch": "feat/x", "base": "main"}`: the commits of `branch` after its merge base with `base`. For the branch that Kartaro made for the card (`kartaro/<key>-<number>`), `base` is not necessary: Kartaro knows it (P-155). If the agent sends another base, Kartaro uses its own base and the reply has the line `base: feat/y (not main)` (`message` in the structured content). For other branches, `base` is required.
 - `{"none": true}`: the task has no code (docs, research).
 
-The MCP server runs `git` in its folder before it takes the service lock. A round saves a snapshot of the patch: at most 2 MB. Binary files, files with more than 5,000 changed lines and lock files keep only their counts. A round also saves a copy of each image of the commits, the new version only: 5 MB for one image, 20 MB for one round (M-22). Errors: `<dir> is not a git repository`, `unknown commit <sha>`, `<branch> has no commits after <base>`, `code with a branch needs base, for example main`, `give code as commits, or branch and base, or none: true`.
+`next_task` and `get_task` show the branch of the card and its base when the branch exists: `branch: kartaro/api-12 (base feat/y)`, and `branch` in the structured content. A card of a plan with one agent does not show it.
+
+For a card of a plan with a shared branch (P-149), send the branch of the card as `branch`. Its base is the plan branch. The round shows only the changes of the card.
+
+The MCP server runs `git` in its folder before it takes the service lock. A round saves a snapshot of the patch: at most 2 MB. Binary files, files with more than 5,000 changed lines and lock files keep only their counts. A round also saves a copy of each image of the commits, the new version only: 5 MB for one image, 20 MB for one round (M-22). Errors: `<dir> is not a git repository`, `unknown commit <sha>`, `<branch> has no commits after <base>`, `code with a branch needs base: the branch where the work started`, `give code as commits, or branch and base, or none: true`.
 
 In a project linked to a repo, a move to `review` without a new round gives `<id> needs code: send code with commits, or branch and base, or none: true`. Send `code` in the same call as `status: review`, or before it.
 
 ### Check (P-29)
 
-When the project has a check command (`kartaro project check`), a move to `review` with `update_task` runs the check first, unless `code` is `{"none": true}`. The server runs `sh -c <command>` in its folder, without the service lock, up to the time limit of the project.
+When the project has a check command (`kartaro project check`), a move to `review` with `update_task` runs the check first, unless `code` is `{"none": true}` or Kartaro runs the check after the move. The server runs `sh -c <command>` in its folder, without the service lock, up to the time limit of the project.
 
 - Fail: the card does not move. The work log gets one line, and the reply is `error: check failed (exit 2, 30 s):` and the last 40 lines of the output (or `error: check timed out after <n> s`). Fix the code, then move again.
 - Pass: the move continues. The round line of `get_task` ends with `· check passed (<n> s)`.
 
-`get_task` shows the rounds and the line notes of the human:
+For an agent of the workflow with its own branch, the move does not wait for the check (P-d20261229-2). The reply has the message `check pending; Kartaro runs it now. End your work: a failure sends the card back to todo.` The round line of `get_task` ends with `· check pending`, `· check failed (exit 2, 30 s)` or `· cannot run the check: <reason>`. The structured round has the same text in `check`.
+
+`get_task` shows the rounds and the line notes of the human and of the reviewers. Each note shows its ID, severity when it has one, and state (open or resolved):
 
 ```
 code:
@@ -126,7 +141,10 @@ comments:
 - #14 human 2m ago on src/a.rs:42 (round 2, open):
   > let x = parse(input);
   Handle the error here.
-- #15 human 1m ago on src/a.rs:50-52 (round 2, resolved by claude-code):
+- #15 reviewer 1m ago on src/a.rs:41 (round 2, major, open):
+  > let input = read();
+  Check the error of the read.
+- #16 human 1m ago on src/a.rs:50-52 (round 2, resolved by claude-code):
   > for item in items {
   >     total += item.price;
   > }
@@ -134,6 +152,23 @@ comments:
 ```
 
 A note on many lines (`50-52`) quotes all its code lines, at most 50.
+
+### Changes since the last review (P-c141)
+
+A reviewer that comes back to a card reads only the changes after the code round that it read last. The prompt of its second review says it: read the points of the last review, then call `get_task` with `id` and `run` (the number of its review run, the same as in `review_task`).
+
+```json
+{"id": "api#12", "run": 7}
+```
+
+The reply has a part `changes since round <base>:` (`base` = the code round of the last verdict of that reviewer). The structured content has the same data in `changes_since`: `base_round`, `last_round`, `text`, `bytes`, `limit`, `too_large`, `command`.
+
+- The changes are known and under the limit (32 KiB): `changes since round 1: round 2, 412 bytes` and the changes on the next lines. They are the `since` patches of the rounds after the base, together. With many rounds: `rounds 2 to 4, 900 bytes`.
+- The card has no code round after the base: `changes since round 1: none. The card has no new code since your last review.`
+- The changes are over the limit: `changes since round 2: 40000 bytes, over the limit of 32768 bytes. Read them with `git diff abc123..def456`.` The command uses the last commit of the base and the last commit of the latest round. Without them: `Read them in the commits of rounds 3 to 4 above.`
+- One round after the base has no `since` patch (the agent CLI sent no diff): `changes since round 1: rounds 2 to 3, not known. Do a complete review.`
+
+Errors: `the run <n> is not a run of <id>` and `the run <n> is not a review run`. Without `run`, the reply has no `changes since` part.
 
 ### Questions in a conversation
 
@@ -184,7 +219,8 @@ Each tool declares an `outputSchema`. Each reply has two forms of the same data 
 | `create_task`, `update_task`, `review_task` | `task` (task line) |
 | `get_memory` | `project`, `notes`, `message?` |
 | `my_memory` | `notes`: `id`, `note` |
-| `get_plan` | `id`, `project`, `state`, `goal`, `decisions?`, `decisions_changed_by_human?`, `human_comment?`, `waits_on_plans?`, `tasks`, `unsent_changes?` |
+| `get_plan` | `id`, `project`, `state`, `goal`, `decisions?`, `decisions_changed_by_human?`, `human_comment?`, `waits_on_plans?`, `tasks`, `unsent_changes?`, `proposal?` |
+| `propose_plan_change` | `plan`, `revision`, `message` |
 | `propose_plan` | `plan`, `task_count`, `message` |
 | `ask_human`, `wait_for_decision` | `id`, `outcome` (`answered`, `timeout`, `left`, `no_question`), `answered_by?`, `answers?` (`header?`, `question`, `selected`, `other?`), `message?` |
 | `ask_in_chat`, `wait_for_chat_answer` | `question`, `outcome` (`answered`, `declined`, `cancelled`, `timeout`), `answers?`, `message?` |
@@ -240,7 +276,19 @@ The replies below come from a real server, with a project `checkout` that has a 
 
 ### A task of a plan (`get_task`)
 
-The first read of a task in a project ends with the memory. A task of a plan has its position in the plan, the goal and the decisions. When the plan has one branch (P-73), the line `plan branch` gives it and asks for `code` with `commits`; the structured content has `branch`:
+The first read of a task in a project ends with the memory. A task of a plan has its position in the plan, the goal and the decisions. When the plan has one branch (P-73), the line `plan branch` gives it and asks for `code` with `commits`. The structured content has `branch`.
+
+When the plan has a shared branch (P-152), the line `plan branch` gives the destination branch (P-149). The card starts from it. After approval, the code of the card enters it. Send `code` with `branch` and this branch as `base`. Do not commit on it. The structured content has `branch`, `shared_branch: true` and the same text in `message`.
+
+The final review card of a plan (P-154) has `plan_review: true`. Its text says that the diff is the whole plan. The answer uses `review_task`.
+
+`get_task` and `next_task` show a `finished dependencies:` block for direct `waits_on` cards in `done` or `archived` (P-c144). Reviewers see the same block. Open dependencies stay in `waits_on` as references only.
+
+Each result gives the reference, title, and last comment from the owner agent, if there is one. Review comments, questions and Kartaro comments do not count. The reply cuts a comment at 1 KiB and marks the cut. It lists up to 10 commits from the last code round, with short SHAs and subjects. It shows the number of commits it does not list.
+
+The structured content has `task.dependency_results`. Each result has `id`, `title`, optional `comment` and `comment_cut`, and `commits` when there are commits. Each commit has `sha` and `subject`. `commits_more` gives the number of commits not listed, when greater than zero.
+
+The task of a plan with one branch:
 
 ```
 checkout#6 [doing] Write the integration tests of the intents endpoint  tags:payments,tests  owner:claude-code  waits_on:checkout#3,checkout#4 (ready)
@@ -253,6 +301,13 @@ plan decisions: - Use Stripe PaymentIntents. We do not use Checkout Sessions, be
 - The idempotency key is the order ID.
 - Webhooks are the only source of the final status. The client polls only to show progress.
 blocks: checkout#11 (backlog)
+
+finished dependencies:
+- checkout#3 Add the intents table
+  Author comment: The table has a unique index on the idempotency key.
+  a12b345 Add the intents table
+- checkout#4 Add the intents endpoint
+  b23c456 Add the intents endpoint
 
 steps:
 - [x] Test the happy path

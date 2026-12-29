@@ -813,6 +813,95 @@ SELECT task_id, branch, folder, created_at, id AS run_id FROM runs WHERE branch 
 UNION ALL
 SELECT task_id, branch, folder, created_at, NULL FROM agent_sessions WHERE branch IS NOT NULL AND task_id IS NOT NULL;
 "#,
+    // 75: the cards of a plan with many agents share one branch, the branch of the plan (P-152).
+    r#"
+ALTER TABLE plans ADD COLUMN shared_branch INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 76: the conflict of an update of the branch of the plan from the base branch (P-152).
+    r#"
+ALTER TABLE plans ADD COLUMN conflict_base TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN conflict_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN conflict_files TEXT NOT NULL DEFAULT '';
+"#,
+    // 77: the reviewers of the final review of a plan and the mark of its review card (P-154).
+    r#"
+ALTER TABLE plans ADD COLUMN reviewers TEXT;
+ALTER TABLE tasks ADD COLUMN plan_review INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 78: the code round that a reviewer read last, for the changes since that round (P-c141).
+    r#"
+ALTER TABLE runs ADD COLUMN code_round INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 79: the run is of the escalation agent (P-c142).
+    r#"
+ALTER TABLE runs ADD COLUMN escalation INTEGER NOT NULL DEFAULT 0;
+"#,
+    // 80: optional budgets for each plan (P-c145).
+    r#"
+ALTER TABLE plans ADD COLUMN cost_limit_cents INTEGER CHECK (cost_limit_cents > 0);
+ALTER TABLE plans ADD COLUMN token_limit INTEGER CHECK (token_limit > 0);
+"#,
+    // 81: changes to approved plans (P-c148).
+    r#"
+CREATE TABLE plan_changes (
+    plan_id INTEGER PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    author TEXT NOT NULL,
+    source_id INTEGER,
+    source TEXT,
+    reason TEXT NOT NULL,
+    operations TEXT NOT NULL,
+    before TEXT NOT NULL,
+    state TEXT NOT NULL,
+    comment TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE plan_change_cards (
+    plan_id INTEGER NOT NULL REFERENCES plan_changes(plan_id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL,
+    reference TEXT NOT NULL,
+    stale INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (task_id, plan_id)
+);
+CREATE INDEX plan_change_cards_plan ON plan_change_cards(plan_id);
+CREATE TABLE plan_change_refusals (
+    plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    comment TEXT NOT NULL,
+    PRIMARY KEY (plan_id, task_id)
+);
+CREATE TRIGGER plan_change_card_stale AFTER INSERT ON events
+WHEN NEW.kind IN ('task.updated', 'task.moved', 'task.deleted', 'attachment.added', 'attachment.deleted')
+BEGIN
+    UPDATE plan_change_cards SET stale = 1 WHERE task_id = NEW.task_id;
+END;
+"#,
+    // 82: requests for changes to approved plans (P-c149).
+    r#"
+CREATE TABLE plan_change_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    refusal TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'queued',
+    error TEXT NOT NULL DEFAULT '',
+    claimed_at INTEGER,
+    session_id INTEGER,
+    message_id INTEGER,
+    submitted INTEGER NOT NULL DEFAULT 0,
+    work_secs INTEGER,
+    input INTEGER,
+    output INTEGER,
+    cache_read INTEGER,
+    cache_write INTEGER,
+    cost REAL
+);
+CREATE INDEX plan_change_requests_plan ON plan_change_requests(plan_id, id);
+CREATE INDEX plan_change_requests_message ON plan_change_requests(message_id) WHERE message_id IS NOT NULL;
+"#,
+    // The state of a check that Kartaro runs after the move to review: '', 'pending', 'failed' or 'error'.
+    // A passed check is in `check_secs`.
+    "ALTER TABLE code_rounds ADD COLUMN check_state TEXT NOT NULL DEFAULT '';
+     ALTER TABLE code_rounds ADD COLUMN check_note TEXT NOT NULL DEFAULT '';",
 ];
 
 /// The version of the schema that this program writes.

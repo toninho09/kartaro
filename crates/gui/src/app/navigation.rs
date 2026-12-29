@@ -150,7 +150,7 @@ impl KartaroApp {
             Some(ProjectPage::Plans(view)) => {
                 let open = view.open.filter(|id| self.project_plans.iter().any(|p| p.plan.id == *id));
                 self.show_plans(open, cx);
-                self.show_timeline(view.timeline, cx);
+                self.show_plan_mode(view.mode, cx);
             }
             Some(ProjectPage::Chats(shown)) => self.show_chats(shown, window, cx),
             Some(ProjectPage::Schedules) => self.show_schedules(cx),

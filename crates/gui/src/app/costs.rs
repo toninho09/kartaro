@@ -264,7 +264,13 @@ impl KartaroApp {
                             .child(div().text_sm().truncate().child(format!("{} · {model}", q.agent)))
                             .child(div().text_xs().text_color(muted).truncate().child(q.text())),
                     )
-                    .child(div().flex_none().text_sm().children(q.card_cost()))
+                    .child(
+                        v_flex()
+                            .flex_none()
+                            .items_end()
+                            .children(q.card_cost().map(|c| div().text_sm().child(c)))
+                            .children(q.hour_cost().map(|c| div().text_xs().text_color(muted).child(c))),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -293,7 +299,7 @@ impl KartaroApp {
             .justify_between()
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Quality"))
             .child(menu);
-        let note = "The cards that went from Review to Done. A card belongs to its last author. The cost has all its agents, with the reviewer. Deleted cards do not count.";
+        let note = "The cards that went from Review to Done. The approvals belong to the last author. The costs have only the runs of the agent and model of the row, with its reviews. Deleted cards do not count.";
         Some(
             v_flex()
                 .flex_none()

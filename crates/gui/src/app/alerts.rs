@@ -22,7 +22,9 @@ const IDLE_SECS: i64 = 30;
 pub(super) struct Alerts {
     plans: Seen<i64>,
     pub(super) failed_plans: Seen<i64>,
+    pub(super) plan_changes: Seen<String>,
     budgets: Seen<String>,
+    plan_budgets: Seen<String>,
     limits: Seen<String>,
     conflicts: Seen<(String, String)>,
     /// The ID of a pull request and its problems (P-93).
@@ -126,6 +128,14 @@ impl KartaroApp {
             for key in self.alerts.budgets.update(over.keys().cloned()) {
                 let reason = over.remove(&key).unwrap_or_default();
                 self.notify_if(NotificationKind::DayBudget, notice::budget_title(&key), reason);
+            }
+        }
+        if let Some(notices) = self.svc.plan_budget_notices().or_log("read.plan_budget_notices") {
+            let new = self.alerts.plan_budgets.update(notices.iter().map(|(key, _, _)| key.clone()));
+            for (key, title, reason) in notices {
+                if new.contains(&key) {
+                    self.notify_if(NotificationKind::PlanBudget, title, reason);
+                }
             }
         }
         self.check_idle();

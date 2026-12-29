@@ -104,6 +104,9 @@ impl KartaroApp {
         let first = moving[0].clone();
         self.batch(cx, |this, cx| {
             for reference in &moving {
+                if status == Status::Done && this.queue_plan_card(reference, cx) {
+                    continue;
+                }
                 let target = journal::found("read.task", this.svc.task(reference))
                     .and_then(|task| anchors.get(&task.project_id));
                 this.move_task_record(reference, status, cx, |svc| {

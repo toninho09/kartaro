@@ -166,6 +166,13 @@ PLAN_E_ITEMS = [
 ]
 
 
+def change_card(title, waits=(), tags=(), priority=None, steps=(), description=""):
+    # A card of a proposal. A wait is a card reference or an int: the position of a new card, from 1.
+    return {"title": title, "description": description, "steps": list(steps), "tags": list(tags),
+            "priority": priority, "waits_on": [{"card": w} if isinstance(w, str) else {"new": w} for w in waits],
+            "member": None, "reviewers": None}
+
+
 def insert_plan(project, goal, items, agent, state, created, updated, *, summary="", revision=1, edits=None, previous=()):
     cur.execute(
         "INSERT INTO plans (project_id, goal, agent, state, items, revision, created_at, updated_at, summary, edits, previous, model, effort) \
@@ -181,6 +188,9 @@ PLAN_B = insert_plan(P, PLAN_B_GOAL, PLAN_B_ITEMS, "codex", "ready", ago(hours=5
 PLAN_C = insert_plan(P, PLAN_C_GOAL, PLAN_C_ITEMS, "claude", "approved", ago(days=12), ago(days=12), summary="- The limit is per API key, not per IP.\n- Free keys: 60 requests a minute. Paid keys: 600.")
 PLAN_D = insert_plan(project_id("web"), PLAN_D_GOAL, PLAN_D_ITEMS, "pi", "approved", ago(days=5), ago(days=5))
 PLAN_E = insert_plan(project_id("api"), PLAN_E_GOAL, PLAN_E_ITEMS, "pi", "ready", ago(hours=1, minutes=20), ago(hours=1, minutes=10), summary="- Subscriptions use the `graphql-transport-ws` protocol only.\n- A subscription ends after 1 hour. The client connects again.")
+
+# A budget with some use on the progress page.
+cur.execute("UPDATE plans SET cost_limit_cents = 1500, token_limit = 3000000 WHERE id = ?", (PLAN_A,))
 
 # The cards. `number` is the number on the board.
 T = {}
@@ -268,6 +278,53 @@ for i, it in enumerate(PLAN_D_ITEMS, 1):
     card(WEB, 3 + i, it["title"], status, owner="pi" if i <= 3 else None, created_by="human", tags=it["tags"], plan=(PLAN_D, i), created=ago(days=5),
          status_at=ago(days=4, hours=3 * i) if status == "done" else None)
 
+# The change proposals of the approved plans (P-c150). One waits in checkout; the one in web changes a done card.
+checkout8 = PLAN_A_ITEMS[7]
+checkout12 = PLAN_A_ITEMS[11]
+before_a = {
+    "checkout#8": change_card(checkout8["title"], ["checkout#3"], checkout8["tags"], checkout8["priority"], checkout8["steps"], checkout8["description"]),
+    "checkout#12": change_card(checkout12["title"], ["checkout#10", "checkout#11"], checkout12["tags"], checkout12["priority"], checkout12["steps"], checkout12["description"]),
+}
+ops_a = [
+    {"op": "create", "card": change_card("Reconcile the refunds at midnight", ["checkout#7"], ["payments"], None,
+                                          ["Match each refund with its intent", "Report the differences"],
+                                          "The nightly job compares each refund with its intent and reports the differences.")},
+    {"op": "change", "reference": "checkout#8", "card": change_card("Delete expired intents in the nightly job", ["checkout#3"], ["payments", "infra"], 1,
+                                                                      ["Write the query", "Run it once at night", "Log the deleted intents"],
+                                                                      "The job deletes the intents with status `requires_payment_method` after 24 hours.")},
+    {"op": "remove", "reference": "checkout#12"},
+]
+cur.execute("INSERT INTO plan_changes (plan_id, revision, author, source_id, source, reason, operations, before, state, comment) "
+            "VALUES (?, 1, 'claude-code', NULL, NULL, ?, ?, ?, 'pending', '')",
+            (PLAN_A, "The refund needs its own nightly reconciliation, and the rollout card leaves this plan.",
+             json.dumps(ops_a), json.dumps(before_a)))
+cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'checkout#8', 0), (?, ?, 'checkout#12', 0)",
+            (PLAN_A, T[8], PLAN_A, T[12]))
+# A request in progress in plan C.
+cur.execute("INSERT INTO plan_change_requests (plan_id, text, refusal, state, error, claimed_at) VALUES (?, ?, '', 'running', '', ?)",
+            (PLAN_C, "The settlement report needs a card for the monthly close.", ago(minutes=3)))
+# A proposal in web changes a done card. The approval fails with the card reference and the reason.
+web6 = PLAN_D_ITEMS[2]
+cur.execute("SELECT id FROM tasks WHERE project_id = ? AND number = 6", (WEB,))
+web6_id = cur.fetchone()[0]
+before_d = {"web#6": change_card(web6["title"], ["web#4"], web6["tags"], web6["priority"], web6["steps"], web6["description"])}
+ops_d = [{"op": "change", "reference": "web#6",
+          "card": change_card("Show the wishlist in the account menu and the checkout", ["web#4"], web6["tags"], web6["priority"], web6["steps"], web6["description"])}]
+cur.execute("INSERT INTO plan_changes (plan_id, revision, author, source_id, source, reason, operations, before, state, comment) "
+            "VALUES (?, 1, 'pi', NULL, NULL, ?, ?, ?, 'pending', '')",
+            (PLAN_D, "The customers also need the wishlist at the checkout.", json.dumps(ops_d), json.dumps(before_d)))
+cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'web#6', 0)",
+            (PLAN_D, web6_id))
+# A clean approved plan, without a proposal or a request, for the request dialog capture (P-c150).
+PLAN_F = insert_plan(P, "Add tips to the checkout page",
+                     [item("Show the tip button", tags=["payments"]),
+                      item("Charge the tip with the intent", [1], ["payments"])],
+                     "claude", "approved", ago(days=1), ago(hours=2),
+                     summary="- The tip joins the intent total.")
+f1 = card(P, 33, "Show the tip button", "backlog", tags=["payments"], plan=(PLAN_F, 1))
+f2 = card(P, 34, "Charge the tip with the intent", "backlog", tags=["payments"], plan=(PLAN_F, 2))
+cur.execute("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", (f2, f1))
+
 # The cards that are not from a plan.
 T[13] = card(P, 13, "Fix the race in the cart merge", "review", owner="claude-code", created_by="support", priority=1, tags=["cart", "bug"],
              description="Two tabs that add the same item at the same time make a cart with the item two times.\n\nThe support team sees it on `cart.merge` of the web client.", status_at=ago(minutes=41))
@@ -354,7 +411,7 @@ for task, agent, hours in [(1, "claude", 26), (2, "codex", 24), (3, "claude", 20
     run(task, "review", "codex", "done", ago(hours=hours, minutes=-35), ended=ago(hours=hours, minutes=-30), verdict="approve", entry=2)
 # The seed fills no task_changes, so the last status change of a card is 0. Entry 0 makes the
 # approval of the reviewer count on the board (G-138).
-RUNS[13] = run(13, "review", "codex", "done", ago(minutes=38), ended=ago(minutes=31), log="● Review checkout#13\n  ⎿  Read src/cart/merge.rs\n  ⎿  2 notes. The fix is correct, the lock needs a test.\n✓ Done.", entry=0, verdict="approve")
+RUNS[13] = run(13, "review", "codex", "done", ago(minutes=38), ended=ago(minutes=31), log="● Review checkout#13\n  ⎿  Read src/cart/merge.rs\n  ⎿  3 minor notes. The fix and test are correct.\n✓ Done.", entry=0, verdict="approve")
 
 # Code rounds of the cards in review: a branch with commits after `main`.
 
@@ -380,14 +437,16 @@ ROUND_13 = code_round(13, "claude-code", "fix/cart-merge-race", ago(minutes=42),
 ROUND_14 = code_round(14, "codex", "fix/coupon-below-zero", ago(minutes=24), git("diff", "main...fix/coupon-below-zero"),
                       [("src/coupons/apply.rs", 15, 0), ("tests/coupons_test.rs", 6, 0)], 21, 0, commits=[("c3f10ab", "Reject a coupon below zero")])
 
-# Line notes of the reviewer, comments and the question of checkout#15.
+# Line notes of the reviewer, comments and the question of checkout#15. The last value of a note is
+# its severity (P-c139). The approved review of checkout#13 has only minor points (P-c140).
+# The notes of checkout#14 are from an older review and have none.
 NOTES = [
-    (13, ROUND_13, "src/cart/merge.rs", 33, "    sqlx::query(\"SELECT id FROM carts WHERE id = $1 FOR UPDATE\").bind(cart.id).execute(&mut *tx).await?;",
-     "Good. Also lock the rows of the two carts in the order of their ID, or the two tabs can wait for each other."),
-    (13, ROUND_13, "tests/cart_test.rs", 17, "fn two_tabs_add_the_same_item() {",
-     "Add the case where the item is in the cart two times before the merge. The merge must keep one."),
-    (13, ROUND_13, "src/cart/merge.rs", 47, "    tx.commit().await?;",
-     "Nit: the commit is outside of the scope of the lock. Move it in the block.", ago(minutes=31), ago(minutes=20)),
+    (13, ROUND_13, "src/cart/merge.rs", 18, "    sqlx::query(\"SELECT id FROM carts WHERE id = $1 FOR UPDATE\").bind(cart.id).execute(&mut *tx).await?;",
+     "Add a comment to explain why this query locks the cart row.", None, None, "minor"),
+    (13, ROUND_13, "tests/cart_test.rs", 12, "fn two_tabs_add_the_same_item() {",
+     "Name the product ID so the two inputs show that they use the same product.", None, None, "minor"),
+    (13, ROUND_13, "src/cart/merge.rs", 24, "    tx.commit().await?;",
+     "Add a blank line before the commit to separate it from the merge operations.", ago(minutes=31), ago(minutes=20), "minor"),
     (14, ROUND_14, "src/coupons/apply.rs", 6, "    if coupon.value < 0 {",
      "`Coupon.value` is `u8`, so this check is never true. Parse the value with `i16` before you call `apply`."),
     (14, ROUND_14, "src/coupons/apply.rs", 18, "        let coupon = Coupon { code: \"BUG\".into(), value: 0 };",
@@ -395,11 +454,12 @@ NOTES = [
 ]
 
 
-def note(task, round_id, path, line, code, body, created=None, resolved=None):
+def note(task, round_id, path, line, code, body, created=None, resolved=None, severity=None):
     cur.execute(
-        "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at, round_id, path, line, side, code, resolved_at, resolved_by) \
-         VALUES (?, 'agent', 'codex', 'note', ?, ?, ?, ?, ?, 'new', ?, ?, ?)",
-        (T[task], body, created or ago(minutes=31), round_id, path, line, code, resolved, "codex" if resolved else None),
+        "INSERT INTO comments (task_id, author_kind, author, kind, body, data, created_at, round_id, path, line, side, code, resolved_at, resolved_by) \
+         VALUES (?, 'agent', 'codex', 'note', ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)",
+        (T[task], body, json.dumps({"severity": severity}) if severity else None, created or ago(minutes=31), round_id, path, line, code,
+         resolved, "codex" if resolved else None),
     )
 
 

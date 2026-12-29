@@ -107,6 +107,45 @@ pub struct CodeRound {
     /// The seconds of the check that passed before the move to review (P-29). `None` = no check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_secs: Option<u32>,
+    /// The check after the move to review, when it did not pass (P-d20261229-2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<RoundCheck>,
+}
+
+/// The state of the check that Kartaro runs after the move to review. `CodeRound::check_secs` has a passed check.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoundCheck {
+    /// The check waits or runs.
+    Pending,
+    /// The check failed, with its summary.
+    Failed(String),
+    /// Kartaro cannot run the check, with the reason.
+    Error(String),
+}
+
+impl RoundCheck {
+    pub(crate) const PENDING: &str = "pending";
+    pub(crate) const FAILED: &str = "failed";
+    pub(crate) const ERROR: &str = "error";
+
+    pub(crate) fn from_db(state: &str, note: &str) -> Option<Self> {
+        match state {
+            Self::PENDING => Some(Self::Pending),
+            Self::FAILED => Some(Self::Failed(note.into())),
+            Self::ERROR => Some(Self::Error(note.into())),
+            _ => None,
+        }
+    }
+
+    /// For example `check pending`.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Pending => "check pending".into(),
+            Self::Failed(summary) => summary.clone(),
+            Self::Error(reason) => format!("cannot run the check: {reason}"),
+        }
+    }
 }
 
 /// The patches of one code round, for the diff view.
@@ -178,6 +217,46 @@ pub struct LineNote {
     pub body: String,
 }
 
+/// How important a point of a review is. It is a guide for the author (P-c139).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Blocker,
+    Major,
+    Minor,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Blocker => "blocker",
+            Severity::Major => "major",
+            Severity::Minor => "minor",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Severity> {
+        match s {
+            "blocker" => Some(Severity::Blocker),
+            "major" => Some(Severity::Major),
+            "minor" => Some(Severity::Minor),
+            _ => None,
+        }
+    }
+}
+
+/// One defect that a reviewer found in the code (P-c139).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewPoint {
+    pub file: String,
+    /// The first line of the point.
+    pub line: u32,
+    /// The last line of a point on a range.
+    pub end_line: Option<u32>,
+    pub severity: Severity,
+    pub text: String,
+}
+
 /// The limit of the line notes in one update.
 pub const MAX_NOTES: usize = 200;
 
@@ -189,3 +268,51 @@ pub const MAX_CODE_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 
 /// The maximum size of all the images of one code round: 20 MB (M-22).
 pub const MAX_CODE_ROUND_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+/// The maximum size of the changes since a code round that `get_task` shows to a reviewer: 32 KiB (P-c141).
+/// Over the limit, the reply names the command to read the changes.
+pub const MAX_CHANGES_BYTES: usize = 32 * 1024;
+
+/// The changes of the code rounds after the one that a reviewer read last (P-c141).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangesSince {
+    /// The number of the code round that the reviewer read last.
+    pub base_round: i64,
+    /// The number of the latest code round of the card.
+    pub last_round: i64,
+    /// The changes of the rounds after the base. `None` when Kartaro does not know all of them, or when
+    /// they are over `MAX_CHANGES_BYTES`.
+    pub text: Option<String>,
+    /// The size of the changes in bytes.
+    pub bytes: usize,
+    /// `true` when Kartaro knows the changes and they are over the limit.
+    pub too_large: bool,
+    /// The command that reads the changes, when the rounds have their commits. `from` is the last commit
+    /// of the base round and `to` the last commit of the latest round.
+    pub command: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_state_of_a_check_has_a_text() {
+        let text = |state, note| RoundCheck::from_db(state, note).map(|c| c.text());
+        assert_eq!(text(RoundCheck::PENDING, "").as_deref(), Some("check pending"));
+        assert_eq!(
+            text(RoundCheck::FAILED, "check failed (exit 1, 2 s)").as_deref(),
+            Some("check failed (exit 1, 2 s)")
+        );
+        assert_eq!(text(RoundCheck::ERROR, "no sandbox").as_deref(), Some("cannot run the check: no sandbox"));
+        assert_eq!(text("", ""), None);
+    }
+
+    #[test]
+    fn a_severity_reads_its_own_text() {
+        for severity in [Severity::Blocker, Severity::Major, Severity::Minor] {
+            assert_eq!(Severity::parse(severity.as_str()), Some(severity));
+        }
+        assert_eq!(Severity::parse("other"), None);
+    }
+}

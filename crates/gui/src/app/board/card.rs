@@ -271,11 +271,12 @@ pub(super) fn card(
     // The size of the latest code round (G-80), and a check mark when its check passed (P-29).
     let checked = t.checked;
     let code = t.code_stat.map(|(added, removed)| {
-        let text = if checked {
-            format!("Code: {added} lines added, {removed} removed. The check passed.")
-        } else {
-            format!("Code: {added} lines added, {removed} removed")
-        };
+        let mut text = format!("Code: {added} lines added, {removed} removed");
+        if let Some(check) = &t.check {
+            text += &format!(" · {}", check.text());
+        } else if checked {
+            text += ". The check passed.";
+        }
         h_flex()
             .id(SharedString::from(format!("card-code-{actions_group}")))
             .flex_none()
@@ -283,6 +284,7 @@ pub(super) fn card(
             .items_center()
             .tooltip(tooltip_text(text))
             .child(crate::app::code::stat(added, removed, cx))
+            .children(t.check.as_ref().map(|c| crate::app::code::check_icon(c, cx)))
             .when(checked, |d| {
                 d.child(Icon::new(gpui_kit_assets::IconName::CircleCheck).xsmall().text_color(theme::hex(theme::GREEN)))
             })
@@ -430,6 +432,9 @@ pub(super) fn card(
                             if t.children.0 < t.children.1 {
                                 parts.push("Waits on its subtasks".to_string());
                             }
+                            if let Some(hold) = &t.plan_change_hold {
+                                parts.push(hold.clone());
+                            }
                             let waits =
                                 if parts.is_empty() { "Waits on another task".to_string() } else { parts.join(". ") };
                             d.child(
@@ -541,7 +546,11 @@ impl KartaroApp {
         let (id, project_id) = (t.plan?, t.project_id);
         // The views of all the projects do not have the goals of all the plans.
         let tooltip = match self.project_plans.iter().find(|p| p.plan.id == id) {
+            Some(p) if t.plan_review => {
+                format!("Final review of Plan #{id}: {}", p.plan.goal.lines().next().unwrap_or_default())
+            }
             Some(p) => format!("Plan #{id}: {}", p.plan.goal.lines().next().unwrap_or_default()),
+            None if t.plan_review => format!("Final review of Plan #{id}"),
             None => format!("Plan #{id}"),
         };
         let hover = cx.theme().accent;
@@ -561,7 +570,11 @@ impl KartaroApp {
                 this.open_plan_of_card(id, project_id, window, cx);
             }))
             .child(Icon::new(gpui_kit_assets::IconName::ListOrdered).xsmall())
-            .child(div().font_family(cx.theme().mono_font_family.clone()).child(format!("#{id}")));
+            .child(div().font_family(cx.theme().mono_font_family.clone()).child(if t.plan_review {
+                format!("Review #{id}")
+            } else {
+                format!("#{id}")
+            }));
         Some(mark.into_any_element())
     }
 }

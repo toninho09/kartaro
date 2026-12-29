@@ -145,7 +145,7 @@ fn in_review(s: &mut Service, to: Option<CardReviewers>) -> Task {
 }
 
 fn verdict(s: &mut Service, r: &str, run: &Run, verdict: Verdict) {
-    s.review_task(&Actor::Agent("reviewer".into()), r, verdict, "text", Some(run.id)).unwrap();
+    s.review_task(&Actor::Agent("reviewer".into()), r, verdict, "text", Some(run.id), &[]).unwrap();
     s.end_run(run.id, "exit 0").unwrap();
 }
 
@@ -329,4 +329,134 @@ fn a_new_reviewer_of_the_project_does_not_take_the_place_of_a_member() {
     assert!(!approved(&s, &task));
     assert_eq!(review(&mut s, r, Verdict::Approve), -ana);
     assert!(approved(&s, &task));
+}
+
+/// A code round with the changes `since` the round before it. `range` is the first and the last commit.
+fn code(since: Option<&str>, range: Option<(&str, &str)>) -> Option<CodeChange> {
+    Some(CodeChange::Round(CodeSnapshot {
+        branch: Some("work".into()),
+        base: Some("main".into()),
+        commits: Vec::new(),
+        files: Vec::new(),
+        patch: Some("diff --git a/a.rs b/a.rs\n".into()),
+        images: Vec::new(),
+        range: range.map(|(a, b)| (a.to_string(), b.to_string())),
+        since: since.map(Into::into),
+    }))
+}
+
+/// The author sends the card to review with the code round `code`.
+fn send_code(s: &mut Service, r: &str, code: Option<CodeChange>) {
+    let author = Actor::Agent("claude".into());
+    let up = TaskUpdate { status: Some(Status::Review), code, ..Default::default() };
+    s.update_task(&author, r, up).unwrap();
+}
+
+/// A card with one code round that the reviewer 0 sent back with changes. The card is in `todo`.
+fn reviewed(setup: impl FnOnce(&mut Workflow)) -> (Service, Task) {
+    let mut s = project(setup);
+    let task = s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let r = &task.reference;
+    claim(&mut s);
+    s.update_task(&Actor::Agent("claude".into()), r, TaskUpdate { status: Some(Status::Doing), ..Default::default() })
+        .unwrap();
+    send_code(&mut s, r, code(None, Some(("f1", "t1"))));
+    s.settle_runs(|_| false).unwrap();
+    let run = claim(&mut s);
+    assert_eq!((run.rule, run.reviewer), (RuleKind::Review, 0));
+    verdict(&mut s, r, &run, Verdict::Changes);
+    assert_eq!(s.task(r).unwrap().status, Status::Todo);
+    (s, task)
+}
+
+/// The author sends a second code round and the card goes to review again. Returns the run of the reviewer.
+fn again(s: &mut Service, r: &str, code: Option<CodeChange>) -> Run {
+    claim(s);
+    send_code(s, r, code);
+    s.settle_runs(|_| false).unwrap();
+    let run = claim(s);
+    assert_eq!(run.rule, RuleKind::Review);
+    run
+}
+
+#[test]
+fn the_changes_since_the_last_review_of_a_reviewer() {
+    let (mut s, task) = reviewed(|_| ());
+    // The card has no new code: the changes are empty.
+    let since = s.changes_since(task.id, 0).unwrap().unwrap();
+    assert_eq!((since.base_round, since.last_round, since.text.as_deref(), since.too_large), (1, 1, Some(""), false));
+    // A reviewer that gave no verdict on the card has no base.
+    assert_eq!(s.changes_since(task.id, 1).unwrap(), None);
+
+    let run = again(&mut s, &task.reference, code(Some("diff of round 2\n"), Some(("f1", "t2"))));
+    assert_eq!(run.reviewer, 0);
+    let since = s.changes_since(task.id, 0).unwrap().unwrap();
+    assert_eq!(
+        (since.base_round, since.last_round, since.text.as_deref(), since.bytes, since.too_large, &since.command),
+        (1, 2, Some("diff of round 2\n"), 16, false, &None)
+    );
+    // A new reviewer in the second round reads all the code.
+    assert_eq!(s.changes_since(task.id, 1).unwrap(), None);
+}
+
+#[test]
+fn a_new_reviewer_in_the_second_round_has_no_changes() {
+    let (mut s, task) = reviewed(|_| ());
+    choose(&mut s, &task.reference, choice(&[1], &[]));
+    let run = again(&mut s, &task.reference, code(Some("diff of round 2\n"), Some(("f1", "t2"))));
+    assert_eq!(run.reviewer, 1);
+    assert_eq!(s.changes_since(task.id, run.reviewer).unwrap(), None);
+    assert!(s.changes_since(task.id, 0).unwrap().unwrap().text.is_some());
+}
+
+#[test]
+fn unknown_changes_make_the_review_complete() {
+    let (mut s, task) = reviewed(|_| ());
+    again(&mut s, &task.reference, code(None, Some(("f1", "t2"))));
+    let since = s.changes_since(task.id, 0).unwrap().unwrap();
+    assert_eq!((since.base_round, since.last_round, since.text.as_deref(), since.too_large), (1, 2, None, false));
+}
+
+#[test]
+fn the_changes_of_many_code_rounds_come_together() {
+    let (mut s, task) = reviewed(|_| ());
+    let r = &task.reference;
+    claim(&mut s);
+    send_code(&mut s, r, code(Some("diff 2\n"), Some(("f1", "t2"))));
+    // The author sends more code before the reviewer starts.
+    send_code(&mut s, r, code(Some("diff 3\n"), Some(("f1", "t3"))));
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(claim(&mut s).rule, RuleKind::Review);
+    let since = s.changes_since(task.id, 0).unwrap().unwrap();
+    assert_eq!((since.base_round, since.last_round, since.text.as_deref()), (1, 3, Some("diff 2\ndiff 3\n")));
+    // One unknown round in the middle makes all the changes unknown.
+    let (mut s, task) = reviewed(|_| ());
+    claim(&mut s);
+    send_code(&mut s, &task.reference, code(None, Some(("f1", "t2"))));
+    send_code(&mut s, &task.reference, code(Some("diff 3\n"), Some(("f1", "t3"))));
+    let since = s.changes_since(task.id, 0).unwrap().unwrap();
+    assert_eq!((since.last_round, since.text.as_deref(), since.too_large), (3, None, false));
+}
+
+#[test]
+fn the_changes_over_the_limit_name_the_command() {
+    let big = "x".repeat(MAX_CHANGES_BYTES);
+    let (mut s, task) = reviewed(|_| ());
+    again(&mut s, &task.reference, code(Some(&big), Some(("f1", "t2"))));
+    let since = s.changes_since(task.id, 0).unwrap().unwrap();
+    assert_eq!((since.text.as_deref(), since.bytes, since.too_large), (Some(big.as_str()), MAX_CHANGES_BYTES, false));
+
+    let big = format!("{big}\n");
+    let (mut s, task) = reviewed(|_| ());
+    again(&mut s, &task.reference, code(Some(&big), Some(("f1", "t2"))));
+    let since = s.changes_since(task.id, 0).unwrap().unwrap();
+    assert_eq!(
+        (since.text.as_deref(), since.bytes, since.too_large, since.command.as_deref()),
+        (None, MAX_CHANGES_BYTES + 1, true, Some("git diff t1..t2"))
+    );
+    // Without the commits of the rounds, there is no command.
+    let (mut s, task) = reviewed(|_| ());
+    again(&mut s, &task.reference, code(Some(&big), None));
+    let since = s.changes_since(task.id, 0).unwrap().unwrap();
+    assert!(since.too_large && since.command.is_none());
 }

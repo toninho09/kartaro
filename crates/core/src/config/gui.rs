@@ -100,6 +100,7 @@ impl MenuBarFormat {
 #[serde(rename_all = "snake_case")]
 pub enum NotificationKind {
     PlanReady,
+    PlanChange,
     PlanComplete,
     AgentsIdle,
     ScheduleDone,
@@ -111,6 +112,7 @@ pub enum NotificationKind {
     ScheduleFailed,
     PlanFailed,
     DayBudget,
+    PlanBudget,
     UsageLimit,
     CardConflict,
     RequestProblem,
@@ -118,11 +120,17 @@ pub enum NotificationKind {
 
 impl NotificationKind {
     /// The kinds that tell about the progress, in the order of Settings.
-    pub const PROGRESS: [Self; 5] =
-        [Self::PlanReady, Self::PlanComplete, Self::AgentsIdle, Self::ScheduleDone, Self::ConversationWaiting];
+    pub const PROGRESS: [Self; 6] = [
+        Self::PlanReady,
+        Self::PlanChange,
+        Self::PlanComplete,
+        Self::AgentsIdle,
+        Self::ScheduleDone,
+        Self::ConversationWaiting,
+    ];
 
     /// The kinds that tell about a problem, in the order of Settings.
-    pub const PROBLEMS: [Self; 10] = [
+    pub const PROBLEMS: [Self; 11] = [
         Self::CardStopped,
         Self::AgentFailed,
         Self::AgentQuiet,
@@ -130,6 +138,7 @@ impl NotificationKind {
         Self::ScheduleFailed,
         Self::PlanFailed,
         Self::DayBudget,
+        Self::PlanBudget,
         Self::UsageLimit,
         Self::CardConflict,
         Self::RequestProblem,
@@ -139,6 +148,7 @@ impl NotificationKind {
     pub fn text(self) -> (&'static str, &'static str) {
         match self {
             Self::PlanReady => ("Plan ready", "The draft of a plan waits for your review."),
+            Self::PlanChange => ("Plan change", "A change to an approved plan waits for your decision."),
             Self::PlanComplete => ("Plan complete", "All the cards of an approved plan are finished."),
             Self::AgentsIdle => ("Agents have no work", "The agents of a project stopped and no card can start."),
             Self::ScheduleDone => ("Schedule finished", "The agent of a schedule ended with no error."),
@@ -152,6 +162,7 @@ impl NotificationKind {
             Self::ScheduleFailed => ("Schedule failed", "The agent of a schedule failed."),
             Self::PlanFailed => ("Planning failed", "The agent stopped before it sent a plan."),
             Self::DayBudget => ("Daily budget reached", "No agent of the project starts again today."),
+            Self::PlanBudget => ("Plan budget reached", "No new automatic run starts in the plan."),
             Self::UsageLimit => {
                 ("Usage limit", "An agent CLI is at its usage limit. The text gives the time of the restart.")
             }

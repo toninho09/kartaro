@@ -1,6 +1,8 @@
 //! The page of a plan (G-113). It takes the place of the board: the header, the notes, the stages,
 //! the panel and the footer. Each change of the user saves itself (P-36).
 
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::prelude::*;
@@ -12,13 +14,20 @@ use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowEx
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::journal::OrLog;
 use kartaro_core::plan::{Change, stages};
+use kartaro_core::plan_graph::PlanGraph;
 use kartaro_core::prompts::PromptKind;
+use kartaro_core::usage::DraftEstimate;
 use kartaro_core::{
     AcpRequestKind, Actor, Concurrency, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status,
     Workflow,
 };
 
-use super::super::{Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, section_label, split_list};
+use super::super::board::pill;
+use super::super::{
+    Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, priority_bars, section_label, split_list,
+};
+use super::budget::{Limits, estimate_text};
+use super::graph::{Click as GraphClick, GraphLine, GraphNode};
 use super::list::plan_number;
 use super::{PlansView, cards};
 use crate::app::widgets::tooltip_text;
@@ -39,6 +48,16 @@ pub(in crate::app) enum PlanTab {
     Agent,
 }
 
+/// The view of a draft of a plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum DraftMode {
+    /// The stages and the cards.
+    #[default]
+    Stages,
+    /// The dependency graph.
+    Graph,
+}
+
 /// The fields of the selected card.
 pub(super) struct ItemInputs {
     pub title: Entity<InputState>,
@@ -53,11 +72,15 @@ pub(in crate::app) struct PlanPage {
     pub id: i64,
     /// The draft on the screen. A change goes here first, then to the database.
     pub(super) draft: Draft,
+    pub(super) estimate: DraftEstimate,
     /// `true` when `draft` has a change that is not in the database.
     dirty: bool,
     /// Grows with each change, so that only the last timer saves.
     change: u64,
     pub(super) selected: usize,
+    pub(super) view: DraftMode,
+    /// The node to scroll to after the graph renders.
+    pending_graph_scroll: Option<(usize, usize)>,
     pub(in crate::app) tab: PlanTab,
     /// The fields, while the user edits the selected card.
     pub(super) edit: Option<ItemInputs>,
@@ -94,6 +117,19 @@ impl PlanPage {
                 grid.resize(column + 1, Vec::new());
             }
             grid[column].push(i);
+        }
+        grid
+    }
+
+    /// The cards of each column of the dependency graph, as indexes of the draft.
+    pub(super) fn graph_grid(&self) -> Vec<Vec<usize>> {
+        let graph = PlanGraph::from_draft(&self.draft.items);
+        let count = graph.columns.iter().flatten().copied().max().unwrap_or(0);
+        let mut grid = vec![Vec::new(); count];
+        for (i, column) in graph.columns.iter().enumerate() {
+            if let Some(column) = column {
+                grid[column.saturating_sub(1)].push(i);
+            }
         }
         grid
     }
@@ -143,9 +179,12 @@ impl KartaroApp {
         self.plan_page = Some(PlanPage {
             id,
             draft,
+            estimate: self.svc.draft_estimate(&plan.project, 1).or_log("read.draft_estimate").unwrap_or_default(),
             dirty: false,
             change: 0,
             selected: 0,
+            view: DraftMode::Stages,
+            pending_graph_scroll: None,
             tab,
             edit: None,
             comment: notes.clone(),
@@ -269,6 +308,26 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Selects the view of a draft.
+    pub(in crate::app) fn select_draft_mode(&mut self, mode: DraftMode, cx: &mut Context<Self>) {
+        let position = {
+            let Some(page) = &mut self.plan_page else { return };
+            page.view = mode;
+            (mode == DraftMode::Graph)
+                .then(|| {
+                    page.graph_grid().iter().enumerate().find_map(|(column, rows)| {
+                        rows.iter().position(|i| *i == page.selected).map(|row| (column + 1, row))
+                    })
+                })
+                .flatten()
+        };
+        self.plan_graph.hovered = None;
+        if let Some(page) = &mut self.plan_page {
+            page.pending_graph_scroll = position;
+        }
+        cx.notify();
+    }
+
     /// Selects the card `i`: the panel shows it, and the fields close.
     pub(super) fn select_plan_card(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = &mut self.plan_page else { return };
@@ -287,11 +346,22 @@ impl KartaroApp {
         let Some(page) = &mut self.plan_page else { return };
         page.comment = comment;
         page.card_subs.push(sub);
-        for (column, rows) in page.grid().iter().enumerate() {
-            if let Some(row) = rows.iter().position(|n| *n == i) {
-                page.columns_scroll.scroll_to_item(column);
-                if let Some(scroll) = page.scrolls.get(column) {
-                    scroll.scroll_to_item(row);
+        if page.view == DraftMode::Graph {
+            let position = page
+                .graph_grid()
+                .iter()
+                .enumerate()
+                .find_map(|(column, rows)| rows.iter().position(|n| *n == i).map(|row| (column + 1, row)));
+            if let Some((column, row)) = position {
+                self.plan_graph.scroll_to_node(column, row);
+            }
+        } else {
+            for (column, rows) in page.grid().iter().enumerate() {
+                if let Some(row) = rows.iter().position(|n| *n == i) {
+                    page.columns_scroll.scroll_to_item(column);
+                    if let Some(scroll) = page.scrolls.get(column) {
+                        scroll.scroll_to_item(row);
+                    }
                 }
             }
         }
@@ -484,18 +554,28 @@ impl KartaroApp {
         self.select_plan_tab(PlanTab::Agent, window, cx);
     }
 
-    /// Creates the cards that are not left out and shows their progress (P-38).
-    fn approve_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn confirm_plan_approval(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = &self.plan_page else { return };
         if let Some(i) = page.draft.items.iter().position(|d| !d.skip && d.item.title.trim().is_empty()) {
             self.select_plan_card(i, window, cx);
             self.edit_plan_card(window, cx);
             return self.error(format!("Card {} has no title", i + 1), cx);
         }
-        let (id, items, status) = (page.id, page.draft.selected(), page.status);
+        if let Some(plan) = self.plans.iter().find(|p| p.id == page.id && p.state == PlanState::Ready) {
+            self.open_plan_budget(plan, Some(format!("Create {}", cards(page.draft.selected().len()))), window, cx);
+        }
+    }
+
+    /// Creates the cards that are not left out and shows their progress (P-38).
+    pub(super) fn approve_plan(&mut self, id: i64, budget: Limits, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.plan_page.as_ref().filter(|p| p.id == id) else { return };
+        let (items, status) = (page.draft.selected(), page.status);
         let (summary, same_agent) = (page.draft.summary.clone(), page.same_agent);
-        match self.try_write(cx, |svc| svc.approve_plan(&Actor::Human, id, &summary, &items, status, same_agent)) {
+        match self.try_write(cx, |svc| {
+            svc.approve_plan_with_budget(&Actor::Human, id, &summary, &items, (status, same_agent), Some(budget))
+        }) {
             Ok(tasks) => {
+                window.close_dialog(cx);
                 if let Some(talk) = self.plan_talk(id, cx) {
                     self.send_talk(talk, AcpRequestKind::Close, cx);
                 }
@@ -513,7 +593,8 @@ impl KartaroApp {
                 }
                 if let Some(task) = tasks.first() {
                     self.set_scope(Scope::Project(task.project_id));
-                    self.plans_view = Some(PlansView { project: task.project_id, open: Some(id), timeline: false });
+                    self.plans_view =
+                        Some(PlansView { project: task.project_id, open: Some(id), mode: super::PlansMode::Stages });
                     self.reload(cx);
                 }
                 self.focus_main(window, cx);
@@ -540,7 +621,10 @@ impl KartaroApp {
     /// Moves the selection in the stages.
     fn move_plan_selection(&mut self, dx: isize, dy: isize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = &self.plan_page else { return };
-        let grid = page.grid();
+        let grid = match page.view {
+            DraftMode::Stages => page.grid(),
+            DraftMode::Graph => page.graph_grid(),
+        };
         let Some((column, row)) = grid
             .iter()
             .enumerate()
@@ -553,6 +637,80 @@ impl KartaroApp {
         if let Some(i) = grid[column].get(row).copied() {
             self.select_plan_card(i, window, cx);
         }
+    }
+
+    /// The dependency graph of the cards of a draft (G-199).
+    fn render_plan_draft_graph(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
+        let Some(page) = &self.plan_page else { return div().into_any_element() };
+        let items = &page.draft.items;
+        if items.is_empty() {
+            let muted = cx.theme().muted_foreground;
+            return v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .child(div().text_sm().text_color(muted).child("The plan has no cards."))
+                .into_any_element();
+        }
+        let graph = PlanGraph::from_draft(items);
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let green = theme::hex(theme::GREEN);
+        let question = theme::question_color();
+        let gray = muted.opacity(0.45);
+        let mut rows: HashMap<usize, usize> = HashMap::new();
+        let mut nodes = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            let Some(column) = graph.columns.get(index).copied().flatten() else { continue };
+            let row = {
+                let next = rows.entry(column).or_insert(0);
+                let row = *next;
+                *next += 1;
+                row
+            };
+            let (before, after) = graph.chain(index);
+            let mut chain = before;
+            chain.extend(after);
+            chain.push(index);
+            let mark = match page.change_of(plan, index) {
+                Some(Change::New) => Some(badge("New", green, cx).into_any_element()),
+                Some(Change::Changed(_)) => Some(badge("Changed", question, cx).into_any_element()),
+                _ => None,
+            };
+            let title = if item.item.title.trim().is_empty() {
+                "No title".to_string()
+            } else {
+                crate::app::widgets::plain_title(&item.item.title)
+            };
+            let member = item.item.member.map(|id| {
+                let name = self.active_member(Some(id)).map_or("No member", |m| m.name.as_str());
+                pill(name.to_string().into(), muted, cx).max_w(px(96.))
+            });
+            let priority = item.item.priority.map(|p| priority_bars(p, cx));
+            let note = (member.is_some() || priority.is_some()).then(|| {
+                h_flex().gap_1p5().min_w_0().overflow_hidden().children(member).children(priority).into_any_element()
+            });
+            let click: GraphClick = Rc::new(cx.listener(move |this, _, window, cx| {
+                this.select_plan_card(index, window, cx);
+                this.select_plan_tab(PlanTab::Card, window, cx);
+            }));
+            nodes.push(GraphNode {
+                index,
+                column,
+                row,
+                icon: None,
+                reference: (index + 1).to_string(),
+                mark,
+                title,
+                note,
+                chain,
+                selected: page.selected == index,
+                skipped: item.skip,
+                click,
+            });
+        }
+        let lines = graph.lines.iter().map(|&(from, to)| GraphLine { from, to, color: gray }).collect();
+        self.render_graph(nodes, lines, cx)
     }
 
     /// The page, when a plan is open. A terminal that is open has priority.
@@ -575,10 +733,41 @@ impl KartaroApp {
             PlanState::Failed => self.render_plan_failed(&plan, cx),
             _ => {
                 let width = (window.viewport_size().width * 0.36).clamp(px(300.), px(460.));
+                let view = self.plan_page.as_ref().map_or(DraftMode::Stages, |p| p.view);
+                if view == DraftMode::Graph
+                    && let Some((column, row)) = self.plan_page.as_mut().and_then(|p| p.pending_graph_scroll.take())
+                {
+                    cx.on_next_frame(window, move |this, _, cx| {
+                        if this.plan_page.as_ref().is_some_and(|p| p.view == DraftMode::Graph) {
+                            this.plan_graph.scroll_to_node(column, row);
+                            cx.notify();
+                        }
+                    });
+                }
+                let options = [
+                    (DraftMode::Stages, ("plan-draft-stages", "Stages")),
+                    (DraftMode::Graph, ("plan-draft-graph", "Graph")),
+                ];
+                let tabs = h_flex().flex_none().px_3().pt_2().child(self.selector(
+                    &options,
+                    view,
+                    Self::select_draft_mode,
+                    cx,
+                ));
+                let area = match view {
+                    DraftMode::Stages => self.render_plan_stages(&plan, cx),
+                    DraftMode::Graph => self.render_plan_draft_graph(&plan, cx),
+                };
+                let left = v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(tabs)
+                    .child(div().flex_1().min_h_0().w_full().child(area));
                 h_flex()
                     .size_full()
                     .items_start()
-                    .child(self.render_plan_stages(&plan, cx))
+                    .child(left)
                     .child(
                         div()
                             .w(width)
@@ -595,6 +784,11 @@ impl KartaroApp {
         let header = self.render_plan_header(&plan, cx);
         let intro = self.render_plan_intro(&plan, cx);
         let notes = if ready { self.render_plan_notes(&plan, cx) } else { Vec::new() };
+        let estimate = self
+            .plan_page
+            .as_ref()
+            .filter(|_| ready)
+            .and_then(|page| estimate_text(page.estimate, page.draft.items.iter().filter(|d| !d.skip).count()));
         let footer = ready.then(|| self.render_plan_footer(&plan, cx));
         let focus = self.plan_page.as_ref()?.focus.clone();
         Some(
@@ -620,6 +814,10 @@ impl KartaroApp {
                 .child(intro)
                 .children(notes)
                 .child(div().flex_1().min_h_0().w_full().child(body))
+                .children(
+                    estimate
+                        .map(|text| div().px_4().py_1().text_xs().text_color(cx.theme().muted_foreground).child(text)),
+                )
                 .children(footer)
                 .into_any_element(),
         )
@@ -839,6 +1037,15 @@ impl KartaroApp {
                 }),
             ),
         );
+        let show_final = !page.same_agent && page.worktrees;
+        let final_review = show_final.then(|| {
+            v_flex()
+                .flex_none()
+                .gap_1()
+                .child(section_label("Final review", cx))
+                .child(self.render_plan_final_reviewers(&plan.project, &page.workflow, plan.reviewers.as_ref(), cx))
+                .into_any_element()
+        });
         let ask = match comments {
             _ if stopped && !news => "Ask again".to_string(),
             0 => "Ask for changes".to_string(),
@@ -881,13 +1088,14 @@ impl KartaroApp {
                     })
                     .on_click(cx.listener(|this, _, window, cx| this.ask_plan_changes(window, cx))),
             )
+            .children(final_review)
             .child(
                 Button::new("plan-approve")
                     .label(format!("Create {}", cards(count)))
                     .primary()
                     .small()
                     .disabled(count == 0)
-                    .on_click(cx.listener(|this, _, window, cx| this.approve_plan(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.confirm_plan_approval(window, cx))),
             )
             .into_any_element()
     }

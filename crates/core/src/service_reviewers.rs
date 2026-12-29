@@ -4,6 +4,7 @@ use super::service_team::{Member, active_team};
 use super::service_workflow::load_workflow;
 use super::*;
 use crate::plan::PlanItem;
+use crate::plan::{Plan, PlanReviewState};
 use crate::workflow::{CardReviewers, MAX_REVIEWERS, ReviewOrder, Reviewer, RuleKind, Workflow};
 
 /// Something that the human must know about the reviewers of a card. It does not stop a write.
@@ -220,6 +221,37 @@ impl Service {
         }
         let all = reviewers.iter().all(|r| ids.contains(&r.id)) && !has_repeat(&ids);
         Ok(CardReviewers { project: (!all).then_some(ids), members })
+    }
+
+    /// Sets the reviewers of the final review of the plan. `None`: follow the project (P-154).
+    pub fn set_plan_reviewers(
+        &mut self,
+        actor: &Actor,
+        plan_id: i64,
+        choice: Option<&CardReviewers>,
+    ) -> Result<Plan, Error> {
+        service_plan::need_human(actor)?;
+        let tx = self.write()?;
+        let plan = service_plan::load_plan(&tx, plan_id)?;
+        let project = find_project(&tx, &plan.project)?.id;
+        if let Some(choice) = choice {
+            check_card_reviewers(&tx, project, choice)?;
+        }
+        let text = match choice {
+            Some(choice) => Some(service_plan::json(choice)?),
+            None => None,
+        };
+        tx.execute("UPDATE plans SET reviewers = ?1, updated_at = ?2 WHERE id = ?3", params![text, now(), plan_id])?;
+        record(&tx, "plan.changed", project, Some(plan_id))?;
+        let plan = service_plan::load_plan(&tx, plan_id)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// The state of the final review of the plan (P-154).
+    pub fn plan_review_state(&self, plan_id: i64) -> Result<PlanReviewState, Error> {
+        let plan = self.plan(plan_id)?;
+        service_plan_review::review_state(&self.conn, &plan)
     }
 
     /// `true` when an agent can review the card in its present round, or a run of it is active.

@@ -78,7 +78,7 @@ Times after a change in `crates/core/src/service.rs`, build included (Mac with 8
 - Test a rule in `core` when you can. A CLI test also builds the GUI.
 - `make test-gui` takes about 9 s after a change in the GUI. Its first run took 3 minutes, because it built GPUI.
 - To add a test, use an existing file in `tests/`. Each new file is one more binary to build and link.
-Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your real board.
+Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev-<folder name>`, not your real board. Each checkout has its own board.
 
 ## CI (GitHub Actions)
 
@@ -168,18 +168,18 @@ Use screenshots to check the GUI and to update the docs. Agents can read the PNG
 make shot                          # PNG of the GUI with the data in KHOME → screenshots/kartaro.png
 make shot OPEN=api#1 OUT=/tmp/a.png  # open a task dialog first
 make shot ACTIVITY=1 OUT=/tmp/a.png # open the activity panel first
-make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 27 names
+make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 33 names
 make docs-shots ONLY=team-board    # only team-board-light.png and team-board-dark.png
 make docs-shots ONLY="board task-dark"  # board in the two themes, task only in the dark theme
 ```
 
-The names are `board`, `task`, `code`, `settings`, `waiting`, `review` (the list To review), `group` (swimlanes by priority), `filter` (the
+The names are `board`, `switcher` (the project switcher), `task`, `code`, `settings`, `waiting`, `review` (the list To review), `group` (swimlanes by priority), `filter` (the
 filter chips), `select` (the selection bar), `quick-add`, `help` (the shortcuts), `guide` (Getting started), `my-tasks`, `palette`, `activity`
 and `code-image` (an image of a code round large).
 
 The names of the team are `team-board` (a project with plans and a workflow at work), `agents` (the view Agents),
-`workflow` (the page Workflow), `plan-goal` (the dialog of the goal), `plan` (the page of a draft), `plans` (the tab
-Plans), `plan-progress` (the progress of a plan), `plan-timeline` (the chart of that plan), `plans-timeline` (the chart of all the plans), `costs` (the tab Costs), `schedules`, `schedules-month` (the
+`workflow` (the page Workflow), `plan-goal` (the dialog of the goal), `plan` (the page of a draft), `plan-approval` (the budget dialog before approval), `plans` (the tab
+Plans), `plan-progress` (the progress of a plan), `plan-timeline` (the chart of that plan), `plan-graph` (the graph of that plan), `plan-change` (the change proposal of an approved plan), `plan-change-request` (the dialog of the request), `plan-change-working` (the agent at work on a change), `plan-change-error` (a failed approval of a change), `plans-timeline` (the chart of all the plans), `costs` (the tab Costs), `schedules`, `schedules-month` (the
 calendar), `team-task` (a card at work in the workflow) and `team-code` (the code panel with the notes of a reviewer).
 
 The images of `docs/images` have a width of 1400 px. `scripts/docs-shots.sh` resamples them with `sips` after the capture:

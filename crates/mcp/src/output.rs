@@ -5,8 +5,9 @@
 //! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
 
 use kartaro_core::{
-    Answer, Comment, CommentKind, Member, MemberNote, Note, Plan, Project, Question, ReviewHistory, Status, Step,
-    TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry, Workflow, now,
+    Answer, ChangesSince, Comment, CommentKind, DependencyResult, MAX_CHANGES_BYTES, Member, MemberNote, Note, Plan,
+    Project, Question, ReviewHistory, RoundCheck, Status, Step, TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd,
+    WorkLogEntry, Workflow, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -192,11 +193,23 @@ pub struct TasksOut {
 #[derive(Serialize, JsonSchema)]
 pub struct TaskReply {
     pub task: TaskOut,
+    /// What Kartaro changed in the call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub message: Option<String>,
 }
 
 impl TaskReply {
     pub fn reply(text: String, t: &Task) -> Reply<Self> {
-        Reply::new(text, TaskReply { task: t.into() })
+        Self::with_message(text, t, None)
+    }
+
+    /// The reply with one more line: what Kartaro changed in the call.
+    pub fn with_message(mut text: String, t: &Task, message: Option<String>) -> Reply<Self> {
+        if let Some(message) = &message {
+            text += &format!("\n{message}");
+        }
+        Reply::new(text, TaskReply { task: t.into(), message })
     }
 }
 
@@ -225,10 +238,17 @@ pub struct PlanContextOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub decisions: Option<String>,
-    /// The branch with the code of all the tasks of the plan.
+    /// The branch of the plan. With one agent, it has the code of all the tasks.
+    /// With a shared branch, it is the destination of the cards after approval (P-149).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub branch: Option<String>,
+    /// `true` when `branch` is the destination branch of a plan with many agents (P-149).
+    #[serde(skip_serializing_if = "is_false")]
+    pub shared_branch: bool,
+    /// `true` when the card is the final review card of its plan (P-154).
+    #[serde(skip_serializing_if = "is_false")]
+    pub plan_review: bool,
     pub message: String,
 }
 
@@ -299,6 +319,10 @@ pub struct RoundOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "i64")]
     pub check_secs: Option<u32>,
+    /// The check that did not pass, for example `check pending`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub check: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -370,6 +394,12 @@ pub struct LineOut {
     /// `42`, or `50-52` for a range.
     pub lines: String,
     pub round: i64,
+    /// `blocker`, `major` or `minor`. Absent for a human note or an old note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub severity: Option<String>,
+    /// `open` or `resolved`.
+    pub state: String,
     pub code: String,
     /// Who solved the note. Absent: the note is open.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -416,6 +446,8 @@ impl CommentOut {
                 path: at.path.clone(),
                 lines: at.lines(),
                 round: at.round,
+                severity: c.severity.map(|s| s.as_str().to_string()),
+                state: if c.resolved.is_some() { "resolved" } else { "open" }.into(),
                 code: at.code.clone(),
                 resolved_by: c.resolved.as_ref().map(|(by, _)| by.clone()),
             }),
@@ -436,6 +468,40 @@ pub struct LogOut {
 impl From<&WorkLogEntry> for LogOut {
     fn from(l: &WorkLogEntry) -> Self {
         LogOut { author: l.author.clone(), at: iso(l.created_at), text: l.body.trim().to_string() }
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DependencyOut {
+    pub id: String,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub comment: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub comment_cut: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub commits: Vec<DependencyCommitOut>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub commits_more: i64,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DependencyCommitOut {
+    pub sha: String,
+    pub subject: String,
+}
+
+impl From<DependencyResult> for DependencyOut {
+    fn from(dep: DependencyResult) -> Self {
+        Self {
+            id: dep.reference,
+            title: dep.title,
+            comment: dep.comment,
+            comment_cut: dep.comment_cut,
+            commits: dep.commits.into_iter().map(|(sha, subject)| DependencyCommitOut { sha, subject }).collect(),
+            commits_more: dep.commits_more,
+        }
     }
 }
 
@@ -469,6 +535,8 @@ pub struct TaskFull {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<LinkedTask>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dependency_results: Vec<DependencyOut>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub subtasks: Vec<LinkedTask>,
     /// The last changes, newest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -498,8 +566,8 @@ pub struct RequestOut {
     pub message: String,
 }
 
-impl From<&TaskDetail> for TaskFull {
-    fn from(d: &TaskDetail) -> Self {
+impl TaskFull {
+    pub fn new(d: &TaskDetail, dependencies: Vec<DependencyResult>) -> Self {
         let blocks = d.blocks.iter();
         let subtasks = d.subtasks.iter();
         TaskFull {
@@ -530,15 +598,15 @@ impl From<&TaskDetail> for TaskFull {
                     goal_cut,
                     decisions: filled(&p.summary),
                     branch: p.branch.clone(),
-                    message: match p.branch {
-                        Some(_) => format!("{} {}", format::PLAN_CONTEXT, format::PLAN_BRANCH),
-                        None => format::PLAN_CONTEXT.into(),
-                    },
+                    shared_branch: p.shared_branch,
+                    plan_review: p.plan_review,
+                    message: format::plan_message(p),
                 }
             }),
             blocks: blocks
                 .map(|b| LinkedTask { id: b.reference.clone(), status: b.status.into(), title: None })
                 .collect(),
+            dependency_results: dependencies.into_iter().map(Into::into).collect(),
             subtasks: subtasks
                 .map(|t| LinkedTask { id: t.reference.clone(), status: t.status.into(), title: Some(t.title.clone()) })
                 .collect(),
@@ -566,6 +634,7 @@ impl From<&TaskDetail> for TaskFull {
                     added: r.added,
                     removed: r.removed,
                     check_secs: r.check_secs,
+                    check: r.check.as_ref().map(RoundCheck::text),
                 })
                 .collect(),
             steps: d.task.steps.iter().map(StepOut::from).collect(),
@@ -646,11 +715,22 @@ impl From<ReviewHistory> for ReviewHistoryOut {
     }
 }
 
+#[derive(Serialize, JsonSchema)]
+pub struct BranchOut {
+    pub name: String,
+    /// The branch where the work started.
+    pub base: String,
+}
+
 #[derive(Default, Serialize, JsonSchema)]
 pub struct DetailOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "TaskFull")]
     pub task: Option<TaskFull>,
+    /// The branch that Kartaro made for the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "BranchOut")]
+    pub branch: Option<BranchOut>,
     /// The memory of the project, with the first task of each project.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "MemoryOut")]
@@ -659,6 +739,10 @@ pub struct DetailOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ReviewHistoryOut")]
     pub review_history: Option<ReviewHistoryOut>,
+    /// Only with `run`, for the reviewer of the run that reviewed the card before (P-c141).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ChangesOut")]
+    pub changes_since: Option<ChangesOut>,
     /// Why there is no task.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
@@ -672,9 +756,55 @@ impl DetailOut {
     }
 }
 
+/// The changes since the code round that the reviewer read last (P-c141).
+#[derive(Serialize, JsonSchema)]
+pub struct ChangesOut {
+    /// The code round that the reviewer read last.
+    pub base_round: i64,
+    /// The latest code round of the card.
+    pub last_round: i64,
+    /// The changes of the rounds after the base. `None` when Kartaro does not know them, or when they are
+    /// over `limit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub text: Option<String>,
+    /// The size of the changes in bytes. 0 when Kartaro does not know them.
+    #[schemars(with = "i64")]
+    pub bytes: usize,
+    /// The limit of the size of the changes in the reply.
+    #[schemars(with = "i64")]
+    pub limit: usize,
+    /// `true` when the changes are over the limit.
+    pub too_large: bool,
+    /// The command that reads the changes, when they are over the limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub command: Option<String>,
+}
+
+impl From<&ChangesSince> for ChangesOut {
+    fn from(c: &ChangesSince) -> Self {
+        ChangesOut {
+            base_round: c.base_round,
+            last_round: c.last_round,
+            text: c.text.clone(),
+            bytes: c.bytes,
+            limit: MAX_CHANGES_BYTES,
+            too_large: c.too_large,
+            command: c.command.clone(),
+        }
+    }
+}
+
 /// One task of a plan. Its place in the list, from 1, is the position for `was` and `waits_on`.
 #[derive(Serialize, JsonSchema)]
 pub struct PlanTaskOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_change: Option<bool>,
     #[schemars(with = "i64")]
     pub position: usize,
     pub title: String,
@@ -712,6 +842,13 @@ pub struct PlanTaskOut {
 }
 
 #[derive(Serialize, JsonSchema)]
+pub struct PlanChangeSent {
+    pub plan: i64,
+    pub revision: i64,
+    pub message: String,
+}
+
+#[derive(Serialize, JsonSchema)]
 pub struct PlanOut {
     pub id: i64,
     pub project: String,
@@ -730,13 +867,21 @@ pub struct PlanOut {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on_plans: Vec<i64>,
     pub tasks: Vec<PlanTaskOut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<serde_json::Value>,
     /// The human has changes that they did not send yet.
     #[serde(skip_serializing_if = "is_false")]
     pub unsent_changes: bool,
 }
 
 impl PlanOut {
-    pub fn new(p: &Plan, team: &[Member], wf: &Workflow) -> Self {
+    pub fn new(
+        p: &Plan,
+        team: &[Member],
+        wf: &Workflow,
+        targets: &[kartaro_core::PlanChangeTarget],
+        proposal: Option<serde_json::Value>,
+    ) -> Self {
         let draft = format::sent_draft(p);
         let decisions = filled(&draft.summary);
         let tasks = draft.items.iter().enumerate();
@@ -749,21 +894,28 @@ impl PlanOut {
             decisions,
             human_comment: filled(&draft.notes),
             waits_on_plans: p.waits_on.iter().filter(|w| w.open).map(|w| w.id).collect(),
+            proposal,
             tasks: tasks
-                .map(|(i, d)| PlanTaskOut {
-                    position: i + 1,
-                    title: d.item.title.clone(),
-                    member: format::member_name(team, d.item.member).map(str::to_string),
-                    reviewers: wf.choice_names(d.item.reviewers.as_ref(), team),
-                    priority: priority(d.item.priority),
-                    tags: d.item.tags.clone(),
-                    waits_on: d.item.waits_on.clone(),
-                    description: filled(&d.item.description),
-                    steps: d.item.steps.clone(),
-                    left_out: d.skip,
-                    added_by_human: d.origin.is_none(),
-                    changed_by_human: draft.edited(p, i),
-                    human_comment: filled(&d.comment),
+                .map(|(i, d)| {
+                    let target = targets.iter().find(|t| t.position == i + 1);
+                    PlanTaskOut {
+                        reference: target.map(|t| t.reference.clone()),
+                        status: target.map(|t| t.status.as_str().to_string()),
+                        can_change: target.map(|t| t.can_change),
+                        position: i + 1,
+                        title: d.item.title.clone(),
+                        member: format::member_name(team, d.item.member).map(str::to_string),
+                        reviewers: wf.choice_names(d.item.reviewers.as_ref(), team),
+                        priority: priority(d.item.priority),
+                        tags: d.item.tags.clone(),
+                        waits_on: d.item.waits_on.clone(),
+                        description: filled(&d.item.description),
+                        steps: d.item.steps.clone(),
+                        left_out: d.skip,
+                        added_by_human: d.origin.is_none(),
+                        changed_by_human: draft.edited(p, i),
+                        human_comment: filled(&d.comment),
+                    }
                 })
                 .collect(),
             unsent_changes: format::unsent_changes(p),

@@ -19,6 +19,7 @@ pub(super) struct ReviewersPicked(pub Option<CardReviewers>);
 
 pub(super) struct ReviewerPicker {
     app: WeakEntity<KartaroApp>,
+    prefix: &'static str,
     project: String,
     workflow: Workflow,
     choice: Option<CardReviewers>,
@@ -120,9 +121,20 @@ pub(super) fn missing_reviewers(
 }
 
 impl ReviewerPicker {
-    pub(super) fn new(cx: &mut Context<KartaroApp>) -> Entity<Self> {
+    pub(super) fn new(cx: &mut Context<KartaroApp>, prefix: &'static str) -> Entity<Self> {
         let app = cx.weak_entity();
-        cx.new(|_| Self { app, project: String::new(), workflow: Workflow::default(), choice: None, open: false })
+        cx.new(|_| Self {
+            app,
+            prefix,
+            project: String::new(),
+            workflow: Workflow::default(),
+            choice: None,
+            open: false,
+        })
+    }
+
+    fn id(&self, slot: u64) -> (&'static str, u64) {
+        (self.prefix, slot)
     }
 
     /// Shows the choice of a card of the project. The caller reads the workflow: a render runs no SQL.
@@ -154,7 +166,7 @@ impl ReviewerPicker {
             None => row.label,
         };
         div().px_2().py_1().child(
-            Checkbox::new(("reviewer", id as u64))
+            Checkbox::new(self.id((id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) & (u64::MAX >> 1)))
                 .label(label)
                 .checked(row.checked)
                 .disabled(row.reviews_as.is_some())
@@ -172,7 +184,7 @@ impl ReviewerPicker {
         let muted = cx.theme().muted_foreground;
         let title = |text: &'static str| div().px_2().pt_2().text_xs().text_color(muted).child(text);
         let follows = self.workflow.choice_names(self.choice.as_ref(), &team).is_none();
-        let default = Button::new("reviewers-default")
+        let default = Button::new(self.id(u64::MAX))
             .ghost()
             .small()
             .w_full()
@@ -184,7 +196,7 @@ impl ReviewerPicker {
                     .when(follows, |d| d.child(Icon::new(IconName::Check).xsmall())),
             )
             .on_click(cx.listener(|this, _, _, cx| this.choose(None, cx)));
-        let mut list = v_flex().id("reviewer-rows").max_h(px(320.)).overflow_y_scroll().child(title("Project"));
+        let mut list = v_flex().id(self.id(u64::MAX - 1)).max_h(px(320.)).overflow_y_scroll().child(title("Project"));
         for row in project {
             list = list.child(self.render_row(row, cx));
         }
@@ -201,7 +213,7 @@ impl ReviewerPicker {
 impl Render for ReviewerPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (label, note) = summary(&self.workflow, &self.team(cx), self.choice.as_ref());
-        let trigger = Button::new("reviewers").outline().small().child(
+        let trigger = Button::new(self.id(u64::MAX - 2)).outline().small().child(
             h_flex()
                 .gap_1p5()
                 .min_w_0()
@@ -210,7 +222,7 @@ impl Render for ReviewerPicker {
                 .child(Icon::new(IconName::ChevronDown).xsmall()),
         );
         let (weak, menu) = (cx.weak_entity(), cx.weak_entity());
-        let button = Popover::new("reviewer-menu")
+        let button = Popover::new(self.id(u64::MAX - 3))
             .p_1()
             .open(self.open)
             .on_open_change(move |open, _, cx| {

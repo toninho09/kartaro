@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, Window, div};
+use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, SharedString, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Enter, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::switch::Switch;
@@ -12,6 +12,7 @@ use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, 
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
+use kartaro_core::workflow::ESCALATION_ROUNDS_RANGE;
 use kartaro_core::{
     Actor, AgentChoice, Autonomy, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow,
     merge,
@@ -45,6 +46,7 @@ pub(in crate::app) struct WorkflowForm {
     stage_picker: Entity<AgentPicker>,
     /// The reserve agent (P-95).
     reserve_picker: Entity<AgentPicker>,
+    escalation_picker: Entity<AgentPicker>,
     /// The fields of a new row in "Agents by card" (P-41).
     route: Route,
     route_tag: Entity<InputState>,
@@ -74,6 +76,12 @@ impl WorkflowForm {
             this.change_workflow(|wf| wf.reserve = choice, cx);
         })
         .detach();
+        let escalation_picker = AgentPicker::new(AgentMenu::OrEmpty("None: off"), window, cx);
+        cx.subscribe_in(&escalation_picker, window, |this, _, AgentPicked(choice), _, cx| {
+            let choice = choice.clone();
+            this.change_workflow(|wf| wf.escalation = choice, cx);
+        })
+        .detach();
         Self {
             saved: Workflow::default(),
             prompts: RuleKind::ALL.map(|_| cx.new(|cx| TextareaState::new(window, cx))),
@@ -84,6 +92,7 @@ impl WorkflowForm {
             branches: Vec::new(),
             stage_picker,
             reserve_picker,
+            escalation_picker,
             route: Route::default(),
             route_tag: cx.new(|cx| InputState::new(window, cx).placeholder("Any tag")),
             route_picker: AgentPicker::with_team(AgentMenu::Agents, window, cx),
@@ -893,7 +902,7 @@ impl KartaroApp {
             Stepper {
                 id: "max-parallel",
                 label: "Maximum agents",
-                text: "At the same time.",
+                text: "At the same time.".into(),
                 field: |wf| &mut wf.max_parallel,
                 range: PARALLEL_RANGE,
                 disabled: wf.concurrency == Concurrency::Sequential,
@@ -901,7 +910,7 @@ impl KartaroApp {
             Stepper {
                 id: "max-runs",
                 label: "Runs of a card",
-                text: "Your move starts the count again.",
+                text: "Your move starts the count again.".into(),
                 field: |wf| &mut wf.max_runs,
                 range: RUNS_RANGE,
                 disabled: false,
@@ -909,7 +918,7 @@ impl KartaroApp {
             Stepper {
                 id: "review-rounds",
                 label: "Review rounds",
-                text: rounds,
+                text: rounds.into(),
                 field: |wf| &mut wf.review_rounds,
                 range: ROUNDS_RANGE,
                 disabled: false,
@@ -943,12 +952,45 @@ impl KartaroApp {
                         the notes, but not the conversation. The reserve agent of a member comes first.";
             setting_block("Reserve agent", Some(text), picker.clone(), cx)
         };
+        let escalation = {
+            let picker = &self.workflow_form.escalation_picker;
+            picker.update(cx, |picker, cx| picker.sync(&wf.escalation, None, Some(&p.key), cx));
+            let mut controls = v_flex().gap_2().child(picker.clone());
+            if !wf.escalation.agent.is_empty() {
+                let n = wf.escalation_rounds;
+                let requests = if n == 1 { "request" } else { "requests" };
+                controls = controls.child(
+                    self.stepper(
+                        Stepper {
+                            id: "escalation-rounds",
+                            label: "Requests for changes",
+                            text: format!(
+                                "After {n} {requests} for changes, this agent starts work in a new conversation."
+                            )
+                            .into(),
+                            field: |wf| &mut wf.escalation_rounds,
+                            range: ESCALATION_ROUNDS_RANGE,
+                            disabled: false,
+                        },
+                        cx,
+                    ),
+                );
+                if n > wf.review_rounds {
+                    controls =
+                        controls.child(div().text_xs().text_color(theme::question_color()).child(
+                            "The escalation agent cannot start. The card stops at the review round limit first.",
+                        ));
+                }
+            }
+            setting_block("Escalation agent", None, controls, cx)
+        };
         let limits = rows(
             [
                 Some(self.concurrency_cards(cx)),
                 base,
                 Some(h_flex().gap_4().py_3().items_start().children(steppers).into_any_element()),
                 Some(reserve),
+                Some(escalation),
             ]
             .into_iter()
             .flatten(),
@@ -969,7 +1011,7 @@ fn ready_text(count: usize) -> String {
 struct Stepper {
     id: &'static str,
     label: &'static str,
-    text: &'static str,
+    text: SharedString,
     field: fn(&mut Workflow) -> &mut i64,
     range: RangeInclusive<i64>,
     disabled: bool,

@@ -71,6 +71,55 @@ impl Service {
         column(&self.conn, sql, id)
     }
 
+    /// Returns the results of the finished cards in `waits_on` (P-c144).
+    pub fn dependency_results(&self, task_id: i64) -> Result<Vec<DependencyResult>, Error> {
+        const COMMENT_BYTES: usize = 1024;
+        const COMMIT_LIMIT: i64 = 10;
+        let mut dependencies = self.conn.prepare_cached(
+            "SELECT p.key || '#' || t.number, t.title,
+                    (SELECT c.body FROM comments c WHERE c.task_id = t.id
+                     AND c.author_kind = 'agent' AND c.author = t.owner AND c.kind = 'note'
+                     AND c.path IS NULL AND c.body NOT LIKE 'Review: approve' || char(10, 10) || '%'
+                     AND c.body NOT LIKE 'Review: changes' || char(10, 10) || '%'
+                     ORDER BY c.id DESC LIMIT 1),
+                    (SELECT r.id FROM code_rounds r WHERE r.task_id = t.id ORDER BY r.round DESC LIMIT 1)
+             FROM task_deps d JOIN tasks t ON t.id = d.waits_on_id JOIN projects p ON p.id = t.project_id
+             WHERE d.task_id = ?1 AND t.status IN ('done', 'archived') ORDER BY p.key, t.number",
+        )?;
+        let mut round_commits = self.conn.prepare_cached(
+            "SELECT substr(sha, 1, 7), subject, count(*) OVER () FROM code_commits
+             WHERE round_id = ?1 ORDER BY ord LIMIT ?2",
+        )?;
+        let mut rows = dependencies.query([task_id])?;
+        let mut results = Vec::new();
+        while let Some(row) = rows.next()? {
+            let mut comment: Option<String> = row.get(2)?;
+            let comment_cut = comment.as_ref().is_some_and(|body| body.len() > COMMENT_BYTES);
+            if let Some(body) = &mut comment {
+                body.truncate(body.floor_char_boundary(COMMENT_BYTES));
+            }
+            let round: Option<i64> = row.get(3)?;
+            let mut commits = Vec::new();
+            let mut commits_more = 0;
+            if let Some(round) = round {
+                let mut entries = round_commits.query(params![round, COMMIT_LIMIT])?;
+                while let Some(entry) = entries.next()? {
+                    commits.push((entry.get(0)?, entry.get(1)?));
+                    commits_more = (entry.get::<_, i64>(2)? - COMMIT_LIMIT).max(0);
+                }
+            }
+            results.push(DependencyResult {
+                reference: row.get(0)?,
+                title: row.get(1)?,
+                comment,
+                comment_cut,
+                commits,
+                commits_more,
+            });
+        }
+        Ok(results)
+    }
+
     pub fn task_detail(&self, reference: &str) -> Result<TaskDetail, Error> {
         let task = self.task(reference)?;
         let comment_list = load_comments(&self.conn, task.id)?;
@@ -310,7 +359,9 @@ impl Service {
     pub fn open_task_states(&self) -> Result<Vec<TaskState>, Error> {
         let filter = self.task_filter(None, "is:open")?;
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT p.key || '#' || t.number, t.status, t.owner, t.lease_at \
+            "SELECT p.key || '#' || t.number, t.status, t.owner, t.lease_at, \
+             t.status = 'review' AND COALESCE((SELECT check_state FROM code_rounds WHERE task_id = t.id \
+             ORDER BY round DESC LIMIT 1), '') = 'pending' \
              FROM tasks t JOIN projects p ON p.id = t.project_id WHERE {}",
             filter.sql
         ))?;

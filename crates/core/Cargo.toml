@@ -18,6 +18,10 @@ ureq.workspace = true
 # Waits for a write to the database without a timer (A-24). GPUI uses the same crate.
 rustix = { version = "1.1", features = ["event", "fs"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The state and the command lines of the processes.
+libc = "0.2"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 # The TLS of `rustls` builds without NASM.
 aws-lc-rs = { version = "1", default-features = false, features = ["prebuilt-nasm"] }

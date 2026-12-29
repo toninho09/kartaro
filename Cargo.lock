@@ -3648,6 +3648,7 @@ dependencies = [
  "aws-lc-rs",
  "dunce",
  "jiff 1.1.1",
+ "libc",
  "rusqlite",
  "rustix",
  "rustls",

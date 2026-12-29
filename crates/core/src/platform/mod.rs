@@ -28,6 +28,10 @@ mod macos;
 mod no_sandbox;
 mod posix_script;
 #[cfg(target_os = "linux")]
+mod process_linux;
+#[cfg(target_os = "macos")]
+mod process_macos;
+#[cfg(target_os = "linux")]
 mod sandbox_linux;
 #[cfg(target_os = "macos")]
 mod sandbox_macos;
@@ -46,6 +50,10 @@ pub use linux::*;
 pub use macos::*;
 #[cfg(target_os = "windows")]
 pub use no_sandbox::*;
+#[cfg(target_os = "linux")]
+pub use process_linux::*;
+#[cfg(target_os = "macos")]
+pub use process_macos::*;
 #[cfg(target_os = "linux")]
 pub use sandbox_linux::*;
 #[cfg(target_os = "macos")]

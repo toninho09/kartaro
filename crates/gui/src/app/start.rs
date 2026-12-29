@@ -67,23 +67,28 @@ impl KartaroApp {
             this.update_selected(TaskUpdate { agent: Some(choice), ..Default::default() }, cx);
         })
         .detach();
-        let reviewer_picker = ReviewerPicker::new(cx);
+        let reviewer_picker = ReviewerPicker::new(cx, "reviewer-card");
         cx.subscribe_in(&reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
             this.update_selected(TaskUpdate { reviewers: Some(choice.clone()), ..Default::default() }, cx);
         })
         .detach();
-        let plan_reviewer_picker = ReviewerPicker::new(cx);
+        let plan_reviewer_picker = ReviewerPicker::new(cx, "reviewer-plan-card");
         cx.subscribe_in(&plan_reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
-            this.set_plan_reviewers(choice.clone(), cx);
+            this.set_draft_card_reviewers(choice.clone(), cx);
         })
         .detach();
-        let new_reviewer_picker = ReviewerPicker::new(cx);
+        let new_reviewer_picker = ReviewerPicker::new(cx, "reviewer-new-card");
         cx.subscribe_in(&new_reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
             if let Some(n) = &mut this.new_card {
                 n.reviewers = choice.clone();
                 n.error = None;
             }
             cx.notify();
+        })
+        .detach();
+        let plan_final_reviewer_picker = ReviewerPicker::new(cx, "reviewer-plan-final");
+        cx.subscribe_in(&plan_final_reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
+            this.set_plan_final_reviewers(choice.clone(), cx);
         })
         .detach();
         let custom_models_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example gpt-6, opus"));
@@ -368,10 +373,17 @@ impl KartaroApp {
             plan_page: None,
             guide: Default::default(),
             project_plans: Vec::new(),
+            approved_plans: Vec::new(),
+            plan_changes: Default::default(),
+            plan_change_requests: Default::default(),
+            plan_change_refusals: Default::default(),
+            plan_change_errors: Default::default(),
+            plan_updating: None,
             plan_timelines: Default::default(),
             plans_view: None,
             last_pages: HashMap::new(),
             plans_roadmap: false,
+            plan_graph: Default::default(),
             plan_zoom: Default::default(),
             card_line: None,
             card_zoom: Default::default(),
@@ -396,6 +408,8 @@ impl KartaroApp {
             reviewer_picker,
             plan_reviewer_picker,
             new_reviewer_picker,
+            plan_final_reviewer_picker,
+            current_workflow: None,
             detail_reviewers: None,
             agent_lists: HashMap::new(),
             default_pickers: Vec::new(),
@@ -726,7 +740,7 @@ impl KartaroApp {
                 }
                 "guide" => this.open_view(Scope::Guide, cx),
                 "switcher" => this.open_switcher(window, cx),
-                "plan-page" => {
+                "plan-page" | "plan-page-graph" | "plan-approval" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone())
                         && let Some(plan) = this
                             .plans
@@ -736,16 +750,71 @@ impl KartaroApp {
                             .or_else(|| this.plans.iter().find(|p| p.project == key))
                     {
                         this.open_plan(plan.id, plan::PlanTab::Card, window, cx);
+                        if target == "plan-page-graph" {
+                            this.select_draft_mode(plan::DraftMode::Graph, cx);
+                        } else if target == "plan-approval" {
+                            this.confirm_plan_approval(window, cx);
+                        }
                     }
                 }
-                "plan-progress" | "plan-timeline" => {
+                "plan-progress" | "plan-timeline" | "plan-graph" => {
                     let in_progress = |p: &kartaro_core::PlanProgress| {
                         p.plan.state == kartaro_core::PlanState::Approved && !p.plan.archived && !p.finished()
                     };
                     if let Some(plan) = this.project_plans.iter().find(|p| in_progress(p)) {
                         this.show_plans(Some(plan.plan.id), cx);
-                        if target == "plan-timeline" {
-                            this.show_timeline(true, cx);
+                        let mode = match target.as_str() {
+                            "plan-timeline" => plan::PlansMode::Timeline,
+                            "plan-graph" => plan::PlansMode::Graph,
+                            _ => plan::PlansMode::Stages,
+                        };
+                        this.show_plan_mode(mode, cx);
+                    }
+                }
+                "plan-change" | "plan-change-request" | "plan-change-working" | "plan-change-error" => {
+                    let pending: Vec<i64> = this.plan_changes.keys().copied().collect();
+                    let plan_id = match target.as_str() {
+                        "plan-change-working" => this
+                            .approved_plans
+                            .iter()
+                            .find(|p| {
+                                this.plan_change_requests.get(&p.id).is_some_and(|r| {
+                                    matches!(
+                                        r.state,
+                                        kartaro_core::PlanChangeRequestState::Queued
+                                            | kartaro_core::PlanChangeRequestState::Starting
+                                            | kartaro_core::PlanChangeRequestState::Running
+                                    )
+                                })
+                            })
+                            .map(|p| p.id),
+                        "plan-change-error" => pending.iter().max().copied(),
+                        "plan-change-request" => this
+                            .approved_plans
+                            .iter()
+                            .find(|p| {
+                                !this.plan_changes.contains_key(&p.id) && !this.plan_change_requests.contains_key(&p.id)
+                            })
+                            .map(|p| p.id),
+                        _ => pending.iter().min().copied(),
+                    };
+                    if let Some(id) = plan_id {
+                        if let Some(plan) = this.approved_plans.iter().find(|p| p.id == id).cloned()
+                            && this.project().map(|p| p.key.as_str()) != Some(plan.project.as_str())
+                            && let Some(project) = this.projects.iter().find(|p| p.key == plan.project)
+                        {
+                            let project_id = project.id;
+                            this.open_project(project_id, window, cx);
+                        }
+                        this.show_plans(Some(id), cx);
+                        match target.as_str() {
+                            "plan-change-request" => this.open_plan_change_request(id, None, window, cx),
+                            "plan-change-error" => {
+                                if let Some(change) = this.plan_changes.get(&id).cloned() {
+                                    this.answer_plan_change(id, change.revision, "Approved.", true, cx);
+                                }
+                            }
+                            _ => {}
                         }
                     }
                 }

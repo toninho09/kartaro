@@ -27,6 +27,7 @@ pub mod merge_check;
 pub mod model;
 pub mod models;
 pub mod plan;
+pub mod plan_graph;
 pub mod platform;
 pub mod prompts;
 mod quota;
@@ -47,7 +48,8 @@ pub mod worktree;
 
 pub use model::*;
 pub use plan::{
-    Draft, DraftItem, FinishedPlan, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanState, PlanWait,
+    Draft, DraftItem, FinishedPlan, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanReviewState,
+    PlanState, PlanWait,
 };
 pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
 pub use service::ProjectSandbox;
@@ -56,11 +58,15 @@ pub use service::{
     DestinationState, Digest, DigestItem, EffectiveReviewers, ImportedIssue, IssueLink, LEASE_SECS, LastDelivery,
     MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MAX_USE_FOR_CHARS,
     MEMORY_RULE, Member, MemberDraft, MemberNote, MemberUses, MergeOrder, Note, NoteAction, NoteChange, OldBranch,
-    PlanRevert, QueuedAlert, QueuedMerge, RequestOf, RequestStart, ReviewHistory, ReviewNote, ReviewerWarning,
-    SendResult, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note, memory_text, review_note,
+    PlanChange, PlanChangeCard, PlanChangeDependency, PlanChangeOp, PlanChangeRequest, PlanChangeRequestState,
+    PlanChangeState, PlanChangeTarget, PlanRevert, PlanUpdate, QueuedAlert, QueuedMerge, RequestOf, RequestStart,
+    ReviewHistory, ReviewNote, ReviewerWarning, SendResult, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note,
+    memory_text, review_note,
 };
 pub use session::{AgentSession, SessionOwner};
-pub use usage::{AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};
+pub use usage::{
+    AgentQuality, AgentUsage, CardCost, CostKind, DraftEstimate, EstimateRange, PlanCost, ProjectCosts, Spent,
+};
 pub use workflow::{
     AgentChoice, Autonomy, AutonomySetup, COST_RANGE, Candidate, CardReviewers, Concurrency, MAX_REVIEWERS,
     MINUTES_RANGE, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, ReviewOrder, Reviewer, ReviewerProgress, ReviewerState,

@@ -1,8 +1,9 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    Answer, CodeRound, Comment, CommentKind, Draft, Member, MemberNote, Note, Plan, ReviewHistory, Status, TalkAnswer,
-    Task, TaskDetail, Workflow, age, lease_expired, memory_text, now, size_text,
+    Answer, ChangesSince, CodeRound, Comment, CommentKind, DependencyResult, Draft, MAX_CHANGES_BYTES, Member,
+    MemberNote, Note, Plan, PlanContext, ReviewHistory, Status, TalkAnswer, Task, TaskDetail, Workflow, age,
+    lease_expired, memory_text, now, size_text,
 };
 use std::fmt::Write;
 
@@ -65,6 +66,30 @@ pub fn review_history(key: &str, history: &ReviewHistory) -> String {
         }
     }
     s
+}
+
+/// The changes since the code round that the reviewer read last (P-c141).
+pub fn changes_since(c: &ChangesSince) -> String {
+    let head = format!("changes since round {}:", c.base_round);
+    let after = if c.base_round + 1 == c.last_round {
+        format!("round {}", c.last_round)
+    } else {
+        format!("rounds {} to {}", c.base_round + 1, c.last_round)
+    };
+    if let Some(text) = &c.text {
+        if text.is_empty() {
+            return format!("{head} none. The card has no new code since your last review.");
+        }
+        return format!("{head} {after}, {} bytes\n{text}", c.bytes);
+    }
+    if c.too_large {
+        let how = match &c.command {
+            Some(command) => format!("Read them with `{command}`."),
+            None => format!("Read them in the commits of {after} above."),
+        };
+        return format!("{head} {} bytes, over the limit of {} bytes. {how}", c.bytes, MAX_CHANGES_BYTES);
+    }
+    format!("{head} {after}, not known. Do a complete review.")
 }
 
 /// The UTC time of a timestamp as `HH:MM`.
@@ -133,6 +158,9 @@ pub fn round_line(r: &CodeRound) -> String {
     if let Some(secs) = r.check_secs {
         let _ = write!(line, " · check passed ({secs} s)");
     }
+    if let Some(check) = &r.check {
+        let _ = write!(line, " · {}", check.text());
+    }
     line
 }
 
@@ -144,6 +172,23 @@ pub const MAX_CHANGES: usize = 5;
 pub const PLAN_CONTEXT: &str = "This is context: do only this task.";
 /// How an agent sends the code of a card whose branch has all the cards of its plan (P-73).
 pub const PLAN_BRANCH: &str = "It has the code of all the tasks: send code with the commits of this task.";
+/// How an agent sends the code of a card of a plan with a shared branch (P-149).
+pub const PLAN_BRANCH_SHARED: &str = "The card starts from it. After approval, the code of the card enters it. Send `code` with the `branch` of the card. Do not commit on the plan branch.";
+/// What the final review card of a plan checks (P-154).
+pub const PLAN_REVIEW: &str = "The diff is the whole plan. Send the answer with `review_task`.";
+
+/// The plan context that an agent reads in the structured message.
+pub fn plan_message(p: &PlanContext) -> String {
+    let mut message = PLAN_CONTEXT.to_string();
+    if p.plan_review {
+        message.push(' ');
+        message.push_str(PLAN_REVIEW);
+    } else if p.branch.is_some() {
+        message.push(' ');
+        message.push_str(if p.shared_branch { PLAN_BRANCH_SHARED } else { PLAN_BRANCH });
+    }
+    message
+}
 
 /// The start of the goal of a plan, and `true` when it is cut.
 pub fn goal_start(goal: &str) -> (String, bool) {
@@ -160,7 +205,7 @@ pub fn no_signal(d: &TaskDetail, now: i64) -> Option<(&str, i64)> {
 /// What an agent must know about a pull request (P-92).
 pub const REQUEST: &str = "The human pushes: do not push.";
 
-pub fn task_detail(d: &TaskDetail) -> String {
+pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String {
     let now = now();
     let mut s = task_line(&d.task);
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
@@ -181,14 +226,24 @@ pub fn task_detail(d: &TaskDetail) -> String {
         let _ = write!(s, "\npull request: {} ({}). {REQUEST}", r.url, r.text());
     }
     if let Some(p) = &d.plan {
-        let _ = write!(s, "\nplan {} · task {} of {}. {PLAN_CONTEXT}", p.id, p.position, p.total);
+        if p.plan_review {
+            let _ = write!(s, "\nplan {} · review of the whole plan. {PLAN_CONTEXT} {PLAN_REVIEW}", p.id);
+        } else {
+            let _ = write!(s, "\nplan {} · task {} of {}. {PLAN_CONTEXT}", p.id, p.position, p.total);
+        }
         let (goal, cut) = goal_start(&p.goal);
         let _ = write!(s, "\nplan goal: {goal}");
         if cut {
             let _ = write!(s, "… (get_plan {} has the full text)", p.id);
         }
         if let Some(branch) = &p.branch {
-            let _ = write!(s, "\nplan branch: {branch}. {PLAN_BRANCH}");
+            if p.plan_review {
+                let _ = write!(s, "\nplan branch: {branch}.");
+            } else if p.shared_branch {
+                let _ = write!(s, "\nplan branch: {branch}. {PLAN_BRANCH_SHARED}");
+            } else {
+                let _ = write!(s, "\nplan branch: {branch}. {PLAN_BRANCH}");
+            }
         }
         if !p.summary.is_empty() {
             let _ = write!(s, "\nplan decisions: {}", p.summary);
@@ -212,6 +267,24 @@ pub fn task_detail(d: &TaskDetail) -> String {
     }
     if !d.task.description.trim().is_empty() {
         let _ = write!(s, "\n\n{}", d.task.description.trim());
+    }
+    if !dependencies.is_empty() {
+        s.push_str("\n\nfinished dependencies:");
+        for dep in dependencies {
+            let _ = write!(s, "\n- {} {}", dep.reference, dep.title);
+            if let Some(comment) = &dep.comment {
+                let _ = write!(s, "\n  Author comment: {comment}");
+                if dep.comment_cut {
+                    s.push_str("… (comment cut)");
+                }
+            }
+            for (sha, subject) in &dep.commits {
+                let _ = write!(s, "\n  {sha} {subject}");
+            }
+            if dep.commits_more > 0 {
+                let _ = write!(s, "\n  … {} more commits", dep.commits_more);
+            }
+        }
     }
     if !d.attachments.is_empty() {
         s.push_str("\n\nfiles:");
@@ -248,7 +321,8 @@ pub fn task_detail(d: &TaskDetail) -> String {
                     Some((by, _)) => format!("resolved by {by}"),
                     None => "open".into(),
                 };
-                let _ = write!(s, " on {}:{} (round {}, {state}):", at.path, at.lines(), at.round);
+                let severity = c.severity.map(|s| format!(", {}", s.as_str())).unwrap_or_default();
+                let _ = write!(s, " on {}:{} (round {}{severity}, {state}):", at.path, at.lines(), at.round);
                 for line in at.code.lines() {
                     let _ = write!(s, "\n  > {}", line.trim_end());
                 }
@@ -384,7 +458,17 @@ pub fn plan_started(id: i64, instructions: &str) -> String {
 }
 
 /// The draft of a plan for its agent. The numbers are the positions for `was`.
-pub fn plan(p: &Plan, team: &[Member], wf: &Workflow) -> String {
+pub fn plan_change_sent(change: &kartaro_core::PlanChange) -> String {
+    format!("plan {} proposal {} waits for the human", change.plan, change.revision)
+}
+
+pub fn plan(
+    p: &Plan,
+    team: &[Member],
+    wf: &Workflow,
+    targets: &[kartaro_core::PlanChangeTarget],
+    proposal: Option<&serde_json::Value>,
+) -> String {
     let mut s = format!("plan {} of {} [{}]\ngoal: {}", p.id, p.project, p.state.as_str(), p.goal);
     if let Some(plans) = p.held_by() {
         let _ = write!(s, "\nwaits for plans: {plans}");
@@ -402,6 +486,10 @@ pub fn plan(p: &Plan, team: &[Member], wf: &Workflow) -> String {
     for (i, d) in draft.items.iter().enumerate() {
         let item = &d.item;
         let _ = write!(s, "\n\n{}. {}", i + 1, one_line(&item.title));
+        if let Some(target) = targets.iter().find(|t| t.position == i + 1) {
+            let editable = if target.can_change { "can change" } else { "cannot change" };
+            let _ = write!(s, " ({} [{}], {editable})", target.reference, target.status.as_str());
+        }
         if let Some(p) = item.priority {
             let _ = write!(s, " P{p}");
         }
@@ -436,6 +524,9 @@ pub fn plan(p: &Plan, team: &[Member], wf: &Workflow) -> String {
         if !d.comment.trim().is_empty() {
             let _ = write!(s, "\nHUMAN COMMENT: {}", d.comment.trim());
         }
+    }
+    if let Some(proposal) = proposal {
+        let _ = write!(s, "\n\nProposal: {proposal}");
     }
     if unsent_changes(p) {
         s.push_str("\n\nThe human has changes that they did not send yet.");

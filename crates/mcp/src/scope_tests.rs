@@ -47,6 +47,12 @@ fn cases(plan: i64) -> Vec<(&'static str, Case)> {
         ),
         ("review_task", Refused(vec![json!({"id": "web#1", "verdict": "approve", "comment": "x"})])),
         ("propose_plan", Refused(vec![json!({"plan": plan, "tasks": [{"title": "x"}]})])),
+        (
+            "propose_plan_change",
+            Refused(vec![json!({"plan": plan, "reason": "x", "operations": [
+                {"op": "create", "card": {"title": "x"}}
+            ]})]),
+        ),
         ("get_plan", Refused(vec![json!({"plan": plan})])),
         ("log", Refused(vec![json!({"id": "web#1", "text": "x"})])),
         ("ask_human", Refused(vec![json!({"id": "web#1", "questions": question})])),

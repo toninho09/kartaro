@@ -13,7 +13,7 @@ use crate::theme::px;
 
 /// A limit that the user types (P-55, P-57). An empty field is no limit.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Limit {
+pub(in crate::app) enum Limit {
     CardCost,
     CardTokens,
     DayCost,
@@ -52,7 +52,7 @@ impl Limit {
     }
 
     /// The text of a saved value. It has the exact value, so a save without a change changes nothing.
-    fn text(self, n: i64) -> String {
+    pub(in crate::app) fn text(self, n: i64) -> String {
         match self {
             _ if n == 0 => String::new(),
             Limit::CardCost | Limit::DayCost => format!("{}.{:02}", n / 100, n % 100),
@@ -64,7 +64,7 @@ impl Limit {
     }
 
     /// Reads `0.25` or `0,25` dollars, `250k` or `1.5M` tokens, or minutes. Empty is 0.
-    fn parse(self, text: &str) -> Result<i64, &'static str> {
+    pub(in crate::app) fn parse(self, text: &str) -> Result<i64, &'static str> {
         let text = text.trim().to_lowercase().replace(',', ".");
         if text.is_empty() {
             return Ok(0);

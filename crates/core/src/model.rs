@@ -13,8 +13,9 @@ mod time;
 
 pub use activity::{ActivityItem, Event, TaskChange, WorkLogEntry};
 pub use code::{
-    CodeChange, CodeCommit, CodeFile, CodeImage, CodePatches, CodeRound, CodeSnapshot, CodeSpec, LineNote, LineRef,
-    MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES, MAX_NOTE_LINES, MAX_NOTES, Side,
+    ChangesSince, CodeChange, CodeCommit, CodeFile, CodeImage, CodePatches, CodeRound, CodeSnapshot, CodeSpec,
+    LineNote, LineRef, MAX_CHANGES_BYTES, MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES, MAX_NOTE_LINES, MAX_NOTES,
+    ReviewPoint, RoundCheck, Severity, Side,
 };
 pub use question::{
     Answer, MAX_HEADER_CHARS, MAX_OPTIONS, MAX_QUESTIONS, Question, QuestionOption, answer_of, answer_text,
@@ -306,7 +307,10 @@ pub struct Task {
     /// The subtasks: the finished count and the total (P-30). (0, 0) for a task with no subtasks.
     #[serde(skip)]
     pub children: (i64, i64),
-    /// `true` when a task in `waits_on`, a subtask or a plan in `waits_on_plans` is not finished.
+    /// Why a pending change to the plan holds the card.
+    #[serde(skip)]
+    pub plan_change_hold: Option<String>,
+    /// `true` when a dependency, subtask or pending plan change holds the card.
     pub waiting: bool,
     pub comments: i64,
     pub created_at: i64,
@@ -322,6 +326,9 @@ pub struct Task {
     /// `true` when the latest code round has a passed check (P-29).
     #[serde(skip)]
     pub checked: bool,
+    /// The check of the latest code round, when it did not pass (P-d20261229-2).
+    #[serde(skip)]
+    pub check: Option<RoundCheck>,
     /// The start of the last work log line. Only for a task in `doing` (G-109).
     #[serde(skip)]
     pub last_log: Option<String>,
@@ -331,6 +338,9 @@ pub struct Task {
     /// The reviewers that the human chose for the card (P-142). `None`: the card follows the project.
     #[serde(skip)]
     pub reviewers: Option<CardReviewers>,
+    /// The card is the final review card of its plan (P-154).
+    #[serde(skip)]
+    pub plan_review: bool,
 }
 
 /// `true` when the lease that started at `lease_at` is expired at `now` (rule 12).
@@ -419,6 +429,9 @@ pub struct Comment {
     /// Who marked the line note as resolved, and when (P-58). `None`: the note is open.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved: Option<(String, i64)>,
+    /// The severity of a point of a review (P-c139). `None` for older and human notes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
 }
 
 impl Comment {
@@ -426,6 +439,16 @@ impl Comment {
     pub fn open_note(&self) -> bool {
         self.note.is_some() && self.resolved.is_none()
     }
+}
+
+/// The result of a finished direct dependency (P-c144).
+pub struct DependencyResult {
+    pub reference: String,
+    pub title: String,
+    pub comment: Option<String>,
+    pub comment_cut: bool,
+    pub commits: Vec<(String, String)>,
+    pub commits_more: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -524,6 +547,8 @@ pub struct TaskState {
     pub status: Status,
     pub owner: Option<String>,
     pub lease_at: Option<i64>,
+    /// `true` while the check of a card in `review` is pending.
+    pub checking: bool,
 }
 
 /// Fields for a new task.
@@ -746,6 +771,7 @@ mod tests {
             edited_at: None,
             note: None,
             resolved: None,
+            severity: None,
         }
     }
 

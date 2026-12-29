@@ -128,9 +128,11 @@ impl Service {
             }
             let task = load_task(&self.conn, task_id)?;
             let commit = self.round_commit("t.id = ?1", task_id)?;
+            let shared = service_merge::shared_plan_branch(&self.conn, task_id)?.is_some();
             let (reference, title, branch) = (task.reference, task.title, branches.remove(&task_id));
-            // Only the human pushes (P-92): the card waits in review.
-            if on_server && branch.is_some() {
+            // Only the human pushes (P-92): the card waits in review. A card of a plan with one branch
+            // merges into the branch of the plan, in the local repository (P-152).
+            if on_server && branch.is_some() && !shared {
                 continue;
             }
             found.push(AutoApproval { run_id, reference, title, agent, branch, commit });
@@ -182,8 +184,16 @@ impl Service {
         let mut found = Vec::new();
         for id in ids {
             let plan = service_plan::load_plan(&self.conn, id)?;
+            let review = service_plan_review::review_state(&self.conn, &plan)?;
+            if !matches!(review, crate::plan::PlanReviewState::NoReview | crate::plan::PlanReviewState::Approved) {
+                continue;
+            }
             if let Some(branch) = service_merge::open_plan_merge(&self.conn, &plan)? {
-                let commit = self.round_commit("t.plan_id = ?1", id)?;
+                let commit = if plan.shared_branch {
+                    self.repo_path(key)?.and_then(|repo| crate::merge::branch_commit(&repo, &branch.branch))
+                } else {
+                    self.round_commit("t.plan_id = ?1", id)?
+                };
                 found.push(AutoPlan { plan_id: id, goal: plan.goal, branch: branch.branch, commit });
             }
         }
@@ -208,7 +218,7 @@ impl Service {
     }
 
     pub(crate) fn plan_still_queued(&self, q: &PlanMerge) -> Result<bool, Error> {
-        Ok(load_plan_merges(&self.conn)?.contains(q))
+        Ok(!service_plan_change::pending(&self.conn, q.plan_id)? && load_plan_merges(&self.conn)?.contains(q))
     }
 
     /// The branch of the plan does not fit the target: a new card fixes it. After `MAX_PLAN_FIXES` cards, the
@@ -222,8 +232,21 @@ impl Service {
         if fixes >= MAX_PLAN_FIXES {
             stop_plan(&tx, q, &format!("{why}; {fixes} cards did not fix it"))?;
         } else {
+            let shared: bool =
+                tx.query_row("SELECT shared_branch = 1 FROM plans WHERE id = ?1", [q.plan_id], |r| r.get(0))?;
+            let text = if shared {
+                let (key, next): (String, i64) = tx.query_row(
+                    "SELECT p.key, p.next_number FROM plans l JOIN projects p ON p.id = l.project_id WHERE l.id = ?1",
+                    [q.plan_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                let branch = crate::worktree::branch(&format!("{key}-{next}"));
+                text.replacen(" into the branch,", &format!(" into the branch `{branch}`,"), 1)
+            } else {
+                text.to_string()
+            };
             let title = format!("Fix the merge into {}", q.order.target);
-            service_plan::add_card(&tx, &q.actor(), q.plan_id, &title, text)?;
+            service_plan::add_card(&tx, &q.actor(), q.plan_id, &title, &text)?;
             tx.execute("UPDATE plans SET auto_fixes = auto_fixes + 1 WHERE id = ?1", [q.plan_id])?;
         }
         tx.commit()?;
@@ -237,11 +260,14 @@ impl Service {
         Ok(())
     }
 
-    /// The cards of the automatic projects that wait for the human, with the reason. The other cards in
+    /// The cards of the automatic projects that wait for the human, and the cards of all the projects with a
+    /// stopped check, with the reason. The other cards in
     /// `review` go on without the human. The merge queue tells its own failures.
     pub fn stalled_cards(&self) -> Result<HashMap<i64, String>, Error> {
         let mut found = HashMap::new();
         for project in self.list_projects()? {
+            // A stopped check needs the human in each project (P-d20261229-2).
+            found.extend(service_check::stopped_checks(&self.conn, project.id)?);
             if !self.workflow(&project.key)?.auto_approve {
                 continue;
             }

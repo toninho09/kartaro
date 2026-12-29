@@ -335,6 +335,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::Work { project } => work(project, svc)?,
         Cmd::RunExec { id } => dispatch::exec(svc, &db::home_dir(), id)?,
         Cmd::AlertExec => dispatch::exec_alerts(svc, &db::home_dir())?,
+        Cmd::CheckExec { key } => dispatch::exec_checks(svc, &db::home_dir(), &key)?,
         Cmd::MergeExec { key } => dispatch::exec_merges(svc, &db::home_dir(), &key)?,
         Cmd::RequestExec { key } => dispatch::exec_requests(svc, &db::home_dir(), &key)?,
         Cmd::AcpExec { id } => dispatch::exec_talk(svc, &db::home_dir(), id)?,
@@ -367,7 +368,8 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 out!("\nquality");
             }
             for q in quality {
-                let cost = q.card_cost().map(|c| format!(" · {c}")).unwrap_or_default();
+                let cost: String =
+                    [q.card_cost(), q.hour_cost()].into_iter().flatten().map(|c| format!(" · {c}")).collect();
                 out!("  {}  {}{cost}", q.label(), q.text());
             }
         }
@@ -378,9 +380,9 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             out!("{}", kartaro_mcp::task_line(&t));
         }
         Cmd::Code { id, commits, branch, base } => {
-            let spec = match (branch, base) {
-                (Some(branch), Some(base)) => CodeSpec::Branch { branch, base },
-                _ => CodeSpec::Commits(commits),
+            let (spec, notice) = match branch {
+                Some(branch) => svc.branch_code(&id, branch, base)?,
+                None => (CodeSpec::Commits(commits), None),
             };
             let dir = std::env::current_dir()?;
             let mut snap = repo::snapshot(&dir, &spec)?;
@@ -388,6 +390,9 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             let up = TaskUpdate { code: Some(CodeChange::Round(snap)), ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
             out!("{}", kartaro_mcp::task_line(&t));
+            if let Some(notice) = notice {
+                out!("{notice}");
+            }
         }
         Cmd::Comment { id, text } => {
             let body = if text == "-" {

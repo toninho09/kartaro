@@ -10,6 +10,11 @@ use crate::plan::{
     check_summary, match_items,
 };
 use crate::prompts::PromptKind;
+use crate::usage::{DraftEstimate, estimate_range};
+use crate::workflow::Concurrency;
+
+/// The number of cards in the history of a draft estimate (P-c146).
+const ESTIMATE_CARDS: usize = 20;
 
 /// The plans that the plan `l` waits for: `14:1 15:0`. 1 = the plan is not finished (P-85).
 const WAITS: &str = concat!(
@@ -25,7 +30,8 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
                 l.edits, l.asked, l.previous, l.summary, l.model, l.effort, l.profile, \
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE (s.plan_id = l.id OR s.id = l.chat_id) AND s.closed = 0 AND s.session <> '' \
                 AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL, {WAITS}, \
-                (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0), l.member_id \
+                (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0), l.member_id, \
+                l.shared_branch, l.reviewers, l.cost_limit_cents, l.token_limit \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -63,6 +69,15 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
                 })
                 .collect(),
             chat: r.get(20)?,
+            shared_branch: r.get(22)?,
+            cost_limit_cents: r.get(24)?,
+            token_limit: r.get(25)?,
+            reviewers: match r.get::<_, Option<String>>(23)? {
+                Some(text) => Some(serde_json::from_str(&text).map_err(|e| {
+                    rusqlite::Error::FromSqlConversionFailure(23, rusqlite::types::Type::Text, Box::new(e))
+                })?),
+                None => None,
+            },
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -76,34 +91,73 @@ pub(super) fn load_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
 
 /// What the card `task_id` shows of its plan. `None`: no plan made the card.
 pub(super) fn load_plan_context(conn: &Connection, task_id: i64) -> Result<Option<PlanContext>, Error> {
-    let link: Option<(i64, u32)> = conn
-        .query_row("SELECT plan_id, plan_item FROM tasks WHERE id = ?1 AND plan_id IS NOT NULL", [task_id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+    let link: Option<(i64, u32, bool)> = conn
+        .query_row(
+            "SELECT plan_id, COALESCE(plan_item, 0), plan_review FROM tasks WHERE id = ?1 AND plan_id IS NOT NULL",
+            [task_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
         .optional()?;
-    let Some((id, position)) = link else { return Ok(None) };
-    let Plan { goal, summary, items, .. } = load_plan(conn, id)?;
-    let branch = service_merge::plan_branch(conn, id)?.map(|b| b.branch);
-    Ok(Some(PlanContext { id, goal, summary, position: position as usize, total: items.len(), branch }))
+    let Some((id, position, plan_review)) = link else { return Ok(None) };
+    let Plan { project, goal, summary, items, shared_branch, .. } = load_plan(conn, id)?;
+    let branch = if shared_branch {
+        Some(crate::worktree::branch(&format!("{project}-plan{id}")))
+    } else {
+        service_merge::plan_branch(conn, id)?.map(|b| b.branch)
+    };
+    Ok(Some(PlanContext {
+        id,
+        goal,
+        summary,
+        position: position as usize,
+        total: items.len(),
+        branch,
+        shared_branch,
+        plan_review,
+    }))
 }
 
-/// `true` when the plan `from` waits on the plan `to` or on one of its cards, also through other plans
-/// and cards (P-85).
-fn plan_reaches(conn: &Connection, from: i64, to: i64) -> Result<bool, Error> {
-    let mut goals: HashSet<i64> = column(conn, "SELECT id FROM tasks WHERE plan_id = ?1", to)?.into_iter().collect();
+/// The result of `plan_reaches`.
+struct ReachInfo {
+    cards: Vec<i64>,
+    plans: Vec<i64>,
+    shared: bool,
+}
+
+/// The path when the plan `from` waits on the plan `to` or on one of its cards, also through other
+/// plans and cards (P-85 and P-152).
+fn plan_reaches(conn: &Connection, from: i64, to: i64) -> Result<Option<ReachInfo>, Error> {
+    let mut goals: HashSet<i64> =
+        column(conn, "SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0", to)?.into_iter().collect();
     goals.insert(-to);
+    let mut waits = Waits::new(conn, None, None, None);
     let mut seen = HashSet::from([-from]);
-    let mut queue = VecDeque::from([-from]);
-    while let Some(node) = queue.pop_front() {
-        if goals.contains(&node) {
-            return Ok(true);
+    let mut queue = VecDeque::from([Route { node: -from, cards: Vec::new(), plans: vec![from], shared: false }]);
+    while let Some(route) = queue.pop_front() {
+        if goals.contains(&route.node) {
+            return Ok(Some(ReachInfo { cards: route.cards, plans: route.plans, shared: route.shared }));
         }
-        queue.extend(waits_of(conn, node, 0)?.into_iter().filter(|n| seen.insert(*n)));
+        for edge in waits.waits_of(route.node, 0)? {
+            if seen.insert(edge.node) {
+                let mut cards = route.cards.clone();
+                if edge.node > 0 {
+                    cards.push(edge.node);
+                }
+                let mut plans = route.plans.clone();
+                if let Some(plan) = edge.shared {
+                    plans.push(plan);
+                }
+                if edge.node < 0 {
+                    plans.push(-edge.node);
+                }
+                queue.push_back(Route { node: edge.node, cards, plans, shared: route.shared || edge.shared.is_some() });
+            }
+        }
     }
-    Ok(false)
+    Ok(None)
 }
 
-fn need_human(actor: &Actor) -> Result<(), Error> {
+pub(super) fn need_human(actor: &Actor) -> Result<(), Error> {
     match actor {
         Actor::Human => Ok(()),
         Actor::Agent(_) => {
@@ -173,12 +227,12 @@ pub(super) fn set_archived(tx: &Transaction, plan: &Plan, at: Option<i64>) -> Re
     record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)
 }
 
-fn json(value: &impl serde::Serialize) -> Result<String, Error> {
+pub(super) fn json(value: &impl serde::Serialize) -> Result<String, Error> {
     serde_json::to_string(value).map_err(|e| Error::Invalid(e.to_string()))
 }
 
 /// The new cards of a draft, without their dependencies.
-fn new_tasks(items: &[PlanItem], status: Status) -> Result<Vec<NewTask>, Error> {
+pub(super) fn new_tasks(items: &[PlanItem], status: Status) -> Result<Vec<NewTask>, Error> {
     check_items(items)?;
     items
         .iter()
@@ -200,8 +254,32 @@ fn new_tasks(items: &[PlanItem], status: Status) -> Result<Vec<NewTask>, Error> 
         .collect()
 }
 
+fn write_plan_budget(conn: &Connection, id: i64, cents: Option<i64>, tokens: Option<i64>) -> Result<(), Error> {
+    if [cents, tokens].into_iter().flatten().any(|limit| limit <= 0) {
+        return Err(Error::Invalid("plan budget limits must be positive".into()));
+    }
+    conn.execute(
+        "UPDATE plans SET cost_limit_cents = ?1, token_limit = ?2, updated_at = ?3 WHERE id = ?4",
+        params![cents, tokens, now(), id],
+    )?;
+    Ok(())
+}
+
 /// Adds a card to an approved plan. The approval of its last merge is not valid anymore.
 pub(super) fn add_card(
+    tx: &Transaction,
+    actor: &Actor,
+    id: i64,
+    title: &str,
+    description: &str,
+) -> Result<Task, Error> {
+    let task = add_card_without_change(tx, actor, id, title, description)?;
+    service_plan_review::plan_changed(tx, id)?;
+    Ok(task)
+}
+
+/// Adds a card to an approved plan without the hook of a plan change. The caller resets the review.
+pub(super) fn add_card_without_change(
     tx: &Transaction,
     actor: &Actor,
     id: i64,
@@ -226,6 +304,9 @@ pub(super) fn add_card(
         "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
         params![id, items.len() as i64, task.id],
     )?;
+    if let Some(message) = cycle(tx, &task.reference, task.id, None, &[], false, None)? {
+        return Err(Error::Invalid(message));
+    }
     tx.execute("UPDATE plans SET items = ?1 WHERE id = ?2", params![json(&items)?, id])?;
     tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [id])?;
     set_state(tx, &plan, PlanState::Approved, "")?;
@@ -297,7 +378,8 @@ impl Service {
         for plan in load_plans(&tx, "l.chat_id = ?1 AND l.chat_news = 1 ORDER BY l.id", chat)? {
             let id = plan.id;
             if plan.state == PlanState::Approved {
-                let mut stmt = tx.prepare("SELECT id FROM tasks WHERE plan_id = ?1 ORDER BY plan_item")?;
+                let mut stmt =
+                    tx.prepare("SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0 ORDER BY plan_item")?;
                 let ids = stmt.query_map([id], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?;
                 let cards =
                     ids.into_iter().map(|t| Ok(load_task(&tx, t)?.reference)).collect::<Result<Vec<_>, Error>>()?;
@@ -501,12 +583,21 @@ impl Service {
         )
     }
 
+    /// The approved plans that are not archived, newest first. The GUI reads the change proposals of these plans.
+    pub fn approved_plans(&self) -> Result<Vec<Plan>, Error> {
+        load_plans(
+            &self.conn,
+            "l.id > ?1 AND l.state = 'approved' AND l.archived_at IS NULL AND p.archived = 0 ORDER BY l.id DESC",
+            0,
+        )
+    }
+
     /// The approved plans with all their cards finished, oldest first (G-154). A plan needs a card in
     /// `done`: a plan with only archived cards is not complete.
     pub fn finished_plans(&self) -> Result<Vec<FinishedPlan>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT l.id, p.key, l.goal, count(*), l.archived_at IS NOT NULL OR p.archived \
-             FROM plans l JOIN projects p ON p.id = l.project_id JOIN tasks t ON t.plan_id = l.id \
+             FROM plans l JOIN projects p ON p.id = l.project_id JOIN tasks t ON t.plan_id = l.id AND t.plan_review = 0 \
              WHERE l.state = 'approved' GROUP BY l.id \
              HAVING sum(t.status NOT IN ('done', 'archived')) = 0 AND sum(t.status = 'done') > 0 ORDER BY l.id",
         )?;
@@ -531,7 +622,7 @@ impl Service {
              OR EXISTS (SELECT 1 FROM tasks WHERE plan_id = l.id)) ORDER BY l.id DESC",
             project_id,
         )?;
-        let mut links = self.conn.prepare_cached("SELECT id, plan_item FROM tasks WHERE plan_id = ?1")?;
+        let mut links = self.conn.prepare_cached("SELECT id, COALESCE(plan_item, 0) FROM tasks WHERE plan_id = ?1")?;
         plans
             .into_iter()
             .map(|plan| {
@@ -544,12 +635,72 @@ impl Service {
                     }
                 }
                 let spent = self.plan_spent(plan.id)?;
+                let branch = if plan.shared_branch {
+                    service_merge::plan_branch(&self.conn, plan.id)?.map(|b| b.branch)
+                } else {
+                    None
+                };
                 let merge = service_merge::open_plan_merge(&self.conn, &plan)?;
+                let all_done = plan.state == PlanState::Approved && cards.iter().flatten().all(|t| t.status.finished());
+                let merge_blocked = if all_done && plan.shared_branch && merge.is_none() {
+                    service_merge::check_plan_merge(&self.conn, plan.id)
+                        .err()
+                        .map(|e| e.to_string())
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 let merge_stopped = service_approval::plan_stop(&self.conn, plan.id)?;
-                let revertable = plan.same_agent && service_revert::check_plan_revert(&self.conn, &plan).is_ok();
-                Ok(PlanProgress { plan, cards, spent, merge, merge_stopped, revertable })
+                let revertable = (plan.same_agent || plan.shared_branch)
+                    && service_revert::check_plan_revert(&self.conn, &plan).is_ok();
+                let review = service_plan_review::review_state(&self.conn, &plan)?;
+                let review_card = service_plan_review::review_card(&self.conn, plan.id)?;
+                Ok(PlanProgress {
+                    plan,
+                    cards,
+                    spent,
+                    branch,
+                    merge,
+                    merge_blocked,
+                    merge_stopped,
+                    revertable,
+                    review,
+                    review_card,
+                })
             })
             .collect()
+    }
+
+    /// The estimate of the cost and tokens of a draft with `cards` cards (P-c146). It uses the last
+    /// 20 cards in `done` of the project that have usage data. It writes nothing.
+    pub fn draft_estimate(&self, project: &str, cards: usize) -> Result<DraftEstimate, Error> {
+        let project = find_project(&self.conn, project)?;
+        let spent = self.card_costs()?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id FROM tasks WHERE project_id = ?1 AND status = 'done' \
+             ORDER BY status_at DESC, id DESC",
+        )?;
+        let ids = stmt.query_map([project.id], |r| r.get::<_, i64>(0))?;
+        let mut costs = Vec::new();
+        let mut tokens = Vec::new();
+        let mut used = 0;
+        for id in ids {
+            let Some(spent) = spent.get(&id?) else { continue };
+            if spent.with_cost == 0 && spent.with_tokens == 0 {
+                continue;
+            }
+            used += 1;
+            if let Some(cost) = spent.cost {
+                costs.push(cost);
+            }
+            if spent.with_tokens > 0 {
+                tokens.push((spent.input + spent.output) as f64);
+            }
+            if used == ESTIMATE_CARDS {
+                break;
+            }
+        }
+        Ok(DraftEstimate { cost: estimate_range(&mut costs, cards), tokens: estimate_range(&mut tokens, cards) })
     }
 
     /// Creates the cards of the draft in one transaction: no agent sees a card before its
@@ -565,6 +716,20 @@ impl Service {
         status: Status,
         same_agent: bool,
     ) -> Result<Vec<Task>, Error> {
+        self.approve_plan_with_budget(actor, id, summary, items, (status, same_agent), None)
+    }
+
+    /// Creates the cards and sets the optional budget in the same transaction.
+    /// No budget argument keeps the saved limits.
+    pub fn approve_plan_with_budget(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        summary: &str,
+        items: &[PlanItem],
+        (status, same_agent): (Status, bool),
+        budget: Option<(Option<i64>, Option<i64>)>,
+    ) -> Result<Vec<Task>, Error> {
         need_human(actor)?;
         if !matches!(status, Status::Backlog | Status::Todo) {
             return Err(Error::Invalid("a plan creates cards in backlog or todo".into()));
@@ -576,9 +741,15 @@ impl Service {
         if plan.state != PlanState::Ready {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
         }
+        if let Some((cents, tokens)) = budget {
+            write_plan_budget(&tx, id, cents, tokens)?;
+        }
+        let project = find_project(&tx, &plan.project)?.id;
+        let workflow = service_workflow::load_workflow(&tx, project)?;
+        let shared_branch = !same_agent && workflow.concurrency == Concurrency::Worktree;
+        tx.execute("UPDATE plans SET shared_branch = ?1 WHERE id = ?2", params![shared_branch, id])?;
         let tasks =
             new.into_iter().map(|new| create_task_tx(&tx, actor, &plan.project, new)).collect::<Result<Vec<_>, _>>()?;
-        let project = find_project(&tx, &plan.project)?.id;
         for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
             // A member that the human archived after the draft does not stop the approval.
             let choice = AgentChoice { member: item.member, ..Default::default() };
@@ -602,16 +773,26 @@ impl Service {
             }
         }
         // A card can wait for a later card, so the dependencies come after all the cards.
+        let mut checks = Vec::new();
         for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
             tx.execute(
                 "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
                 params![id, i as i64 + 1, task.id],
             )?;
+            let mut dep_ids = Vec::new();
             for n in &item.waits_on {
+                let dep = tasks[n - 1].id;
                 tx.execute(
                     "INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)",
-                    params![task.id, tasks[n - 1].id],
+                    params![task.id, dep],
                 )?;
+                dep_ids.push(dep);
+            }
+            checks.push((task.reference.clone(), task.id, dep_ids));
+        }
+        for (reference, task_id, dep_ids) in &checks {
+            if let Some(message) = cycle(&tx, reference, *task_id, None, dep_ids, false, None)? {
+                return Err(Error::Invalid(message));
             }
         }
         let tasks = tasks.iter().map(|t| load_task(&tx, t.id)).collect::<Result<Vec<_>, _>>()?;
@@ -659,7 +840,16 @@ impl Service {
             if other.state == PlanState::Discarded {
                 return Err(Error::Invalid(format!("plan {wait} is discarded")));
             }
-            if plan_reaches(&tx, *wait, id)? {
+            if let Some(info) = plan_reaches(&tx, *wait, id)? {
+                if info.shared {
+                    let mut plans = info.plans;
+                    plans.push(*wait);
+                    plans.push(id);
+                    let node = format!("plan {wait}");
+                    let reference = format!("plan {id}");
+                    let text = shared_cycle_text(&tx, &node, &reference, &plans, &info.cards)?;
+                    return Err(Error::Invalid(text));
+                }
                 return Err(Error::Invalid(format!("plan {wait} already waits on plan {id}")));
             }
         }
@@ -668,6 +858,27 @@ impl Service {
             tx.execute("INSERT OR IGNORE INTO plan_deps (plan_id, waits_on_id) VALUES (?1, ?2)", [id, *wait])?;
         }
         tx.execute("UPDATE plans SET updated_at = ?1 WHERE id = ?2", [now(), id])?;
+        record(&tx, "plan.changed", find_project(&tx, &plan.project)?.id, None)?;
+        let plan = load_plan(&tx, id)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// Replaces the limits of a draft or approved plan. Only the human can change them (P-c145).
+    pub fn set_plan_budget(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        cost_limit_cents: Option<i64>,
+        token_limit: Option<i64>,
+    ) -> Result<Plan, Error> {
+        need_human(actor)?;
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if plan.archived || !(plan.state.open() || plan.state == PlanState::Approved) {
+            return Err(Error::Invalid(format!("plan {id} is not a draft or an active approved plan")));
+        }
+        write_plan_budget(&tx, id, cost_limit_cents, token_limit)?;
         record(&tx, "plan.changed", find_project(&tx, &plan.project)?.id, None)?;
         let plan = load_plan(&tx, id)?;
         tx.commit()?;
@@ -695,6 +906,9 @@ impl Service {
             .prepare("SELECT id FROM tasks WHERE plan_id = ?1 AND status <> 'archived' ORDER BY plan_item, id")?
             .query_map([id], |r| r.get::<_, i64>(0))?
             .collect::<Result<Vec<_>, _>>()?;
+        service_plan_review::cancel_review_runs(&tx, &plan, "the plan is archived")?;
+        set_archived(&tx, &plan, Some(now()))?;
+        service_plan_change::cancel(&tx, id)?;
         for card in cards {
             let reference = load_task(&tx, card)?.reference;
             let up = TaskUpdate { status: Some(Status::Archived), ..Default::default() };
@@ -703,7 +917,6 @@ impl Service {
         // The archive finishes the cards with no approval, so only the human merges the branch now.
         tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [id])?;
         tx.execute("UPDATE plans SET auto_merge = '' WHERE id = ?1", [id])?;
-        set_archived(&tx, &plan, Some(now()))?;
         tx.commit()?;
         Ok(())
     }

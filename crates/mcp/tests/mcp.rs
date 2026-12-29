@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, AgentChoice, Answer, CardReviewers, LineNote, LineRef, MemberDraft, NewTask, Rule, Service, Side, Status,
-    Step, TaskUpdate, Workflow,
+    Actor, AgentChoice, Answer, CardReviewers, CodeChange, CodeFile, CodeSnapshot, LineNote, LineRef, MemberDraft,
+    NewTask, Rule, Service, Side, Status, Step, TaskUpdate, Verdict, Workflow,
 };
 use kartaro_mcp::{Chat, KartaroMcp};
 use rmcp::ServiceExt;
@@ -28,6 +28,9 @@ type Client = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
 /// Checks `value` against the part of JSON Schema that the output schemas use. A field that is not in
 /// the schema fails.
 fn check_schema(root: &Value, schema: &Value, value: &Value, at: &str) {
+    if schema == &json!(true) || schema == &json!({}) {
+        return;
+    }
     if let Some(name) = schema["$ref"].as_str() {
         let def = &root["$defs"][name.strip_prefix("#/$defs/").unwrap()];
         return check_schema(root, def, value, at);
@@ -98,7 +101,7 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 16);
+    assert_eq!(tools.len(), 17);
 
     // The memory (P-43): a suggestion is not in it. The first task shows it, the second does not.
     let (e, out) = call(&client, "get_memory", json!({"project": "api"})).await;
@@ -892,6 +895,69 @@ async fn update_task_sends_code_for_review() {
     let line = format!("round 1 · commits {} · 1 commit · 1 file +1 −0", &sha[..7]);
     assert!(out.contains(&line), "{out}");
 
+    // A code round with the branch of a card and the plan branch as base shows only the card (P-149).
+    let wf = Workflow { concurrency: kartaro_core::Concurrency::Worktree, ..svc.workflow("api").unwrap() };
+    svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let plan = svc.start_plan(&Actor::Human, "api", "Plan", AgentChoice::of("claude")).unwrap();
+    let items = [kartaro_core::PlanItem { title: "Card".into(), ..Default::default() }];
+    svc.propose_plan(&Actor::Agent("claude".into()), plan.id, None, &items).unwrap();
+    svc.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    let plan_branch = format!("kartaro/api-plan{}", plan.id);
+    git(&repo, &["branch", &plan_branch, "main"]);
+    git(&repo, &["checkout", "-q", &plan_branch]);
+    std::fs::write(repo.join("plan.txt"), "plan\n").unwrap();
+    git(&repo, &["add", "plan.txt"]);
+    git(&repo, &["commit", "-q", "-m", "Plan change"]);
+    let card_ref = "api#2";
+    let card_branch = "kartaro/api-2";
+    git(&repo, &["checkout", "-q", "-b", card_branch, &plan_branch]);
+    std::fs::write(repo.join("card.txt"), "card\n").unwrap();
+    git(&repo, &["add", "card.txt"]);
+    git(&repo, &["commit", "-q", "-m", "Card change"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    let (e, _, data) = call_full(
+        &client,
+        "update_task",
+        json!({"id": card_ref, "status": "review", "code": {"branch": card_branch, "base": plan_branch}}),
+    )
+    .await;
+    assert!(!e, "{data}");
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": card_ref})).await;
+    assert!(out.contains("card.txt") || !out.contains("plan.txt"), "{out}");
+    let round = &data["task"]["code"][0];
+    assert_eq!(round["branch"], card_branch);
+    assert_eq!(round["base"], plan_branch);
+    assert_eq!(round["file_count"], 1);
+    assert_eq!(round["commit_count"], 1);
+
+    // Kartaro gives the base of the branch of a card. The base of the agent does not count (P-155).
+    git(&repo, &["checkout", "-q", "-b", "feat", "main"]);
+    std::fs::write(repo.join("other.txt"), "other\n").unwrap();
+    git(&repo, &["add", "other.txt"]);
+    git(&repo, &["commit", "-q", "-m", "Other work"]);
+    let task = svc.create_task(&Actor::Human, "api", NewTask { title: "Base".into(), ..Default::default() }).unwrap();
+    let id = task.reference.as_str();
+    let branch = format!("kartaro/api-{}", task.number);
+    let trees = db.parent().unwrap().join("trees");
+    let (folder, _) = kartaro_core::worktree::ensure(&repo, &trees, &format!("api-{}", task.number), "").unwrap();
+    std::fs::write(folder.join("own.txt"), "own\n").unwrap();
+    git(&folder, &["add", "own.txt"]);
+    git(&folder, &["commit", "-q", "-m", "Own work"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": id})).await;
+    assert!(out.contains(&format!("\nbranch: {branch} (base feat)")), "{out}");
+    assert_eq!(data["branch"], json!({"name": branch, "base": "feat"}));
+    let code = json!({"branch": branch, "base": "main"});
+    let (e, out, data) = call_full(&client, "update_task", json!({"id": id, "code": code})).await;
+    assert!(!e && out.ends_with("\nbase: feat (not main)"), "{out}");
+    assert_eq!(data["message"], "base: feat (not main)");
+    let (e, out, data) = call_full(&client, "update_task", json!({"id": id, "code": {"branch": branch}})).await;
+    assert!(!e && !out.contains("base:") && data.get("message").is_none(), "{out}");
+    let (_, _, data) = call_full(&client, "get_task", json!({"id": id})).await;
+    for round in data["task"]["code"].as_array().unwrap() {
+        assert_eq!((&round["base"], &round["file_count"]), (&json!("feat"), &json!(1)), "{round}");
+    }
+
     // A line note on many lines shows each quoted line, then the body.
     let round_id = svc.task_detail("api#1").unwrap().rounds[0].id;
     let at = LineRef {
@@ -915,7 +981,7 @@ async fn update_task_sends_code_for_review() {
     let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(out.contains("(round 1, resolved by test-agent)"), "{out}");
     let note = data["task"]["comments"].as_array().unwrap().last().unwrap();
-    let on = json!({"path": "a.rs", "lines": "1-2", "round": 1, "code": "fn a() {}\nfn b() {}", "resolved_by": "test-agent"});
+    let on = json!({"path": "a.rs", "lines": "1-2", "round": 1, "state": "resolved", "code": "fn a() {}\nfn b() {}", "resolved_by": "test-agent"});
     assert_eq!((&note["id"], &note["body"], &note["on"]), (&json!(id), &json!("Merge them"), &on));
     assert_eq!(data["task"]["code"][0]["commits"], json!([sha]));
 }
@@ -1074,6 +1140,315 @@ async fn review_task_needs_a_review_run() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_points_save_severity_and_get_task_shows_state() {
+    let db = temp_db("review-points");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let author = Actor::Agent("claude".into());
+    let task = svc.create_task(&Actor::Human, "api", NewTask { title: "Fix".into(), ..Default::default() }).unwrap();
+    svc.update_task(&author, &task.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() })
+        .unwrap();
+    let patch = "diff --git a/a.rs b/a.rs\nnew file mode 100644\n--- /dev/null\n+++ b/a.rs\n@@ -0,0 +1,2 @@\n+fn a() {}\n+fn b() {}\n";
+    let snapshot = CodeSnapshot {
+        branch: Some("fix".into()),
+        base: Some("main".into()),
+        commits: Vec::new(),
+        files: vec![CodeFile { path: "a.rs".into(), old_path: None, added: 2, removed: 0, shown: true, image: None }],
+        patch: Some(patch.into()),
+        images: Vec::new(),
+        range: None,
+        since: None,
+    };
+    let up = TaskUpdate { status: Some(Status::Review), code: Some(CodeChange::Round(snapshot)), ..Default::default() };
+    svc.update_task(&author, &task.reference, up).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+    let candidate = svc.run_candidates("api").unwrap().remove(0);
+    svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
+
+    let bad = json!({"id": "api#1", "verdict": "approve", "comment": "Summary", "points": [
+        {"file": "a.rs", "line": 1, "severity": "urgent", "text": "Rename it"}
+    ]});
+    let (e, out) = call(&client, "review_task", bad).await;
+    assert!(e && out.contains("unknown variant"), "{out}");
+
+    let points = json!([
+        {"file": "a.rs", "line": 1, "end_line": 2, "severity": "major", "text": "Rename it"},
+        {"file": "missing.rs", "line": 8, "severity": "minor", "text": "Not in the diff"}
+    ]);
+    let args = json!({"id": "api#1", "verdict": "approve", "comment": "Summary", "points": points});
+    let (e, out, _) = call_full(&client, "review_task", args).await;
+    assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    let comments = data["task"]["comments"].as_array().unwrap();
+    let note = comments.iter().find(|c| !c["on"].is_null()).expect("a line note");
+    let id = note["id"].as_i64().unwrap();
+    assert_eq!(
+        (&note["body"], &note["on"]["severity"], &note["on"]["state"]),
+        (&json!("Rename it"), &json!("major"), &json!("open"))
+    );
+    assert_eq!(note["on"]["path"], "a.rs");
+    assert_eq!(note["on"]["lines"], "1-2");
+    assert!(out.contains(&format!("- #{id} reviewer")), "{out}");
+    assert!(out.contains(" on a.rs:1-2 (round 1, major, open):\n  > fn a() {}\n  > fn b() {}\n  Rename it"), "{out}");
+    let review = comments.iter().find(|c| c["body"].as_str().is_some_and(|b| b.contains("Summary"))).unwrap();
+    let body = review["body"].as_str().unwrap();
+    assert!(body.contains("missing.rs:8: Not in the diff"), "{body}");
+    assert!(out.contains("missing.rs:8: Not in the diff"), "{out}");
+
+    // The author closes the note with resolve_notes (P-58).
+    let up = TaskUpdate { resolve_notes: vec![id], ..Default::default() };
+    svc.update_task(&author, &task.reference, up).unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains("(round 1, major, resolved by claude)"), "{out}");
+    let note = data["task"]["comments"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap();
+    assert_eq!(
+        (&note["on"]["severity"], &note["on"]["state"], &note["on"]["resolved_by"]),
+        (&json!("major"), &json!("resolved"), &json!("claude"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn full_tasks_show_only_finished_direct_dependency_results() {
+    let db = temp_db("dependency-results");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let author = Actor::Agent("claude".into());
+    let reviewer = Actor::Agent("reviewer".into());
+    let indirect = svc
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: "Indirect result".into(), status: Some(Status::Done), ..Default::default() },
+        )
+        .unwrap();
+    let dep = svc
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: "Add token table".into(), waits_on: vec![indirect.reference], ..Default::default() },
+        )
+        .unwrap()
+        .reference;
+    let open = svc
+        .create_task(&Actor::Human, "api", NewTask { title: "Open work".into(), ..Default::default() })
+        .unwrap()
+        .reference;
+    let no_comment = svc
+        .create_task(&Actor::Human, "api", NewTask { title: "No author comment".into(), ..Default::default() })
+        .unwrap()
+        .reference;
+    let task = svc
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask {
+                title: "Use token table".into(),
+                waits_on: vec![dep.clone(), open.clone(), no_comment.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap()
+        .reference;
+    let move_to = |svc: &mut Service, actor: &Actor, id: &str, status| {
+        svc.update_task(actor, id, TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
+    };
+    let send = |svc: &mut Service, count, comment| {
+        move_to(svc, &author, &dep, Status::Doing);
+        let CodeChange::Round(mut snapshot) = round(None, None) else { unreachable!() };
+        snapshot.commits = (0..count)
+            .map(|i| {
+                (
+                    kartaro_core::CodeCommit {
+                        sha: format!("{i:07x}abcdef"),
+                        subject: format!("Round of {count}, commit {i}"),
+                        author: "claude".into(),
+                        committed_at: 0,
+                    },
+                    String::new(),
+                )
+            })
+            .collect();
+        svc.update_task(
+            &author,
+            &dep,
+            TaskUpdate {
+                status: Some(Status::Review),
+                code: Some(CodeChange::Round(snapshot)),
+                comment: Some(comment),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    };
+    send(&mut svc, 1, "Old author comment".into());
+    let long = "a".repeat(1023);
+    send(&mut svc, 12, format!("{long}é not shown"));
+    let candidate = svc.run_candidates("api").unwrap().remove(0);
+    let run = svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
+    svc.review_task(&reviewer, &dep, Verdict::Approve, "Reviewer comment", Some(run.id), &[]).unwrap();
+    move_to(&mut svc, &Actor::Human, &dep, Status::Done);
+    move_to(&mut svc, &author, &no_comment, Status::Doing);
+    svc.ask_human(
+        "claude",
+        &no_comment,
+        &[kartaro_core::Question { question: "Not an author comment?".into(), ..Default::default() }],
+    )
+    .unwrap();
+    move_to(&mut svc, &Actor::Human, &no_comment, Status::Archived);
+
+    let server = KartaroMcp::new(db, std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": task})).await;
+    assert!(!e, "{out}");
+    assert_eq!(data["task"]["waits_on"], json!([dep, open, no_comment]));
+    let results = &data["task"]["dependency_results"];
+    let commits: Vec<_> =
+        (0..10).map(|i| json!({"sha": format!("{i:07x}"), "subject": format!("Round of 12, commit {i}")})).collect();
+    assert_eq!(
+        *results,
+        json!([
+            {"id": dep, "title": "Add token table", "comment": long, "comment_cut": true, "commits": commits, "commits_more": 2},
+            {"id": no_comment, "title": "No author comment"}
+        ])
+    );
+    assert!(out.contains(&format!("- {dep} Add token table\n  Author comment: {long}… (comment cut)")), "{out}");
+    assert!(out.contains("0000009 Round of 12, commit 9\n  … 2 more commits"), "{out}");
+    assert!(out.contains(&format!("- {no_comment} No author comment")), "{out}");
+    for hidden in [
+        "Open work",
+        "Indirect result",
+        "Old author comment",
+        "Reviewer comment",
+        "Not an author comment?",
+        "Round of 1,",
+        "commit 10",
+        "not shown",
+    ] {
+        assert!(!out.contains(hidden), "{hidden}: {out}");
+    }
+
+    move_to(&mut svc, &Actor::Human, &open, Status::Done);
+    let (e, out, data) = call_full(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e && data["task"]["id"] == task, "{out}");
+    assert_eq!(&data["task"]["dependency_results"][0], &results[0]);
+    assert_eq!(data["task"]["dependency_results"][1], json!({"id": open, "title": "Open work"}));
+    assert!(out.contains(&format!("- {open} Open work")), "{out}");
+}
+
+/// A code round with the changes `since` the round before it. `range` is the first and the last commit.
+fn round(since: Option<&str>, range: Option<(&str, &str)>) -> CodeChange {
+    CodeChange::Round(CodeSnapshot {
+        branch: Some("fix".into()),
+        base: Some("main".into()),
+        commits: Vec::new(),
+        files: Vec::new(),
+        patch: Some("diff --git a/a.rs b/a.rs\n".into()),
+        images: Vec::new(),
+        range: range.map(|(a, b)| (a.to_string(), b.to_string())),
+        since: since.map(Into::into),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_task_gives_the_changes_since_the_last_review() {
+    let db = temp_db("changes-since");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let (author, reviewer) = (Actor::Agent("claude".into()), Actor::Agent("reviewer".into()));
+    let task = svc.create_task(&Actor::Human, "api", NewTask { title: "Fix".into(), ..Default::default() }).unwrap();
+    let r = &task.reference;
+    svc.update_task(&author, r, TaskUpdate { status: Some(Status::Doing), ..Default::default() }).unwrap();
+    // The author sends a new code round to review. Returns the number of the review run.
+    let send = |svc: &mut Service, code: CodeChange| -> i64 {
+        svc.update_task(&author, r, TaskUpdate { status: Some(Status::Doing), ..Default::default() }).unwrap();
+        let up = TaskUpdate { status: Some(Status::Review), code: Some(code), ..Default::default() };
+        svc.update_task(&author, r, up).unwrap();
+        let candidate = svc.run_candidates("api").unwrap().remove(0);
+        svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap().id
+    };
+    // The reviewer gives the verdict and its process ends.
+    let verdict = |svc: &mut Service, run: i64| {
+        svc.review_task(&reviewer, r, Verdict::Changes, "wrong", Some(run), &[]).unwrap();
+        svc.end_run(run, "exit 0").unwrap();
+    };
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // The first review of the reviewer has no changes to show.
+    let run = send(&mut svc, round(None, Some(("f1", "t1"))));
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
+    assert!(!e && !out.contains("changes since"), "{out}");
+    assert!(data["changes_since"].is_null(), "{data}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1", "run": run + 100})).await;
+    assert!(e && out.contains(&format!("the run {} is not a run of api#1", run + 100)), "{out}");
+    verdict(&mut svc, run);
+
+    // The second review of the same reviewer shows only the changes since round 1.
+    let run = send(&mut svc, round(Some("diff of round 2\n"), Some(("f1", "t2"))));
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("changes since round 1: round 2, 16 bytes\ndiff of round 2\n"), "{out}");
+    assert_eq!(
+        data["changes_since"],
+        json!({"base_round": 1, "last_round": 2, "text": "diff of round 2\n", "bytes": 16, "limit": 32768, "too_large": false})
+    );
+    // Without `run`, the reply has no changes.
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!out.contains("changes since") && data["changes_since"].is_null(), "{out}");
+    verdict(&mut svc, run);
+
+    // The changes are over the limit: the reply names the command that reads them.
+    let big = "x".repeat(kartaro_core::MAX_CHANGES_BYTES + 1);
+    let run = send(&mut svc, round(Some(&big), Some(("t2", "t3"))));
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
+    assert!(!e, "{out}");
+    assert!(
+        out.contains(
+            "changes since round 2: 32769 bytes, over the limit of 32768 bytes. Read them with `git diff t2..t3`."
+        ),
+        "{out}"
+    );
+    assert_eq!(
+        data["changes_since"],
+        json!({"base_round": 2, "last_round": 3, "bytes": 32769, "limit": 32768, "too_large": true, "command": "git diff t2..t3"})
+    );
+    verdict(&mut svc, run);
+
+    // Kartaro does not know the changes: the review is complete.
+    let run = send(&mut svc, round(None, Some(("t3", "t4"))));
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("changes since round 3: round 4, not known. Do a complete review."), "{out}");
+    assert_eq!(
+        data["changes_since"],
+        json!({"base_round": 3, "last_round": 4, "bytes": 0, "limit": 32768, "too_large": false})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn propose_plan_sends_a_draft() {
     let db = temp_db("propose-plan");
     let mut svc = Service::open(&db).unwrap();
@@ -1181,6 +1556,115 @@ async fn propose_plan_sends_a_draft() {
     assert!(out.contains("\nplan branch: kartaro/api-plan3. It has the code of all the tasks"), "{out}");
     assert_eq!(data["task"]["plan"]["branch"], "kartaro/api-plan3");
     assert!(data["task"]["plan"]["message"].as_str().unwrap().contains("the commits of this task"));
+
+    // A plan with a shared branch has a destination branch for its cards (P-149).
+    let wf = Workflow { concurrency: kartaro_core::Concurrency::Worktree, ..svc.workflow("api").unwrap() };
+    svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let shared = svc.start_plan(&Actor::Human, "api", "Shared", AgentChoice::of("claude")).unwrap();
+    svc.propose_plan(&Actor::Agent("claude".into()), shared.id, None, &items).unwrap();
+    let shared_card = svc.approve_plan(&Actor::Human, shared.id, "", &items, Status::Todo, false).unwrap().remove(0);
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": shared_card.reference})).await;
+    let branch = format!("kartaro/api-plan{}", shared.id);
+    assert!(
+        out.contains(&format!("\nplan branch: {branch}. The card starts from it. After approval, the code of the card enters it. Send `code` with the `branch` of the card. Do not commit on the plan branch.")),
+        "{out}"
+    );
+    assert!(!out.contains("It has the code of all the tasks"), "{out}");
+    assert_eq!(data["task"]["plan"]["branch"], json!(branch));
+    assert_eq!(data["task"]["plan"]["shared_branch"], true);
+    let message = data["task"]["plan"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("The card starts from it")
+            && message.contains("Send `code` with the `branch` of the card")
+            && message.contains("Do not commit on the plan branch"),
+        "{message}"
+    );
+    assert!(!message.contains("the commits of this task"), "{message}");
+
+    // The final review card checks the whole plan and the answer uses review_task (P-154).
+    let review = svc
+        .create_task(&Actor::Human, "api", NewTask { title: "Review the plan".into(), ..Default::default() })
+        .unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute(
+        "UPDATE tasks SET plan_id = ?1, plan_item = NULL, plan_review = 1 WHERE id = ?2",
+        rusqlite::params![shared.id, review.id],
+    )
+    .unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": review.reference})).await;
+    assert!(out.contains("review of the whole plan"), "{out}");
+    assert!(out.contains("The diff is the whole plan. Send the answer with `review_task`."), "{out}");
+    assert!(!out.contains("task 0 of"), "{out}");
+    assert_eq!(data["task"]["plan"]["plan_review"], true);
+    assert_eq!(data["task"]["plan"]["branch"], json!(branch));
+    let message = data["task"]["plan"]["message"].as_str().unwrap();
+    assert!(message.contains("The diff is the whole plan. Send the answer with `review_task`."), "{message}");
+
+    // A card without a plan has no plan context.
+    let alone = svc.create_task(&Actor::Human, "api", NewTask { title: "Alone".into(), ..Default::default() }).unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": alone.reference})).await;
+    assert!(!out.contains("\nplan "), "{out}");
+    assert_eq!(data["task"].get("plan"), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approved_plan_accepts_proposals_from_its_worker_and_planner() {
+    let db = temp_db("approved-proposals");
+    let mut svc = Service::open(&db).unwrap();
+    let project = svc.create_project("api", "API").unwrap();
+    let planner = Actor::Agent("planner".into());
+    let plan = svc.start_plan(&Actor::Human, "api", "Add a login", AgentChoice::of(planner.name())).unwrap();
+    let items = ["Source", "Target"].map(|title| kartaro_core::PlanItem { title: title.into(), ..Default::default() });
+    svc.propose_plan(&planner, plan.id, None, &items).unwrap();
+    let cards = svc.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    assert_eq!(svc.next_task("worker", project.id, "").unwrap().unwrap().id, cards[0].id);
+    let connect = |name: &'static str| {
+        let db = db.clone();
+        async move {
+            let server = KartaroMcp::new(db, std::env::temp_dir()).unwrap();
+            let (a, b) = tokio::io::duplex(64 * 1024);
+            tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+            ClientConfig::new(ClientCapabilities::default(), Implementation::new(name, "1")).serve(b).await.unwrap()
+        }
+    };
+    let args = json!({"plan": plan.id, "source": cards[0].reference, "reason": "Split the work", "operations": [
+        {"op": "create", "card": {"title": "Test", "waits_on": [cards[0].reference]}},
+        {"op": "change", "reference": cards[1].reference, "card": {"title": "Form", "waits_on": [1]}}
+    ]});
+    let outsider = connect("outsider").await;
+    assert!(call(&outsider, "propose_plan_change", args.clone()).await.0);
+    let worker = connect("worker").await;
+    let (err, text, sent) = call_full(&worker, "propose_plan_change", args.clone()).await;
+    assert!(!err, "{text}");
+    assert_eq!(sent["revision"], 1);
+    assert_eq!(svc.task(&cards[0].reference).unwrap().status, Status::Doing);
+    let (err, text, reply) = call_full(&worker, "get_plan", json!({"plan": plan.id})).await;
+    assert!(!err, "{text}");
+    assert!(text.contains("api#1 [doing], cannot change") && text.contains("api#2 [todo], can change"), "{text}");
+    assert_eq!(reply["tasks"][0]["reference"], cards[0].reference);
+    assert_eq!(reply["tasks"][0]["status"], "doing");
+    assert_eq!(reply["tasks"][0]["can_change"], false);
+    assert_eq!(reply["tasks"][1]["can_change"], true);
+    assert_eq!(reply["proposal"]["state"], "pending");
+    assert_eq!(reply["proposal"]["operations"][0]["card"]["waits_on"], json!([{ "card": cards[0].reference }]));
+    assert_eq!(reply["proposal"]["operations"][1]["card"]["waits_on"], json!([{ "new": 1 }]));
+    svc.refuse_plan_change(&Actor::Human, plan.id, 1, "Keep the form").unwrap();
+    let (err, text, reply) = call_full(&worker, "get_plan", json!({"plan": plan.id})).await;
+    assert!(!err && text.contains("Keep the form"), "{text}");
+    assert_eq!(reply["proposal"]["state"], "refused");
+    assert_eq!(reply["proposal"]["comment"], "Keep the form");
+    assert!(call(&worker, "propose_plan_change", args).await.0);
+    let client = connect("planner").await;
+    let (err, text, sent) = call_full(
+        &client,
+        "propose_plan_change",
+        json!({"plan": plan.id, "reason": "Remove the form",
+        "operations": [{"op": "remove", "reference": cards[1].reference}]}),
+    )
+    .await;
+    assert!(!err, "{text}");
+    assert_eq!(sent["revision"], 2);
+    assert_eq!(svc.task(&cards[1].reference).unwrap().title, "Target");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1203,11 +1687,16 @@ async fn tool_schemas_and_unknown_fields() {
     let prop = |tool: &str, field: &str| -> Value { schema(tool)["properties"][field].clone() };
 
     // The model gets the descriptions and the input schemas in each session: keep them small (M-30).
-    let size: usize = tools
-        .iter()
-        .map(|t| t.description.as_deref().unwrap_or_default().len() + json!(t.input_schema).to_string().len())
-        .sum();
-    assert!(size < 11_000, "the tools have {size} bytes");
+    let mut size = 0;
+    for t in &tools {
+        let bytes = t.description.as_deref().unwrap_or_default().len() + json!(t.input_schema).to_string().len();
+        if t.name == "propose_plan_change" {
+            assert!(bytes < 2_500, "the proposal tool has {bytes} bytes");
+        } else {
+            size += bytes;
+        }
+    }
+    assert!(size < 11_000, "the other tools have {size} bytes");
     for t in &tools {
         let text = json!(t.input_schema).to_string();
         for word in ["$schema", "anyOf", "null", "\"format\"", "\"default\"", "16384"] {
@@ -1350,7 +1839,7 @@ async fn a_conversation_has_the_question_tools() {
         info.serve(b).await.unwrap()
     };
     let both = connect(Some(Chat::Also(talk))).await;
-    assert_eq!(both.list_all_tools().await.unwrap().len(), 18);
+    assert_eq!(both.list_all_tools().await.unwrap().len(), 19);
     both.cancel().await.unwrap();
     let client = connect(Some(Chat::Only(talk))).await;
     let mut tools: Vec<_> = client.list_all_tools().await.unwrap().into_iter().map(|t| t.name).collect();

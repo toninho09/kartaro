@@ -67,6 +67,8 @@ pub(super) struct Command {
 #[derive(Default)]
 pub(super) struct Log {
     pub items: Vec<Item>,
+    /// The setup of the worktree runs, so the agent did not start.
+    pub preparing: bool,
     /// The commands in the last list of the agent.
     pub commands: Vec<Command>,
     /// The tokens in the context and its size.
@@ -104,6 +106,10 @@ impl Log {
                 self.push(Item::Question { state, questions, answers })
             }
             "update" => self.update(&event["update"]),
+            "worktree_setup" => {
+                self.preparing = event["on"] == true;
+                None
+            }
             "setup" => {
                 self.set_options(text_of(&event["model"]), text_of(&event["effort"]));
                 None
@@ -441,6 +447,15 @@ mod tests {
             log.apply(&json!({"kind": "update", "update": update}));
         }
         log
+    }
+
+    #[test]
+    fn the_worktree_setup_has_a_start_and_an_end() {
+        let mut log = Log::default();
+        for on in [true, false] {
+            assert_eq!(log.apply(&json!({"kind": "worktree_setup", "on": on})), None);
+            assert_eq!(log.preparing, on);
+        }
     }
 
     #[test]

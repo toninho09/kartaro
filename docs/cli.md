@@ -9,7 +9,7 @@ Code: `crates/cli/src/main.rs`, `args.rs` (arguments), `watch.rs`. The binary is
 | `kartaro --timing --bench-scroll` `--bench-poll` | Also print the frame intervals of a scroll and the time of each reload. `scripts/perf.py` uses these flags. |
 | `kartaro --project <key>` | Open the GUI on the board of this project. |
 | `kartaro --theme light\|dark\|system` | Use this theme for this run only. The saved choice in `config.toml` does not change. |
-| `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>] [--activity]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `settings-agents`, `workflow`, `plan` (the dialog of the goal), `plan-page` (the draft that is `ready`), `plan-progress` (the first plan `approved` that is not finished), `plan-timeline` (the chart "Timeline" of that plan), `plan-revert` (the revert dialog of the first plan that can revert), `plans`, `plans-timeline` (the chart of all the plans, with the first one open), `agents`, `costs`, `schedules`, `schedules-month`, `schedules-week`, `schedule`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette` or `terminal` (a new terminal). The targets without a project use the first project. `<task>@<path>` shows the image `path` of the code round large. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
+| `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>] [--activity]` | Save a PNG of the window, then quit. `--open` opens first a dialog or a view: a task (`api#3`), `new-card`, `settings`, `settings-agents`, `workflow`, `plan` (the dialog of the goal), `plan-page` (the draft that is `ready`), `plan-page-graph` (its graph "Graph"), `plan-approval` (the budget dialog before approval), `plan-progress` (the first plan `approved` that is not finished), `plan-timeline` (the chart "Timeline" of that plan), `plan-graph` (the graph "Graph" of that plan), `plan-change` (the change proposal of an approved plan with one), `plan-change-request` (the dialog to ask for changes to an approved plan), `plan-change-working` (an approved plan with a change request at work), `plan-change-error` (an approved plan with a failed approval of its change proposal), `plan-revert` (the revert dialog of the first plan that can revert), `plans`, `plans-timeline` (the chart of all the plans, with the first one open), `agents`, `costs`, `schedules`, `schedules-month`, `schedules-week`, `schedule`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette` or `terminal` (a new terminal). The targets without a project use the first project. `<task>@<path>` shows the image `path` of the code round large. `--select` selects tasks first, for example `api#1,api#2`. `--group` groups the board by `priority`, `owner` or `tag`. `--filter` puts text in the filter box. Only in builds with the `screenshot` feature. |
 | `kartaro mcp` | Run the MCP server on stdio. Agents start this. At start, it removes the events above the limit of 5,000, as the GUI does. |
 | `kartaro add <title> [options]` | Add a task as the human. |
 | `kartaro project add <key> [--name <name>] [--no-link] [--autonomy off\|assisted\|auto]` | Create a project and link the current repo in one transaction. `--no-link` does not link the repo. `--autonomy` selects how much the agents do (P-84), default `off`. |
@@ -70,7 +70,7 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 ## `code`
 
-`kartaro code <id> (--commits <sha>... | --branch <b> --base <base>)` sends a code round of the task from the git repo of the current folder, as the human (M-21, P-25). It prints the task line. The round also keeps a copy of each image of the commits (M-22). The rules of the snapshot are in [mcp.md](mcp.md#code).
+`kartaro code <id> (--commits <sha>... | --branch <b> [--base <base>])` sends a code round of the task from the git repo of the current folder, as the human (M-21, P-25). It prints the task line. The branch that Kartaro made for the task needs no `--base` (P-155). The round also keeps a copy of each image of the commits (M-22). The rules of the snapshot are in [mcp.md](mcp.md#code).
 
 ## `watch`
 
@@ -148,7 +148,7 @@ top cards
   checkout#23  Changelog draft for week 49  2h 13m · 249k in · 88k out · 2.0M cache · $1.82+
 ```
 
-The last section, `quality`, has one line for each agent and model with approved cards (P-66), for example `claude opus  7 of 9 approved the first time · 3 back from review · 1 failed check · $1.20 per card`.
+The last section, `quality`, has one line for each agent and model that worked on approved cards (P-66, P-d20261229), for example `claude opus  9 cards · 7 of 9 approved the first time · 3 back from review · 1 failed check · $1.00 per card · $4.80/hour`. The costs have only the runs of that agent and model, with its reviews.
 
 A `+` after a number shows that some conversations have no value (an agent CLI that gives no tokens).
 

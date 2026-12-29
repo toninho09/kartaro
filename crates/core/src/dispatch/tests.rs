@@ -77,8 +77,8 @@ fn a_run_waits_for_the_usage_limit_of_its_agent() {
 
     // The human starts it now, before the reset. An agent cannot.
     assert!(svc.wait_for_limit(run.id, again.started_at, until).unwrap());
-    assert!(svc.retry_run(&Actor::Agent("claude".into()), run.id, false).is_err());
-    svc.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert!(svc.retry_run(&Actor::Agent("claude".into()), run.id, None).is_err());
+    svc.retry_run(&Actor::Human, run.id, None).unwrap();
     assert_eq!(start(&mut svc).id, run.id);
 
     // A run in a worktree has its own folder, so its slot is free.
@@ -192,7 +192,7 @@ fn the_reserve_agent_continues_a_run_at_its_limit() {
     assert_eq!((c.rule, c.choice.agent.as_str()), (crate::RuleKind::Review, "codex"));
     assert!(c.from.is_none() && c.replaces.is_some());
     let review = start_next(&mut svc, &config, &dir, "s3");
-    svc.review_task(&codex, "api#1", crate::Verdict::Changes, "fix", None).unwrap();
+    svc.review_task(&codex, "api#1", crate::Verdict::Changes, "fix", None, &[]).unwrap();
     end_session(&mut svc, &review, "s3");
     svc.settle_runs(|_| false).unwrap();
     move_card(&mut svc, &Actor::Human, crate::Status::Todo);
@@ -286,6 +286,40 @@ fn the_reserve_agent_keeps_the_slot_and_the_budget() {
     svc.set_workflow(&Actor::Human, "api", crate::Workflow { card_tokens: 10, ..wf }).unwrap();
     let blocked = queue(&svc, "api", &config).unwrap().remove(0).blocked.unwrap();
     assert!(blocked.starts_with("card budget"), "{blocked}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn custom_review_and_changes_prompts_get_the_instruction_of_kartaro_once() {
+    use crate::prompts::PromptKind;
+    use crate::prompts::custom_instruction;
+    let (dir, mut svc, wf, config) = with_reserve("custom-instruction", Concurrency::Sequential);
+    svc.set_project_instructions(&Actor::Human, "api", "Keep it short.").unwrap();
+    let custom = "My own check of {ref}\n\n{project_instructions}";
+    let rule = crate::Rule { prompt: custom.into(), ..wf.review.clone() };
+    svc.set_workflow(&Actor::Human, "api", crate::Workflow { review: rule, ..wf }).unwrap();
+    add_card(&mut svc);
+    move_card(&mut svc, &Actor::Human, crate::Status::Review);
+    let c = queue(&svc, "api", &config).unwrap().remove(0);
+    assert_eq!(c.rule, crate::RuleKind::Review);
+    let run = svc.claim_run(&c, &config).unwrap().unwrap();
+    let prompt = run_prompt(&svc, &config, &run, &c, false).unwrap();
+    let instruction = custom_instruction(PromptKind::Review).unwrap();
+    assert!(prompt.starts_with("My own check of api#1\n\nInstructions of the project:\nKeep it short."), "{prompt}");
+    assert_eq!(prompt.matches(instruction).count(), 1, "{prompt}");
+    assert!(prompt.ends_with(&format!("\n\n{instruction}")), "{prompt}");
+
+    // The changes prompt gets its instruction too, unless the text has it already.
+    let changes = custom_instruction(PromptKind::Changes).unwrap();
+    let mut changes_run = run;
+    changes_run.rule = crate::RuleKind::Changes;
+    changes_run.prompt = "Handle {ref}".into();
+    let prompt = run_prompt(&svc, &config, &changes_run, &c, false).unwrap();
+    assert!(prompt.starts_with("Handle api#1"), "{prompt}");
+    assert_eq!(prompt.matches(changes).count(), 1, "{prompt}");
+    changes_run.prompt = format!("Handle {{ref}}\n\n{changes}");
+    let prompt = run_prompt(&svc, &config, &changes_run, &c, false).unwrap();
+    assert_eq!(prompt.matches(changes).count(), 1, "{prompt}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -652,5 +686,60 @@ fn two_starts_run_the_setup_of_a_worktree_one_time() {
     let held = std::fs::File::open(runs_dir(&dir).join(format!("setup-{name}.lock"))).unwrap();
     held.lock().unwrap();
     assert!(start(true).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_approved_plan_request_starts_or_resumes_its_agent() {
+    const AGENT: &str = r#"while IFS= read -r line; do
+  id=${line#*\"id\":}; id=${id%%,*}
+  case "$line" in
+    *'"initialize"'*) echo "{\"id\":$id,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{\"sessionCapabilities\":{\"resume\":{}}}}}" ;;
+    *'"session/new"'*) echo new >> calls; echo "{\"id\":$id,\"result\":{\"sessionId\":\"planner\"}}" ;;
+    *'"session/resume"'*) echo resume >> calls; echo "{\"id\":$id,\"result\":{}}" ;;
+    *'"session/prompt"'*'Check the plan'*) echo prompt >> calls; echo "{\"id\":$id,\"result\":{\"stopReason\":\"end_turn\"}}" ;;
+  esac
+done
+"#;
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-change-dispatch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("agent.sh"), AGENT).unwrap();
+    let mut config = Config::default();
+    let acp = format!("/bin/sh {}", dir.join("agent.sh").display());
+    config.agent_commands.insert("pi".into(), crate::config::AgentCommands { acp, ..Default::default() });
+    let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let dispatcher = Dispatcher::new(dir.clone(), "true".into(), false, None);
+    let choice = AgentChoice::of("pi");
+    let plan = svc.start_plan(&Actor::Human, "api", "Goal", choice.clone()).unwrap().id;
+    let chat = svc.open_chat("api", &choice, "Goal", &dir).unwrap();
+    let actor = Actor::agent("pi").unwrap();
+    let chat_plan = svc.start_chat_plan(&actor, chat, "Chat goal").unwrap().id;
+    svc.save_talk_id(chat, "planner").unwrap();
+    let items = [crate::plan::PlanItem { title: "Keep this card".into(), ..Default::default() }];
+    for id in [plan, chat_plan] {
+        svc.propose_plan(&actor, id, None, &items).unwrap();
+        svc.approve_plan(&Actor::Human, id, "", &items, crate::Status::Todo, false).unwrap();
+    }
+    svc.end_talk(chat).unwrap();
+    let ended = svc.session(chat).unwrap();
+    session::finish(&mut svc, &Stores::from_env(), &ended, Some(crate::now())).unwrap();
+    for (id, owner) in
+        [(plan, SessionOwner::Plan(plan)), (plan, SessionOwner::Plan(plan)), (chat_plan, SessionOwner::Chat(chat))]
+    {
+        svc.request_plan_change(&Actor::Human, id, "Check the plan").unwrap();
+        dispatcher.start_plan_changes(&mut svc, &config, "api").unwrap();
+        let request = svc.plan_change_request(id).unwrap().unwrap();
+        assert_eq!(request.state, crate::PlanChangeRequestState::Running, "{request:?}");
+        let session = svc.last_session(owner).unwrap().unwrap();
+        exec_talk_with(&mut svc, &dir, session.id, Duration::from_millis(10)).unwrap();
+        let request = svc.plan_change_request(id).unwrap().unwrap();
+        assert_eq!(request.state, crate::PlanChangeRequestState::Failed, "{request:?}");
+        assert!(request.error.contains("without a proposal"), "{request:?}");
+    }
+    assert_eq!(std::fs::read_to_string(dir.join("calls")).unwrap(), "new\nprompt\nresume\nprompt\nresume\nprompt\n");
     let _ = std::fs::remove_dir_all(&dir);
 }

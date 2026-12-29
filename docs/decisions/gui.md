@@ -1313,3 +1313,27 @@
 - **Decision**: Each attachment has "Open" and "Show in folder". A click on its thumbnail also opens it. "Open" gives the file to the app of the system, and is only on the file types in `OPEN_TYPES`: images, PDF, text, documents, sound and video.
 - **Reason**: Request of the human (2026-12-27): the dialog showed the attachments, but the human could not open them. An agent can attach a file of any type, so a type that can start a program (for example `.desktop`, `.command`, `.exe`) does not open with one click.
 - **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md). There is no "Download": "Show in folder" gives the file, with its name in `files/`. Code: `crates/gui/src/app/detail/attachments.rs`.
+
+## G-197 — Favorite models in the lists of the agent picker
+
+- **Date**: 2026-12-28
+- **Status**: Accepted
+- **Decision**: Each row of the model list of the agent picker has a star. The favorites are for each CLI and live in `config.toml` in `[agent_defaults.<cli>]` as `favorite_models`. The favorites come first, in the order of the list of the CLI. A favorite that the CLI does not list stays hidden in the list and stays in `config.toml`. All the lists of the picker have the star: Settings, card, workflow, plan, schedules and chats.
+- **Reason**: Request of the human (2026-12-28): the human uses some models more than the others.
+- **Consequence**: See [gui/settings.md](../gui/settings.md). Code: `crates/gui/src/app/agent_picker.rs`, `crates/core/src/config/agents.rs`.
+
+## G-198 — The graph view of a plan
+
+- **Date**: 2026-12-28
+- **Status**: Accepted
+- **Decision**: The progress page of a plan has the selector "Stages | Timeline | Graph". The graph is a component that receives ready nodes and lines and does not know the plans. It uses `PlanGraph` for the columns, the lines and the chain of each card. Nodes have a fixed width and height and stand in columns and rows. Curved lines go behind the nodes, from the right middle of the origin to the left middle of the destination. A line is green when the origin is finished, else gray. A click opens the card. The pointer on a node highlights its complete chain before and after and makes the rest faint.
+- **Reason**: Request of the human (2026-12-28): the human needs to see the dependencies of the cards of a plan.
+- **Consequence**: See [gui/agents.md](../gui/agents.md). Code: `crates/gui/src/app/plan/graph.rs`, `crates/core/src/plan_graph.rs`.
+
+## G-199 — The graph view of a draft
+
+- **Date**: 2026-12-28
+- **Status**: Accepted
+- **Decision**: The page of a draft has the selector "Stages | Graph" above the stages, and the panel shows in both views. The selector and its selection are only in memory, and "Stages" is the default. The selector does not show while the agent makes the plan or when the plan failed. The graph of a draft uses `PlanGraph::from_draft` with the draft on the screen, and it shows only the cards of the draft. A card left out keeps a node, has a faint node, a title with a line through it and no lines. All lines are gray. A node shows the number of the card and "New" or "Changed", its title on one line, and its member and priority. A click selects the card and opens the "Card" tab. The arrows select a node and scroll to it. The checkbox and "Add a card" show only in "Stages". A draft with no cards shows a short text.
+- **Reason**: Request of the human (2026-12-28): the human wants to see the dependencies before creating the cards, to find a wrong order in the draft.
+- **Consequence**: See [gui/agents.md](../gui/agents.md). Code: `crates/gui/src/app/plan/page.rs`, `crates/gui/src/app/plan/graph.rs`, `crates/core/src/plan_graph.rs`. Target `--open plan-page-graph`.

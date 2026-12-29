@@ -35,7 +35,7 @@ All the text that you read stays in your context. Find the place first, then rea
 - Do not read a full file of more than 300 lines. Find the line with `grep -n`, then read that range. This applies to `cat` and `sed` too.
 - Do not print many large files in one command.
 - In `docs/`, read the index, then only the file of your area.
-- In `docs/decisions/`, find the ID with `grep`. To add a decision, read only the end of the file.
+- In `docs/decisions/`, the old decisions are in the group files: find the ID with `grep` and read only the part that you need. Add each new decision in its own file `docs/decisions/<ID>.md`.
 - For a diff, start with `git diff --stat`, then read one file at a time. A review still reads the full diff.
 - These limits are for text that you do not need. Read more when the change needs it.
 
@@ -61,7 +61,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/config.rs` | `config.toml`. `config/gui.rs` has the `[gui]` section, `config/agents.rs` the agent CLIs. `prompts.rs` has the default prompts. |
 | `crates/cli/src/main.rs` | CLI commands. `args.rs` has their arguments, `watch.rs` has `kartaro watch`. |
 | `packaging/`, `scripts/package-*.sh` | The files of a release for each OS: the archives, the AppImage, the Windows installer, `Kartaro.app` and the Homebrew cask (`docs/development.md`). |
-| `crates/core/src/plan.rs`, `service_plan.rs` | Plan with an agent: the draft of the cards. |
+| `crates/core/src/plan.rs`, `service_plan.rs`, `plan_graph.rs` | Plan with an agent: the draft of the cards. `plan_graph.rs`: columns, lines and chains of the dependency graph. |
 | `crates/core/src/session.rs`, `service_session.rs` | The conversations of the agent CLIs, to continue an agent. |
 | `crates/core/src/models.rs` | The models and the profiles that the agent CLIs know. |
 | `crates/core/src/usage.rs` | The time, tokens and cost of the agents. |
@@ -79,6 +79,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/service_chat.rs` | The conversations of a project, with no card. |
 | `crates/core/src/first_commit.rs` | The git state of a folder and its first commit, for a new project. |
 | `crates/core/src/merge.rs`, `service_merge.rs`, `service_revert.rs` | Merge of the branch of a card and its revert. `revert.rs` has the git code of the revert. `service_queue.rs` has the merge queue, `dispatch/merges.rs` its process. |
+| `crates/core/src/service_check.rs`, `dispatch/checks.rs` | The check of a card after its move to `review`, and its process. |
 | `crates/core/src/alert.rs`, `service_alert.rs`, `dispatch/alerts.rs` | The external alerts: the command, the queue and the process that sends. |
 | `crates/core/src/integrations/`, `http.rs`, `secrets.rs` | Telegram, Slack and ntfy, their HTTP client and `secrets.toml`. `crates/gui/src/app/settings/integrations.rs` is the page, with one file for each form. |
 | `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`. The issues. `crates/gui/src/app/issues.rs` is their dialog. |
@@ -87,7 +88,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/service_digest.rs`, `crates/gui/src/app/away.rs` | "While you were away". |
 | `<file>/tests.rs`, `crates/*/tests/` | Unit tests of a file with many tests (else they are at its end), integration tests. |
 | `docs/` | Documentation. `gui.md` and `business-rules.md` are indexes of the files in `docs/gui/` and `docs/business-rules/`. `docs/pending.md` lists open work. |
-| `docs/decisions/` | Decisions with dates, by group. |
+| `docs/decisions/` | Decisions with dates. The old decisions are in group files. Each new decision is in its own file `<ID>.md` (`make decisions` lists them, `scripts/decisions.sh` checks them). |
 
 Read the doc for the area before you change it. Start at `docs/business-rules.md` or `docs/gui.md` (indexes), `docs/mcp.md` or `docs/data-model.md`, and read only the part for your area.
 
@@ -100,7 +101,7 @@ Read the doc for the area before you change it. Start at `docs/business-rules.md
 5. Do not decide a business rule yourself. If a task needs a rule that `docs/` does not give, ask the human.
 6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
 7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
-8. When you make a decision, add it to `docs/decisions/` with the date. When you add open work, update `docs/pending.md`. When you finish it, move it to `docs/pending-done.md`.
+8. When you make a decision, add it to its own file `docs/decisions/<ID>.md` with the date, status, decision, reason and consequence. The ID uses the group prefix and the card number (for example `P-c141`); a second decision of the same group in the same card adds `-2` (for example `P-c141-2`). With no card, the ID uses the date (for example `P-d20261229`). Do not edit the old group files or the old table. Use `make decisions` to list the new decisions. When you add open work, update `docs/pending.md`. When you finish it, move it to `docs/pending-done.md`.
 9. When you change behaviour, update the doc for that area in `docs/` in the same change.
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.
@@ -108,10 +109,19 @@ Read the doc for the area before you change it. Start at `docs/business-rules.md
 13. When you find an improvement that the task does not ask for, do not implement it. Suggest it as a next step in your final message.
 14. Windows is not a priority. Test on Windows (`docs/windows-vm.md`) only when the `windows` job on GitHub fails or the user asks for it.
 
+## Test databases
+
+NEVER use the real board to test or to try a change. The default data folder is `~/.kartaro`.
+
+- Before each manual run of the binary that you build (GUI, CLI or `kartaro mcp`), set a new data folder: `KARTARO_HOME=$(mktemp -d) target/debug/kartaro ...`.
+- An agent that Kartaro starts can have `KARTARO_HOME` of the real board, also in a worktree. Always set your own value.
+- In automatic tests, use a temporary folder for each test. Do not use the `KARTARO_HOME` of the environment.
+- The MCP tools `mcp__kartaro__*` of your session use the real board. Use them only for your work on the card, not to test a change.
+- `make seed`, `make run` and `make shot` use `/tmp/kartaro-dev-<folder name>`. Each checkout has its own board.
+
 ## Traps
 
 - The toolchain is `stable`. GPUI 0.3.0 needs Rust 1.101 or later. If the build does not find `str::trim_prefix`, run `rustup update stable`.
-- For manual runs, set `KARTARO_HOME` (the Makefile uses `/tmp/kartaro-dev`). Without it, you change the user's real board in `~/.kartaro`.
 - An agent that Kartaro starts has its variables. Run the tests without them: `env -u KARTARO_HOME -u KARTARO_TALK -u KARTARO_MEMBER make check`.
 - A GPUI build uses about 5 GB of disk. Check free space before `make release`.
 - `gpui_platform` needs the `font-kit` feature. Without it GPUI uses `NoopTextSystem` and the window shows no text.

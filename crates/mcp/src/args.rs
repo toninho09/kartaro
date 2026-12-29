@@ -131,6 +131,16 @@ pub struct IdArg {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct DetailArgs {
+    /// The task reference, for example `api#12`. The argument name is `id`.
+    #[serde(alias = "task")]
+    pub id: String,
+    /// Your run number.
+    pub run: Option<i64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct LogArgs {
     #[serde(alias = "task")]
     pub id: String,
@@ -197,6 +207,86 @@ pub struct PlanTaskArg {
     /// The exact reviewers of this task: names of reviewers of the project and of members. Absent: the task
     /// follows the project. Empty: no agent reviews it.
     pub reviewers: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ProposePlanChangeArgs {
+    pub plan: i64,
+    /// The reference of the card you work on. Only the planner can omit it.
+    pub source: Option<String>,
+    pub reason: String,
+    pub operations: Vec<PlanChangeOpArg>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlanChangeOpArg {
+    Change { reference: String, card: PlanChangeCardArg },
+    Remove { reference: String },
+    Create { card: PlanChangeCardArg },
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanChangeCardArg {
+    pub title: String,
+    pub description: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub steps: Option<Vec<String>>,
+    /// P0 to P3. Omit for no priority.
+    pub priority: Option<String>,
+    /// A card reference or a position among create operations, from 1.
+    #[schemars(schema_with = "plan_change_dependencies")]
+    pub waits_on: Option<Vec<PlanChangeDependencyArg>>,
+    pub member: Option<String>,
+    pub reviewers: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum PlanChangeDependencyArg {
+    Card(String),
+    New(usize),
+}
+
+fn plan_change_dependencies(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "array", "items": {"type": ["string", "integer"]}})
+}
+
+impl PlanChangeCardArg {
+    pub(super) fn into_card(self, svc: &Service, plan: i64) -> Result<kartaro_core::PlanChangeCard, Error> {
+        use kartaro_core::PlanChangeDependency;
+        Ok(kartaro_core::PlanChangeCard {
+            title: self.title,
+            description: self.description.unwrap_or_default(),
+            tags: self.tags.unwrap_or_default(),
+            steps: self.steps.unwrap_or_default(),
+            priority: self.priority.as_deref().map(parse_priority).transpose()?,
+            waits_on: self
+                .waits_on
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| match d {
+                    PlanChangeDependencyArg::Card(reference) => PlanChangeDependency::Card(reference),
+                    PlanChangeDependencyArg::New(position) => PlanChangeDependency::New(position),
+                })
+                .collect(),
+            member: self.member.as_deref().map(|name| svc.plan_member(plan, name)).transpose()?,
+            reviewers: self.reviewers.as_deref().map(|names| svc.plan_reviewers(plan, names)).transpose()?,
+        })
+    }
+}
+
+impl PlanChangeOpArg {
+    pub(super) fn into_operation(self, svc: &Service, plan: i64) -> Result<kartaro_core::PlanChangeOp, Error> {
+        use kartaro_core::PlanChangeOp;
+        Ok(match self {
+            Self::Change { reference, card } => PlanChangeOp::Change { reference, card: card.into_card(svc, plan)? },
+            Self::Remove { reference } => PlanChangeOp::Remove { reference },
+            Self::Create { card } => PlanChangeOp::Create { card: card.into_card(svc, plan)? },
+        })
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -277,7 +367,7 @@ pub struct UpdateArgs {
     /// The content of the attachments of an agent in a sandbox (M-41). Only the relay gives it.
     #[schemars(skip)]
     pub files: Option<Vec<FileArg>>,
-    /// The code for the review: `commits`, or `branch` with `base`, or `none: true`.
+    /// The code for the review: `commits`, or `branch`, or `none: true`.
     pub code: Option<CodeArg>,
     /// The comment IDs of the line notes that you solved.
     pub resolve_notes: Option<Vec<i64>>,
@@ -303,17 +393,17 @@ impl FileArg {
     }
 }
 
-/// The code of a task: give `commits`, or `branch` with `base`, or `none: true`.
+/// The code of a task: give `commits`, or `branch`, or `none: true`.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeArg {
-    /// The SHAs of this task only. Use it when the branch has other work.
+    /// All the SHAs of this task, also those of earlier rounds, and no others. Use it when the branch has other work.
     #[schemars(length(min = 1))]
     pub commits: Option<Vec<String>>,
-    /// A branch with only the work of this task after `base`.
+    /// A branch with only the work of this task after its base.
     #[schemars(length(min = 1))]
     pub branch: Option<String>,
-    /// For example `main`.
+    /// The branch where the work started. Not necessary for the branch that Kartaro made for the task.
     #[schemars(length(min = 1))]
     pub base: Option<String>,
     /// The task has no code (docs, research).
@@ -321,17 +411,62 @@ pub struct CodeArg {
 }
 
 impl CodeArg {
-    /// The spec to read, or `None` for `none: true`. Exactly one form is allowed.
-    pub(super) fn spec(self) -> Result<Option<CodeSpec>, Error> {
+    /// The spec to read, or `None` for `none: true`. Exactly one form is allowed. The second value tells
+    /// the agent that Kartaro used a different base (P-155).
+    pub(super) fn spec(self, svc: &Service, id: &str) -> Result<(Option<CodeSpec>, Option<String>), Error> {
         let none = self.none == Some(true);
         match (self.commits, self.branch, none) {
-            (Some(commits), None, false) if self.base.is_none() => Ok(Some(CodeSpec::Commits(commits))),
-            (None, Some(branch), false) => match self.base {
-                Some(base) => Ok(Some(CodeSpec::Branch { branch, base })),
-                None => Err(Error::Invalid("code with a branch needs base, for example main".into())),
-            },
-            (None, None, true) if self.base.is_none() => Ok(None),
+            (Some(commits), None, false) if self.base.is_none() => Ok((Some(CodeSpec::Commits(commits)), None)),
+            (None, Some(branch), false) => {
+                let (spec, notice) = svc.branch_code(id, branch, self.base)?;
+                Ok((Some(spec), notice))
+            }
+            (None, None, true) if self.base.is_none() => Ok((None, None)),
             _ => Err(Error::Invalid("give code as commits, or branch and base, or none: true".into())),
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SeverityArg {
+    Blocker,
+    Major,
+    Minor,
+}
+
+impl From<SeverityArg> for Severity {
+    fn from(s: SeverityArg) -> Self {
+        match s {
+            SeverityArg::Blocker => Severity::Blocker,
+            SeverityArg::Major => Severity::Major,
+            SeverityArg::Minor => Severity::Minor,
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PointArg {
+    #[schemars(length(min = 1))]
+    pub file: String,
+    #[schemars(range(min = 1))]
+    pub line: i64,
+    #[schemars(range(min = 1))]
+    pub end_line: Option<i64>,
+    pub severity: SeverityArg,
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
+    pub text: String,
+}
+
+impl From<PointArg> for ReviewPoint {
+    fn from(p: PointArg) -> Self {
+        ReviewPoint {
+            file: p.file,
+            line: u32::try_from(p.line).unwrap_or(0),
+            end_line: p.end_line.map(|v| u32::try_from(v).unwrap_or(0)),
+            severity: p.severity.into(),
+            text: p.text,
         }
     }
 }
@@ -342,9 +477,10 @@ pub struct ReviewArgs {
     #[serde(alias = "task")]
     pub id: String,
     pub verdict: VerdictArg,
-    /// The result of the review. For each problem, give the file, the line and what to change.
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub comment: String,
+    #[schemars(length(max = MAX_NOTES))]
+    pub points: Option<Vec<PointArg>>,
     /// The number of your run, from your prompt. Necessary when the card has more than one reviewer at work.
     pub run: Option<i64>,
 }

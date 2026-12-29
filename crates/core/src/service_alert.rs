@@ -366,6 +366,8 @@ impl Service {
             AlertKind::AgentFailed => Ok(self.failed_runs()?.iter().any(|f| f.key == queued.key)),
             AlertKind::CardStopped => Ok(self.stopped_cards()?.iter().any(|f| f.key == queued.key)),
             AlertKind::DayBudget => Ok(self.spent_budgets()?.iter().any(|f| f.key == queued.key)),
+            AlertKind::PlanBudget => Ok(self.spent_plan_budgets()?.iter().any(|f| f.key == queued.key)),
+            AlertKind::PlanChange => Ok(self.pending_plan_changes()?.iter().any(|f| f.key == queued.key)),
             AlertKind::UsageLimit => Ok(self.usage_limits()?.iter().any(|f| f.key == queued.key)),
             AlertKind::AgentWaiting => Ok(self.waiting_talks()?.iter().any(|f| f.key == queued.key)),
             AlertKind::PlanReady | AlertKind::PlanFailed => Ok(self.plan_states()?.iter().any(|f| f.key == queued.key)),
@@ -391,6 +393,8 @@ impl Service {
         let mut states = self.failed_runs()?;
         states.extend(self.stopped_cards()?);
         states.extend(self.spent_budgets()?);
+        states.extend(self.spent_plan_budgets()?);
+        states.extend(self.pending_plan_changes()?);
         states.extend(self.usage_limits()?);
         states.extend(self.waiting_talks()?);
         states.extend(self.plan_states()?);
@@ -459,6 +463,10 @@ impl Service {
                     body: notice::PLAN_NOT_MERGED.1.into(),
                     mark: 0,
                 }),
+                // The end of the check makes the card ready for the review (P-d20261229-2).
+                ("check.passed", Some(t)) if t.status == Status::Review => {
+                    moves.insert(t.id, (ev, t));
+                }
                 ("task.moved", Some(t)) => {
                     moves.insert(t.id, (ev, t));
                 }
@@ -468,6 +476,8 @@ impl Service {
         for (ev, t) in moves.into_values() {
             let kind = match t.status {
                 Status::AwaitingHuman => AlertKind::Question,
+                // The alert waits for the check. `stopped_cards` tells when Kartaro cannot run it.
+                Status::Review if matches!(t.check, Some(RoundCheck::Pending | RoundCheck::Error(_))) => continue,
                 Status::Review if !self.reviews_itself(&t)? => AlertKind::Review,
                 _ => continue,
             };
@@ -554,6 +564,51 @@ impl Service {
             project,
         });
         Ok(found.collect())
+    }
+
+    /// The active plan budget notices for the local GUI.
+    pub fn plan_budget_notices(&self) -> Result<Vec<(String, String, String)>, Error> {
+        Ok(self.spent_plan_budgets()?.into_iter().map(|f| (f.key, f.title, f.body)).collect())
+    }
+
+    fn pending_plan_changes(&self) -> Result<Vec<Found>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT c.plan_id, c.revision, p.key, c.reason, t.id FROM plan_changes c JOIN plans l ON l.id = c.plan_id
+             JOIN projects p ON p.id = l.project_id LEFT JOIN tasks t ON t.id = c.source_id
+             AND t.plan_id = l.id AND c.source = p.key || '#' || t.number
+             WHERE c.state = 'pending' AND l.archived_at IS NULL AND p.archived = 0 ORDER BY c.plan_id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let (plan, revision, project): (i64, i64, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
+            Ok(Found {
+                key: format!("plan_change:{plan}:{revision}"),
+                kind: AlertKind::PlanChange,
+                title: notice::plan_change_title(&project, plan),
+                body: r.get(3)?,
+                mark: revision,
+                task_id: r.get(4)?,
+                project,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    fn spent_plan_budgets(&self) -> Result<Vec<Found>, Error> {
+        let mut found = Vec::new();
+        for project in self.list_projects()? {
+            for hold in service_session::plan_budget_holds(&self.conn, project.id)? {
+                found.push(Found {
+                    key: format!("plan_budget:{}:{}:{}", hold.plan, hold.unit, hold.limit),
+                    kind: AlertKind::PlanBudget,
+                    title: notice::plan_budget_title(&project.key, hold.plan),
+                    body: hold.reason,
+                    mark: 0,
+                    task_id: None,
+                    project: project.key.clone(),
+                });
+            }
+        }
+        Ok(found)
     }
 
     /// The runs that wait for the end of a usage limit (P-56). One CLI and one time are one limit.

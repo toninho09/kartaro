@@ -3,7 +3,7 @@
 //! `integrations`, `agents`, `budget`, `server` (Git server), `sandbox`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `team`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 
 mod agents;
-mod budget;
+pub(in crate::app) mod budget;
 mod general;
 mod integrations;
 pub(super) use integrations::Calls;

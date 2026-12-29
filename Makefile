@@ -5,12 +5,13 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 # Data folder for manual runs. It keeps your real board (~/.kartaro) safe.
-KHOME ?= /tmp/kartaro-dev
+# One test board for each checkout.
+KHOME ?= /tmp/kartaro-dev-$(notdir $(CURDIR))
 # Number of tasks for `make seed`.
 N ?= 5000
 
 CARGO_SHORT := --quiet --message-format short
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean
+.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -94,6 +95,9 @@ ONLY ?=
 docs-shots: ## Make the screenshots in docs/images and landingpage from sample data (ONLY="board task-dark" makes only those images)
 	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) $(X11) scripts/docs-shots.sh target/debug/kartaro docs/images $(ONLY)
 	@scripts/landing-images.sh
+
+decisions: ## List the new decisions in docs/decisions (one file for each)
+	@scripts/decisions.sh
 
 landing-images: ## Copy the screenshots of docs/images that the landing page uses
 	@scripts/landing-images.sh

@@ -10,12 +10,12 @@ use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::{Change, DraftItem, can_wait, remove_item, swap_items};
-use kartaro_core::{CardReviewers, Plan, PlanItem};
+use kartaro_core::{Actor, CardReviewers, Plan, PlanItem, Workflow};
 
 use super::super::board::pill;
 use super::super::members::warning_line;
 use super::super::reviewer_picker::{choice_line, missing_reviewers, summary, warning_text};
-use super::super::{KartaroApp, priority_bars, section_label};
+use super::super::{KartaroApp, Scope, priority_bars, section_label};
 use super::page::{ItemInputs, PlanTab};
 use crate::theme;
 use crate::theme::px;
@@ -345,9 +345,41 @@ impl KartaroApp {
     }
 
     /// Takes the choice of the picker for the selected card.
-    pub(in crate::app) fn set_plan_reviewers(&mut self, choice: Option<CardReviewers>, cx: &mut Context<Self>) {
+    pub(in crate::app) fn set_draft_card_reviewers(&mut self, choice: Option<CardReviewers>, cx: &mut Context<Self>) {
         let Some(i) = self.plan_page.as_ref().map(|p| p.selected) else { return };
         self.change_plan_item(cx, i, |d| d.item.reviewers = choice);
+    }
+
+    /// Shows the reviewers of the final review of the plan (P-154).
+    pub(in crate::app) fn render_plan_final_reviewers(
+        &self,
+        project: &str,
+        workflow: &Workflow,
+        choice: Option<&CardReviewers>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let team: Vec<_> = self.team_of(project).into_iter().cloned().collect();
+        self.plan_final_reviewer_picker.update(cx, |p, _| p.sync(project, workflow, choice));
+        let name_of = |id| self.member_of(id).map(|m| m.name.clone());
+        let warnings = missing_reviewers(workflow, &team, choice, name_of).into_iter().map(warning_line);
+        v_flex()
+            .flex_none()
+            .gap_1()
+            .child(self.plan_final_reviewer_picker.clone())
+            .children(warnings)
+            .into_any_element()
+    }
+
+    /// Saves the reviewers of the final review of the open plan (P-154).
+    pub(in crate::app) fn set_plan_final_reviewers(&mut self, choice: Option<CardReviewers>, cx: &mut Context<Self>) {
+        let id = self.plan_page.as_ref().map(|p| p.id).or_else(|| {
+            let view = self.plans_view?;
+            (self.scope == Some(Scope::Project(view.project))).then_some(view.open).flatten()
+        });
+        let Some(id) = id else { return };
+        if self.write(cx, |svc| svc.set_plan_reviewers(&Actor::Human, id, choice.as_ref())) {
+            self.notice("Final reviewers saved", cx);
+        }
     }
 
     /// Copies the reviewers of the selected card to all the cards that are not left out.
@@ -470,7 +502,7 @@ fn lines(item: &PlanItem, all: &[PlanItem]) -> Vec<String> {
 }
 
 /// The lines that are only in `before`, then the lines that are only in `after`.
-fn diff_lines(before: &[String], after: &[String], cx: &gpui::App) -> AnyElement {
+pub(super) fn diff_lines(before: &[String], after: &[String], cx: &gpui::App) -> AnyElement {
     let row = |sign: &'static str, text: &String, color: Hsla| {
         h_flex()
             .items_start()

@@ -16,7 +16,11 @@ use crate::theme::px;
 /// The size of the code of a card and the result of its check, for example `+24 −6 · check passed`.
 fn code_text(t: &Task) -> String {
     let Some((added, removed)) = t.code_stat else { return "No code".into() };
-    let check = if t.checked { " · check passed" } else { "" };
+    let check = match &t.check {
+        Some(check) => format!(" · {}", check.text()),
+        None if t.checked => " · check passed".into(),
+        None => String::new(),
+    };
     format!("+{added} −{removed}{check}")
 }
 
@@ -118,7 +122,7 @@ impl KartaroApp {
 
     fn review_row(&self, t: &Task, cx: &mut Context<Self>) -> Row {
         let (approve, request) = (t.reference.clone(), t.reference.clone());
-        let label = self.approve_label(&t.project, t.id);
+        let label = self.approve_label(&t.project, t.id, t.plan_review);
         let request = Button::new(("review-request", t.id as u64))
             .label("Request changes")
             .ghost()
