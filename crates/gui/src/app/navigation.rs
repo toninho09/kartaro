@@ -1,4 +1,5 @@
 //! Navigation: the open project, the selected card, the last view and the keys that move.
+//! Doc: docs/gui/input.md
 
 use gpui::Focusable;
 

@@ -1,5 +1,6 @@
 //! Saved filters (G-85): one list in `[[gui.views]]`. Each filter is a view of all projects in the
 //! sidebar and an item of the bookmark menu next to the filter box.
+//! Doc: docs/gui/layout/views.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};

@@ -1,6 +1,7 @@
 //! Waits for a change of the database with almost no work while nothing changes (A-24).
 //! On Linux, inotify wakes the process at a write in the data folder. macOS checks
 //! `PRAGMA data_version` at a short interval. See `platform::ChangeSignal`.
+//! Doc: docs/architecture/runtime.md
 
 use std::path::Path;
 use std::time::{Duration, Instant};

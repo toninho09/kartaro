@@ -1,4 +1,5 @@
 //! Agent CLI registration and status, shared by the CLI `connect` and the GUI Settings (A-17).
+//! Doc: docs/gui/settings/agents.md
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

@@ -1,4 +1,5 @@
 //! The columns of a task and the reads of its rows.
+//! Doc: docs/data-model/tables-board.md
 
 use super::*;
 use crate::filter::open_plan_sql;

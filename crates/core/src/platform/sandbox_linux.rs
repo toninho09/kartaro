@@ -1,4 +1,5 @@
 //! The sandbox of Linux: a `Policy` as the arguments of `bwrap` (bubblewrap). The network stays open.
+//! Doc: docs/architecture/sandbox.md
 
 use std::ffi::OsString;
 use std::io;

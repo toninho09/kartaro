@@ -19,7 +19,7 @@ An old decision keeps its numeric ID: for example `P-01`, `G-95`. A new decision
 - **Consequence**: What changes.
 ```
 
-An old decision can miss the `Consequence` field, and a few miss the `Reason`. The script warns and goes on.
+An old decision can miss the `Consequence` field, and a few miss the `Reason`. The script does not report them. In a new decision, a missing `Reason` is an error and a missing `Consequence` is a warning.
 
 ## List
 

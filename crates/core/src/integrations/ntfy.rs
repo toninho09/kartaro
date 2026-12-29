@@ -1,5 +1,6 @@
 //! ntfy: the send of one alert to a topic of a server (P-121). Each call blocks. On a public server the name
 //! of the topic is the only protection, so no error has the topic, the token or a text of the service.
+//! Doc: docs/business-rules/projects/alerts.md
 
 use std::time::Duration;
 

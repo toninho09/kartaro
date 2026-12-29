@@ -31,17 +31,22 @@ While you work, run only the test of your change, with `FILE` and `TEST` (about 
 
 All the text that you read stays in your context. Find the place first, then read only that part.
 
-- For code, call `codegraph_explore` first, with the exact names of the symbols and `maxFiles` from 3 to 5. Do not read again the source that it shows.
+- For code, use the cheapest CodeGraph command that answers. Do not read again the source that it shows.
+  1. You know a part of a name: `codegraph query <name>` gives the paths, the lines and the signatures (about 1 KB).
+  2. You know the symbol: `codegraph node <symbol>` gives its source, its callers and its callees (1 to 6 KB). Add `-f <file>` when many symbols have the same name.
+  3. You know the file: `codegraph node -f <file> --symbols-only` gives its list of symbols (5 to 10 KB).
+  4. You need the flow between many symbols: `codegraph_explore` with their exact names. Each call gives about 20 KB, and a small `maxFiles` does not make it smaller.
+- CodeGraph finds words, not meanings. Do not give it a question. When you do not know a name, find the topic in the docs first: the index of each area names the code files.
 - Do not read a full file of more than 300 lines. Find the line with `grep -n`, then read that range. This applies to `cat` and `sed` too.
 - Do not print many large files in one command.
-- In `docs/`, read only the file that the `//! Doc:` line names. With no code yet, run `grep -rn '<term>' docs/business-rules docs/gui`, or read the index of the area.
+- In `docs/`, read only the file that the `//! Doc:` line names. With no code yet, run `grep -rn '<term>' docs/business-rules docs/gui`, then read only that section. Or read the index of the area. `docs/pending-done.md` is history: do not read it to learn a rule.
 - In `docs/decisions/`, each decision is in its own file `<ID>.md`. Find the file with the ID and read only that file.
 - For a diff, start with `git diff --stat`, then read one file at a time. A review still reads the full diff.
 - These limits are for text that you do not need. Read more when the change needs it.
 
 ## Map
 
-The entry points. To find the code of a feature, call `codegraph_explore`. Each module of a feature names its doc in a `//! Doc:` line: read only that file.
+The entry points. To find other code, use CodeGraph ("Context budget"). Each module names its doc in a `//! Doc:` line (`grep '//! Doc:' <file>`): read only that file.
 
 | Path | Content |
 |---|---|
@@ -66,7 +71,7 @@ The entry points. To find the code of a feature, call `codegraph_explore`. Each 
 5. Do not decide a business rule yourself. If a task needs a rule that `docs/` does not give, ask the human.
 6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
 7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
-8. When you make a decision, add it to its own file `docs/decisions/<ID>.md` with the date, status, decision, reason and consequence. The ID uses the group prefix and the card number (for example `P-c141`); a second decision of the same group in the same card adds `-2` (for example `P-c141-2`). With no card, the ID uses the date (for example `P-d20261229`). Do not edit the file of another decision. Use `make decisions` to list the decisions. When you add open work, update `docs/pending.md`. When you finish it, move it to `docs/pending-done.md`.
+8. When you make a decision, add it to its own file `docs/decisions/<ID>.md` with the date, status, decision, reason and consequence. The ID uses the group prefix and the card number (for example `P-c141`); a second decision of the same group in the same card adds `-2` (for example `P-c141-2`). With no card, the ID uses the date (for example `P-d20261229`). Do not edit the file of another decision. Use `make decisions | grep <term>` to find a decision. When you add open work, update `docs/pending.md`. When you finish it, move it to `docs/pending-done.md`.
 9. When you change behaviour, update the doc for that area in `docs/` in the same change. When you add or move a doc, update its index and the `//! Doc:` lines. Keep a reference doc below 12 KB (`make docs-check`).
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.

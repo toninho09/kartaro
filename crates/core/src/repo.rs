@@ -2,6 +2,7 @@
 //!
 //! A project links to one or more identities. An identity is a normalized git
 //! remote (`github.com/acme/api`) or, without a remote, `path:/abs/dir`.
+//! Doc: docs/data-model/general.md
 
 use std::collections::HashMap;
 use std::path::{MAIN_SEPARATOR, Path};

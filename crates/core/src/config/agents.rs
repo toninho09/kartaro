@@ -1,4 +1,5 @@
 //! The agent CLIs: their commands, prompts and defaults.
+//! Doc: docs/architecture/config.md
 
 use super::*;
 use crate::connect::ConnectState;

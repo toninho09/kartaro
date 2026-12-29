@@ -1,4 +1,5 @@
 //! The content of an ACP conversation (P-80): the lines of its event file become the items of the view.
+//! Doc: docs/gui/agents/conversations.md
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};

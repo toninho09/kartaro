@@ -1,6 +1,7 @@
 //! The macOS menu bar item and the Dock badge. The item shows one counter for each status that
 //! waits for the user (G-75). The Dock badge shows the total.
 //! A card that asks the user opens a small window under the item (`answer_window.rs`).
+//! Doc: docs/gui/system/platforms.md
 
 use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, DisplayId, Global, Pixels, Size, WeakEntity, point, px};
 use objc2::rc::Retained;

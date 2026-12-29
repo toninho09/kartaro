@@ -1,4 +1,5 @@
 //! The dialog of a schedule (P-47, G-118).
+//! Doc: docs/gui/agents/views.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, Subscription, Window, div};

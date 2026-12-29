@@ -1,4 +1,5 @@
 //! The text that the task dialog copies: the reference and the task as Markdown (G-38).
+//! Doc: docs/gui/task-dialog/fields.md
 
 use kartaro_core::{Comment, CommentKind, TaskDetail, civil_time};
 

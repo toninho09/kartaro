@@ -28,7 +28,7 @@ fmt-check: ## Fail if the code is not formatted (prints the file names)
 platform-check: ## Fail if code for one system is outside the `platform` folders
 	@scripts/platform-check.sh
 
-docs-check: ## Fail on a broken doc link, a wrong `//! Doc:` path or a large reference doc
+docs-check: ## Fail on a broken doc link, a missing or wrong `//! Doc:` line or a large reference doc
 	@scripts/docs-check.sh
 
 lint: ## Clippy, warnings are errors

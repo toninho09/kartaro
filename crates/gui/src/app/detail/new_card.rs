@@ -1,4 +1,5 @@
 //! The "New card" dialog.
+//! Doc: docs/gui/task-dialog/other.md
 
 use kartaro_core::PlanItem;
 

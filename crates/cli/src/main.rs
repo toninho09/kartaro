@@ -1,4 +1,5 @@
 //! `kartaro`: the board GUI, the MCP server and a small CLI in one binary.
+//! Doc: docs/cli.md
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};

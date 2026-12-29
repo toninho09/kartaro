@@ -1,4 +1,5 @@
 //! SQLite connection setup and schema migrations.
+//! Doc: docs/data-model/general.md
 
 use rusqlite::{Connection, TransactionBehavior};
 use std::path::{Path, PathBuf};

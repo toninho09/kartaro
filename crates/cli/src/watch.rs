@@ -1,4 +1,5 @@
 //! `kartaro watch`: the events of the board as lines.
+//! Doc: docs/cli.md
 
 use super::*;
 

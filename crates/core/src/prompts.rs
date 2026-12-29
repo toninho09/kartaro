@@ -1,5 +1,6 @@
 //! The default prompts of the agents. The user can change each one in `[prompts]` of
 //! `config.toml` (G-112).
+//! Doc: docs/architecture/config.md
 
 /// The instruction for the points of a review. Kartaro adds it to a custom prompt (P-c139).
 macro_rules! review_points {

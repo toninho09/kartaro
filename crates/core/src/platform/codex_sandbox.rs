@@ -1,6 +1,7 @@
 //! A `Policy` as a permission profile of Codex. macOS refuses a sandbox in another one, so there Codex uses
 //! its own sandbox with the rules of Kartaro (A-45). This file only makes the settings, so its tests also run
 //! on Linux.
+//! Doc: docs/architecture/sandbox.md
 
 use std::collections::BTreeMap;
 use std::fs;

@@ -1,4 +1,5 @@
 //! The section "Timeline" of the task dialog (G-190).
+//! Doc: docs/gui/task-dialog/activity.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context};

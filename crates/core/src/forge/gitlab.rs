@@ -1,4 +1,5 @@
 //! The requests to GitLab.com and to a GitLab server of a company.
+//! Doc: docs/business-rules/projects/services.md
 
 use std::collections::HashMap;
 

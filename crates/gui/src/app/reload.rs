@@ -1,4 +1,5 @@
 //! The reads of the board: the watcher, the sounds and the reload of the cards.
+//! Doc: docs/architecture/runtime.md
 
 use kartaro_core::alert::notice;
 use std::collections::HashSet;

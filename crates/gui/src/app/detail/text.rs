@@ -1,4 +1,5 @@
 //! The text of a card: Markdown, links and references.
+//! Doc: docs/gui/task-dialog/fields.md
 
 use super::*;
 

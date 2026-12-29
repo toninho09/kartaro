@@ -2,6 +2,7 @@
 //!
 //! The `DatePicker` of the library has a calendar with a fixed width in pixels. Its days grow with the
 //! zoom of the interface (G-98) and go out of the popup. This field sets a width that follows the zoom.
+//! Doc: docs/gui/agents/views.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, Entity, Subscription, Window, div};

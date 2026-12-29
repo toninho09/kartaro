@@ -1,4 +1,5 @@
 //! kartaro-gui: the native board window (GPUI).
+//! Doc: docs/architecture/crates.md
 
 mod app;
 mod notify;

@@ -1,4 +1,5 @@
 //! The start of the board: the state, the watcher and the screenshot.
+//! Doc: docs/gui/system/platforms.md
 
 use super::reviewer_picker::{ReviewerPicker, ReviewersPicked};
 use super::*;

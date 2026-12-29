@@ -1,5 +1,6 @@
 //! The rows of the menu for `@` (P-128): the files and folders of the conversation. The core reads and
 //! searches them, out of the thread of the interface.
+//! Doc: docs/gui/agents/conversations.md
 
 use std::ops::Range;
 use std::sync::Arc;

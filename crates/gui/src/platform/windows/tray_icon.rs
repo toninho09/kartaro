@@ -1,5 +1,6 @@
 //! The tray icon with `Shell_NotifyIconW` (G-127). A hidden window on its own thread gets the clicks, so an
 //! open menu does not stop the board.
+//! Doc: docs/gui/system/platforms.md
 
 use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};

@@ -1,4 +1,5 @@
 //! The bytes that the terminal gets for keys, paste and the wheel.
+//! Doc: docs/gui/agents/workflow.md
 
 use super::*;
 

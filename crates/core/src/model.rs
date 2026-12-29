@@ -1,4 +1,5 @@
 //! Domain types. These types do not know about SQL, MCP or GPUI.
+//! Doc: docs/data-model/general.md
 
 use serde::{Deserialize, Serialize};
 use std::fmt;

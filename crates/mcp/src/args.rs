@@ -1,4 +1,5 @@
 //! The arguments of the tools.
+//! Doc: docs/mcp/tools.md
 
 use super::*;
 use kartaro_core::MAX_ATTACHMENT_BYTES;

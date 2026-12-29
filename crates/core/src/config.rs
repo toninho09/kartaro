@@ -1,4 +1,5 @@
 //! User settings in `config.toml`, in the data directory (`db::home_dir()`).
+//! Doc: docs/architecture/config.md
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

@@ -1,4 +1,5 @@
 //! Compact text replies for agents.
+//! Doc: docs/mcp/replies.md
 
 use kartaro_core::{
     Answer, ChangesSince, CodeRound, Comment, CommentKind, DependencyResult, Draft, MAX_CHANGES_BYTES, Member,

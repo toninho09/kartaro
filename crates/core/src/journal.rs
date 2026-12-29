@@ -1,6 +1,7 @@
 //! The service log (A-29): the errors, the warnings and the operations of all the Kartaro processes.
 //! It is a text file, not a table: it also has the errors of the database, and a new line does not
 //! wake the processes that wait for a change. A line never has the text of a card.
+//! Doc: docs/architecture/runtime.md
 
 use std::collections::HashMap;
 use std::fmt::Display;

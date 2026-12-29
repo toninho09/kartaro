@@ -1,5 +1,6 @@
 //! The git worktree of a card (P-33): a folder and a branch for each card, so that agents work at
 //! the same time in one repository.
+//! Doc: docs/business-rules/workflow/worktrees.md
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

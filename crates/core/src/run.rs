@@ -1,6 +1,7 @@
 //! "Run agent" (G-86): starts an agent CLI for a task, in a terminal window or with no window.
 //! In `RunMode::Kartaro` (G-87) it only writes the script. The GUI runs it in its own terminal.
 //! The agent claims the task itself. Kartaro only starts the command.
+//! Doc: docs/gui/task-dialog/fields.md
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

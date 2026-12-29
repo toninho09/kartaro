@@ -1,4 +1,5 @@
 //! The calendar of the schedules of a project, by month and by week (G-119).
+//! Doc: docs/gui/agents/views.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Context, FontWeight, ScrollHandle, SharedString, Window, div, relative};

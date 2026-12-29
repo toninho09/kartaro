@@ -20,7 +20,7 @@ A full debug build needs about 5 GB of disk. A release build needs more.
 
 ## Checks
 
-Run `make check` before a commit. It runs `scripts/platform-check.sh`, `scripts/docs-check.sh` (links, `//! Doc:` paths and size of the reference docs) and these three commands with short output:
+Run `make check` before a commit. It runs `scripts/platform-check.sh`, `scripts/docs-check.sh` (links, a `//! Doc:` line in each module, and size of the reference docs) and these three commands with short output:
 
 ```sh
 cargo fmt --all --check

@@ -2,6 +2,7 @@
 //!
 //! Examples: `tag:auth -status:done priority:<=P1 is:waiting login`.
 //! The SQL uses the alias `t` for the `tasks` table.
+//! Doc: docs/search.md
 
 use rusqlite::types::Value;
 

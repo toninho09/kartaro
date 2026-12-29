@@ -1,5 +1,6 @@
 //! The types of the workflow of a project (P-32): the rules that start agents when a card moves,
 //! and the runs that they start. The business rules are in `Service`.
+//! Doc: docs/business-rules/workflow/rules.md
 
 use std::ops::RangeInclusive;
 

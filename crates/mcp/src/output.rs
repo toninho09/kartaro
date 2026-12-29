@@ -3,6 +3,7 @@
 //! Each reply has the compact text and the same data as JSON. Some clients show only one of them
 //! to the model, so the two must be complete. Empty fields are left out, as in the text.
 //! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
+//! Doc: docs/mcp/replies.md
 
 use kartaro_core::{
     Answer, ChangesSince, Comment, CommentKind, DependencyResult, MAX_CHANGES_BYTES, Member, MemberNote, Note, Plan,

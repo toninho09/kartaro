@@ -1,5 +1,6 @@
 //! The files of the folder of a conversation (P-127): the list for `@`, its search, and the `@path`
 //! mentions of a message.
+//! Doc: docs/business-rules/workflow/acp.md
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;

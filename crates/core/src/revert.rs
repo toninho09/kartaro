@@ -1,5 +1,6 @@
 //! The revert of the merges of a card or a plan. Git calculates the result with no change to a folder, so a
 //! conflict changes nothing. The revert adds one commit to the target: it rewrites no history.
+//! Doc: docs/business-rules/code/queue-revert.md
 
 use std::path::Path;
 use std::process::Command;

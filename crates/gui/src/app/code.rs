@@ -3,6 +3,7 @@
 //! The panel shows the round that an agent sent (M-21). The `Diff` view of gpui-component parses
 //! the patch, shows the unified or the split mode and colors the syntax. The patch loads when the
 //! round or the commit changes, never in render (G-67).
+//! Doc: docs/gui/task-dialog/activity.md
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;

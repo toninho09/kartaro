@@ -1,5 +1,6 @@
 //! The git and network steps of a pull request or a merge request (P-92, P-93). The business rules are in
 //! `service_request.rs`. These steps wait for the network: do not call them on the thread of the GUI.
+//! Doc: docs/business-rules/code/requests.md
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

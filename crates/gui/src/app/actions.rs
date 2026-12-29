@@ -1,4 +1,5 @@
 //! The writes of the board: create, change, move, approve and delete cards.
+//! Doc: docs/gui/input.md
 
 use std::path::{Path, PathBuf};
 

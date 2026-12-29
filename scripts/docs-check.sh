@@ -1,6 +1,6 @@
 #!/bin/sh
-# Fails on a broken relative link or anchor in the docs, on a `//! Doc:` line with no file, and on a reference
-# doc that is larger than the limit (A-d20261229-2). It does not check the files of docs/decisions, because a
+# Fails on a broken relative link or anchor in the docs, on a `//! Doc:` line with no file, on a module with
+# no `//! Doc:` line, and on a reference doc that is larger than the limit (A-d20261229-2, A-d20261229-3). It does not check the files of docs/decisions, because a
 # decision keeps its original text.
 cd "$(dirname "$0")/.." || exit 1
 export LC_ALL=C
@@ -38,8 +38,12 @@ out=$(
   done
 
   grep -r --include='*.rs' '^//! Doc: ' crates | while IFS= read -r line; do
-    [ -f "${line##*//! Doc: }" ] || echo "${line%%:*}: no file: ${line##*//! Doc: }"
+    [ "${line##*//! Doc: }" = none ] || [ -f "${line##*//! Doc: }" ] || echo "${line%%:*}: no file: ${line##*//! Doc: }"
   done
+
+  # The code for one operating system and the tests need no doc. `none` is for a small helper with no doc.
+  find crates/*/src -name '*.rs' ! -name tests.rs ! -path '*/tests/*' ! -path '*/platform/*' \
+    -exec grep -L '^//! Doc: ' {} + | sed 's|$|: no `//! Doc:` line (a doc path, or `none`)|'
 
   find docs/business-rules* docs/gui.md docs/gui docs/architecture* docs/mcp* docs/data-model* -name '*.md' -size +"$limit"c |
     sed "s/\$/: larger than $limit bytes, split it/"

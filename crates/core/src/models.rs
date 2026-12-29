@@ -1,5 +1,6 @@
 //! The models and the agent profiles that the agent CLIs know (P-44). Kartaro asks the CLI. The format
 //! of an answer can change with a new version of the CLI: then the list is empty and the user writes the name.
+//! Doc: docs/gui/settings/agents.md
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

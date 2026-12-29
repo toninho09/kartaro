@@ -1,5 +1,6 @@
 //! The names of the models of Cursor CLI (P-147). Its list puts the effort, `fast` and `thinking` in the name, for
 //! example `claude-opus-5-thinking-high-fast`. ACP has the short name `claude-opus-5` and one option for each part.
+//! Doc: docs/gui/settings/agents.md
 
 pub(crate) const EFFORTS: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 

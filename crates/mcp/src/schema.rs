@@ -1,4 +1,5 @@
 //! Small tool schemas (M-30). A client sends them to the model in each session.
+//! Doc: docs/mcp/tools.md
 
 use std::sync::{Arc, LazyLock};
 

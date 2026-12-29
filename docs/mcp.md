@@ -13,4 +13,4 @@ The paths in "Code" are in `crates/mcp/src/`, unless they start with `crates/`.
 | [mcp/tools.md](mcp/tools.md) | Tools and their arguments | `crates/mcp/src/args.rs`, `crates/mcp/src/schema.rs` |
 | [mcp/flows.md](mcp/flows.md) | Questions, Code, Check, Changes since the last review, Plan in a conversation, Memory of a member | `crates/mcp/src/lib.rs` |
 | [mcp/replies.md](mcp/replies.md) | Structured output, Reply format | `crates/mcp/src/format.rs`, `crates/mcp/src/output.rs` |
-| [mcp/examples.md](mcp/examples.md) | Real replies: task, work loop, plan, memory |  |
+| [mcp/examples.md](mcp/examples.md) | Real replies: task, work loop, plan, memory | `crates/mcp/src/format.rs` |

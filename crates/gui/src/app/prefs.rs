@@ -1,4 +1,5 @@
 //! The changes of `config.toml`: zoom, theme, columns, menu bar and shortcuts.
+//! Doc: docs/gui/settings/general.md
 
 use gpui::{Context, Keystroke, Window};
 use kartaro_core::config::{self, MenuBarFormat, NotificationKind, TalkDetail, ThemeChoice};

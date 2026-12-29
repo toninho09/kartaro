@@ -1,4 +1,5 @@
 //! The `[gui]` section.
+//! Doc: docs/architecture/config.md
 
 use super::*;
 

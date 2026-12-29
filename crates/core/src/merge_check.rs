@@ -4,6 +4,7 @@
 //! The check uses the worktree of the card, because a new folder has no build files. The worktree
 //! has the merge commit for this time, then its branch again. A lock file in `merges/` tells the
 //! dispatcher about it, also after a crash.
+//! Doc: docs/business-rules/code/merge.md
 
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, Write};

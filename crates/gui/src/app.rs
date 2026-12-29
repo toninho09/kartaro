@@ -1,4 +1,5 @@
 //! The board window: state, data and actions. The views are in the submodules.
+//! Doc: docs/architecture/crates.md
 
 mod actions;
 mod activity;

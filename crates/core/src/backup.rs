@@ -1,5 +1,6 @@
 //! The daily copies of the database, the copies from before an update (A-34) and the restore of a copy (A-22).
 //! The copies are in `backups/` next to the database. They do not contain `files/`.
+//! Doc: docs/architecture/runtime.md
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

@@ -16,8 +16,8 @@ for file in "$dir"/[PMAGT]-c*.md "$dir"/[PMAGT]-d*.md "$dir"/[PMAGT]-[0-9]*.md; 
   [ -e "$file" ] || continue
   name=$(basename "$file" .md)
   [[ "$name" =~ ^[PMAGT]-(c[0-9]+|d[0-9]{8}|[0-9]+)(-[0-9]+)?$ ]] || continue
-  # An old decision (numeric ID) keeps its original text. A missing field
-  # gets a warning, not an error.
+  # An old decision (numeric ID) keeps its original text. A missing Reason
+  # or Consequence there gives no message.
   [[ "$name" =~ ^[PMAGT]-[0-9]+(-[0-9]+)?$ ]] && old=1 || old=0
   found=1
 
@@ -45,16 +45,10 @@ for file in "$dir"/[PMAGT]-c*.md "$dir"/[PMAGT]-d*.md "$dir"/[PMAGT]-[0-9]*.md; 
   [ -n "$status" ] || fail "missing Status"
 
   grep -qm1 -E '^- \*\*Decision\*\*:' "$file" || fail "missing Decision"
-  if ! grep -qm1 -E '^- \*\*Reason\*\*: .+' "$file"; then
-    if [ "$old" -eq 1 ]; then
-      echo "decisions: $file: missing Reason" >&2
-    else
-      fail "missing Reason"
-    fi
-  fi
-
-  if ! grep -qm1 -E '^- \*\*Consequence\*\*: .+' "$file"; then
-    echo "decisions: $file: missing Consequence" >&2
+  if [ "$old" -eq 0 ]; then
+    grep -qm1 -E '^- \*\*Reason\*\*: .+' "$file" || fail "missing Reason"
+    grep -qm1 -E '^- \*\*Consequence\*\*: .+' "$file" ||
+      echo "decisions: $file: missing Consequence" >&2
   fi
 
   printf '%s\t%s\t%s\t%s\n' "$name" "$date" "$status" "$title"

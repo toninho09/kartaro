@@ -1,4 +1,5 @@
 //! Kartaro Light and Kartaro Dark themes, status colors and icons.
+//! Doc: docs/gui/layout/look.md
 
 use std::borrow::Cow;
 use std::rc::Rc;

@@ -1,5 +1,6 @@
 //! The view of one ACP conversation (P-80): the messages, the tool calls, the permission requests and
 //! the message field.
+//! Doc: docs/gui/agents/conversations.md
 
 use std::ops::Range;
 

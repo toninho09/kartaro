@@ -1,5 +1,6 @@
 //! A `Policy` as a profile of the sandbox of macOS (SBPL). This file only makes text, so its tests also
 //! run on Linux. `sandbox_macos.rs` runs the profile.
+//! Doc: docs/architecture/sandbox.md
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

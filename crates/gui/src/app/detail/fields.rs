@@ -1,4 +1,5 @@
 //! The fields of the task dialog: steps, parent, subtasks and dependencies.
+//! Doc: docs/gui/task-dialog/fields.md
 
 use kartaro_core::PlanContext;
 

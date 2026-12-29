@@ -1,4 +1,5 @@
 //! The services that get the external alerts, and what their messages share.
+//! Doc: docs/business-rules/projects/alerts.md
 
 pub mod ntfy;
 pub mod slack;

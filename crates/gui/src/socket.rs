@@ -1,5 +1,6 @@
 //! The socket that receives requests from the CLI, the MCP server and a second GUI, for
 //! example `open api#12`, `focus` or `show`.
+//! Doc: docs/architecture/runtime.md
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Read, Write};

@@ -1,4 +1,5 @@
 //! The arguments of the command line.
+//! Doc: docs/cli.md
 
 use super::*;
 
