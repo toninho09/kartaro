@@ -225,10 +225,17 @@ pub struct PlanContextOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub decisions: Option<String>,
-    /// The branch with the code of all the tasks of the plan.
+    /// The branch of the plan. With one agent, it has the code of all the tasks.
+    /// With a shared branch, it is the destination of the cards after approval (P-149).
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub branch: Option<String>,
+    /// `true` when `branch` is the destination branch of a plan with many agents (P-149).
+    #[serde(skip_serializing_if = "is_false")]
+    pub shared_branch: bool,
+    /// `true` when the card is the final review card of its plan (P-154).
+    #[serde(skip_serializing_if = "is_false")]
+    pub plan_review: bool,
     pub message: String,
 }
 
@@ -530,10 +537,9 @@ impl From<&TaskDetail> for TaskFull {
                     goal_cut,
                     decisions: filled(&p.summary),
                     branch: p.branch.clone(),
-                    message: match p.branch {
-                        Some(_) => format!("{} {}", format::PLAN_CONTEXT, format::PLAN_BRANCH),
-                        None => format::PLAN_CONTEXT.into(),
-                    },
+                    shared_branch: p.shared_branch,
+                    plan_review: p.plan_review,
+                    message: format::plan_message(p),
                 }
             }),
             blocks: blocks

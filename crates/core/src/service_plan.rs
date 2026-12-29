@@ -84,17 +84,30 @@ pub(super) fn load_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
 
 /// What the card `task_id` shows of its plan. `None`: no plan made the card.
 pub(super) fn load_plan_context(conn: &Connection, task_id: i64) -> Result<Option<PlanContext>, Error> {
-    let link: Option<(i64, u32)> = conn
+    let link: Option<(i64, u32, bool)> = conn
         .query_row(
-            "SELECT plan_id, COALESCE(plan_item, 0) FROM tasks WHERE id = ?1 AND plan_id IS NOT NULL",
+            "SELECT plan_id, COALESCE(plan_item, 0), plan_review FROM tasks WHERE id = ?1 AND plan_id IS NOT NULL",
             [task_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()?;
-    let Some((id, position)) = link else { return Ok(None) };
-    let Plan { goal, summary, items, shared_branch, .. } = load_plan(conn, id)?;
-    let branch = if shared_branch { None } else { service_merge::plan_branch(conn, id)?.map(|b| b.branch) };
-    Ok(Some(PlanContext { id, goal, summary, position: position as usize, total: items.len(), branch }))
+    let Some((id, position, plan_review)) = link else { return Ok(None) };
+    let Plan { project, goal, summary, items, shared_branch, .. } = load_plan(conn, id)?;
+    let branch = if shared_branch {
+        Some(crate::worktree::branch(&format!("{project}-plan{id}")))
+    } else {
+        service_merge::plan_branch(conn, id)?.map(|b| b.branch)
+    };
+    Ok(Some(PlanContext {
+        id,
+        goal,
+        summary,
+        position: position as usize,
+        total: items.len(),
+        branch,
+        shared_branch,
+        plan_review,
+    }))
 }
 
 /// The result of `plan_reaches`.

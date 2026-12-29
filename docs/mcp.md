@@ -105,6 +105,8 @@ api#2 answered by human:
 - `{"branch": "feat/x", "base": "main"}`: the commits of `branch` after its merge base with `base`. `base` is required.
 - `{"none": true}`: the task has no code (docs, research).
 
+For a card of a plan with a shared branch (P-149), send the branch of the card as `branch` and the plan branch as `base`. The round shows only the changes of the card.
+
 The MCP server runs `git` in its folder before it takes the service lock. A round saves a snapshot of the patch: at most 2 MB. Binary files, files with more than 5,000 changed lines and lock files keep only their counts. A round also saves a copy of each image of the commits, the new version only: 5 MB for one image, 20 MB for one round (M-22). Errors: `<dir> is not a git repository`, `unknown commit <sha>`, `<branch> has no commits after <base>`, `code with a branch needs base, for example main`, `give code as commits, or branch and base, or none: true`.
 
 In a project linked to a repo, a move to `review` without a new round gives `<id> needs code: send code with commits, or branch and base, or none: true`. Send `code` in the same call as `status: review`, or before it.
@@ -240,7 +242,13 @@ The replies below come from a real server, with a project `checkout` that has a 
 
 ### A task of a plan (`get_task`)
 
-The first read of a task in a project ends with the memory. A task of a plan has its position in the plan, the goal and the decisions. When the plan has one branch (P-73), the line `plan branch` gives it and asks for `code` with `commits`; the structured content has `branch`:
+The first read of a task in a project ends with the memory. A task of a plan has its position in the plan, the goal and the decisions. When the plan has one branch (P-73), the line `plan branch` gives it and asks for `code` with `commits`. The structured content has `branch`.
+
+When the plan has a shared branch (P-152), the line `plan branch` gives the destination branch (P-149). The card starts from it. After approval, the code of the card enters it. Send `code` with `branch` and this branch as `base`. Do not commit on it. The structured content has `branch`, `shared_branch: true` and the same text in `message`.
+
+The final review card of a plan (P-154) has `plan_review: true`. Its text says that the diff is the whole plan. The answer uses `review_task`.
+
+The task of a plan with one branch:
 
 ```
 checkout#6 [doing] Write the integration tests of the intents endpoint  tags:payments,tests  owner:claude-code  waits_on:checkout#3,checkout#4 (ready)

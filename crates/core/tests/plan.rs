@@ -321,6 +321,8 @@ fn a_card_knows_its_plan() {
         goal: "Add a login".into(),
         summary: "Use tokens".into(),
         branch: None,
+        shared_branch: false,
+        plan_review: false,
         position: 1,
         total: 1,
     };

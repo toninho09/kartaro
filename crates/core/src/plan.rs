@@ -219,8 +219,13 @@ pub struct PlanContext {
     /// The position of the card, from 1.
     pub position: usize,
     pub total: usize,
-    /// The branch that has the code of all the cards of the plan (P-73).
+    /// The branch of the plan (P-73). With one agent, it has the code of all the cards.
+    /// With a shared branch, it is the destination of the cards after approval (P-149).
     pub branch: Option<String>,
+    /// `true` when `branch` is the destination branch of a plan with many agents (P-149).
+    pub shared_branch: bool,
+    /// `true` when the card is the final review card of its plan (P-154).
+    pub plan_review: bool,
 }
 
 /// The state of the final review of a plan (P-154).
