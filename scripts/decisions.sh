@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# List the new decisions in docs/decisions/<ID>.md with ID, date, status and title.
-# A new decision file has an ID with the group prefix and the card number
-# (for example P-c141), or the date when there is no card (for example P-d20261229).
+# List all decisions in docs/decisions/<ID>.md with ID, date, status and title.
+# The ID is numeric (P-01, an old decision) or has the card or the date
+# (P-c141, P-d20261229, a new decision).
 set -euo pipefail
 
 dir=docs/decisions
@@ -12,10 +12,13 @@ fail() {
   exit 1
 }
 
-for file in "$dir"/[PMAGT]-c*.md "$dir"/[PMAGT]-d*.md; do
+for file in "$dir"/[PMAGT]-c*.md "$dir"/[PMAGT]-d*.md "$dir"/[PMAGT]-[0-9]*.md; do
   [ -e "$file" ] || continue
   name=$(basename "$file" .md)
-  [[ "$name" =~ ^[PMAGT]-(c[0-9]+|d[0-9]{8})(-[0-9]+)?$ ]] || continue
+  [[ "$name" =~ ^[PMAGT]-(c[0-9]+|d[0-9]{8}|[0-9]+)(-[0-9]+)?$ ]] || continue
+  # An old decision (numeric ID) keeps its original text. A missing field
+  # gets a warning, not an error.
+  [[ "$name" =~ ^[PMAGT]-[0-9]+(-[0-9]+)?$ ]] && old=1 || old=0
   found=1
 
   heading=$(head -n 1 "$file")
@@ -41,13 +44,22 @@ for file in "$dir"/[PMAGT]-c*.md "$dir"/[PMAGT]-d*.md; do
   [ -n "$date" ] || fail "missing Date"
   [ -n "$status" ] || fail "missing Status"
 
-  for field in Decision Reason Consequence; do
-    grep -qm1 -E "^- \*\*$field\*\*: .+" "$file" || fail "missing $field"
-  done
+  grep -qm1 -E '^- \*\*Decision\*\*:' "$file" || fail "missing Decision"
+  if ! grep -qm1 -E '^- \*\*Reason\*\*: .+' "$file"; then
+    if [ "$old" -eq 1 ]; then
+      echo "decisions: $file: missing Reason" >&2
+    else
+      fail "missing Reason"
+    fi
+  fi
+
+  if ! grep -qm1 -E '^- \*\*Consequence\*\*: .+' "$file"; then
+    echo "decisions: $file: missing Consequence" >&2
+  fi
 
   printf '%s\t%s\t%s\t%s\n' "$name" "$date" "$status" "$title"
 done
 
 if [ "$found" -eq 0 ]; then
-  echo "decisions: no new decision files in $dir"
+  echo "decisions: no decision files in $dir"
 fi
