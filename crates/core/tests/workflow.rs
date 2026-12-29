@@ -334,6 +334,64 @@ fn author_and_reviewer_work_in_rounds() {
     assert_eq!(first(&s), Some((r, RuleKind::Changes, None)));
 }
 
+/// The author is `claude`, the reviewer is `codex`, and the escalation agent `pi` comes after two rounds
+/// with `changes` (P-c142).
+#[test]
+fn the_changes_escalate_to_another_agent_after_some_rounds() {
+    let rule = |agent: &str| Rule {
+        enabled: true,
+        mode: Some(RunMode::Headless),
+        choice: AgentChoice::of(agent),
+        ..Default::default()
+    };
+    let wf = Workflow {
+        work: rule("claude"),
+        changes: rule("claude"),
+        review: rule("codex"),
+        review_rounds: 4,
+        max_runs: 12,
+        escalation: AgentChoice::of("pi"),
+        escalation_rounds: 2,
+        ..Default::default()
+    };
+    let mut s = setup(wf);
+    let r = add(&mut s, "a").reference;
+    let changes = |s: &mut Service, agent: &Actor, r: &str, run: &Run| {
+        mv(s, agent, r, Status::Doing);
+        mv(s, agent, r, Status::Review);
+        s.end_run(run.id, "").unwrap();
+        s.settle_runs(|_| false).unwrap();
+    };
+    // The first round with `changes` goes to the author. After two requests, the escalation agent does the
+    // second one, and the next ones too.
+    for (round, (kind, who)) in [
+        (RuleKind::Work, "claude"),
+        (RuleKind::Changes, "claude"),
+        (RuleKind::Changes, "pi"),
+        (RuleKind::Changes, "pi"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let run = claim(&mut s);
+        assert_eq!((run.rule, run.choice.agent.as_str(), run.escalation), (kind, who, who == "pi"), "round {round}");
+        changes(&mut s, &agent(who), &r, &run);
+        // The reviewer does not change.
+        let review = claim(&mut s);
+        assert_eq!((review.rule, review.choice.agent.as_str(), review.escalation), (RuleKind::Review, "codex", false));
+        let t = s.review_task(&agent("codex"), &r, Verdict::Changes, "wrong", None, &[]).unwrap();
+        assert_eq!(t.status, Status::Todo);
+        s.end_run(review.id, "exit 0").unwrap();
+    }
+    // A move by the human starts the count again: the author comes back.
+    mv(&mut s, &Actor::Human, &r, Status::Review);
+    let review = claim(&mut s);
+    s.review_task(&agent("codex"), &r, Verdict::Changes, "wrong", None, &[]).unwrap();
+    s.end_run(review.id, "exit 0").unwrap();
+    let run = claim(&mut s);
+    assert_eq!((run.rule, run.choice.agent.as_str(), run.escalation), (RuleKind::Changes, "claude", false));
+}
+
 /// One code round without a repository: the files are enough for the rules of the board.
 fn round() -> CodeChange {
     CodeChange::Round(CodeSnapshot {
@@ -654,6 +712,18 @@ fn the_settings_are_checked() {
     s.set_workflow(&Actor::Human, "api", Workflow::default()).unwrap();
     let mut wf = all_on();
     wf.work.choice.effort = "very high".into();
+    assert!(s.set_workflow(&Actor::Human, "api", wf).is_err());
+    // The escalation agent is off by default, with 2 rounds (P-c142).
+    let saved = s.workflow("api").unwrap();
+    assert_eq!((saved.escalation.agent.as_str(), saved.escalation_rounds), ("", 2));
+    assert!(serde_json::from_str::<Workflow>("{}").unwrap().escalation.agent.is_empty());
+    for (rounds, ok) in [(0, false), (1, true), (20, true), (21, false)] {
+        // The rules stay off: the card in review below must not start.
+        let wf = Workflow { escalation_rounds: rounds, escalation: AgentChoice::of("pi"), ..Workflow::default() };
+        assert_eq!(s.set_workflow(&Actor::Human, "api", wf).is_ok(), ok, "{rounds}");
+    }
+    let mut wf = all_on();
+    wf.escalation = AgentChoice { member: Some(1), ..AgentChoice::of("pi") };
     assert!(s.set_workflow(&Actor::Human, "api", wf).is_err());
     // A card that was in review before the rule does not start.
     mv(&mut s, &Actor::Human, &r, Status::Review);
@@ -2230,14 +2300,31 @@ impl Kept {
             config.agent_defaults.insert(agent.into(), config::AgentDefaults { acp: false, ..Default::default() });
         }
         std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
+        std::fs::create_dir_all(dir.join("pi-projects/-api")).unwrap();
         let mut stores = session::Stores::from_env();
         stores.claude = dir.join("projects");
+        stores.pi = dir.join("pi-projects");
         let d = dispatcher(&dir, &nothing(), true);
         Self { dir, s, config, stores, d }
     }
 
     fn tick(&mut self) -> Option<Run> {
         self.d.tick(&mut self.s, &self.config).started.pop().map(|(run, _)| run)
+    }
+
+    /// The review is by `claude`, and the escalation agent `agent` does the `changes` after `rounds`
+    /// requests (P-c142).
+    fn escalate(mut self, agent: &str, rounds: i64) -> Self {
+        let review = Rule { enabled: true, choice: AgentChoice::of("claude"), ..Default::default() };
+        let wf = Workflow {
+            review,
+            review_rounds: 5,
+            escalation: AgentChoice::of(agent),
+            escalation_rounds: rounds,
+            ..self.s.workflow("api").unwrap()
+        };
+        self.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+        self
     }
 
     fn script(&self, run: &Run) -> String {
@@ -2253,7 +2340,13 @@ impl Kept {
         let line = format!(
             r#"{{"type":"assistant","requestId":"r","message":{{"id":"m","model":"x","usage":{{"input_tokens":1,"output_tokens":{tokens}}}}}}}"#
         );
-        std::fs::write(self.dir.join(format!("projects/-api/{}.jsonl", s.session)), line + "\n").unwrap();
+        // Each CLI keeps its conversations in its own files.
+        let file = if s.agent == "pi" {
+            format!("pi-projects/-api/_{}.jsonl", s.session)
+        } else {
+            format!("projects/-api/{}.jsonl", s.session)
+        };
+        std::fs::write(self.dir.join(file), line + "\n").unwrap();
         session::finish(&mut self.s, &self.stores, s, None).unwrap();
     }
 
@@ -2312,6 +2405,60 @@ fn the_changes_go_to_the_conversation_of_the_author() {
     k.tick().unwrap();
     assert!(k.script(&second).contains("--session-id"));
     let _ = std::fs::remove_dir_all(&k.dir);
+}
+
+#[test]
+fn the_escalation_agent_works_in_its_own_conversation() {
+    let mut k = Kept::new("escalation", true).escalate("pi", 2);
+    let first = k.tick().unwrap();
+    assert_eq!((first.rule, first.choice.agent.as_str(), first.escalation), (RuleKind::Work, "claude", false));
+    let talk = k.session(SessionOwner::Run(first.id));
+    k.finish(&talk, 100);
+    // One request: the author does the `changes` and continues its conversation.
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Review);
+    k.s.settle_runs(|_| true).unwrap();
+    let review = k.tick().unwrap();
+    assert_eq!((review.rule, review.choice.agent.as_str(), review.escalation), (RuleKind::Review, "claude", false));
+    k.s.review_task(&agent("claude"), "api#1", Verdict::Changes, "wrong", None, &[]).unwrap();
+    k.s.end_run(review.id, "exit 0").unwrap();
+    let second = k.tick().unwrap();
+    assert_eq!((second.rule, second.choice.agent.as_str(), second.escalation), (RuleKind::Changes, "claude", false));
+    assert!(k.script(&second).contains(&format!("/no/claude --resume {} ", talk.session)), "{}", k.script(&second));
+    // Two requests: the escalation agent does the `changes`, in a new conversation.
+    mv(&mut k.s, &agent("claude"), "api#1", Status::Review);
+    k.s.end_run(second.id, "exit 0").unwrap();
+    let review = k.tick().unwrap();
+    k.s.review_task(&agent("claude"), "api#1", Verdict::Changes, "wrong", None, &[]).unwrap();
+    k.s.end_run(review.id, "exit 0").unwrap();
+    let third = k.tick().unwrap();
+    assert_eq!((third.rule, third.choice.agent.as_str(), third.escalation), (RuleKind::Changes, "pi", true));
+    let script = k.script(&third);
+    assert!(script.contains("/no/pi --session-id ") && !script.contains(&talk.session), "{script}");
+    let own = k.session(SessionOwner::Run(third.id));
+    assert_ne!(own.session, talk.session);
+    k.finish(&own, 50);
+    // The next `changes` continue the conversation of the escalation agent.
+    mv(&mut k.s, &agent("pi"), "api#1", Status::Review);
+    k.s.end_run(third.id, "exit 0").unwrap();
+    let review = k.tick().unwrap();
+    assert_eq!((review.rule, review.choice.agent.as_str(), review.escalation), (RuleKind::Review, "claude", false));
+    k.s.review_task(&agent("claude"), "api#1", Verdict::Changes, "wrong", None, &[]).unwrap();
+    k.s.end_run(review.id, "exit 0").unwrap();
+    let fourth = k.tick().unwrap();
+    assert_eq!((fourth.rule, fourth.choice.agent.as_str(), fourth.escalation), (RuleKind::Changes, "pi", true));
+    let script = k.script(&fourth);
+    assert!(script.contains(&format!("/no/pi --session-id {} ", own.session)), "{script}");
+    // A move by the human starts the count again. The author comes back, in a new conversation: the last
+    // one is of the escalation agent.
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Review);
+    k.s.settle_runs(|_| true).unwrap();
+    let review = k.tick().unwrap();
+    k.s.review_task(&agent("claude"), "api#1", Verdict::Changes, "wrong", None, &[]).unwrap();
+    k.s.end_run(review.id, "exit 0").unwrap();
+    let fifth = k.tick().unwrap();
+    assert_eq!((fifth.rule, fifth.choice.agent.as_str(), fifth.escalation), (RuleKind::Changes, "claude", false));
+    let script = k.script(&fifth);
+    assert!(script.contains("/no/claude --session-id ") && !script.contains("--resume"), "{script}");
 }
 
 #[test]

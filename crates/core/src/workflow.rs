@@ -339,6 +339,8 @@ const PRESET_SPARE_RUNS: i64 = 4;
 pub const PARALLEL_RANGE: RangeInclusive<i64> = 1..=16;
 pub const RUNS_RANGE: RangeInclusive<i64> = 1..=100;
 pub const ROUNDS_RANGE: RangeInclusive<i64> = 0..=20;
+/// The values that `Workflow::escalation_rounds` can have (P-c142). The same maximum as `review_rounds`.
+pub const ESCALATION_ROUNDS_RANGE: RangeInclusive<i64> = 1..=20;
 /// The values of the budgets (P-55) and of `Workflow::max_minutes` (P-57). 0 = no limit.
 pub const COST_RANGE: RangeInclusive<i64> = 0..=1_000_000;
 pub const TOKENS_RANGE: RangeInclusive<i64> = 0..=1_000_000_000;
@@ -381,6 +383,10 @@ pub struct Workflow {
     pub routes: Vec<Route>,
     /// Does the work of an agent that is at its usage limit (P-95). An empty agent = wait for the reset.
     pub reserve: AgentChoice,
+    /// The agent that does the `changes` of a card after `escalation_rounds` rounds with `changes` (P-c142).
+    /// An empty agent = off.
+    pub escalation: AgentChoice,
+    pub escalation_rounds: i64,
     /// The `changes` rule continues the conversation of the agent that did the work (P-61).
     pub keep_conversation: bool,
     /// The first value of the option "same agent" of a new plan (P-72).
@@ -412,6 +418,8 @@ impl Default for Workflow {
             base_branch: String::new(),
             routes: Vec::new(),
             reserve: AgentChoice::default(),
+            escalation: AgentChoice::default(),
+            escalation_rounds: 2,
             keep_conversation: true,
             plan_same_agent: false,
             auto_approve: false,
@@ -575,6 +583,12 @@ impl Workflow {
     pub fn slots(&self) -> i64 {
         if self.concurrency == Concurrency::Sequential { 1 } else { self.max_parallel }
     }
+
+    /// `true` when the escalation agent is on and `changes` (the rounds with `changes` after the last move
+    /// by the human) reached `escalation_rounds` (P-c142).
+    pub fn escalates(&self, changes: i64) -> bool {
+        !self.escalation.agent.is_empty() && changes >= self.escalation_rounds
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -694,6 +708,8 @@ pub struct Run {
     pub can_continue: bool,
     /// The last start of the agent was in the sandbox. A later change of the option does not change it.
     pub sandbox: bool,
+    /// The escalation agent did the run (P-c142).
+    pub escalation: bool,
 }
 
 /// The seconds from the end of a run to the close of its terminal (G-140). The agent can still
@@ -743,6 +759,8 @@ pub struct Candidate {
     pub from: Option<AgentSession>,
     /// `choice` is the reserve agent (P-95): the usage limit of the agent that it replaces.
     pub replaces: Option<String>,
+    /// The run is of the escalation agent (P-c142).
+    pub escalation: bool,
     /// Why the card does not start now.
     pub blocked: Option<String>,
     /// The card has an obstacle of its own (P-70): it keeps its place in the start order. A limit
@@ -876,6 +894,7 @@ mod tests {
             ended_at,
             resume_at: None,
             can_continue: false,
+            escalation: false,
             sandbox: false,
         };
         let done = run(RunState::Done, Some(100));

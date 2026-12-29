@@ -19,7 +19,7 @@ const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.
      r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
      EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
      AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile, r.resume_at, r.sandbox, \
-     r.reviewer, r.round, r.member_id, r.code_round \
+     r.reviewer, r.round, r.member_id, r.code_round, r.escalation \
      FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
 
 fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
@@ -55,6 +55,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         can_continue: r.get(17)?,
         resume_at: r.get(21)?,
         sandbox: r.get(22)?,
+        escalation: r.get(27)?,
     })
 }
 
@@ -191,6 +192,17 @@ fn last_human_entry(conn: &Connection, task_id: i64) -> Result<i64, Error> {
     )?)
 }
 
+/// The review rounds with the verdict `changes` after the last move by the human, as `(entry, round)`. The
+/// count starts again at a move by the human (P-123, P-c142). `runs` are all the runs of the card.
+fn changes_rounds(conn: &Connection, task_id: i64, runs: &[Run]) -> Result<HashSet<(i64, i64)>, Error> {
+    let human = last_human_entry(conn, task_id)?;
+    Ok(runs
+        .iter()
+        .filter(|r| r.verdict == Some(Verdict::Changes) && r.entry >= human)
+        .map(|r| (r.entry, r.round))
+        .collect())
+}
+
 /// `true` when the verdict `changes` in the round `present` (the entry and the number) sends the card back
 /// to `todo`: the rule is on and the card has review rounds left after the last move by the human. `runs`
 /// are all the runs of the card.
@@ -201,11 +213,9 @@ pub(super) fn changes_return(
     task_id: i64,
     present: (i64, i64),
 ) -> Result<bool, Error> {
-    let human = last_human_entry(conn, task_id)?;
-    let changes = runs.iter().filter(|r| r.verdict == Some(Verdict::Changes) && r.entry >= human);
-    let before = changes.map(|r| (r.entry, r.round)).filter(|round| *round != present);
-    let used = before.collect::<HashSet<_>>().len() as i64;
-    Ok(wf.changes.enabled && used < wf.review_rounds)
+    let mut used = changes_rounds(conn, task_id, runs)?;
+    used.remove(&present);
+    Ok(wf.changes.enabled && (used.len() as i64) < wf.review_rounds)
 }
 
 /// The number of the present review round of the stay `entry` and its runs (P-123). `runs` are all the runs
@@ -455,6 +465,7 @@ fn candidates(
         }
         for (resume, reviewer) in starts {
             let mut kept = None;
+            let mut escalated = false;
             let (kind, entry, reviewer, mut mode, mut choice) = if let Some(run) = resume {
                 (run.rule, run.entry, run.reviewer, Some(run.mode), run.choice.clone())
             } else {
@@ -464,15 +475,24 @@ fn candidates(
                 if let Some(reviewer) = reviewer {
                     (id, mode, choice) = (reviewer.id, reviewer.mode, reviewer.choice);
                 }
+                // The escalation agent wins over the agent of the card, the routes and the author of the
+                // conversation (P-c142).
+                escalated =
+                    kind == RuleKind::Changes && wf.escalates(changes_rounds(conn, task.id, &runs)?.len() as i64);
                 let planned = match plan {
-                    Some(id) if kind != RuleKind::Review => plan_agent(conn, &task, id, wf, kind, None)?,
+                    Some(id) if kind != RuleKind::Review && !escalated => plan_agent(conn, &task, id, wf, kind, None)?,
                     _ => None,
                 };
-                if let Some(found) = planned {
+                if escalated {
+                    (kept, choice) = match kept_conversation(conn, &task, &runs, wf, true)? {
+                        Some((s, author)) => (Some(s), author),
+                        None => (None, wf.escalation.clone()),
+                    };
+                } else if let Some(found) = planned {
                     (kept, choice) = found;
                 } else if kind == RuleKind::Changes
                     && wf.keep_conversation
-                    && let Some((s, author)) = kept_conversation(conn, &task, &runs, wf)?
+                    && let Some((s, author)) = kept_conversation(conn, &task, &runs, wf, false)?
                 {
                     (kept, choice) = (Some(s), author);
                 }
@@ -573,6 +593,7 @@ fn candidates(
                     resume: resume.map(|r| r.id),
                     from: kept,
                     replaces,
+                    escalation: escalated,
                     blocked,
                     held,
                     at_limit,
@@ -671,20 +692,26 @@ fn clear_owner(tx: &Transaction, task: &Task, actor: &Actor) -> Result<(), Error
 
 /// The conversation that a new `changes` run continues, and the agent for it (P-61). The human can
 /// select another CLI or another member on the card: then the run makes a new conversation (P-134).
+/// With `escalation`, the run continues only a conversation of the escalation agent (P-c142), and the
+/// agent of the card does not apply. The other runs continue no conversation of the escalation agent.
 fn kept_conversation(
     conn: &Connection,
     task: &Task,
     runs: &[Run],
     wf: &Workflow,
+    escalation: bool,
 ) -> Result<Option<(AgentSession, AgentChoice)>, Error> {
     let Some(s) = service_session::author_session(conn, task.id)? else { return Ok(None) };
     let run = runs.iter().find(|r| s.owner == SessionOwner::Run(r.id));
+    if run.is_some_and(|r| r.escalation) != escalation {
+        return Ok(None);
+    }
     let worktree = s.branch.is_some() || run.is_some_and(|r| r.branch.is_some());
     // Some CLIs give the ID only after the end of the process.
     if worktree != (wf.concurrency == Concurrency::Worktree) || (s.session.is_empty() && !s.running) {
         return Ok(None);
     }
-    let own = task.agent.clone().map(|own| expand(conn, own)).transpose()?;
+    let own = if escalation { None } else { task.agent.clone().map(|own| expand(conn, own)).transpose()? };
     let choice = match own {
         Some(own) if own.agent != s.agent || own.member != s.member => return Ok(None),
         Some(own) => own,
@@ -788,7 +815,9 @@ fn plan_agent(
     } else {
         "AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.id = r.member_id AND m.archived_at IS NULL)"
     };
-    let clause = format!("WHERE t.plan_id = ?1 AND r.rule <> 'review' {other} ORDER BY r.id LIMIT 1");
+    // The runs of the escalation agent do not give the agent of the plan (P-c142).
+    let clause =
+        format!("WHERE t.plan_id = ?1 AND r.rule <> 'review' AND r.escalation = 0 {other} ORDER BY r.id LIMIT 1");
     let Some(first) = load_runs(conn, &clause, plan_id)?.pop() else { return Ok(None) };
     let choice = if chosen.member.is_some() {
         chosen
@@ -869,20 +898,22 @@ struct NewRun {
     entry: i64,
     reviewer: i64,
     round: i64,
+    /// The run is of the escalation agent (P-c142).
+    escalation: bool,
 }
 
 /// Writes one new run in `starting`. The caller sets the state of the run and commits.
 fn queue_run(conn: &Connection, wf: &Workflow, run: NewRun, agent: AgentChoice, config: &Config) -> Result<i64, Error> {
     let ts = now();
-    let NewRun { task_id, rule, entry, reviewer, round } = run;
+    let NewRun { task_id, rule, entry, reviewer, round, escalation } = run;
     let (mode, prompt) = run_setup(wf, rule, reviewer);
     let agent = expand(conn, agent)?;
     let mode = config.run_mode(&agent, mode);
     let choice = config.resolve(agent, mode);
     conn.execute(
         "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at,
-           effort, profile, reviewer, round, member_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8, ?9, ?10, ?11, ?12, ?13)",
+           effort, profile, reviewer, round, member_id, escalation)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'starting', ?8, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             task_id,
             rule.as_str(),
@@ -896,7 +927,8 @@ fn queue_run(conn: &Connection, wf: &Workflow, run: NewRun, agent: AgentChoice, 
             choice.profile,
             reviewer,
             round,
-            choice.member
+            choice.member,
+            escalation
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -1055,6 +1087,7 @@ impl Service {
             ("parallel runs", wf.max_parallel, PARALLEL_RANGE),
             ("runs per card", wf.max_runs, RUNS_RANGE),
             ("review rounds", wf.review_rounds, ROUNDS_RANGE),
+            ("escalation rounds", wf.escalation_rounds, ESCALATION_ROUNDS_RANGE),
             ("cents for a card", wf.card_cost_cents, COST_RANGE),
             ("tokens for a card", wf.card_tokens, TOKENS_RANGE),
             ("cents for a day", wf.day_cost_cents, COST_RANGE),
@@ -1090,6 +1123,13 @@ impl Service {
         wf.reserve = std::mem::take(&mut wf.reserve).cleaned()?;
         if wf.reserve.agent.is_empty() {
             wf.reserve = AgentChoice::default();
+        }
+        if wf.escalation.member.is_some() {
+            return Err(Error::Invalid("the escalation agent cannot be a member of the team".into()));
+        }
+        wf.escalation = std::mem::take(&mut wf.escalation).cleaned()?;
+        if wf.escalation.agent.is_empty() {
+            wf.escalation = AgentChoice::default();
         }
         wf.base_branch = wf.base_branch.trim().into();
         let tx = self.write()?;
@@ -1407,7 +1447,7 @@ impl Service {
         } else {
             0
         };
-        let new = NewRun { task_id: task.id, rule, entry, reviewer, round };
+        let new = NewRun { task_id: task.id, rule, entry, reviewer, round, escalation: false };
         let id = queue_run(&tx, &wf, new, choice, config)?;
         set_state(&tx, &find_run(&tx, id)?, RunState::Queued, "")?;
         tx.commit()?;
@@ -1455,6 +1495,7 @@ impl Service {
                     entry: candidate.entry,
                     reviewer: candidate.reviewer,
                     round,
+                    escalation: candidate.escalation,
                 };
                 queue_run(&tx, &wf, new, candidate.choice.clone(), config)?
             }

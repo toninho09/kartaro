@@ -832,6 +832,10 @@ ALTER TABLE tasks ADD COLUMN plan_review INTEGER NOT NULL DEFAULT 0;
     r#"
 ALTER TABLE runs ADD COLUMN code_round INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 79: the run is of the escalation agent (P-c142).
+    r#"
+ALTER TABLE runs ADD COLUMN escalation INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The version of the schema that this program writes.
