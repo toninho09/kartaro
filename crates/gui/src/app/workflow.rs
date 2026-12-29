@@ -433,7 +433,7 @@ impl KartaroApp {
         }
         if run.state == RunState::Queued && run.resume_at.is_some() {
             let start = cx.listener(move |this, _, _, cx| {
-                this.write(cx, |svc| svc.retry_run(&Actor::Human, id, false));
+                this.write(cx, |svc| svc.retry_run(&Actor::Human, id, None));
             });
             let button = Button::new(("run-start-now", id as u64)).label("Start now").outline().xsmall();
             let button = button.tooltip("Do not wait for the usage limit");
@@ -448,18 +448,31 @@ impl KartaroApp {
             });
             buttons.push(button.on_click(stop).into_any_element());
         } else if latest && matches!(run.state, RunState::Failed | RunState::Cancelled) {
+            // A review run keeps its values (P-149). Only the author calculates them again.
+            let over = if run.rule == RuleKind::Review {
+                "The agent starts with a new conversation"
+            } else {
+                "The agent starts a new conversation with the present agent and model of the card"
+            };
             let mut add = |key: &'static str, label: &'static str, tip: &'static str, fresh: bool| {
                 let retry = cx.listener(move |this, _, _, cx| {
-                    this.write(cx, |svc| svc.retry_run(&Actor::Human, id, fresh));
+                    // The present configuration gives the agent and its options (P-149).
+                    // The default agent must be an installed one (P-74), as for `send_to_agent`.
+                    let config = fresh.then(|| {
+                        let mut config = this.config.clone();
+                        config.find_agents(platform::login_shell_path());
+                        config
+                    });
+                    this.write(cx, |svc| svc.retry_run(&Actor::Human, id, config.as_ref()));
                 });
                 let button = Button::new((key, id as u64)).label(label).tooltip(tip).outline().xsmall();
                 buttons.push(button.on_click(retry).into_any_element());
             };
             if run.can_continue {
                 add("run-continue", "Continue", "The agent keeps its conversation", false);
-                add("run-retry", "Start over", "The agent starts with a new conversation", true);
+                add("run-retry", "Start over", over, true);
             } else {
-                add("run-retry", "Try again", "The agent starts with a new conversation", true);
+                add("run-retry", "Try again", over, true);
             }
         }
         buttons

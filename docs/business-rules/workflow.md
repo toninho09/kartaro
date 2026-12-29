@@ -163,7 +163,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 **Conversations** (P-39). `crates/core/src/session.rs` has the arguments and the files of each CLI. The table `agent_sessions` has the conversations of the runs, the plans and "Run agent".
 
-- A run that starts again continues its conversation when Kartaro knows its ID: after an answer of the human and after "Continue". The agent gets the prompt `continue`. "Start over" makes a new conversation, with the prompt of the rule and `resume`. A new conversation has the note "You worked on this task before" when the run had a start before, or when the card is in `doing`: the human sent it to the agent again (P-71). A new run of a card in `todo` or `review` starts clean.
+- A run that starts again continues its conversation when Kartaro knows its ID: after an answer of the human and after "Continue". The agent gets the prompt `continue`. "Start over" makes a new conversation, with the prompt of the rule and `resume`. For an author run (`work`, `changes`), the agent, its options, its mode and its member are those of a new run, with the present configuration (P-149). A review run keeps them. A new conversation has the note "You worked on this task before" when the run had a start before, or when the card is in `doing`: the human sent it to the agent again (P-71). A new run of a card in `todo` or `review` starts clean.
 - Claude Code, Pi, Gemini CLI, Cursor CLI, Copilot CLI and Grok: Kartaro selects the ID at the start and checks at the end that the file exists. OpenCode, Antigravity CLI, Codex, Command Code and Junie: Kartaro looks for a conversation in the same folder that started in the first 10 minutes. With none or more than one, no ID is saved.
 - A custom agent, and a command that selects a conversation itself or does not start with the CLI cannot continue. They show "Try again", which starts over.
 - Junie starts the MCP servers in a temporary folder when the user does not trust the repository. Kartaro then does not find the repository. Kartaro does not add `--trust-project`, because this option also loads the servers and the hooks of the repository: the user decides (P-86).
@@ -193,7 +193,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 - The rule `review` always uses its own agent and options.
 - A `changes` run that continues a conversation (P-61) keeps the agent and the options of the author. When the human selected the same CLI on the card, the options of the card apply. When the human selected another CLI, the run uses it with a new conversation.
-- Only a human changes these values. An existing run keeps its agent, also after "Start over". Only the reserve agent can take it (P-95).
+- Only a human changes these values. An existing run keeps its agent. Only "Start over" of an author run (`work`, `changes`) selects the agent and its options again, as for a new run: a run of a plan with one agent that starts over gives no old values to its card (P-149). Only the reserve agent can take it (P-95).
 - A project has at most 20 rows. A row needs a tag or a priority. A model, an effort and a profile are one word each.
 
 **Context of a member** (P-133). Each new conversation of a member starts with a text of Kartaro: the name, the guideline, the notes with their IDs and the guidance about the memory (`Service::member_context`).
@@ -212,7 +212,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 3. In a choice without a profile, an empty model and an empty effort get the defaults of the CLI. The default effort applies only with the default model, because another model can refuse it (P-148). The default profile applies only when the profile, the model and the effort are all empty.
 4. A value that stays empty gives no argument: the CLI decides.
 
-- A run and a plan save the result. A later change of the defaults does not change them, also after "Continue" and "Start over".
+- A run and a plan save the result. A later change of the defaults does not change them, also after "Continue". "Start over" of an author run fills the empty parts again, with the present defaults (P-149).
 - A **profile** is an agent that the user made in the CLI, for example the agent `review` of OpenCode. Claude Code, Antigravity CLI, OpenCode, Copilot CLI and Junie have profiles. The profile needs permission for the tools of Kartaro, else a reviewer cannot send its verdict.
 - OpenCode 1 starts a different agent when it does not know the profile or when it is a subagent. A workflow run then fails with the reason. OpenCode 2 gives its own error.
 
