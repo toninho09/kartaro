@@ -108,8 +108,35 @@ fn sleeper() -> Child {
     Command::new("sleep").arg("60").spawn().unwrap()
 }
 
+/// Waits for the end of a server after the end of its sandbox. A server that stays is an error, not a wait
+/// with no limit.
+fn ended(server: &mut Child) -> std::process::ExitStatus {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = server.try_wait().unwrap() {
+            return status;
+        }
+        if start.elapsed() > Duration::from_secs(20) {
+            server.kill().unwrap();
+            server.wait().unwrap();
+            panic!("the server did not end with its sandbox");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn ready(name: &str) -> bool {
-    let ready = sandbox_ready();
+    runs(name, sandbox_ready())
+}
+
+/// `false` when this test is in a sandbox of macOS: a server cannot make its folder there.
+fn serves(name: &str) -> bool {
+    let folder = Path::new("/tmp").join(format!("kartaro-mcp-test-{name}-{}", std::process::id()));
+    let made = fs::create_dir(&folder).and_then(|()| fs::remove_dir(&folder));
+    runs(name, made.map_err(|e| format!("cannot make {}: {e}", folder.display())))
+}
+
+fn runs(name: &str, ready: Result<(), String>) -> bool {
     if let Err(why) = &ready {
         // Not `eprintln!`: the test harness hides its text.
         let _ = writeln!(std::io::stderr(), "SKIPPED sandbox test {name}: {why}");
@@ -204,6 +231,9 @@ fn talk_to(socket: &Path, hello: &str, requests: &[Value]) -> Vec<Value> {
 
 #[test]
 fn the_server_has_my_memory_only_for_a_member_of_its_project() {
+    if !serves("member") {
+        return;
+    }
     let setup = Setup::new("member");
     let mut svc = setup.svc();
     svc.create_project("web", "Web").unwrap();
@@ -223,7 +253,7 @@ fn the_server_has_my_memory_only_for_a_member_of_its_project() {
         }
         sandbox.kill().unwrap();
         sandbox.wait().unwrap();
-        server.wait().unwrap();
+        ended(&mut server);
     }
     assert_eq!(svc.member_notes(own).unwrap().len(), 1);
     assert!(svc.member_notes(other).unwrap().is_empty());
@@ -231,6 +261,9 @@ fn the_server_has_my_memory_only_for_a_member_of_its_project() {
 
 #[test]
 fn the_server_opens_no_path_and_ends_with_the_sandbox() {
+    if !serves("server") {
+        return;
+    }
     let setup = Setup::new("server");
     let mut svc = setup.svc();
     let owner = SessionOwner::Task(svc.task("api#1").unwrap().id);
@@ -296,7 +329,7 @@ fn the_server_opens_no_path_and_ends_with_the_sandbox() {
     drop((stream, replies));
     sandbox.kill().unwrap();
     sandbox.wait().unwrap();
-    assert!(server.wait().unwrap().success());
+    assert!(ended(&mut server).success());
     assert!(!folder.exists());
 }
 
@@ -325,6 +358,9 @@ async fn mcp_finds_its_server_with_no_variable() {
 
 #[test]
 fn a_sandbox_that_cannot_start_says_why() {
+    if !serves("fails") {
+        return;
+    }
     let setup = Setup::new("fails");
     let run = |dir: PathBuf| {
         // A path with a NUL byte: the system refuses to start the sandbox.
@@ -345,6 +381,9 @@ fn a_sandbox_that_cannot_start_says_why() {
 
 #[test]
 fn the_relay_ends_with_an_error_when_the_server_stops() {
+    if !serves("lost") {
+        return;
+    }
     let setup = Setup::new("lost");
     let mut sandbox = sleeper();
     let (mut server, socket) = setup.server(sandbox.id(), None, None);
@@ -373,6 +412,9 @@ fn the_relay_ends_with_an_error_when_the_server_stops() {
 
 #[test]
 fn mcp_with_another_data_folder_does_not_use_the_server() {
+    if !serves("other") {
+        return;
+    }
     let setup = Setup::new("other");
     let mut sandbox = sleeper();
     let (mut server, socket) = setup.server(sandbox.id(), None, None);
@@ -387,11 +429,14 @@ fn mcp_with_another_data_folder_does_not_use_the_server() {
     assert!(own.wait().unwrap().success());
     sandbox.kill().unwrap();
     sandbox.wait().unwrap();
-    assert!(server.wait().unwrap().success());
+    assert!(ended(&mut server).success());
 }
 
 #[test]
 fn the_server_has_the_project_of_the_policy() {
+    if !serves("project") {
+        return;
+    }
     let setup = Setup::new("project");
     setup.svc().create_project("web", "Web").unwrap();
     let mut sandbox = sleeper();
@@ -408,5 +453,5 @@ fn the_server_has_the_project_of_the_policy() {
     assert!(reply.contains("can only use the project web"), "{reply}");
     sandbox.kill().unwrap();
     sandbox.wait().unwrap();
-    assert!(server.wait().unwrap().success());
+    assert!(ended(&mut server).success());
 }

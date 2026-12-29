@@ -1366,7 +1366,8 @@ fn the_check_runs_after_the_move_and_before_the_reviewer() {
     lock.try_lock().unwrap();
     dispatch::exec_checks(&mut s, &dir, "api").unwrap();
     assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
-    drop(lock);
+    // Not only a drop: a process that another test starts can hold a copy of the file for a moment.
+    lock.unlock().unwrap();
 
     dispatch::exec_checks(&mut s, &dir, "api").unwrap();
     let task = s.task("api#1").unwrap();
