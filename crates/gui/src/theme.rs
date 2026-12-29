@@ -21,7 +21,7 @@ pub const VIOLET: u32 = 0x8b5cf6;
 const AMBER: u32 = 0xf2c94c;
 const ORANGE: u32 = 0xf2994a;
 pub const GREEN: u32 = 0x4cb782;
-const RED: u32 = 0xeb5757;
+pub const RED: u32 = 0xeb5757;
 /// The color of Review. The accent is only for the interaction: selection, focus, unread, main button (G-131).
 const CYAN: u32 = 0x0891b2;
 

@@ -507,6 +507,82 @@ fn work_runs_the_author_and_the_reviewer() {
     home.ok(&["merge-exec", "api"]);
 }
 
+/// The author of the check test. Its first code fails the check, and its second code passes.
+const CHECKED_AGENT: &str = r#"case "$1" in
+  Review*) call review_task '{"id":"api#1","verdict":"approve","comment":"ok"}' ;;
+  *)
+    if [ -f first ]; then name=fixed; else name=first; fi
+    echo x > $name && git add $name && git -c user.name=a -c user.email=a@a commit -qm $name
+    call update_task '{"id":"api#1","status":"doing"}'
+    call update_task '{"id":"api#1","status":"review","code":{"branch":"kartaro/api-1","base":"main"}}' ;;
+esac
+"#;
+
+/// The check runs after the move to review and before the reviewer (P-d20261229-2).
+#[test]
+fn work_checks_the_code_before_the_reviewer() {
+    use kartaro_core::{Actor, AgentChoice, Concurrency, Rule, RuleKind, RunState, Service, Status, Workflow};
+    use std::time::{Duration, Instant};
+
+    let home = Home::new("work-check");
+    let agent = home.dir.join("fake.sh");
+    std::fs::write(&agent, format!("#!/bin/sh\n{REPLY}{CALL}{CHECKED_AGENT}")).unwrap();
+    kartaro_core::platform::make_executable(&agent).unwrap();
+    let agent = agent.display().to_string().replace('\\', "/");
+    let config = format!("[agent_commands.fake]\nheadless = \"{agent} {{prompt}}\"\n");
+    std::fs::write(home.dir.join("config.toml"), config).unwrap();
+    let repo = home.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    for args in [
+        &["init", "-qb", "main"][..],
+        &["-c", "user.name=a", "-c", "user.email=a@a", "commit", "-qm", "a", "--allow-empty"],
+    ] {
+        assert!(Command::new("git").current_dir(&repo).args(args).status().unwrap().success());
+    }
+    home.ok_in(&repo, &["project", "add", "api"]);
+    let mut svc = Service::open(&home.dir.join("kartaro.db")).unwrap();
+    let rule =
+        Rule { enabled: true, mode: Some(RunMode::Headless), choice: AgentChoice::of("fake"), ..Default::default() };
+    let wf = Workflow {
+        work: rule.clone(),
+        changes: rule.clone(),
+        review: rule,
+        review_rounds: 1,
+        concurrency: Concurrency::Worktree,
+        ..Default::default()
+    };
+    svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+    svc.set_check(&Actor::Human, "api", "test -f fixed", 60).unwrap();
+    home.ok(&["add", "First", "-p", "api"]);
+
+    let mut work = Command::new(env!("CARGO_BIN_EXE_kartaro"))
+        .args(["work", "-p", "api"])
+        .env("KARTARO_HOME", &home.dir)
+        .env("KARTARO_BIN", env!("CARGO_BIN_EXE_kartaro"))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let start = Instant::now();
+    let detail = loop {
+        let detail = svc.task_detail("api#1").unwrap();
+        let reviewed = detail.runs.iter().any(|r| r.rule == RuleKind::Review && r.state == RunState::Done);
+        if reviewed || start.elapsed() > Duration::from_secs(50) {
+            break detail;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    let _ = work.kill();
+    let _ = work.wait();
+    let mut runs: Vec<_> = detail.runs.iter().map(|r| (r.id, r.rule)).collect();
+    runs.sort_by_key(|r| r.0);
+    let log = std::fs::read_to_string(home.dir.join(format!("runs/run-{}.log", runs[0].0))).unwrap_or_default();
+    let rules: Vec<_> = runs.into_iter().map(|r| r.1).collect();
+    assert_eq!(rules, [RuleKind::Work, RuleKind::Changes, RuleKind::Review], "{:?}\n{log}", detail.logs);
+    assert!(log.contains("check pending; Kartaro runs it now"), "{log}");
+    assert!(detail.task.status == Status::Review && detail.task.checked, "{:?}", detail.task);
+    assert!(detail.comment_list[0].body.contains("fails the check of the project"), "{:?}", detail.comment_list);
+}
+
 #[test]
 fn work_runs_the_agent_of_a_schedule() {
     use kartaro_core::schedule::local_zone;

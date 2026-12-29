@@ -30,7 +30,7 @@ use service_rows::{
     BOARD_ORDER, TASK_COLUMNS, column, order_sql, owner_text, priority_text, select_tasks, sort_tasks, state_row,
     tags_text, task_row,
 };
-use service_update::{needed_check, update_task_tx};
+use service_update::{NeededCheck, needed_check, update_task_tx};
 
 /// The time without a signal from the owner agent before the lease expires (2 hours).
 pub const LEASE_SECS: i64 = 7_200;
@@ -45,6 +45,8 @@ mod service_approval;
 mod service_attachment;
 #[path = "service_chat.rs"]
 mod service_chat;
+#[path = "service_check.rs"]
+mod service_check;
 #[path = "service_code.rs"]
 mod service_code;
 #[path = "service_comment.rs"]
@@ -103,6 +105,7 @@ pub use service_alert::{AlertSettings, DestinationState, LastDelivery, QueuedAle
 pub(crate) use service_approval::PlanMerge;
 pub(crate) use service_attachment::guess_mime;
 use service_attachment::*;
+pub(crate) use service_check::PendingCheck;
 use service_code::*;
 use service_comment::*;
 pub use service_digest::{Digest, DigestItem};

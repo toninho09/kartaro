@@ -6,8 +6,8 @@
 
 use kartaro_core::{
     Answer, ChangesSince, Comment, CommentKind, DependencyResult, MAX_CHANGES_BYTES, Member, MemberNote, Note, Plan,
-    Project, Question, ReviewHistory, Status, Step, TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry,
-    Workflow, now,
+    Project, Question, ReviewHistory, RoundCheck, Status, Step, TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd,
+    WorkLogEntry, Workflow, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -319,6 +319,10 @@ pub struct RoundOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "i64")]
     pub check_secs: Option<u32>,
+    /// The check that did not pass, for example `check pending`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub check: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -630,6 +634,7 @@ impl TaskFull {
                     added: r.added,
                     removed: r.removed,
                     check_secs: r.check_secs,
+                    check: r.check.as_ref().map(RoundCheck::text),
                 })
                 .collect(),
             steps: d.task.steps.iter().map(StepOut::from).collect(),

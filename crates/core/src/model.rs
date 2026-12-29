@@ -15,7 +15,7 @@ pub use activity::{ActivityItem, Event, TaskChange, WorkLogEntry};
 pub use code::{
     ChangesSince, CodeChange, CodeCommit, CodeFile, CodeImage, CodePatches, CodeRound, CodeSnapshot, CodeSpec,
     LineNote, LineRef, MAX_CHANGES_BYTES, MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES, MAX_NOTE_LINES, MAX_NOTES,
-    ReviewPoint, Severity, Side,
+    ReviewPoint, RoundCheck, Severity, Side,
 };
 pub use question::{
     Answer, MAX_HEADER_CHARS, MAX_OPTIONS, MAX_QUESTIONS, Question, QuestionOption, answer_of, answer_text,
@@ -326,6 +326,9 @@ pub struct Task {
     /// `true` when the latest code round has a passed check (P-29).
     #[serde(skip)]
     pub checked: bool,
+    /// The check of the latest code round, when it did not pass (P-d20261229-2).
+    #[serde(skip)]
+    pub check: Option<RoundCheck>,
     /// The start of the last work log line. Only for a task in `doing` (G-109).
     #[serde(skip)]
     pub last_log: Option<String>,
@@ -544,6 +547,8 @@ pub struct TaskState {
     pub status: Status,
     pub owner: Option<String>,
     pub lease_at: Option<i64>,
+    /// `true` while the check of a card in `review` is pending.
+    pub checking: bool,
 }
 
 /// Fields for a new task.

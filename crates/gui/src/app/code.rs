@@ -19,8 +19,8 @@ use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{
-    Actor, CodePatches, CodeRound, HUMAN, LineNote, LineRef, MAX_NOTE_LINES, Severity, Side, TaskDetail, TaskUpdate,
-    age, now,
+    Actor, CodePatches, CodeRound, HUMAN, LineNote, LineRef, MAX_NOTE_LINES, RoundCheck, Severity, Side, TaskDetail,
+    TaskUpdate, age, now,
 };
 
 use super::board::pill;
@@ -528,6 +528,7 @@ impl KartaroApp {
                             .child(Icon::new(gpui_kit_assets::IconName::CircleCheck).xsmall())
                             .child(format!("check passed ({secs} s)"))
                     }))
+                    .children(round.check.as_ref().map(|c| check_state(c, cx)))
                     .child(div().flex_1())
                     .children(self.open_notes(d, cx))
                     .child(stat(round.added, round.removed, cx))
@@ -820,6 +821,28 @@ fn part_chip(
         .child(div().truncate().child(text))
         .on_click(cx.listener(move |this, _, _, cx| this.show_code(round_id, part, cx)))
         .into_any_element()
+}
+
+/// The icon of a check that did not pass (P-d20261229-2).
+pub(super) fn check_icon(check: &RoundCheck, cx: &App) -> Icon {
+    let (icon, color) = match check {
+        RoundCheck::Pending => (gpui_kit_assets::IconName::Clock, cx.theme().muted_foreground),
+        RoundCheck::Failed(_) | RoundCheck::Error(_) => {
+            (gpui_kit_assets::IconName::CircleX, crate::theme::text_color(crate::theme::hex(crate::theme::RED), cx))
+        }
+    };
+    Icon::new(icon).xsmall().text_color(color)
+}
+
+/// The icon and the text of a check that did not pass, for example `check pending`.
+pub(super) fn check_state(check: &RoundCheck, cx: &App) -> gpui::Div {
+    h_flex()
+        .gap_1()
+        .min_w_0()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(check_icon(check, cx))
+        .child(div().min_w_0().truncate().child(check.text()))
 }
 
 /// `+12 −3` in green and red.

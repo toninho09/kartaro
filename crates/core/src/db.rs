@@ -898,6 +898,10 @@ CREATE TABLE plan_change_requests (
 CREATE INDEX plan_change_requests_plan ON plan_change_requests(plan_id, id);
 CREATE INDEX plan_change_requests_message ON plan_change_requests(message_id) WHERE message_id IS NOT NULL;
 "#,
+    // The state of a check that Kartaro runs after the move to review: '', 'pending', 'failed' or 'error'.
+    // A passed check is in `check_secs`.
+    "ALTER TABLE code_rounds ADD COLUMN check_state TEXT NOT NULL DEFAULT '';
+     ALTER TABLE code_rounds ADD COLUMN check_note TEXT NOT NULL DEFAULT '';",
 ];
 
 /// The version of the schema that this program writes.

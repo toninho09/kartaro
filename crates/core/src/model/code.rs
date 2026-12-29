@@ -107,6 +107,45 @@ pub struct CodeRound {
     /// The seconds of the check that passed before the move to review (P-29). `None` = no check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_secs: Option<u32>,
+    /// The check after the move to review, when it did not pass (P-d20261229-2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<RoundCheck>,
+}
+
+/// The state of the check that Kartaro runs after the move to review. `CodeRound::check_secs` has a passed check.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoundCheck {
+    /// The check waits or runs.
+    Pending,
+    /// The check failed, with its summary.
+    Failed(String),
+    /// Kartaro cannot run the check, with the reason.
+    Error(String),
+}
+
+impl RoundCheck {
+    pub(crate) const PENDING: &str = "pending";
+    pub(crate) const FAILED: &str = "failed";
+    pub(crate) const ERROR: &str = "error";
+
+    pub(crate) fn from_db(state: &str, note: &str) -> Option<Self> {
+        match state {
+            Self::PENDING => Some(Self::Pending),
+            Self::FAILED => Some(Self::Failed(note.into())),
+            Self::ERROR => Some(Self::Error(note.into())),
+            _ => None,
+        }
+    }
+
+    /// For example `check pending`.
+    pub fn text(&self) -> String {
+        match self {
+            Self::Pending => "check pending".into(),
+            Self::Failed(summary) => summary.clone(),
+            Self::Error(reason) => format!("cannot run the check: {reason}"),
+        }
+    }
 }
 
 /// The patches of one code round, for the diff view.
@@ -251,4 +290,29 @@ pub struct ChangesSince {
     /// The command that reads the changes, when the rounds have their commits. `from` is the last commit
     /// of the base round and `to` the last commit of the latest round.
     pub command: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_state_of_a_check_has_a_text() {
+        let text = |state, note| RoundCheck::from_db(state, note).map(|c| c.text());
+        assert_eq!(text(RoundCheck::PENDING, "").as_deref(), Some("check pending"));
+        assert_eq!(
+            text(RoundCheck::FAILED, "check failed (exit 1, 2 s)").as_deref(),
+            Some("check failed (exit 1, 2 s)")
+        );
+        assert_eq!(text(RoundCheck::ERROR, "no sandbox").as_deref(), Some("cannot run the check: no sandbox"));
+        assert_eq!(text("", ""), None);
+    }
+
+    #[test]
+    fn a_severity_reads_its_own_text() {
+        for severity in [Severity::Blocker, Severity::Major, Severity::Minor] {
+            assert_eq!(Severity::parse(severity.as_str()), Some(severity));
+        }
+        assert_eq!(Severity::parse("other"), None);
+    }
 }

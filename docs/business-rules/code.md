@@ -20,14 +20,27 @@ Index: [business-rules.md](../business-rules.md).
 
 - A project has `check_command` (empty = no check) and `check_timeout_s` (default 300) (P-29).
 - Only a human sets them with `set_check(actor, key, command, timeout_s)`. An agent gives `agents cannot change the check command`. A time limit out of 1 to 3600 gives `the check time limit must be 1 to 3600 seconds`. The write is one `IMMEDIATE` transaction with the event `project.check`.
-- `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`. The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`). The server does not hold the database lock while the check runs.
+- `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`. For a card of the workflow with its own branch, Kartaro runs the check after the move (see below). The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`). The server does not hold the database lock while the check runs.
 - With the sandbox of the project on (rule 28), each run of the check command and of the setup command is in a sandbox (A-41): the check of a move to `review`, the setup of a worktree, and the check and the setup of a merge, of the merge queue and of a pull or merge request. A revert runs no command.
     - The command can write in its folder, in the common git folder, in the caches of the toolchains and in the extra folders of the human. It has no state folder of an agent CLI and no MCP socket. The secrets and the data folder of Kartaro are hidden, except the worktree of the command.
     - The setup cannot write in the repository of `KARTARO_REPO`, except in its git folder. An extra folder that has the repository, or is in it, does not change this.
     - When the sandbox cannot start, the command does not run, and the check or the merge fails with the reason.
 - Fail (exit code not 0, or the time limit): the card does not move. The work log gets one line from the agent: `check failed (exit <code>, <n> s)` or `check timed out after <n> s`, and the last 40 lines of the output. The reply to the agent is `error: ` and the same text.
 - Pass: the update continues. The latest code round of the task keeps the run time (`check_secs`). `get_task` shows `check passed (<n> s)` on the round line. The card in Review shows a check mark next to the line counts.
-- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. Only the MCP server runs the check. The check does not run when the task belongs to a different agent, or when the move needs code (rule 16). A human move skips the check.
+- `Service::update_task` refuses an agent move to `review` without a passed check: `<id> needs a passed check`. The check does not run when the task belongs to a different agent, or when the move needs code (rule 16). A human move skips the check.
+
+**Check after the move** (P-d20261229-2). `crates/core/src/service_check.rs` has the rules. `crates/core/src/dispatch/checks.rs` is the process `kartaro check-exec <key>`.
+
+- It applies when the card has an active run of `work` or `changes`, has its own worktree and branch, and is not in a plan with one agent. The other cards have the check before the move, because they share a folder or a branch with other work.
+- The move goes through at once, and the latest code round waits for its check (`check pending`). No reviewer starts before the check passes.
+- The dispatcher starts the process. One check works at a time in each project. The check waits until the process of the author ends. It runs on the last commit of the round, in the worktree of the card when this has no changes, else in a temporary folder.
+- Pass: the round keeps the run time, and the reviewers can start. A merge of the same code does not run the check again.
+- Fail: the card goes to `todo` with the end of the output in a comment and in the work log. The rule `changes` starts the author. This return is not a request for changes.
+- After 3 failed checks in sequence, the card stays in `todo`: `check failed 3 times; move the card to start again`. A passed check or a move by the human starts the count again.
+- When Kartaro cannot run the check (the sandbox does not start, the setup fails, the command does not start or a signal ends it), the card stays in `review` with `cannot run the check: <reason>`. This is not a failure. A new code round, a new check command or a move by the human ends this state.
+- The human can approve, merge or move the card during the check. The check then stops. A merge runs its own check.
+- After a crash of the process, the dispatcher starts the check again. With no dispatcher, the check waits.
+- A project with no check command has no check that waits.
 
 ## 20. Merge of a card
 

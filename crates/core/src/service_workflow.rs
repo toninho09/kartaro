@@ -184,7 +184,7 @@ pub(super) fn last_entry(conn: &Connection, task_id: i64) -> Result<(i64, Option
 }
 
 /// The ID of the last status change by the human. The limits of a card start again there.
-fn last_human_entry(conn: &Connection, task_id: i64) -> Result<i64, Error> {
+pub(super) fn last_human_entry(conn: &Connection, task_id: i64) -> Result<i64, Error> {
     Ok(conn.query_row(
         "SELECT COALESCE(MAX(id), 0) FROM task_changes WHERE task_id = ?1 AND field = 'status' AND actor_kind = 'human'",
         [task_id],
@@ -534,6 +534,7 @@ fn candidates(
             let human = last_human_entry(conn, task.id)?;
             let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
             let author = kind != RuleKind::Review;
+            let check = service_check::obstacle(conn, &task)?;
             // The limits do not stop a run that the human started again.
             let own_start = resume.is_none_or(|r| r.resume_at.is_some());
             // The card and plan budgets hold the card in the queue of the next card (P-70).
@@ -557,6 +558,8 @@ fn candidates(
                 Some("link the repository folder first".into())
             } else if author && task.waiting && task.status == Status::Todo {
                 Some(waiting_text(conn, &task))
+            } else if let Some((text, _)) = &check {
+                Some(text.clone())
             } else if resume.is_none() && count >= wf.max_runs {
                 Some(format!("run limit ({count}/{}); move the card to start again", wf.max_runs))
             } else if kind == RuleKind::Review && queued.contains(&task.id) {
@@ -584,9 +587,12 @@ fn candidates(
                 None
             };
             // An obstacle of the card itself (P-70), also when an earlier reason hides it in `blocked`.
-            let at_limit = (resume.is_none() && count >= wf.max_runs) || card_budget.is_some();
+            let at_limit = (resume.is_none() && count >= wf.max_runs)
+                || card_budget.is_some()
+                || check.as_ref().is_some_and(|(_, stopped)| *stopped);
             let held = (author && task.waiting && task.status == Status::Todo)
                 || at_limit
+                || check.is_some()
                 || task.plan_change_hold.is_some()
                 || plan_budget.is_some()
                 || (kind == RuleKind::Review && queued.contains(&task.id))
@@ -1033,7 +1039,7 @@ fn free_slot(tx: &Transaction, run: &Run) -> Result<bool, Error> {
 
 /// `true` while an old agent of the card ends. It can still write in the folder of the card. For the run of
 /// `reviewer`, another reviewer does not count: the reviewers can work at the same time.
-fn still_stops(conn: &Connection, task_id: i64, reviewer: Option<i64>) -> Result<bool, Error> {
+pub(super) fn still_stops(conn: &Connection, task_id: i64, reviewer: Option<i64>) -> Result<bool, Error> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM runs WHERE task_id = ?1 AND stopping = 1 \
          AND (?2 IS NULL OR rule <> 'review' OR reviewer = ?2))",
@@ -1821,10 +1827,17 @@ impl Service {
         lines.push("- doing: when you start.".into());
         let mut review = "- review: when the work is done.".to_string();
         if !project.check_command.is_empty() {
-            review += &format!(
-                " Kartaro first runs the check `{}`. If it fails, the card does not move.",
-                project.check_command
-            );
+            review += &if service_check::runs_later(&self.conn, run.task_id)? {
+                format!(
+                    " End your work after the move. Kartaro then runs the check `{}`. If it fails, the card goes back to todo.",
+                    project.check_command
+                )
+            } else {
+                format!(
+                    " Kartaro first runs the check `{}`. If it fails, the card does not move.",
+                    project.check_command
+                )
+            };
         }
         let choice = load_task(&self.conn, run.task_id)?.reviewers;
         let agent = round_of(&self.conn, &wf, project.id, choice.as_ref())?.on;

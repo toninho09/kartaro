@@ -158,6 +158,9 @@ pub fn round_line(r: &CodeRound) -> String {
     if let Some(secs) = r.check_secs {
         let _ = write!(line, " · check passed ({secs} s)");
     }
+    if let Some(check) = &r.check {
+        let _ = write!(line, " · {}", check.text());
+    }
     line
 }
 

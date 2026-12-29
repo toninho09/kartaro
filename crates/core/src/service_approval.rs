@@ -260,11 +260,14 @@ impl Service {
         Ok(())
     }
 
-    /// The cards of the automatic projects that wait for the human, with the reason. The other cards in
+    /// The cards of the automatic projects that wait for the human, and the cards of all the projects with a
+    /// stopped check, with the reason. The other cards in
     /// `review` go on without the human. The merge queue tells its own failures.
     pub fn stalled_cards(&self) -> Result<HashMap<i64, String>, Error> {
         let mut found = HashMap::new();
         for project in self.list_projects()? {
+            // A stopped check needs the human in each project (P-d20261229-2).
+            found.extend(service_check::stopped_checks(&self.conn, project.id)?);
             if !self.workflow(&project.key)?.auto_approve {
                 continue;
             }

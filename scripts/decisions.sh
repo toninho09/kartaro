@@ -15,7 +15,7 @@ fail() {
 for file in "$dir"/[PMAGT]-c*.md "$dir"/[PMAGT]-d*.md; do
   [ -e "$file" ] || continue
   name=$(basename "$file" .md)
-  [[ "$name" =~ ^[PMAGT]-(c[0-9]+(-[0-9]+)?|d[0-9]{8})$ ]] || continue
+  [[ "$name" =~ ^[PMAGT]-(c[0-9]+|d[0-9]{8})(-[0-9]+)?$ ]] || continue
   found=1
 
   heading=$(head -n 1 "$file")

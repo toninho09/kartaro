@@ -284,6 +284,7 @@ impl Service {
             "UPDATE projects SET check_command = ?1, check_timeout_s = ?2 WHERE id = ?3",
             params![command.trim(), timeout_s, p.id],
         )?;
+        service_check::restart_checks(&tx, p.id, command.trim().is_empty())?;
         record(&tx, "project.check", p.id, None)?;
         tx.commit()?;
         Ok(())
@@ -379,7 +380,8 @@ impl Service {
 
     /// The check that this update must pass before it writes (P-29): the command and the time limit.
     /// `None` when the actor is a human, the update does not move the task into `review`, the
-    /// project has no check command, or the update sends `none: true`.
+    /// project has no check command, or the update sends `none: true`. Also `None` when Kartaro runs the
+    /// check after the move (P-d20261229-2).
     pub fn check_for(
         &self,
         actor: &Actor,
@@ -387,7 +389,10 @@ impl Service {
         up: &TaskUpdate,
     ) -> Result<Option<(String, Duration)>, Error> {
         let task = find_task(&self.conn, reference)?;
-        needed_check(&self.conn, actor, &task, up)
+        Ok(match needed_check(&self.conn, actor, &task, up)? {
+            NeededCheck::Now(command, limit) => Some((command, limit)),
+            NeededCheck::No | NeededCheck::Later => None,
+        })
     }
 
     /// Adds the report of a failed check or setup to the work log of the task (P-29, P-64).
@@ -397,16 +402,7 @@ impl Service {
         reference: &str,
         outcome: &crate::check::CheckOutcome,
     ) -> Result<(), Error> {
-        let mut text = outcome.report();
-        if text.len() > MAX_TEXT_BYTES {
-            // Keep the end of the output: the errors are usually there.
-            let mut cut = text.len() - MAX_TEXT_BYTES + 64;
-            while !text.is_char_boundary(cut) {
-                cut += 1;
-            }
-            text = format!("{}:\n…{}", outcome.summary(), &text[cut..]);
-        }
-        self.add_log(actor, reference, &text).map(|_| ())
+        self.add_log(actor, reference, &service_check::failure_log(outcome)).map(|_| ())
     }
 
     /// Sets the icon of a project. An empty value gives the first letter. Returns an error

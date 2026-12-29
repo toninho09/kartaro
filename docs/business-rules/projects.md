@@ -167,10 +167,10 @@ The queue (`Service::collect_alerts`, P-109):
 
 | Event | Source | One alert for each |
 |---|---|---|
-| `question`, `review` | The last `task.moved` of a card, to `awaiting_human` or `review`. A move of the human sends none. A review that the reviewer agent approves sends none. | event |
+| `question`, `review` | The last `task.moved` of a card, to `awaiting_human` or `review`. A move of the human sends none. A review that the reviewer agent approves sends none. A card that waits for its check sends `review` at `check.passed` (P-d20261229-2). | event |
 | `merge_failed` | `merge.failed`, `plan.merge_failed` | event |
 | `agent_failed` | A run in `failed` | run and time of its end |
-| `card_stopped` | `stalled_cards` | card and reason. A card that goes on and stops again gives a new one. |
+| `card_stopped` | `stalled_cards`: also a card of any project whose check cannot run or failed 3 times | card and reason. A card that goes on and stops again gives a new one. |
 | `day_budget` | `over_day_budget` | project and day |
 | `plan_budget` | A plan reaches a limit (P-c145) | plan, limit type and value |
 | `usage_limit` | A queued run with a later `resume_at` | CLI and time |

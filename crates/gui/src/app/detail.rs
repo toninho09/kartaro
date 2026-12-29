@@ -522,6 +522,8 @@ impl KartaroApp {
             );
         }
         if review {
+            // The human can approve before the end of the check (P-d20261229-2).
+            actions = actions.children(t.check.as_ref().map(|c| super::code::check_state(c, cx)));
             let approve_ref = t.reference.clone();
             let changes_ref = t.reference.clone();
             let approve = self.approve_label(&t.project, t.id, t.plan_review);

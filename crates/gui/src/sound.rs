@@ -36,13 +36,14 @@ pub fn sound_events(
     for t in new {
         let old_task = old_by.get(t.reference.as_str()).copied();
         if let Some(o) = old_task
-            && o.status != t.status
+            && (o.status != t.status || o.checking && !t.checking)
             && t.owner.as_deref().is_some_and(is_agent)
             && !human_moved.contains(&t.reference)
         {
             match t.status {
                 Status::AwaitingHuman => events.push(SoundEvent::Question),
-                Status::Review => events.push(SoundEvent::Review),
+                // The sound waits for the end of the check (P-d20261229-2).
+                Status::Review if !t.checking => events.push(SoundEvent::Review),
                 _ => {}
             }
         }
@@ -65,7 +66,19 @@ mod tests {
     use kartaro_core::LEASE_SECS;
 
     fn state(reference: &str, status: Status, owner: Option<&str>, lease_at: Option<i64>) -> TaskState {
-        TaskState { reference: reference.into(), status, owner: owner.map(String::from), lease_at }
+        TaskState { reference: reference.into(), status, owner: owner.map(String::from), lease_at, checking: false }
+    }
+
+    #[test]
+    fn the_review_sound_waits_for_the_check() {
+        let doing = vec![state("api#1", Status::Doing, Some("claude"), None)];
+        let done = vec![state("api#1", Status::Review, Some("claude"), None)];
+        let checking = vec![TaskState { checking: true, ..done[0].clone() }];
+        assert!(sound_events(&doing, &checking, 0, 0, &[]).is_empty());
+        assert_eq!(sound_events(&checking, &done, 0, 0, &[]), vec![SoundEvent::Review]);
+        // The failed check sends the card back.
+        let todo = vec![state("api#1", Status::Todo, None, None)];
+        assert!(sound_events(&checking, &todo, 0, 0, &[]).is_empty());
     }
 
     #[test]

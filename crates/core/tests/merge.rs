@@ -1320,3 +1320,173 @@ fn cards_reopened_after_the_plan_merge_start_in_the_same_tick() {
     assert_eq!(next, ["api#1", "api#2"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The author of `api#1` commits `file`, sends its code to review and ends.
+fn send(s: &mut Service, folder: &Path, file: &str) {
+    commit(folder, file, "1");
+    let spec = CodeSpec::Branch { branch: "kartaro/api-1".into(), base: "main".into() };
+    let code = Some(CodeChange::Round(repo::snapshot(folder, &spec).unwrap()));
+    let up = TaskUpdate { status: Some(Status::Review), code, ..Default::default() };
+    let author = Actor::Agent("claude".into());
+    assert_eq!(s.check_for(&author, "api#1", &up).unwrap(), None);
+    s.update_task(&author, "api#1", up).unwrap();
+    assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
+}
+
+/// Turns on the rules `changes` and `review`.
+fn all_rules(s: &mut Service) {
+    let mut wf = s.workflow("api").unwrap();
+    let rule = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    (wf.changes, wf.review, wf.max_runs) = (rule.clone(), rule, 20);
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+}
+
+fn candidate(s: &Service) -> Candidate {
+    let queue = dispatch::queue(s, "api", &config::Config::default()).unwrap();
+    queue.into_iter().find(|c| c.reference == "api#1").unwrap()
+}
+
+#[test]
+fn the_check_runs_after_the_move_and_before_the_reviewer() {
+    let (dir, repo) = repo("later");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(&Actor::Human, "api", "test -f one", 60).unwrap();
+    all_rules(&mut s);
+    send(&mut s, &folder, "one");
+    // The author still works in the worktree: the check waits.
+    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(candidate(&s).blocked.as_deref(), Some("waits for the check"));
+    // A step of the dispatcher starts the process of the check, not the reviewer.
+    let mut tick = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    assert!(tick.tick(&mut s, &config::Config::default()).started.is_empty());
+    // A second process for the same project ends at once.
+    let lock = std::fs::File::create(dispatch::runs_dir(&dir).join("check-api.lock")).unwrap();
+    lock.try_lock().unwrap();
+    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
+    // Not only a drop: a process that another test starts can hold a copy of the file for a moment.
+    lock.unlock().unwrap();
+
+    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    let task = s.task("api#1").unwrap();
+    assert_eq!((task.status, task.checked, task.check), (Status::Review, true, None));
+    assert_eq!(candidate(&s).blocked, None);
+    // The merge does not check the same commit again.
+    assert_eq!(s.check_for_merge("api#1").unwrap().1, Some(git(&folder, &["rev-parse", "HEAD"])));
+    assert_eq!(merge::current_branch(&folder).as_deref(), Some("kartaro/api-1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failed_check_returns_the_card_and_the_third_one_stops_it() {
+    let (dir, repo) = repo("later-fails");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(&Actor::Human, "api", "echo broken; exit 3", 60).unwrap();
+    all_rules(&mut s);
+    for n in 1..=3 {
+        send(&mut s, &folder, &format!("f{n}"));
+        s.settle_runs(|_| false).unwrap();
+        dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+        let d = s.task_detail("api#1").unwrap();
+        assert_eq!(d.task.status, Status::Todo);
+        assert!(matches!(&d.task.check, Some(RoundCheck::Failed(text)) if text.starts_with("check failed (exit 3, ")));
+        assert_eq!(d.comment_list.len(), n);
+        assert!(d.comment_list.last().unwrap().body.contains("broken"));
+        assert!(d.logs.iter().filter(|l| l.body.starts_with("check failed (exit 3")).count() == n);
+        let mut tick = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+        let started = tick.tick(&mut s, &config::Config::default()).started;
+        assert_eq!(started.iter().any(|(r, _)| r.task_id == d.task.id && r.rule == RuleKind::Changes), n < 3, "{n}");
+    }
+    let stopped = "check failed 3 times; move the card to start again";
+    let c = candidate(&s);
+    assert_eq!((c.blocked.as_deref(), c.at_limit), (Some(stopped), true));
+    let id = s.task("api#1").unwrap().id;
+    assert_eq!(s.stalled_cards().unwrap().get(&id).map(String::as_str), Some(stopped));
+
+    // A move by the human starts the count again.
+    for status in [Status::Backlog, Status::Todo] {
+        s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
+    }
+    assert_eq!(candidate(&s).blocked, None);
+    assert!(s.stalled_cards().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_check_that_cannot_run_keeps_the_card_in_review() {
+    let (dir, repo) = repo("later-error");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(&Actor::Human, "api", "kill -9 $$", 60).unwrap();
+    all_rules(&mut s);
+    send(&mut s, &folder, "one");
+    s.settle_runs(|_| false).unwrap();
+    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    let task = s.task("api#1").unwrap();
+    assert_eq!(task.status, Status::Review);
+    assert!(matches!(task.check, Some(RoundCheck::Error(_))), "{:?}", task.check);
+    let c = candidate(&s);
+    assert!(c.at_limit && c.blocked.as_deref().unwrap().starts_with("cannot run the check: "), "{:?}", c.blocked);
+    assert!(s.stalled_cards().unwrap().contains_key(&task.id));
+
+    // A new command starts the check again. No command ends it.
+    s.set_check(&Actor::Human, "api", "true", 60).unwrap();
+    assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
+    let away = dir.join("away");
+    std::fs::rename(&repo, &away).unwrap();
+    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    let check = s.task("api#1").unwrap().check.unwrap();
+    assert_eq!(check.text(), "cannot run the check: the repository folder does not exist");
+    std::fs::rename(&away, &repo).unwrap();
+    s.set_check(&Actor::Human, "api", "", 60).unwrap();
+    assert_eq!(s.task("api#1").unwrap().check, None);
+    assert_eq!(candidate(&s).blocked, None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A change during the check stops it, and its result changes nothing.
+#[test]
+fn an_approval_new_code_and_a_merge_stop_the_check() {
+    let (dir, repo) = repo("later-stop");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    let marker = dir.join("runs-now");
+    let command = format!("touch '{}'; sleep 30", marker.display());
+    s.set_check(&Actor::Human, "api", &command, 60).unwrap();
+    send(&mut s, &folder, "one");
+    s.settle_runs(|_| false).unwrap();
+    let during = |act: &mut dyn FnMut()| {
+        let _ = std::fs::remove_file(&marker);
+        std::thread::scope(|scope| {
+            let work = scope.spawn(|| {
+                let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+                dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+            });
+            while !marker.exists() && !work.is_finished() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(!work.is_finished());
+            act();
+        });
+    };
+
+    // A merge by the human takes the lock from the check. The check waits for its next turn.
+    let start = std::time::Instant::now();
+    during(&mut || {
+        let r = request(&dir, &repo, None, "exit 7");
+        let r = merge_check::Request { card: CardBranch { branch: "kartaro/api-1".into(), folder: None }, ..r };
+        assert!(matches!(run_merge(&r).unwrap(), Outcome::Failed(_)));
+    });
+    assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
+
+    // The approval by the human.
+    during(&mut || {
+        let up = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+        s.update_task(&Actor::Human, "api#1", up).unwrap();
+    });
+    let task = s.task("api#1").unwrap();
+    assert_eq!((task.status, task.checked, task.check), (Status::Done, false, None));
+    assert!(start.elapsed() < std::time::Duration::from_secs(25), "the checks did not stop");
+    assert_eq!(merge::current_branch(&folder).as_deref(), Some("kartaro/api-1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
