@@ -15,6 +15,16 @@ Only the new decision records the link. `make decisions` calculates the other di
 
 An old decision keeps its numeric ID: for example `P-01`, `G-95`. A new decision uses the group prefix and the card number: for example `P-c141`. A second decision of the same group in the same card adds `-2`: for example `P-c141-2`. For work with no card, the ID uses the date: for example `P-d20261229`.
 
+The prefix gives the group:
+
+| Prefix | Group |
+|---|---|
+| `P` | Product: what Kartaro does, the workflow, the plans and the reviews. |
+| `G` | GUI: the windows, the views, the controls and the texts. |
+| `A` | Architecture: the processes, the data, the sandbox and the docs. |
+| `M` | Agents and MCP: the tools, their replies and the integration with the agent CLIs. |
+| `T` | Toolchain: the build, the packages, the tests and the performance. |
+
 ## File format
 
 ```markdown
