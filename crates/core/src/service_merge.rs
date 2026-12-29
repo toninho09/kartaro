@@ -71,8 +71,8 @@ pub(super) fn check_free(conn: &Connection, task: &Task) -> Result<(), Error> {
 
 /// The branch of a plan with one agent (P-73). `None`: no card started in a worktree.
 pub(super) fn plan_branch(conn: &Connection, plan_id: i64) -> Result<Option<CardBranch>, Error> {
-    let sql = "SELECT r.branch, r.folder FROM runs r JOIN tasks t ON t.id = r.task_id JOIN plans l ON l.id = t.plan_id \
-               WHERE l.id = ?1 AND l.same_agent = 1 AND r.branch IS NOT NULL ORDER BY r.id DESC LIMIT 1";
+    let sql = "SELECT w.branch, w.folder FROM card_worktrees w JOIN tasks t ON t.id = w.task_id JOIN plans l ON l.id = t.plan_id \
+               WHERE l.id = ?1 AND l.same_agent = 1 ORDER BY w.created_at DESC, w.run_id DESC LIMIT 1";
     let row = |r: &Row| Ok(CardBranch { branch: r.get(0)?, folder: r.get::<_, Option<String>>(1)?.map(PathBuf::from) });
     Ok(conn.prepare_cached(sql)?.query_row([plan_id], row).optional()?)
 }
@@ -172,9 +172,10 @@ pub(super) fn save_prefs(tx: &Transaction, project_id: i64, merged: &Merged) -> 
 }
 
 pub(super) fn card_branches(conn: &Connection, filter: &str) -> Result<HashMap<i64, CardBranch>, Error> {
+    // The last worktree of a card replaces the older ones in the map.
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT t.id, r.branch, r.folder FROM tasks t JOIN runs r ON r.id = \
-         (SELECT MAX(id) FROM runs WHERE task_id = t.id AND branch IS NOT NULL) WHERE {filter}"
+        "SELECT t.id, w.branch, w.folder FROM tasks t JOIN card_worktrees w ON w.task_id = t.id \
+         WHERE {filter} ORDER BY w.created_at, w.run_id"
     ))?;
     let rows = stmt.query_map([], |r| {
         let folder: Option<String> = r.get(2)?;
@@ -329,7 +330,7 @@ impl Service {
         let ts = now();
         let mut stmt = tx.prepare(
             "SELECT t.id, t.project_id FROM tasks t WHERE t.plan_id = ?1 \
-             AND EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.branch = ?2) ORDER BY t.id",
+             AND EXISTS (SELECT 1 FROM card_worktrees w WHERE w.task_id = t.id AND w.branch = ?2) ORDER BY t.id",
         )?;
         let rows = stmt.query_map(params![plan_id, merged.branch], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let cards = rows.collect::<Result<Vec<(i64, i64)>, _>>()?;

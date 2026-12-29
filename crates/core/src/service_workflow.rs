@@ -643,8 +643,7 @@ fn kept_conversation(
 ) -> Result<Option<(AgentSession, AgentChoice)>, Error> {
     let Some(s) = service_session::author_session(conn, task.id)? else { return Ok(None) };
     let run = runs.iter().find(|r| s.owner == SessionOwner::Run(r.id));
-    // "Run agent" always works in the folder of the repository.
-    let worktree = run.is_some_and(|r| r.branch.is_some());
+    let worktree = s.branch.is_some() || run.is_some_and(|r| r.branch.is_some());
     // Some CLIs give the ID only after the end of the process.
     if worktree != (wf.concurrency == Concurrency::Worktree) || (s.session.is_empty() && !s.running) {
         return Ok(None);
@@ -706,7 +705,7 @@ pub struct Dependency {
     pub project: String,
     pub number: i64,
     /// The dependency is a card of the plan of the card, and the cards of the plan share one branch
-    /// (P-150). Its code must be in the branch of the plan, not in the base branch.
+    /// (P-152). Its code must be in the branch of the plan, not in the base branch.
     pub same_plan: bool,
 }
 
@@ -722,7 +721,7 @@ pub(super) fn same_agent_plan(conn: &Connection, task_id: i64) -> Result<Option<
     Ok(conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?)
 }
 
-/// The plan of the card, when its cards share one branch (P-150).
+/// The plan of the card, when its cards share one branch (P-152).
 pub(super) fn shared_branch_plan(conn: &Connection, task_id: i64) -> Result<Option<i64>, Error> {
     let sql = "SELECT l.id FROM tasks t JOIN plans l ON l.id = t.plan_id WHERE t.id = ?1 AND l.shared_branch = 1";
     Ok(conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?)
@@ -737,7 +736,7 @@ fn plan_name(task: &Task, id: i64) -> String {
 /// own, by its tags or by the rule) uses that member, which continues its own last conversation in the plan
 /// (P-134). The other cards get the agent of the first author with no member. `None`: no such author
 /// started, or the human selected another CLI on the card. No conversation: the run makes a new one.
-/// `over` is a run that starts over (P-149): when it is the first author, it does not give its old values.
+/// `over` is a run that starts over (P-151): when it is the first author, it does not give its old values.
 fn plan_agent(
     conn: &Connection,
     task: &Task,
@@ -1545,7 +1544,7 @@ impl Service {
     /// Starts a failed run again, or a run that waits for a usage limit. The limit of the agent
     /// goes away: the human wants a start now. The agent continues its conversation when it can (P-39). With
     /// `fresh`, it starts over with a new one. An author run then calculates its agent, its options, its mode
-    /// and its member again, as a new run (P-149). A review run keeps its values.
+    /// and its member again, as a new run (P-151). A review run keeps its values.
     pub fn retry_run(&mut self, actor: &Actor, id: i64, fresh: Option<&Config>) -> Result<(), Error> {
         human_only(actor)?;
         let tx = self.write()?;
@@ -1722,7 +1721,7 @@ impl Service {
     /// The dependencies of a task that are finished, for the branch check of the worktrees.
     /// A dependency in the same plan with one agent is not in the list: both cards have one branch (P-73).
     /// A dependency in the same plan with one branch is in the list with `same_plan`: its code must be
-    /// in the branch of the plan (P-150). A card out of that plan waits for the branch of the plan in the
+    /// in the branch of the plan (P-152). A card out of that plan waits for the branch of the plan in the
     /// base branch, so the name of the plan is the name of the dependency: a squash of the plan counts too.
     /// The cards of the plans that the plan of the task waits for are also dependencies (P-85).
     pub fn finished_dependencies(&self, task_id: i64) -> Result<Vec<Dependency>, Error> {
@@ -1744,7 +1743,7 @@ impl Service {
             let branch = shared_branch_plan(&self.conn, id)?;
             let (name, same_plan) = match branch {
                 Some(id) if Some(id) == shared => (worktree_name(&project, number, None), true),
-                // A card out of the plan waits for the branch of the plan (P-150).
+                // A card out of the plan waits for the branch of the plan (P-152).
                 Some(id) => (worktree_name(&project, number, Some(id)), false),
                 None => (worktree_name(&project, number, other), false),
             };
@@ -1759,18 +1758,18 @@ impl Service {
         Ok(worktree_name(&task.project, task.number, same_agent_plan(&self.conn, task.id)?))
     }
 
-    /// `true` when a run of the project of `key` used the branch of a worktree before.
+    /// `true` when an agent of the project of `key` used the branch of a worktree before.
     pub(crate) fn knows_branch(&self, key: &str, branch: &str) -> Result<bool, Error> {
         let project = find_project(&self.conn, key)?.id;
         Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.project_id = ?1 AND r.branch = ?2)",
+            "SELECT EXISTS (SELECT 1 FROM card_worktrees w JOIN tasks t ON t.id = w.task_id WHERE t.project_id = ?1 AND w.branch = ?2)",
             params![project, branch],
             |r| r.get(0),
         )?)
     }
 
     /// The branch of the plan of a card. A plan with one agent has one worktree (P-73). The cards of a
-    /// plan with many agents share one branch (P-150). `None`: the card starts at the base branch.
+    /// plan with many agents share one branch (P-152). `None`: the card starts at the base branch.
     pub(crate) fn plan_branch(&self, task_id: i64) -> Result<Option<String>, Error> {
         if let Some(name) = self.shared_plan(task_id)? {
             return Ok(Some(crate::worktree::branch(&name)));
@@ -1779,7 +1778,7 @@ impl Service {
         Ok(same_agent_plan(&self.conn, task_id)?.map(|id| crate::worktree::branch(&plan_name(&task, id))))
     }
 
-    /// The name of the branch of the plan of a card, when the cards of the plan share it (P-150). The
+    /// The name of the branch of the plan of a card, when the cards of the plan share it (P-152). The
     /// plan has no worktree. `None`: the card has no such plan.
     pub(crate) fn shared_plan(&self, task_id: i64) -> Result<Option<String>, Error> {
         let task = load_task(&self.conn, task_id)?;
@@ -1787,7 +1786,7 @@ impl Service {
     }
 
     /// `true` when a card of the plan of the card started in a worktree before. Then the branch of the
-    /// plan is the work of the plan, not old work (P-100, P-150).
+    /// plan is the work of the plan, not old work (P-100, P-152).
     pub(crate) fn plan_started(&self, task_id: i64) -> Result<bool, Error> {
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id JOIN tasks c ON c.plan_id = t.plan_id \
@@ -1797,12 +1796,14 @@ impl Service {
         )?)
     }
 
-    /// The worktree folders of the finished cards: the run, the task and the folder. The folder of a plan
-    /// is in the list when all the cards of the plan are finished (P-73).
-    pub fn finished_worktrees(&self) -> Result<Vec<(i64, String, PathBuf)>, Error> {
+    /// The worktree folders of the finished cards: the run (`None`: "Run agent"), the task and the folder.
+    /// The folder of a plan is in the list when all the cards of the plan are finished (P-73). A folder
+    /// where a "Run agent" works is not in the list.
+    pub fn finished_worktrees(&self) -> Result<Vec<(Option<i64>, String, PathBuf)>, Error> {
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT r.id, p.key || '#' || t.number, r.folder FROM runs r JOIN tasks t ON t.id = r.task_id \
-             JOIN projects p ON p.id = t.project_id WHERE r.branch IS NOT NULL AND r.folder IS NOT NULL \
+            "SELECT w.run_id, p.key || '#' || t.number, w.folder FROM card_worktrees w JOIN tasks t ON t.id = w.task_id \
+             JOIN projects p ON p.id = t.project_id WHERE w.folder IS NOT NULL AND NOT EXISTS (SELECT 1 FROM \
+             agent_sessions s WHERE s.task_id IS NOT NULL AND s.folder = w.folder AND s.ended_at IS NULL) \
              AND t.status IN ('done', 'archived') AND NOT EXISTS \
              (SELECT 1 FROM runs a WHERE a.task_id = t.id AND a.state IN {ACTIVE_RUNS}) AND NOT {OPEN_PLAN_SQL}"
         ))?;

@@ -157,7 +157,7 @@ fn old_tasks(conn: &Connection, before: i64) -> Result<(Vec<(i64, i64)>, usize),
     ))?;
     let rows = stmt.query_map([before], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
     let mut list: Vec<(i64, i64, Option<i64>)> = rows.collect::<Result<_, _>>()?;
-    let mut stmt = conn.prepare("SELECT task_id, folder FROM runs WHERE branch IS NOT NULL AND folder IS NOT NULL")?;
+    let mut stmt = conn.prepare("SELECT task_id, folder FROM card_worktrees WHERE folder IS NOT NULL")?;
     let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
     let folders = rows.collect::<Result<Vec<_>, _>>()?;
     let busy: HashSet<i64> = folders.into_iter().filter(|(_, f)| Path::new(f).is_dir()).map(|(id, _)| id).collect();

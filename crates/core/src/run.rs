@@ -33,6 +33,8 @@ pub struct RunRequest<'a> {
     pub terminal: TerminalApp,
     /// The conversation of "Run agent" (P-45). The script saves its end.
     pub session: Option<i64>,
+    /// The script runs the setup of the worktree of `session` before the agent (P-149).
+    pub setup: bool,
     /// The sandbox of the agent, from `Service::sandbox_policy`. Only the command of the agent is in it.
     pub sandbox: Option<&'a Policy>,
     /// The member of the team of the agent. The script sets `KARTARO_MEMBER`, else it removes it (P-133).
@@ -336,6 +338,7 @@ mod tests {
             exe: Path::new("/Applications/Kartaro.app/Contents/MacOS/kartaro"),
             terminal: TerminalApp::Terminal,
             session: None,
+            setup: false,
             sandbox: None,
             member: None,
         }
@@ -371,9 +374,15 @@ mod tests {
         req.session = Some(7);
         let text = script_text(&req, None, None);
         assert!(text.contains("echo $$ > /r/session-7.pid\nclaude -p "), "{text}");
+        assert!(!text.contains("session-setup"), "{text}");
         assert!(text.ends_with("/kartaro session-end 7 > /dev/null 2>&1\n"), "{text}");
         // Not `contains`: the PATH of macOS has a folder with the name `bootstrap`.
         assert!(!text.lines().any(|line| line.starts_with("trap")), "{text}");
+        // The setup of a worktree comes before the agent, and its failure stops the script.
+        req.setup = true;
+        let text = script_text(&req, None, None);
+        let (setup, agent) = (text.find("session-setup 7; then").unwrap(), text.find("claude -p ").unwrap());
+        assert!(setup < agent && text[setup..agent].contains("exit 1"), "{text}");
     }
 
     #[test]

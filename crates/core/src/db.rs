@@ -804,7 +804,16 @@ BEGIN UPDATE tasks SET round_reviewers = reviewers WHERE id = NEW.id; END;
 "#,
     // The reserve agent of a member, as JSON. NULL: the member has none (P-145).
     "ALTER TABLE team_members ADD COLUMN reserve TEXT;",
-    // 74: the cards of a plan with many agents share one branch, the branch of the plan (P-150).
+    // The branch of the worktree of a "Run agent" (P-149). The view has the worktrees of the cards, from
+    // the runs and from "Run agent".
+    r#"
+ALTER TABLE agent_sessions ADD COLUMN branch TEXT;
+CREATE VIEW card_worktrees AS
+SELECT task_id, branch, folder, created_at, id AS run_id FROM runs WHERE branch IS NOT NULL
+UNION ALL
+SELECT task_id, branch, folder, created_at, NULL FROM agent_sessions WHERE branch IS NOT NULL AND task_id IS NOT NULL;
+"#,
+    // 75: the cards of a plan with many agents share one branch, the branch of the plan (P-152).
     r#"
 ALTER TABLE plans ADD COLUMN shared_branch INTEGER NOT NULL DEFAULT 0;
 "#,

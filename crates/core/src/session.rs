@@ -43,6 +43,8 @@ pub struct AgentSession {
     /// The ID that the CLI knows. Empty: not known, so the agent cannot continue.
     pub session: String,
     pub folder: PathBuf,
+    /// The branch, when `folder` is the worktree of a "Run agent" (P-149).
+    pub branch: Option<String>,
     pub created_at: i64,
     /// The last start of the process.
     pub started_at: i64,

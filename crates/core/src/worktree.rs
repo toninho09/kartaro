@@ -84,7 +84,7 @@ pub fn ensure(repo: &Path, root: &Path, name: &str, base: &str) -> Result<(PathB
 }
 
 /// Returns the branch `branch(name)`. A new branch starts at `base`. The branch of a plan has no
-/// worktree (P-150).
+/// worktree (P-152).
 pub(crate) fn ensure_branch(repo: &Path, name: &str, base: &str) -> Result<String, Error> {
     let branch = branch(name);
     if !has_branch(repo, &branch) {

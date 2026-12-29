@@ -62,13 +62,13 @@ impl Detector {
             if wf.concurrency != Concurrency::Worktree {
                 continue;
             }
-            let open = svc.open_branches(&project.key)?;
-            let Some(repo) = svc.repo_path(&project.key)?.filter(|_| open.len() > 1) else { continue };
+            let branches = svc.open_branches(&project.key)?;
+            let Some(repo) = svc.repo_path(&project.key)?.filter(|_| branches.len() > 1) else { continue };
             let base = if wf.base_branch.is_empty() { "HEAD" } else { &wf.base_branch };
             // A card with no branch in git has no changes.
             let mut cards = Vec::new();
-            for (task, card) in open {
-                // The cards of a plan with one branch start there, not at the base of the project (P-150).
+            for (task, card) in branches {
+                // The cards of a plan with one branch start there, not at the base of the project (P-152).
                 let plan = svc.shared_plan(task.id)?.map(|plan| worktree::branch(&plan));
                 let start = plan.as_deref().filter(|plan| merge::branch_commit(&repo, plan).is_some()).unwrap_or(base);
                 let Some(commit) = merge::branch_commit(&repo, &card.branch) else { continue };

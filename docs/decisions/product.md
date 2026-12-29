@@ -979,14 +979,28 @@
 - **Reason**: Decision of the human (2026-12-28). The list of the efforts was the same for all the models of a CLI, so the human could select a pair that the CLI refuses.
 - **Consequence**: `models::efforts` asks the CLI, and sends no prompt to a model. Command Code has no list: it gets the effort `kartaro`, and its error has the valid ones. With another model and an empty effort, the CLI decides the effort. This changes rule 3 of the defaults (P-44).
 
-## P-149 — "Start over" calculates the agent of an author run again
+## P-149 — "Run agent" works in the worktree of the card
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: When the project uses worktrees, "Run agent" on a card works in the worktree of the card, or of its plan with one agent. Kartaro makes the worktree when it does not exist, and runs the setup before the agent. "Continue" keeps the folder of the first start. "Run agent" of a project and "New terminal" stay in the folder of the repository.
+- **Reason**: Decision of the human (2026-12-28). "Run agent" always used the folder of the repository, so the agent changed the main checkout.
+- **Consequence**: `dispatch::card_folder` gives the folder. `agent_sessions.branch` keeps the branch, and the view `card_worktrees` gives the worktrees of the runs and of "Run agent" to the merge, the requests and the cleanup. The setup runs in the script (`kartaro session-setup`) or in the ACP process, so it does not block the GUI.
+
+## P-150 — "Run agent" warns about the code of the dependencies
+
+- **Date**: 2026-12-28 · **Status**: Accepted
+- **Decision**: When the project uses worktrees, "Run agent" on a card shows a warning if the card waits on work that is not finished, or if the code of a finished dependency is not in the base branch. The warning does not stop the start. "Continue" shows no warning.
+- **Reason**: The human asked for a warning (2026-12-28). A worktree starts at the base branch, so it can miss the code of a dependency (P-149).
+- **Consequence**: `dispatch::missing_code` gives the text, with the same check as the workflow (P-67). The board shows it in a toast.
+
+## P-151 — "Start over" calculates the agent of an author run again
 
 - **Date**: 2026-12-28 · **Status**: Accepted
 - **Decision**: "Start over" (and "Try again") of a run of an author (`work`, `changes`) selects the agent, its options, its mode and its member as a new run: the agent of the card, then "Agents by card", then the rule, then the defaults of `config.toml` that are valid now. A card of a plan with one agent that starts over gives no old values to its card. A review run keeps its values. "Continue" and "Start now" keep the values of the run. The folder, the branch and the log of the run stay, and the run makes a new conversation.
 - **Reason**: Decision of the human (2026-12-28). The run kept the model and the effort of its first start. A model or an effort can go out of the catalog of the CLI, so the new start failed again with the same error.
 - **Consequence**: `Service::retry_run` gets `fresh: Option<&Config>` and calls `new_choice` in `crates/core/src/service_workflow.rs`. `save_choice` saves the result in the run and deletes the usage limit of the new agent. The GUI sends the configuration after `find_agents`, as for "Send to author". This changes the rules "Agent of a card" (P-41) and "Defaults of the agents" (P-44) for this case. See [business-rules/workflow.md](../business-rules/workflow.md).
 
-## P-150 — One branch for a plan with many agents
+## P-152 — One branch for a plan with many agents
 
 - **Date**: 2026-12-28 · **Status**: Accepted
 - **Decision**: With worktrees, a plan with many agents (`plans.shared_branch = 1`) has one branch, `kartaro/<key>-plan<id>`, that starts at the base branch. Each card keeps its worktree and its branch `kartaro/<key>-<number>`, which starts at the branch of the plan. A card of the plan that depends on another card of the plan waits until the code of that card is in the branch of the plan. A card out of the plan that depends on a card of the plan waits for the merge of the branch of the plan into the base. A card of the plan that depends on something out of the plan waits for the merge of the base into the branch of the plan. The plans that have cards, and the plans with one agent, keep the old flow.

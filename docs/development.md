@@ -78,7 +78,7 @@ Times after a change in `crates/core/src/service.rs`, build included (Mac with 8
 - Test a rule in `core` when you can. A CLI test also builds the GUI.
 - `make test-gui` takes about 9 s after a change in the GUI. Its first run took 3 minutes, because it built GPUI.
 - To add a test, use an existing file in `tests/`. Each new file is one more binary to build and link.
-Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev`, not your real board.
+Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev-<folder name>`, not your real board. Each checkout has its own board.
 
 ## CI (GitHub Actions)
 

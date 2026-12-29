@@ -33,7 +33,7 @@ mod requests;
 pub(crate) use acp::chat_choice;
 pub use acp::{continue_chat, exec_talk, exec_talk_with, start_chat, start_talk};
 pub use alerts::exec_alerts;
-pub use exec::{exec, exec_schedule, stop_grace};
+pub use exec::{exec, exec_schedule, exec_session_setup, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
 pub use merges::exec_merges;
@@ -245,20 +245,7 @@ impl Dispatcher {
         let folder = if let Some(folder) = old {
             folder
         } else if candidate.concurrency == Concurrency::Worktree || run.branch.is_some() {
-            let name = svc.card_worktree(&run.reference)?;
-            let mut base = svc.workflow(&run.project)?.base_branch;
-            // The cards of a plan with one branch start at the branch of the plan (P-150). The first start
-            // of a plan makes its branch. A branch with that name and its own commits is old work (P-100).
-            if let Some(plan) = svc.shared_plan(run.task_id)? {
-                if !svc.plan_started(run.task_id)? {
-                    worktree::check_unused(&repo, &self.home.join("worktrees"), &plan, &base)?;
-                }
-                base = worktree::ensure_branch(&repo, &plan, &base)?;
-            }
-            if !svc.knows_branch(&run.project, &worktree::branch(&name))? {
-                worktree::check_unused(&repo, &self.home.join("worktrees"), &name, &base)?;
-            }
-            let (folder, branch) = worktree::ensure(&repo, &self.home.join("worktrees"), &name, &base)?;
+            let (folder, branch) = ensure_worktree(svc, &self.home, &repo, &run.project, &run.reference)?;
             svc.set_run_folder(run.id, &folder, Some(&branch))?;
             folder
         } else {
@@ -310,6 +297,7 @@ impl Dispatcher {
             exe: &self.exe,
             terminal: config.gui.terminal_app,
             session: None,
+            setup: false,
             sandbox: sandbox.as_ref(),
             member,
         };
@@ -372,6 +360,7 @@ impl Dispatcher {
             exe: &self.exe,
             terminal: config.gui.terminal_app,
             session: None,
+            setup: false,
             sandbox: sandbox.as_ref(),
             member,
         };
@@ -385,8 +374,11 @@ impl Dispatcher {
         let list = tick.check("worktrees", "", svc.finished_worktrees()).unwrap_or_default();
         let runs = runs_dir(&self.home);
         // The CLI of a finished card can still be open in its terminal.
-        let busy: Vec<_> =
-            list.iter().filter(|(id, _, f)| f.is_dir() && alive(&runs, &run_stem(*id))).map(|x| x.2.clone()).collect();
+        let busy: Vec<_> = list
+            .iter()
+            .filter(|(id, _, f)| f.is_dir() && id.is_some_and(|id| alive(&runs, &run_stem(id))))
+            .map(|x| x.2.clone())
+            .collect();
         for (_, reference, folder) in list {
             let name = folder.file_name().unwrap_or_default().to_string_lossy();
             let merging = merge_check::working(&self.home, &name);
@@ -404,6 +396,80 @@ impl Dispatcher {
             tick.check("branch", &old.branch, delete_old_branch(svc, &old));
         }
     }
+}
+
+/// The worktree of a card and its branch. Makes them when they do not exist.
+fn ensure_worktree(
+    svc: &Service,
+    home: &Path,
+    repo: &Path,
+    project: &str,
+    reference: &str,
+) -> Result<(PathBuf, String), Error> {
+    let name = svc.card_worktree(reference)?;
+    let mut base = svc.workflow(project)?.base_branch;
+    let root = home.join("worktrees");
+    let task_id = svc.task(reference)?.id;
+    // The cards of a plan with one branch start at the branch of the plan (P-152). The first start
+    // of a plan makes its branch. A branch with that name and its own commits is old work (P-100).
+    if let Some(plan) = svc.shared_plan(task_id)? {
+        if !svc.plan_started(task_id)? {
+            worktree::check_unused(repo, &root, &plan, &base)?;
+        }
+        base = worktree::ensure_branch(repo, &plan, &base)?;
+    }
+    if !svc.knows_branch(project, &worktree::branch(&name))? {
+        worktree::check_unused(repo, &root, &name, &base)?;
+    }
+    worktree::ensure(repo, &root, &name, &base)
+}
+
+/// The folder of "Run agent" on a card (P-149): the worktree of the card when the project uses worktrees,
+/// else the folder of the repository. With `last`, the folder of this conversation, which continues.
+pub fn card_folder(
+    svc: &Service,
+    home: &Path,
+    reference: &str,
+    last: Option<&session::AgentSession>,
+) -> Result<PathBuf, Error> {
+    if let Some(s) = last
+        && (s.branch.is_none() || s.folder.is_dir())
+    {
+        return Ok(s.folder.clone());
+    }
+    let project = svc.task(reference)?.project;
+    let repo = svc.repo_path(&project)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+    if last.is_none() && svc.workflow(&project)?.concurrency != Concurrency::Worktree {
+        return Ok(repo);
+    }
+    // The check of a merge uses the worktree of the card (P-42).
+    if merge_check::working(home, &svc.card_worktree(reference)?) {
+        return Err(Error::Invalid(format!("a merge uses the worktree of {reference}")));
+    }
+    let (folder, _) = ensure_worktree(svc, home, &repo, &project, reference)?;
+    if last.is_some_and(|s| s.folder != folder) {
+        return Err(Error::Invalid("the folder of the conversation does not exist".into()));
+    }
+    Ok(folder)
+}
+
+/// The warning of "Run agent" on a card (P-150): the worktree can start without the code of a dependency.
+/// `None` when the project does not use worktrees or no code is missing.
+pub fn missing_code(svc: &Service, reference: &str) -> Result<Option<String>, Error> {
+    let task = svc.task(reference)?;
+    let wf = svc.workflow(&task.project)?;
+    if wf.concurrency != Concurrency::Worktree {
+        return Ok(None);
+    }
+    if task.waiting {
+        return Ok(Some(format!("{reference} waits on work that is not finished: its code can be missing")));
+    }
+    let Some(repo) = svc.repo_path(&task.project)? else { return Ok(None) };
+    if worktree::base_error(&repo, &wf.base_branch).is_some() {
+        return Ok(None);
+    }
+    let text = unmerged_dependency(svc, &repo, &wf.base_branch, task.id, &mut Unmerged::default())?;
+    Ok(text.map(|text| format!("The code of a dependency of {reference} can be missing: {text}")))
 }
 
 /// The text that the agent of a run gets.
@@ -563,7 +629,7 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
             }
             // With no base branch, no card waits on a merge.
             (Some(_), _, Concurrency::Worktree) => false,
-            // A card of a plan with one branch cannot start in a project with no worktrees now (P-150).
+            // A card of a plan with one branch cannot start in a project with no worktrees now (P-152).
             (Some(repo), _, _) => left_worktrees(svc, repo, c.task_id)?.is_some(),
             _ => false,
         };
@@ -575,7 +641,7 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
 }
 
 /// Why a card of a plan with one branch cannot start in a project with no worktrees now: the branch
-/// of the plan exists (P-150). `None`: the card can start.
+/// of the plan exists (P-152). `None`: the card can start.
 fn left_worktrees(svc: &Service, repo: &Path, task_id: i64) -> Result<Option<String>, Error> {
     let Some(plan) = svc.shared_plan(task_id)? else { return Ok(None) };
     let branch = worktree::branch(&plan);
@@ -598,7 +664,7 @@ fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<C
     let mut found = Unmerged::default();
     for c in list.iter_mut().filter(|c| free(c)) {
         if !worktree(c) {
-            // A card of a plan with one branch starts in a worktree. In a project with no worktrees now, it waits (P-150).
+            // A card of a plan with one branch starts in a worktree. In a project with no worktrees now, it waits (P-152).
             c.blocked = left_worktrees(svc, &repo, c.task_id)?;
             continue;
         }
@@ -630,7 +696,7 @@ fn unmerged_dependency(
     if dependencies.is_empty() {
         return Ok(None);
     }
-    // The branch of a plan can be older than the merge of the dependency (P-73, P-150).
+    // The branch of a plan can be older than the merge of the dependency (P-73, P-152).
     let plan = svc.plan_branch(task_id)?;
     let plan = plan.as_deref().filter(|branch| merge::branch_commit(repo, branch).is_some());
     for d in dependencies {
@@ -639,7 +705,7 @@ fn unmerged_dependency(
             let key = (d.name.clone(), merge.as_ref().map(|m| m.commit.clone()), target.to_string());
             found.entry(key).or_insert_with(|| worktree::unmerged(repo, &d.name, merge.as_ref(), target)).clone()
         };
-        // The code of a dependency in the same plan goes into the branch of the plan, not into the base (P-150).
+        // The code of a dependency in the same plan goes into the branch of the plan, not into the base (P-152).
         if d.same_plan {
             if let Some(branch) = plan.and_then(&mut unmerged) {
                 return Ok(Some(format!("merge {branch} first")));
