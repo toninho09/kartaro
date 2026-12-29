@@ -2,7 +2,7 @@
 //! so the merges do not run in a step of the dispatcher.
 
 use super::*;
-use crate::merge::Preview;
+use crate::merge::{MergeKind, Preview};
 use crate::merge_check::{Outcome, Request};
 use crate::service::PlanMerge;
 use crate::{CardBranch, CheckCommand, MergeOrder, QueuedMerge, check::CheckOutcome};
@@ -62,10 +62,21 @@ fn merge_card(svc: &mut Service, home: &Path, q: &QueuedMerge) -> Result<(), Err
         }
         End::Conflict(p) => {
             let why = format!("conflict with {}", q.order.target);
-            svc.return_merge(q.id, &why, &merge::conflict_comment("this card", &q.order.target, &p.conflicts))?;
+            let card = if svc.shared_plan_branch_of(&q.reference)?.is_some() {
+                svc.review_branches()?.remove(&q.task_id).map(|c| c.branch)
+            } else {
+                None
+            };
+            let comment = merge::conflict_comment_into("this card", &q.order.target, card.as_deref(), &p.conflicts);
+            svc.return_merge(q.id, &why, &comment)?;
         }
         End::Failed(outcome) => {
-            let comment = merge_check::comment("this card", &q.order.target, &outcome);
+            let card = if svc.shared_plan_branch_of(&q.reference)?.is_some() {
+                svc.review_branches()?.remove(&q.task_id).map(|c| c.branch)
+            } else {
+                None
+            };
+            let comment = merge_check::comment_into("this card", &q.order.target, card.as_deref(), &outcome);
             svc.return_merge(q.id, &outcome.summary(), &comment)?;
         }
         // The human removed the card or moved it.
@@ -119,7 +130,14 @@ pub(super) fn approve_cards(svc: &mut Service, key: &str) -> Result<(), Error> {
             svc.finish_approval(&a)?;
             continue;
         };
-        let order = approved_order(svc, key, &branch.branch, a.commit.clone(), merge::message(&a.title, &a.reference))?;
+        let message = merge::message(&a.title, &a.reference);
+        let order = match svc.shared_plan_branch_of(&a.reference)? {
+            Some(target) => {
+                let commit = seen_commit(svc, key, &branch.branch, a.commit.clone())?;
+                MergeOrder { target, kind: MergeKind::Merge, message, delete_branch: true, branch_commit: commit }
+            }
+            None => approved_order(svc, key, &branch.branch, a.commit.clone(), message)?,
+        };
         svc.queue_approval(&a, &order)?;
     }
     for p in svc.auto_plans(key)? {
@@ -146,13 +164,17 @@ fn approved_order(
     let repo = svc.repo_path(key)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
     let base = svc.workflow(key)?.base_branch;
     let target = if base.is_empty() { merge::current_branch(&repo).unwrap_or_default() } else { base };
-    Ok(MergeOrder {
-        target,
-        kind: svc.merge_prefs(key)?.kind,
-        message,
-        delete_branch: true,
-        branch_commit: commit.or_else(|| merge::branch_commit(&repo, branch)).unwrap_or_default(),
-    })
+    let branch_commit = seen_commit(svc, key, branch, commit)?;
+    Ok(MergeOrder { target, kind: svc.merge_prefs(key)?.kind, message, delete_branch: true, branch_commit })
+}
+
+/// The commit of the branch that the reviewer saw. Newer code does not merge.
+fn seen_commit(svc: &Service, key: &str, branch: &str, commit: Option<String>) -> Result<String, Error> {
+    if let Some(commit) = commit {
+        return Ok(commit);
+    }
+    let repo = svc.repo_path(key)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+    Ok(merge::branch_commit(&repo, branch).unwrap_or_default())
 }
 
 #[derive(Debug)]

@@ -61,9 +61,20 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - A code round needs `commits`. A round with `branch` gives `send code with commits: the branch has all the cards of the plan`.
 - The worktree and the branch stay until all the cards of the plan are finished.
 
+**Plan with many agents** (P-152). With worktrees, a plan with many agents has one branch for all its cards: `kartaro/<key>-plan<id>`. Each card keeps its own worktree and branch `kartaro/<key>-<number>`, which starts at the branch of the plan.
+
+- The approval of a card of the plan puts it in the merge queue with `queue_plan_card` (P-67). The target is the branch of the plan, the type is a merge commit, the message is the message of the card, and the branch of the card is deleted. The human does not select the target or the type. The approval has the commit that the human saw.
+- In an automatic project (P-84), the approval of a reviewer agent uses the same target and type (`approve_cards`). The merge does not change the last target and type of the project (`merge_prefs`).
+- A project that makes pull or merge requests (P-92) merges these cards in the local repository into the branch of the plan. `need_local` does not stop `can_merge`, `queue_merge` and the automatic approval of a card of the plan. The request is for the plan: `can_request` of a card of the plan gives `the plan has the pull request`.
+- `queue_merge` and `finish_merge` refuse another target or a squash for a card of the plan. The errors are `<id> merges into the branch of its plan: <branch>` and `<id> merges into the branch of its plan with a merge commit`.
+- The check runs on the merged code, with the code of the card and the branch of the plan. It uses the worktree of the card (P-149), as the merge of a card does.
+- With a conflict or a failed check, the card goes to `todo`. The comment names the two branches and tells the agent to merge the branch of the plan into the branch of the card. It tells the agent not to change the branch of the plan. The agent fixes the branch of the card and sends the card to review again.
+- A card without a branch (the project does not use worktrees) goes to `done` as before.
+- The plan merges into the base branch when all its cards are done or archived, as above.
+
 **Merge queue** (P-67). `crates/core/src/service_queue.rs` has the rules. `crates/core/src/dispatch/merges.rs` is the process `kartaro merge-exec <key>`.
 
-- A human adds and removes a card (`queue_merge`, `unqueue_merge`). The dispatcher adds a card that the reviewer approved in an automatic project (P-84): the target is the base branch, or the open branch of the repository, and the type is the last one of the project. No tool of an agent merges. The card must be able to merge.
+- A human adds and removes a card (`queue_merge`, `unqueue_merge`). The dispatcher adds a card that the reviewer approved in an automatic project (P-84): the target is the base branch, or the open branch of the repository, and the type is the last one of the project. For a plan with many agents, see **Plan with many agents** (P-152). No tool of an agent merges. The card must be able to merge.
 - The approval has the commit of the branch and the stay in `review`. When the card leaves `review`, the approval is not valid. When the branch has a new commit, the card does not merge.
 - One merge works at a time in each project, in the order of the approvals. A card with an agent at work waits, and the next card merges. The pause of the project does not stop the queue.
 - The dispatcher starts the process when a card can merge. After a crash, it starts the process again.
@@ -131,7 +142,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 
 A project can merge on its git server ([rule 26](projects.md#26-git-server-of-a-project)). `crates/core/src/service_request.rs` has the rules, `request.rs` the push, and `dispatch/requests.rs` the follow-up.
 
-- Only the human opens a request and pushes, also in an automatic project. No MCP tool does it. The local merge, the merge queue and the automatic approval of code are off in this project. The card waits in `review`.
+- Only the human opens a request and pushes, also in an automatic project. No MCP tool does it. The local merge, the merge queue and the automatic approval of code are off in this project. The card waits in `review`. A card of a plan with many agents merges into the branch of the plan in the local repository (P-152).
 - The check command runs on the merged code first. The human can push after a failed check.
 - The push never uses force. A message of the server, for example about the branch name, shows in full.
 - Kartaro looks for an open request of the branch before it makes a new one. Thus a second try after a crash makes no duplicate.

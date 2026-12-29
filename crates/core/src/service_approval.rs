@@ -128,9 +128,11 @@ impl Service {
             }
             let task = load_task(&self.conn, task_id)?;
             let commit = self.round_commit("t.id = ?1", task_id)?;
+            let shared = service_merge::shared_plan_branch(&self.conn, task_id)?.is_some();
             let (reference, title, branch) = (task.reference, task.title, branches.remove(&task_id));
-            // Only the human pushes (P-92): the card waits in review.
-            if on_server && branch.is_some() {
+            // Only the human pushes (P-92): the card waits in review. A card of a plan with one branch
+            // merges into the branch of the plan, in the local repository (P-152).
+            if on_server && branch.is_some() && !shared {
                 continue;
             }
             found.push(AutoApproval { run_id, reference, title, agent, branch, commit });

@@ -77,6 +77,29 @@ pub(super) fn plan_branch(conn: &Connection, plan_id: i64) -> Result<Option<Card
     Ok(conn.prepare_cached(sql)?.query_row([plan_id], row).optional()?)
 }
 
+/// The branch of the plan of a card whose plan shares one branch (P-152). `None`: not such a plan.
+pub(super) fn shared_plan_branch(conn: &Connection, task_id: i64) -> Result<Option<String>, Error> {
+    let sql = "SELECT p.key || '-plan' || l.id FROM tasks t JOIN plans l ON l.id = t.plan_id \
+               JOIN projects p ON p.id = l.project_id WHERE t.id = ?1 AND l.shared_branch = 1";
+    let name: Option<String> = conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?;
+    Ok(name.map(|name| crate::worktree::branch(&name)))
+}
+
+/// An error when a card of a plan with one branch has another target or a squash (P-152).
+pub(super) fn check_shared_order(conn: &Connection, task: &Task, target: &str, kind: MergeKind) -> Result<(), Error> {
+    let Some(branch) = shared_plan_branch(conn, task.id)? else { return Ok(()) };
+    if target != branch {
+        return Err(Error::Invalid(format!("{} merges into the branch of its plan: {branch}", task.reference)));
+    }
+    if kind != MergeKind::Merge {
+        return Err(Error::Invalid(format!(
+            "{} merges into the branch of its plan with a merge commit",
+            task.reference
+        )));
+    }
+    Ok(())
+}
+
 /// An error when a card of the plan is not finished or has an agent at work.
 pub(super) fn check_plan_finished(conn: &Connection, plan_id: i64) -> Result<(), Error> {
     let open: i64 = conn.query_row(
@@ -221,8 +244,16 @@ impl Service {
     /// An error when the card cannot merge now.
     pub fn can_merge(&self, reference: &str) -> Result<(), Error> {
         let task = find_task(&self.conn, reference)?;
-        need_local(&self.conn, task.project_id)?;
+        if shared_plan_branch(&self.conn, task.id)?.is_none() {
+            need_local(&self.conn, task.project_id)?;
+        }
         check_merge(&self.conn, &task)
+    }
+
+    /// The branch of the plan of a card when its plan shares one branch (P-152).
+    pub(crate) fn shared_plan_branch_of(&self, reference: &str) -> Result<Option<String>, Error> {
+        let task = find_task(&self.conn, reference)?;
+        shared_plan_branch(&self.conn, task.id)
     }
 
     /// The check command of the project with its time limit, and the commit of the card that passed
@@ -294,9 +325,12 @@ impl Service {
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
         check_merge(&tx, &task)?;
+        check_shared_order(&tx, &task, &merged.target, merged.kind)?;
         let ts = now();
         insert_merge(&tx, task.id, actor, merged, delete_branch, ts)?;
-        save_prefs(&tx, task.project_id, merged)?;
+        if shared_plan_branch(&tx, task.id)?.is_none() {
+            save_prefs(&tx, task.project_id, merged)?;
+        }
         let task = service_workflow::move_by_workflow(&tx, &task, Status::Done, actor)?;
         tx.execute("DELETE FROM merge_queue WHERE task_id = ?1", [task.id])?;
         tx.commit()?;

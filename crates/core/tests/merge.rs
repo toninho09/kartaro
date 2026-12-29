@@ -925,3 +925,118 @@ fn a_plan_waits_for_the_merge_of_the_other_plan() {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// A card of a plan with many agents merges into the branch of the plan (P-152). The target and type
+/// are fixed. The prefs of the project do not change. A conflict names both branches.
+#[test]
+fn a_card_of_a_plan_with_many_agents_merges_into_the_branch_of_the_plan() {
+    let (dir, repo) = repo("plan-shared");
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    let wf = Workflow {
+        work,
+        concurrency: Concurrency::Worktree,
+        max_parallel: 9,
+        base_branch: "main".into(),
+        ..Default::default()
+    };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = ["a", "b"].map(|title| PlanItem { title: title.into(), ..Default::default() });
+    s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .unwrap();
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE projects SET merge_prefs = '{\"target\":\"main\",\"kind\":\"squash\"}' WHERE key = 'api'", [])
+        .unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    let config = config::Config::default();
+    let started = d.tick(&mut s, &config).started;
+    assert_eq!(started.len(), 2);
+    for (run, text) in started.iter().zip(["one-from-1\n", "one-from-2\n"]) {
+        commit(Path::new(run.0.folder.as_ref().unwrap()), "a", text);
+        s.end_run(run.0.id, "").unwrap();
+    }
+    for r in ["api#1", "api#2"] {
+        s.update_task(&Actor::Human, r, TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    }
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let commit = merge::branch_commit(&repo, "kartaro/api-1").unwrap();
+    let bad = MergeOrder {
+        target: "main".into(),
+        kind: MergeKind::Merge,
+        message: "m".into(),
+        delete_branch: true,
+        branch_commit: commit.clone(),
+    };
+    let e = s.queue_merge(&Actor::Human, "api#1", &bad).unwrap_err().to_string();
+    assert_eq!(e, format!("api#1 merges into the branch of its plan: {plan_branch}"));
+    let squash = MergeOrder { target: plan_branch.clone(), kind: MergeKind::Squash, ..bad };
+    let e = s.queue_merge(&Actor::Human, "api#1", &squash).unwrap_err().to_string();
+    assert_eq!(e, "api#1 merges into the branch of its plan with a merge commit");
+    assert!(s.can_merge("api#1").is_ok());
+    assert!(s.queue_plan_card(&Actor::Agent("claude".into()), "api#1", &commit).is_err());
+    s.queue_plan_card(&Actor::Human, "api#1", &commit).unwrap();
+    let commit2 = merge::branch_commit(&repo, "kartaro/api-2").unwrap();
+    s.queue_plan_card(&Actor::Human, "api#2", &commit2).unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!([status(&s, 1), status(&s, 2)], [Status::Done, Status::Todo]);
+    let last = s.last_merge("api", 1).unwrap().unwrap();
+    assert_eq!(last.target, plan_branch);
+    assert!(merge::branch_commit(&repo, &plan_branch).is_some());
+    assert!(!std::fs::read_to_string(repo.join("a")).unwrap().contains("one-from-1"));
+    let prefs = s.merge_prefs("api").unwrap();
+    assert_eq!((prefs.target.as_str(), prefs.kind), ("main", MergeKind::Squash));
+    let body = s.task_detail("api#2").unwrap().comment_list.pop().unwrap().body;
+    assert!(body.contains(&format!("`{plan_branch}`")), "{body}");
+    assert!(body.contains("`kartaro/api-2`"), "{body}");
+    assert!(body.contains(&format!("The agent does not change `{plan_branch}`.")), "{body}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A failed check sends a card of a plan with many agents to `todo`. The comment names both branches
+/// and tells the agent not to change the branch of the plan (P-152).
+#[test]
+fn the_check_of_a_card_of_a_plan_with_many_agents_names_both_branches() {
+    let (dir, repo) = repo("plan-shared-check");
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    let wf = Workflow { work, concurrency: Concurrency::Worktree, base_branch: "main".into(), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    s.set_check(&Actor::Human, "api", "echo failed-check; exit 7", 20).unwrap();
+    let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [PlanItem { title: "a".into(), ..Default::default() }];
+    s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    let config = config::Config::default();
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    commit(Path::new(run.folder.as_ref().unwrap()), "b", "one\n");
+    s.end_run(run.id, "").unwrap();
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    let commit = merge::branch_commit(&repo, "kartaro/api-1").unwrap();
+    s.queue_plan_card(&Actor::Human, "api#1", &commit).unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!(status(&s, 1), Status::Todo);
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let body = s.task_detail("api#1").unwrap().comment_list.pop().unwrap().body;
+    assert!(body.contains("failed-check") && body.contains("exit 7"), "{body}");
+    assert!(body.contains(&format!("`{plan_branch}`")), "{body}");
+    assert!(body.contains("`kartaro/api-1`"), "{body}");
+    assert!(body.contains(&format!("The agent does not change `{plan_branch}`.")), "{body}");
+    assert!(merge::branch_commit(&repo, &plan_branch).is_some());
+    assert!(!repo.join("b").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
