@@ -600,6 +600,9 @@ fn cycle(
                 if let Some(plan) = edge.shared {
                     plans.push(plan);
                 }
+                if edge.node < 0 {
+                    plans.push(-edge.node);
+                }
                 queue.push_back(Route { node: edge.node, cards, plans, shared: route.shared || edge.shared.is_some() });
             }
         }

@@ -768,6 +768,29 @@ fn a_plan_wait_between_shared_plans_cannot_close_a_cycle() {
 }
 
 #[test]
+fn a_cycle_through_a_plan_wait_of_a_shared_plan_names_the_plan() {
+    let (mut s, dir) = setup_file("shared-plan-wait-cycle");
+    let (p, a) = shared_plan(&mut s, &dir, &["a"]);
+    let (q, c) = shared_plan(&mut s, &dir, &["c"]);
+    s.set_plan_waits(&Actor::Human, p, &[q]).unwrap();
+    let t = s.create_task(&Actor::Human, "api", NewTask { title: "t".into(), ..Default::default() }).unwrap();
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &c[0].reference, waits(&x.reference)).unwrap();
+    s.update_task(&Actor::Human, &x.reference, waits(&t.reference)).unwrap();
+    let err = s.update_task(&Actor::Human, &t.reference, waits(&a[0].reference)).unwrap_err().to_string();
+    assert!(err.contains(&format!("plan {p}, plan {q}")), "{err}");
+    assert!(
+        err.contains(&a[0].reference)
+            && err.contains(&c[0].reference)
+            && err.contains(&x.reference)
+            && err.contains(&t.reference),
+        "{err}"
+    );
+    assert!(s.task(&t.reference).unwrap().waits_on.is_empty());
+}
+
+#[test]
 fn archiving_a_done_card_with_a_latent_cycle_is_accepted() {
     let (mut s, dir) = setup_file("shared-archive-done");
     let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b", "t"]);
