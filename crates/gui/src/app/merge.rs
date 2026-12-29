@@ -170,6 +170,12 @@ impl KartaroApp {
 
     pub(super) fn open_merge(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
+        if self.queue_plan_card(reference, cx) {
+            if window.has_active_dialog(cx) {
+                window.close_dialog(cx);
+            }
+            return;
+        }
         if self.request_name(&task.project).is_some() {
             return self.open_request(RequestOf::Card(task.id), window, cx);
         }
@@ -186,6 +192,52 @@ impl KartaroApp {
             card,
         };
         self.open_merge_form(start, window, cx);
+    }
+
+    /// Adds a card of a plan with one branch to the merge queue, without a dialog (P-152).
+    /// Returns `true` when the card is of such a plan and is in review with a branch.
+    pub(super) fn queue_plan_card(&mut self, reference: &str, cx: &mut Context<Self>) -> bool {
+        let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return false };
+        let plan = match self.svc.shared_plan_branch_of(reference) {
+            Ok(Some(plan)) => plan,
+            Ok(None) => return false,
+            Err(e) => {
+                self.error(e.to_string(), cx);
+                return true;
+            }
+        };
+        let Some(card) =
+            self.svc.review_branches().or_log("read.review_branches").and_then(|mut list| list.remove(&task.id))
+        else {
+            return false;
+        };
+        let Some(Some(repo)) = self.svc.repo_path(&task.project).or_log("read.repo_path") else {
+            self.error("The repository folder does not exist.", cx);
+            return true;
+        };
+        self.git_work += 1;
+        cx.notify();
+        let reference = reference.to_string();
+        let branch = card.branch;
+        let work = cx.background_executor().spawn(async move { merge::branch_commit(&repo, &branch) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.git_work = this.git_work.saturating_sub(1);
+                let saved = match result {
+                    Some(commit) => this.write(cx, |svc| svc.queue_plan_card(&Actor::Human, &reference, &commit)),
+                    None => {
+                        this.error(format!("{reference} has no branch."), cx);
+                        false
+                    }
+                };
+                if saved {
+                    this.notice(format!("Added {reference} to the merge queue, into {plan}"), cx);
+                }
+            });
+        })
+        .detach();
+        true
     }
 
     /// Opens the dialog for the branch of a plan whose cards are all finished (P-73).

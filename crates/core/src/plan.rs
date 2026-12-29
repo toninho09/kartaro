@@ -229,8 +229,12 @@ pub struct PlanProgress {
     pub cards: Vec<Option<crate::Task>>,
     /// The use of the planner and of the runs of the cards (P-40).
     pub spent: crate::Spent,
+    /// The branch of the plan when it has one (P-152).
+    pub branch: Option<String>,
     /// The branch of the plan, when the human can merge it and did not do it yet (P-73).
     pub merge: Option<crate::CardBranch>,
+    /// Why the plan cannot merge now (P-152). Empty = no block.
+    pub merge_blocked: String,
     /// Why the automatic merge of the plan stopped (P-84). Empty = it did not stop.
     pub merge_stopped: String,
     /// The human can revert the merges of the plan (P-94).

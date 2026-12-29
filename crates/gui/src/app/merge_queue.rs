@@ -29,6 +29,14 @@ struct QueueCard {
     commit: Option<String>,
 }
 
+/// A selected card that goes in the merge queue.
+enum QueueTarget {
+    /// A card of a plan with one branch: the target is the branch of its plan (P-152).
+    Plan { reference: String, commit: String },
+    /// Other card: the target and the kind are from the dialog.
+    Other { reference: String, order: MergeOrder },
+}
+
 /// The state of the dialog "Merge N cards".
 pub(super) struct QueueForm {
     cards: Vec<QueueCard>,
@@ -80,11 +88,17 @@ impl KartaroApp {
         Some(v_flex().gap_2().child(section_label("Merge", cx)).child(row).into_any_element())
     }
 
+    /// `true` when a card uses the merge queue of Kartaro, not a pull request (P-152).
+    fn queues_locally(&self, project: &str, reference: &str) -> bool {
+        self.request_name(project).is_none()
+            || self.svc.shared_plan_branch_of(reference).or_log("read.shared_plan_branch").flatten().is_some()
+    }
+
     /// `true` when a selected card has a branch to merge.
     pub(super) fn can_queue_selection(&self) -> bool {
         self.columns[Status::Review.index()]
             .iter()
-            .filter(|t| self.request_name(&t.project).is_none())
+            .filter(|t| self.queues_locally(&t.project, &t.reference))
             .any(|t| self.selection.contains(&t.id) && self.review_branches.contains_key(&t.id))
     }
 
@@ -93,6 +107,9 @@ impl KartaroApp {
         let (mut cards, mut project) = (Vec::new(), None);
         for t in self.columns[Status::Review.index()].iter().filter(|t| self.selection.contains(&t.id)) {
             let Some(card) = self.review_branches.get(&t.id) else { continue };
+            if !self.queues_locally(&t.project, &t.reference) {
+                continue;
+            }
             if project.get_or_insert_with(|| t.project.clone()) != &t.project {
                 return self.error("Select the cards of one project to merge them", cx);
             }
@@ -146,31 +163,45 @@ impl KartaroApp {
 
     fn add_to_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.queue_form else { return };
-        let orders: Vec<(String, MergeOrder)> = form
+        let pending: Vec<QueueTarget> = form
             .cards
             .iter()
             .filter_map(|c| {
+                let commit = c.commit.clone()?;
+                let plan =
+                    self.svc.shared_plan_branch_of(&c.reference).or_log("read.shared_plan_branch").flatten().is_some();
+                if plan {
+                    return Some(QueueTarget::Plan { reference: c.reference.clone(), commit });
+                }
                 let order = MergeOrder {
                     target: form.target.clone(),
                     kind: form.kind,
                     message: merge::message(&c.title, &c.reference),
                     delete_branch: form.delete_branch,
-                    branch_commit: c.commit.clone()?,
+                    branch_commit: commit,
                 };
-                Some((c.reference.clone(), order))
+                Some(QueueTarget::Other { reference: c.reference.clone(), order })
             })
             .collect();
         let mut added = 0;
-        for (reference, order) in &orders {
+        for item in &pending {
+            let (reference, ok) = match item {
+                QueueTarget::Plan { reference, commit } => {
+                    (reference, self.write(cx, |svc| svc.queue_plan_card(&Actor::Human, reference, commit)))
+                }
+                QueueTarget::Other { reference, order } => {
+                    (reference, self.write(cx, |svc| svc.queue_merge(&Actor::Human, reference, order)))
+                }
+            };
             // Each error shows, and the other cards go in the queue. The dialog keeps only the cards with an error.
-            if self.write(cx, |svc| svc.queue_merge(&Actor::Human, reference, order)) {
+            if ok {
                 added += 1;
                 if let Some(form) = &mut self.queue_form {
                     form.cards.retain(|c| c.reference != *reference);
                 }
             }
         }
-        if added == orders.len() {
+        if added == pending.len() {
             self.notice(format!("Added {} to the merge queue", super::merge::count(added, "card")), cx);
             window.close_dialog(cx);
             self.clear_selection(cx);

@@ -373,6 +373,8 @@ pub struct KartaroApp {
     guide: guide::GuideState,
     /// The plans of the project of the board (P-38).
     project_plans: Vec<kartaro_core::PlanProgress>,
+    /// The plan whose branch updates from its base branch (P-152).
+    plan_updating: Option<i64>,
     /// The phases of the cards of the plans, by card ID. Only the tab "Plans" reads them.
     plan_timelines: std::collections::HashMap<i64, kartaro_core::timeline::CardTimeline>,
     /// The tab "Plans", when it is open.

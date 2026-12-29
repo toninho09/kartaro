@@ -87,6 +87,12 @@ impl KartaroApp {
         if !self.review_branches.contains_key(&task_id) {
             return "Approve".into();
         }
+        let shared = self.svc.task_by_id(task_id).or_log("read.task").flatten().is_some_and(|task| {
+            self.svc.shared_plan_branch_of(&task.reference).or_log("read.shared_plan_branch").flatten().is_some()
+        });
+        if shared {
+            return "Approve and merge…".into();
+        }
         let open = self.requests.get(&RequestOf::Card(task_id)).is_some_and(|q| q.state == RequestState::Open);
         match self.request_name(project) {
             Some(_) if open => "Push changes…".into(),
