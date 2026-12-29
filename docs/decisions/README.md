@@ -1,8 +1,31 @@
 # Decisions
 
-Each decision has an ID, a date, a status and a group file. Add new decisions at the end of the group file and to this table.
+Each decision has an ID, a date, a status, a title and a group prefix.
 
 Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (waits for an answer).
+
+## New decisions
+
+Add each new decision in its own file `docs/decisions/<ID>.md`. The ID uses the group prefix and the card number: for example `P-c141`. A second decision of the same group in the same card adds `-2`: for example `P-c141-2`. For work with no card, the ID uses the date: for example `P-d20261229`.
+
+The file format:
+
+```markdown
+# P-c141 — Title of the decision
+
+- **Date**: 2026-12-29 · **Status**: Accepted
+- **Decision**: The rule.
+- **Reason**: Why the human decided it.
+- **Consequence**: What changes.
+```
+
+`make decisions` lists the new decisions with ID, date, status and title. The script fails with a clear message when a field is missing.
+
+Do not edit the old group files or the old table for a new decision. Two cards with decisions in different files merge with no conflict.
+
+## Old decisions
+
+The decisions in the group files are the old decisions. Their IDs and the table do not change.
 
 ## Groups
 
