@@ -67,6 +67,8 @@ pub struct Dispatcher {
     kept: Vec<PathBuf>,
     /// The time of the last look at the old entries of `git stash`.
     stashes: Option<Instant>,
+    /// The conflict files of the review checks, by the commits of the card and the target (P-c138).
+    review_checks: HashMap<(String, String), Vec<String>>,
 }
 
 /// The result of `Dispatcher::tick`.
@@ -95,7 +97,7 @@ pub type TerminalStart = (Run, (String, Vec<String>));
 
 impl Dispatcher {
     pub fn new(home: PathBuf, exe: PathBuf, terminals: bool, project: Option<String>) -> Self {
-        Self { home, exe, terminals, project, kept: Vec::new(), stashes: None }
+        Self { home, exe, terminals, project, kept: Vec::new(), stashes: None, review_checks: HashMap::new() }
     }
 
     /// One step: updates the runs, removes the worktrees of finished cards and starts the cards
@@ -152,7 +154,7 @@ impl Dispatcher {
 
     /// Starts the schedules and the cards of one project that are ready.
     fn start_project(
-        &self,
+        &mut self,
         svc: &mut Service,
         config: &Config,
         key: &str,
@@ -168,6 +170,9 @@ impl Dispatcher {
         self.update_plan_branches(svc, config, key)?;
         // Each start changes the slots, so the list is read again after it.
         while let Some(candidate) = self.next(svc, key, config)? {
+            if self.conflict_before_review(svc, key, &candidate)? {
+                continue;
+            }
             let Some(run) = svc.claim_run(&candidate, config)? else { break };
             match self.start(svc, config, &run, &candidate) {
                 Ok(program) => started.push((svc.run(run.id)?, program)),
@@ -178,6 +183,46 @@ impl Dispatcher {
             }
         }
         Ok(())
+    }
+
+    /// Sends a card back to `todo` when its branch conflicts with the target before the first review run
+    /// of a round (P-c138). Returns `true` when the card went back.
+    fn conflict_before_review(&mut self, svc: &mut Service, key: &str, candidate: &Candidate) -> Result<bool, Error> {
+        let Some(card) = svc.review_branches()?.remove(&candidate.task_id) else { return Ok(false) };
+        if !svc.first_review_of_round(candidate)? {
+            return Ok(false);
+        }
+        let Some(repo) = svc.repo_path(key)? else { return Ok(false) };
+        let target = match svc.shared_plan_branch_of(&candidate.reference)? {
+            Some(branch) => branch,
+            None => svc.automatic_target(key)?,
+        };
+        let pair = (
+            merge::branch_commit(&repo, &card.branch).unwrap_or_default(),
+            merge::branch_commit(&repo, &target).unwrap_or_default(),
+        );
+        let conflicts = if let Some(conflicts) = self.review_checks.get(&pair) {
+            conflicts.clone()
+        } else {
+            match merge::preview_card(&repo, &card, &target) {
+                Ok(preview) => {
+                    let pair = (preview.branch_commit.clone(), preview.target_commit.clone());
+                    self.review_checks.insert(pair, preview.conflicts.clone());
+                    preview.conflicts
+                }
+                Err(e) => {
+                    journal::error("review.conflict", &candidate.reference, &e);
+                    return Ok(false);
+                }
+            }
+        };
+        if conflicts.is_empty() {
+            return Ok(false);
+        }
+        let why = format!("conflict with {target}");
+        let comment = merge::conflict_comment_into("this card", &target, Some(&card.branch), &conflicts);
+        let actor = Actor::Agent("kartaro".into());
+        svc.return_conflict(&actor, &candidate.reference, &card.branch, &why, &comment)
     }
 
     /// Updates the plan branches that hold a card for the base branch (P-152, P-149). A conflict

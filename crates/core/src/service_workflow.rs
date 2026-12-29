@@ -1392,6 +1392,16 @@ impl Service {
         Ok(())
     }
 
+    /// `true` when the review run of `candidate` is the first run of its round.
+    pub(crate) fn first_review_of_round(&self, candidate: &Candidate) -> Result<bool, Error> {
+        if candidate.rule != RuleKind::Review {
+            return Ok(false);
+        }
+        let runs = load_runs(&self.conn, "WHERE r.task_id = ?1 ORDER BY r.id DESC", candidate.task_id)?;
+        let (_, done) = present_round(&runs, candidate.entry);
+        Ok(done.iter().all(|r| r.state == RunState::Queued))
+    }
+
     /// Takes the run of a candidate. The check and the write are in one transaction, so two
     /// dispatchers cannot start the same card. `None` when the card cannot start anymore. A new run
     /// keeps the agent with the defaults of `config` (P-44).

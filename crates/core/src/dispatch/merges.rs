@@ -161,9 +161,7 @@ fn approved_order(
     commit: Option<String>,
     message: String,
 ) -> Result<MergeOrder, Error> {
-    let repo = svc.repo_path(key)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
-    let base = svc.workflow(key)?.base_branch;
-    let target = if base.is_empty() { merge::current_branch(&repo).unwrap_or_default() } else { base };
+    let target = svc.automatic_target(key)?;
     let branch_commit = seen_commit(svc, key, branch, commit)?;
     Ok(MergeOrder { target, kind: svc.merge_prefs(key)?.kind, message, delete_branch: true, branch_commit })
 }
