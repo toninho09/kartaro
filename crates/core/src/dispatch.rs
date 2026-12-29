@@ -37,9 +37,10 @@ pub use exec::{exec, exec_schedule, exec_session_setup, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
 pub use merges::exec_merges;
-use merges::{approve_cards, merge_stem, next_merge, next_plan_merge};
-pub(crate) use process::alive;
-use process::{lock_file, pid_file};
+pub(crate) use merges::merge_stem;
+use merges::{approve_cards, next_merge, next_plan_merge};
+use process::pid_file;
+pub(crate) use process::{alive, lock_file};
 pub use process::{quiet_runs, stop_orphan, stop_schedule_orphan};
 use requests::request_stem;
 pub use requests::{exec_requests, look_at_request, update_from_server};
@@ -163,6 +164,8 @@ impl Dispatcher {
                 svc.end_schedule_run(run.id, Some(&e.to_string()))?;
             }
         }
+        // A card of a plan with many agents updates its plan branch from the base first (P-152).
+        self.update_plan_branches(svc, config, key)?;
         // Each start changes the slots, so the list is read again after it.
         while let Some(candidate) = self.next(svc, key, config)? {
             let Some(run) = svc.claim_run(&candidate, config)? else { break };
@@ -172,6 +175,23 @@ impl Dispatcher {
                     journal::error("run.start", &run.reference, &e);
                     svc.end_run(run.id, &e.to_string())?;
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Updates the plan branches that hold a card for the base branch (P-152, P-149). A conflict
+    /// keeps the card blocked; a busy merge queue makes it wait. A successful update starts the card.
+    fn update_plan_branches(&self, svc: &mut Service, config: &Config, key: &str) -> Result<(), Error> {
+        let base = svc.workflow(key)?.base_branch;
+        let base_name = if base.is_empty() { "the base branch" } else { base.as_str() };
+        for c in checked_candidates(svc, key, config)? {
+            let (Some(branch), Some(why)) = (svc.shared_plan_branch_of(&c.reference)?, c.blocked.as_deref()) else {
+                continue;
+            };
+            let cause = format!("merge {base_name} into {branch} first");
+            if why == cause || why.starts_with(&format!("{cause}: ")) {
+                svc.update_plan_branch_auto_for_task(c.task_id)?;
             }
         }
         Ok(())
@@ -777,8 +797,14 @@ fn unmerged_dependency(
         if let Some(plan) = &plan
             && unmerged(plan).is_some()
         {
-            let base = if base.is_empty() { "the base branch" } else { base };
-            return Ok(Some(format!("merge {base} into {plan} first")));
+            let mut text =
+                format!("merge {} into {plan} first", if base.is_empty() { "the base branch" } else { base });
+            if let Some(files) = svc.plan_conflict_files(task_id, repo, base, plan)?
+                && !files.is_empty()
+            {
+                text = format!("{text}: {}", files.join(", "));
+            }
+            return Ok(Some(text));
         }
     }
     Ok(None)
