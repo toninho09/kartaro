@@ -513,10 +513,19 @@ fn favorite_models_are_saved_per_agent() {
     let mut empty = Config::default();
     empty.set_favorite_model("codex", "gpt-5", true);
     empty.set_favorite_model("codex", "gpt-5", false);
+    assert!(empty.agent_defaults.is_empty());
     save(&dir, &empty).unwrap();
     let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
     assert!(!text.contains("favorite_models"));
+    assert!(!text.contains("[agent_defaults.codex]"));
     assert_eq!(load(&dir).unwrap(), empty);
+
+    // A CLI with another default keeps its section.
+    let mut kept = Config::default();
+    kept.set_favorite_model("codex", "gpt-5", true);
+    kept.agent_defaults.get_mut("codex").unwrap().model = "o3".into();
+    kept.set_favorite_model("codex", "gpt-5", false);
+    assert!(kept.agent_defaults.contains_key("codex"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

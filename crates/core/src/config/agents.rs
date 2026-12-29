@@ -279,6 +279,9 @@ impl Config {
             }
         } else if let Some(d) = self.agent_defaults.get_mut(bin) {
             d.favorite_models.retain(|m| m != model);
+            if *d == AgentDefaults::default() {
+                self.agent_defaults.remove(bin);
+            }
         }
     }
 }
