@@ -3704,3 +3704,144 @@ fn a_plan_review_card_has_no_author_agent() {
     assert!(candidates.iter().all(|c| c.reference != "api#1"), "{candidates:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A project with a real repository, worktrees and a review rule.
+fn review_project(dir: &Path, repo: &Path) -> Service {
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(repo)).unwrap();
+    let wf = Workflow {
+        concurrency: Concurrency::Worktree,
+        max_parallel: 1,
+        base_branch: "main".into(),
+        review_rounds: 1,
+        ..all_on()
+    };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    s
+}
+
+#[test]
+fn a_conflict_before_review_returns_the_card_and_starts_no_review_run() {
+    let dir = temp("review-conflict");
+    let repo = repo_in(&dir);
+    let mut s = review_project(&dir, &repo);
+    let card = add(&mut s, "a").reference;
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let work = s.run(started[0].id).unwrap();
+    commit_file(&work, "file.txt", "card");
+    commit_main(&repo, "file.txt", "main");
+    mv(&mut s, &Actor::Human, &card, Status::Review);
+
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].rule, RuleKind::Changes, "the card returns to an author, not to a reviewer");
+    let detail = s.task_detail(&card).unwrap();
+    assert_eq!(detail.task.status, Status::Todo);
+    assert!(detail.runs.iter().all(|r| r.rule != RuleKind::Review));
+    assert!(detail.rounds.is_empty(), "a conflict return uses no review round");
+    assert!(detail.changes.iter().any(|c| c.field == "merge" && c.new_value == "not merged: conflict with main"));
+    assert!(
+        detail.comment_list.iter().any(|c| c.body.contains("conflict with `main`")),
+        "the comment tells the agent about the conflict"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_clean_branch_starts_the_review_run() {
+    let dir = temp("review-clean");
+    let repo = repo_in(&dir);
+    let mut s = review_project(&dir, &repo);
+    let card = add(&mut s, "a").reference;
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let work = s.run(started[0].id).unwrap();
+    commit_file(&work, "file.txt", "card");
+    mv(&mut s, &Actor::Human, &card, Status::Review);
+
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].rule, RuleKind::Review);
+    assert_eq!(s.task(&card).unwrap().status, Status::Review);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_card_with_no_branch_skips_the_conflict_check() {
+    let dir = temp("review-no-branch");
+    let repo = repo_in(&dir);
+    let mut s = review_project(&dir, &repo);
+    let card = add(&mut s, "a").reference;
+    mv(&mut s, &Actor::Human, &card, Status::Review);
+
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].rule, RuleKind::Review);
+    assert_eq!(s.task(&card).unwrap().status, Status::Review);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_shared_plan_card_tests_against_the_plan_branch() {
+    let dir = temp("review-plan-conflict");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a"]), true);
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let work = s.run(started[0].id).unwrap();
+    commit_file(&work, "file.txt", "card");
+    git(&repo, &["checkout", "-q", "kartaro/api-plan1"]);
+    commit_main(&repo, "file.txt", "plan");
+    git(&repo, &["checkout", "-q", "main"]);
+    mv(&mut s, &Actor::Human, "api#1", Status::Review);
+
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(started[0].rule, RuleKind::Changes, "the card returns to an author, not to a reviewer");
+    let detail = s.task_detail("api#1").unwrap();
+    assert_eq!(detail.task.status, Status::Todo);
+    assert!(detail.runs.iter().all(|r| r.rule != RuleKind::Review));
+    assert!(
+        detail
+            .changes
+            .iter()
+            .any(|c| { c.field == "merge" && c.new_value == "not merged: conflict with kartaro/api-plan1" })
+    );
+    assert!(
+        detail
+            .comment_list
+            .iter()
+            .any(|c| { c.body.contains("`kartaro/api-plan1`") && c.body.contains("`kartaro/api-1`") })
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_conflict_cancels_a_queued_review_run() {
+    let dir = temp("review-conflict-queued");
+    let repo = repo_in(&dir);
+    let mut s = review_project(&dir, &repo);
+    let card = add(&mut s, "a").reference;
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let work = s.run(started[0].id).unwrap();
+    commit_file(&work, "file.txt", "card");
+    commit_main(&repo, "file.txt", "main");
+    s.end_run(work.id, "exit 0").unwrap();
+    mv(&mut s, &Actor::Human, &card, Status::Review);
+    s.send_to_agent(&Actor::Human, &card, RuleKind::Review, &config::Config::default()).unwrap();
+    let task = s.task(&card).unwrap();
+    let queued = s.runs(task.id).unwrap();
+    assert_eq!(queued[0].rule, RuleKind::Review);
+    assert_eq!(queued[0].state, RunState::Queued);
+
+    let started = tick(&dir, &mut s);
+    assert!(started.iter().all(|r| r.rule != RuleKind::Review), "no reviewer starts");
+    let detail = s.task_detail(&card).unwrap();
+    assert_eq!(detail.task.status, Status::Todo);
+    let review = detail.runs.into_iter().find(|r| r.id == queued[0].id).unwrap();
+    assert_eq!((review.state, review.reason.as_str()), (RunState::Cancelled, "the card left review"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

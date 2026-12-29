@@ -279,6 +279,13 @@ impl Service {
         )
     }
 
+    /// The target of the automatic merge of a project: the base branch, or the current branch (P-84).
+    pub(crate) fn automatic_target(&self, key: &str) -> Result<String, Error> {
+        let repo = self.repo_path(key)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+        let base = self.workflow(key)?.base_branch;
+        Ok(if base.is_empty() { crate::merge::current_branch(&repo).unwrap_or_default() } else { base })
+    }
+
     /// The branch of a plan with one agent, or why it cannot merge now (P-73).
     pub fn can_merge_plan(&self, plan_id: i64) -> Result<CardBranch, Error> {
         need_local(&self.conn, find_project(&self.conn, &self.plan(plan_id)?.project)?.id)?;

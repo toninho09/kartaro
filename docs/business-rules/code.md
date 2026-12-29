@@ -53,6 +53,8 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - A dependency is merged when its branch, or its saved merge commit, is in the base branch.
 - Undo does not revert a merge. A move to `done` in another way does not merge. See **Revert of a card** below.
 
+**Conflict before review** (P-c138). `crates/core/src/dispatch.rs` calls `merge::preview_card` before the first review run of a round. It uses `Service::automatic_target` or the branch of a shared plan. The check is outside the transactions of `Service`. On a conflict, `Service::return_conflict` uses the common return path of `Service::return_merge`: it cancels queued or active review runs with the reason `the card left review`, adds the comment and the history `not merged: <reason>`, and moves the card to `todo`. A git error goes to the journal and does not block the review. The dispatcher keeps the result for the pair of the card commit and the target commit.
+
 **Merge of a plan** (P-73). With worktrees, a plan with one agent (P-72) has one worktree and one branch for all its cards: `kartaro/<key>-plan<id>`.
 
 - The approval of a card moves it to `done` with no merge. The card cannot merge alone and cannot go in the merge queue: `the code of <id> merges with its plan`.

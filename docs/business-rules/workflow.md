@@ -379,6 +379,8 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 - `{moves}` tells the reviewer the number of its run, that its `approve` is 1 of N, and if the next reviewer starts after it or the reviewers work at the same time.
 - `review_task` takes that number in `run`. Without `run`, the card must have one review run at work without a verdict. A prompt with no `{moves}` gets the line with the number when the reviewers work at the same time.
 
+**Conflict before review** (P-c138). Before the first review run of a round, the dispatcher tests the branch of the card against the merge target (P-84). For a card of a shared-branch plan, the target is the branch of the plan (P-152). A card with no branch, or in a plan with one agent (P-73), has no test. On a conflict, no reviewer starts. Queued or active review runs stop with the reason `the card left review`. The card goes to `todo` with the comment of `merge::conflict_comment_into` and the history `not merged: <reason>`. A new author run can start. This return does not count as a `changes` round of `review_rounds` and does not reset the limits of the card. Kartaro does not test the same card commit and target commit again. A git error goes to the service log and does not block the review.
+
 **Second review of a reviewer** (P-c141). A reviewer that gave a verdict on a code round of a card reads only the changes after that round when the card comes back to it.
 
 - `review_task` saves the latest code round of the card in `runs.code_round` at the moment of the verdict. A run with no verdict has 0.
