@@ -40,7 +40,20 @@ Index: [layout.md](../layout.md).
   The "Waiting for me" feed has no columns (G-64).
   Hidden columns are skipped by the left/right cursor keys.
 - **Card**: a raised surface with a soft shadow; the hover adds a larger shadow (G-78).
-  Line 1 the ID (mono font), the cost of its agents when it is known (P-52; the tooltip has the time and the tokens) and the priority bars (P0 is a red square with `!`), line 2 the title (without the backticks of Markdown, G-133), line 3 the plan of a card of a plan (the plan icon and `#21`; the tooltip is `Plan #21: <first line of the goal>`, or `Plan #21` in the views of all the projects; it does not shrink, and on a full card the parent and the tags are cut first; a click opens the progress page of the plan, G-179; for the card of the final review of a plan (P-154), the line shows `Review #21` and the tooltip is `Final review of Plan #21: <first line of the goal>`), the tags (each tag has a fixed color from its name, never red, which is the color of P0, G-122; at most two, or one when the card has a plan, code, steps or subtasks, then `+N` with the other tags in its tooltip, G-133), the steps count (for example `2/5` with a checklist icon, only when the task has steps), the subtasks count (for example `1/3` with a tree icon, only for a parent, P-30), the parent of a subtask (for example `api#1` with an arrow icon), the age in the current column (for example `3h`) and the owner.
+  - Line 1: the ID (mono font), the cost of its agents when it is known (P-52; the tooltip has the time and the tokens) and the priority bars (P0 is a red square with `!`).
+  - Line 2: the title (without the backticks of Markdown, G-133).
+  - Line 3:
+    - the plan of a card of a plan:
+      - the plan icon and `#21`.
+      - the tooltip is `Plan #21: <first line of the goal>`, or `Plan #21` in the views of all the projects.
+      - it does not shrink, and on a full card the parent and the tags are cut first.
+      - a click opens the progress page of the plan, G-179.
+      - for the card of the final review of a plan (P-154), the line shows `Review #21` and the tooltip is `Final review of Plan #21: <first line of the goal>`.
+    - the tags (each tag has a fixed color from its name, never red, which is the color of P0, G-122; at most two, or one when the card has a plan, code, steps or subtasks, then `+N` with the other tags in its tooltip, G-133).
+    - the steps count (for example `2/5` with a checklist icon, only when the task has steps).
+    - the subtasks count (for example `1/3` with a tree icon, only for a parent, P-30).
+    - the parent of a subtask (for example `api#1` with an arrow icon).
+    - the age in the current column (for example `3h`) and the owner.
   A click on a tag or on the priority adds `tag:<tag>` or `priority:P<n>` to the filter box, or removes the term when it is already there (G-33).
   An agent owner shows as a mark with two letters in the color of its CLI, and the tooltip has its name (G-130).
   The owner `human` shows the `User` icon in gray.

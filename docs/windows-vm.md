@@ -75,7 +75,7 @@ Do these tests in the two shells (Settings → Agents → **Shell**):
 
 ## Measure the speed
 
-Build with `cargo xwin build --release` and the same variables as `xwin` in `vm.sh`. Then use `kartaro dev seed 5000` and `kartaro --timing --bench-scroll` (see [development.md](development.md)). Run them on the desktop, not through ssh. The VM has no GPU, so the scroll is slower than on a real computer.
+Build with `cargo xwin build --release` and the same variables as `xwin` in `vm.sh`. Then use `kartaro dev seed 5000` and `kartaro --timing --bench-scroll` (see [development/screenshots.md](development/screenshots.md#performance-runs)). Run them on the desktop, not through ssh. The VM has no GPU, so the scroll is slower than on a real computer.
 
 ## Traps
 

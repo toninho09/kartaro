@@ -16,7 +16,19 @@ Closed (A-42):
 - Variables: `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `DISPLAY`, `WAYLAND_DISPLAY`, `GH_TOKEN`, `GITLAB_TOKEN`.
   Copilot keeps `GH_TOKEN`, which can be its API key.
   The other API keys stay.
-- Files that run later, read only: `~/.claude/settings.json`, `settings.local.json` and `hooks`; `~/.codex/config.toml` and `hooks.json`; `settings.json`, `extensions` and `bin` of Pi; `opencode.json`, `opencode.jsonc` and the plugins of OpenCode; `~/.gemini/settings.json`; `settings.json` and `bin` of `antigravity-cli`, and `mcp_config.json` and `plugins` in `~/.gemini/config`; `settings.json`, `mcp-config.json`, `hooks` and `installed-plugins` of Copilot; `mcp.json` and `mods` of Command Code; `settings.json`, `mcp` and `versions` of Junie; `config.toml`, `hooks`, `bin` and `downloads` of Grok; `~/.cargo/bin`, `config.toml` and `config`; `~/.npmrc`.
+- Files that run later, read only:
+  - `~/.claude/settings.json`, `settings.local.json` and `hooks`.
+  - `~/.codex/config.toml` and `hooks.json`.
+  - `settings.json`, `extensions` and `bin` of Pi.
+  - `opencode.json`, `opencode.jsonc` and the plugins of OpenCode.
+  - `~/.gemini/settings.json`.
+  - `settings.json` and `bin` of `antigravity-cli`, and `mcp_config.json` and `plugins` in `~/.gemini/config`.
+  - `settings.json`, `mcp-config.json`, `hooks` and `installed-plugins` of Copilot.
+  - `mcp.json` and `mods` of Command Code.
+  - `settings.json`, `mcp` and `versions` of Junie.
+  - `config.toml`, `hooks`, `bin` and `downloads` of Grok.
+  - `~/.cargo/bin`, `config.toml` and `config`.
+  - `~/.npmrc`.
   The variables that move these folders are used.
 
 Open:

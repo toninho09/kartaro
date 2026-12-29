@@ -12,7 +12,13 @@ Index: [settings.md](../settings.md).
 - **Project** (this page and the pages Budget, Git server, Sandbox, Memory, Team, Workflow and Columns are in "Project settings" in the sidebar, not in "Settings", G-159):
   - **Look**: the Name field with "Save" (changes the name only; the key does not change), the Icon picker ("Letter" plus 12 icons; a click saves the icon in `projects.icon`, G-59) and the color swatches ("From key" plus 8 colors, G-62).
   - **Sidebar**: "Place in the project switcher": Pinned, No group or a group (G-93).
-  - **Agents**: the "Pause agents" switch (P-14: `next_task` gives no task of the project), the "Agents can finish" switch, the "WIP limit for Doing" number with "Save" (0 = no limit, P-17), the "Setup command" field with its time limit in seconds (P-64), and the "Check command" field with the time limit in seconds and "Save" (empty command = no check, P-29), and the "Instructions" text with "Save" (P-69): it goes in the prompts at `{project_instructions}`; empty = no instructions, maximum 8 KiB.
+  - **Agents**:
+    - the "Pause agents" switch (P-14: `next_task` gives no task of the project).
+    - the "Agents can finish" switch.
+    - the "WIP limit for Doing" number with "Save" (0 = no limit, P-17).
+    - the "Setup command" field with its time limit in seconds (P-64).
+    - the "Check command" field with the time limit in seconds and "Save" (empty command = no check, P-29).
+    - the "Instructions" text with "Save" (P-69): it goes in the prompts at `{project_instructions}`; empty = no instructions, maximum 8 KiB.
     An error keeps the typed text in the field.
   - **Repositories**: the linked repositories and "Link repository folder…".
   - **Archive and delete**: "Archive" (the project leaves the project switcher and the lists; the tasks stay) and "Delete project…", which opens the delete dialog of G-93 (type the key to confirm; the tasks go away too).

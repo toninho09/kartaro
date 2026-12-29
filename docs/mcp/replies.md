@@ -54,7 +54,17 @@ Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(rea
 
 `get_task` lists the subtasks of a parent in a `subtasks:` block, one line each: `- api#7 [doing] Write the token table`.
 
-Full task (`get_task`, `next_task`): the task line, the creator and age, a line `in <status> for <age>` for the time in the current column, a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](../business-rules/tasks/details.md#12-lease-signal-of-the-agent)), a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it, a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`), the description, the steps, then one line per comment.
+Full task (`get_task`, `next_task`), in this order:
+
+- the task line.
+- the creator and age.
+- a line `in <status> for <age>` for the time in the current column.
+- a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](../business-rules/tasks/details.md#12-lease-signal-of-the-agent)).
+- a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it.
+- a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`).
+- the description.
+- the steps.
+- then one line per comment.
 The `changes:` block is absent when the task has no changes.
 The steps block has the form `steps:` with `- [ ] text` for an open step and `- [x] text` for a done step.
 It is absent when the task has no steps.

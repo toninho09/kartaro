@@ -14,13 +14,14 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Fast tests while you work on one crate | `make test-core`, `make test-mcp`, `make test-cli`, `make test-gui` |
 | One test file, or one test | `make test-core FILE=merge`, `make test-core FILE=merge TEST=squash` (`FILE=unit`: the tests in `src/`) |
 | Line coverage (core, MCP, CLI ≥ 90% for each file) | `make coverage` |
+| List the docs of your changed modules | `make docs-for` (`BASE=main`: with the commits of the branch) |
 | Check the dependencies (run after you change one) | `make deny` |
 | Build the binary | `make build` |
 | Open the GUI with test data | `make seed run` |
 | See the GUI (PNG you can read) | `make shot` (`OPEN=api#1` opens a task dialog) |
 | Update the doc screenshots | `make docs-shots` (`ONLY="board task-dark"` makes only those; name the images that your change affects) |
 | Test on Windows from Linux (VM) | `docs/windows-vm.md` |
-| Make a release (only when the user asks) | `docs/development.md`, "Make a release" |
+| Make a release (only when the user asks) | `docs/development/release.md`, "Make a release" |
 | List all targets | `make` |
 
 `make test-core` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
@@ -39,7 +40,7 @@ All the text that you read stays in your context. Find the place first, then rea
 - CodeGraph finds words, not meanings. Do not give it a question. When you do not know a name, find the topic in the docs first: the index of each area names the code files.
 - Do not read a full file of more than 300 lines. Find the line with `grep -n`, then read that range. This applies to `cat` and `sed` too.
 - Do not print many large files in one command.
-- In `docs/`, read only the file that the `//! Doc:` line names. With no code yet, run `grep -rn '<term>' docs/business-rules docs/gui`, then read only that section. Or read the index of the area. `docs/pending-done.md` is history: do not read it to learn a rule.
+- In `docs/`, read only the file that the `//! Doc:` line names. With no code yet, run `grep -rn '<term>' docs/business-rules docs/gui`, then read only that section. Or read the index of the area.
 - In `docs/decisions/`, each decision is in its own file `<ID>.md`. Find the file with the ID and read only that file.
 - For a diff, start with `git diff --stat`, then read one file at a time. A review still reads the full diff.
 - These limits are for text that you do not need. Read more when the change needs it.
@@ -56,7 +57,7 @@ The entry points. To find other code, use CodeGraph ("Context budget"). Each mod
 | `crates/mcp/src/lib.rs` | MCP tools. `args.rs` has their arguments, `format.rs` makes the text replies, `output.rs` the structured content, `schema.rs` the small tool schemas. |
 | `crates/gui/src/app.rs` | GUI state and the main render. `app/start.rs` makes the state, `navigation.rs` moves between the views, `keys.rs` has the shortcuts, `widgets.rs` the small shared elements. |
 | `crates/cli/src/main.rs` | CLI commands. `args.rs` has their arguments, `watch.rs` has `kartaro watch`. |
-| `packaging/`, `scripts/package-*.sh` | The files of a release for each OS: the archives, the AppImage, the Windows installer, `Kartaro.app` and the Homebrew cask (`docs/development.md`). |
+| `packaging/`, `scripts/package-*.sh` | The files of a release for each OS: the archives, the AppImage, the Windows installer, `Kartaro.app` and the Homebrew cask (`docs/development/release.md`). |
 | `crates/core/src/platform/`, `crates/gui/src/platform/` | All the code for one operating system. |
 | `<file>/tests.rs`, `crates/*/tests/` | Unit tests of a file with many tests (else they are at its end), integration tests. |
 | `docs/` | Documentation. `gui.md` and `business-rules.md` are indexes of the files in `docs/gui/` and `docs/business-rules/`. `docs/pending.md` lists open work. |
@@ -71,8 +72,8 @@ The entry points. To find other code, use CodeGraph ("Context budget"). Each mod
 5. Do not decide a business rule yourself. If a task needs a rule that `docs/` does not give, ask the human.
 6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
 7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
-8. When you make a decision, add it to its own file `docs/decisions/<ID>.md` with the date, status, decision, reason and consequence. The ID uses the group prefix and the card number (for example `P-c141`); a second decision of the same group in the same card adds `-2` (for example `P-c141-2`). With no card, the ID uses the date (for example `P-d20261229`). Do not edit the file of another decision. Use `make decisions | grep <term>` to find a decision. When you add open work, update `docs/pending.md`. When you finish it, move it to `docs/pending-done.md`.
-9. When you change behaviour, update the doc for that area in `docs/` in the same change. When you add or move a doc, update its index and the `//! Doc:` lines. Keep a reference doc below 12 KB (`make docs-check`).
+8. When you make a decision, add it to its own file `docs/decisions/<ID>.md` with the date, status, decision, reason and consequence. The ID uses the group prefix and the card number (for example `P-c141`); a second decision of the same group in the same card adds `-2` (for example `P-c141-2`). With no card, the ID uses the date (for example `P-d20261229`). Do not edit the file of another decision. Use `make decisions | grep <term>` to find a decision. When you add open work, update `docs/pending.md`. When you finish it, remove it from there.
+9. When you change behaviour, update its owner doc in the same change (`docs/README.md`, "Which doc to change"). Do not copy the text to other docs. To edit the docs, wait until the code is ready, then: run `make docs-for`, find the sentence with `grep -n`, read only that section, and change only that sentence. When you add or move a doc, update its index and the `//! Doc:` lines. Keep a reference doc below 12 KB and a line below 500 bytes (`make docs-check`).
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.
 12. Put code for one operating system only in a `platform` folder (A-27). `make platform-check` finds the errors.

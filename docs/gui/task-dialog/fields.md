@@ -50,7 +50,18 @@ Open it with `Enter` or a click on a card.
   A file larger than 10 MB shows a toast (P-19).
 - **Properties**: "Agent" (P-41) shows when the project has a workflow: the agent fields (P-44), with "By the workflow" for no agent of its own.
   Each label has an icon (G-78).
-  Status (menu with the status icons), Priority (menu: None, P0–P3; the value shows the priority bars), Owner with "Release", Human only (switch), Tags, Waits on (`api#3, api#7`), Steps, Plan (only for a card of a plan, G-178: a link with the number of the plan, the first line of its goal and `card 2 of 5`; the tooltip has the full goal), Parent (`api#3`; only for a task with no subtasks, P-30), Subtasks (only for a task with no parent: the finished count, one link with the status icon for each subtask, and "Add subtask", which opens the New card dialog for a subtask), Blocks (only when tasks wait on this one).
+  The fields, in this order:
+  - Status (menu with the status icons).
+  - Priority (menu: None, P0–P3; the value shows the priority bars).
+  - Owner with "Release".
+  - Human only (switch).
+  - Tags.
+  - Waits on (`api#3, api#7`).
+  - Steps.
+  - Plan (only for a card of a plan, G-178: a link with the number of the plan, the first line of its goal and `card 2 of 5`; the tooltip has the full goal).
+  - Parent (`api#3`; only for a task with no subtasks, P-30).
+  - Subtasks (only for a task with no parent: the finished count, one link with the status icon for each subtask, and "Add subtask", which opens the New card dialog for a subtask).
+  - Blocks (only when tasks wait on this one).
   In `review` with the right panel open, one line shows the status, the priority, the owner and the tags, and "Show properties" shows all the fields for the session (G-136).
   The owner uses the same mark as the card, with its name (G-130).
   Status, priority, "Release" and "Human only" save at once.

@@ -11,7 +11,7 @@ KHOME ?= /tmp/kartaro-dev-$(notdir $(CURDIR))
 N ?= 5000
 
 CARGO_SHORT := --quiet --message-format short
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions
+.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions docs-check docs-for
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -28,8 +28,14 @@ fmt-check: ## Fail if the code is not formatted (prints the file names)
 platform-check: ## Fail if code for one system is outside the `platform` folders
 	@scripts/platform-check.sh
 
-docs-check: ## Fail on a broken doc link, a missing or wrong `//! Doc:` line or a large reference doc
+docs-check: ## Fail on a broken doc link, a missing or wrong `//! Doc:` line, or a large reference doc or line
 	@scripts/docs-check.sh
+
+# Option for `make docs-for`: compare with this commit or branch.
+BASE ?= HEAD
+
+docs-for: ## List the docs of the changed modules (BASE=main also includes the commits of the branch)
+	@scripts/docs-for.sh $(BASE)
 
 lint: ## Clippy, warnings are errors
 	@cargo clippy $(CARGO_SHORT) --workspace --all-targets -- -D warnings && echo "lint: ok"

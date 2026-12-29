@@ -1,5 +1,5 @@
 //! The scroll bench (`--bench-scroll`) and the time measurements.
-//! Doc: docs/cli.md
+//! Doc: docs/cli/commands.md
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 

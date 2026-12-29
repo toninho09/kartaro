@@ -44,7 +44,18 @@ Index: [settings.md](../settings.md).
     `config.toml` saves them in `[agent_defaults.<cli>]` as `favorite_models`.
     A favorite that the CLI does not list does not show.
   - **Run agent** (G-86): three buttons for the terminal app (Terminal, iTerm2, Ghostty; `[gui] terminal_app`, default Terminal) and, for each CLI (Claude Code, Codex, Antigravity CLI, Gemini CLI, OpenCode, Pi, Cursor CLI, Command Code, Copilot CLI, Junie, Grok and the custom agent, G-89), two command fields: "In terminal" and "Headless".
-    An empty field shows the default (`claude {prompt}` / `claude -p {prompt}`, `codex {prompt}` / `codex exec {prompt}`, `gemini -i {prompt}` / `gemini -p {prompt}`, `opencode --prompt {prompt}` / `opencode run {prompt}`, `pi {prompt}` / `pi -p {prompt}`, `cursor-agent {prompt}` / `cursor-agent -p --trust {prompt}`, `commandcode {prompt}` / `commandcode -p {prompt}`, `copilot -i {prompt}` / `copilot --allow-tool=kartaro -p {prompt}`, `junie --prompt {prompt}` / `junie --task {prompt}`, `grok {prompt}` / `grok --allow mcp__kartaro -p {prompt}`, `<name> {prompt}` for the custom agent).
+    An empty field shows the default:
+    - `claude {prompt}` / `claude -p {prompt}`.
+    - `codex {prompt}` / `codex exec {prompt}`.
+    - `gemini -i {prompt}` / `gemini -p {prompt}`.
+    - `opencode --prompt {prompt}` / `opencode run {prompt}`.
+    - `pi {prompt}` / `pi -p {prompt}`.
+    - `cursor-agent {prompt}` / `cursor-agent -p --trust {prompt}`.
+    - `commandcode {prompt}` / `commandcode -p {prompt}`.
+    - `copilot -i {prompt}` / `copilot --allow-tool=kartaro -p {prompt}`.
+    - `junie --prompt {prompt}` / `junie --task {prompt}`.
+    - `grok {prompt}` / `grok --allow mcp__kartaro -p {prompt}`.
+    - `<name> {prompt}` for the custom agent.
     "Save" writes `[agent_commands.<bin>]` in `config.toml`.
     `{prompt}` becomes the quoted prompt of the agent.
     The last line is "Custom agent": a name field and "Save".

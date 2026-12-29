@@ -127,11 +127,12 @@ On macOS, GPUI draws the frame to an image (`Window::render_to_image`), so the s
 On Linux, `crates/gui/src/x11_shot.rs` reads the window from the X server (T-18).
 
 - `cmd-shift-s` saves `screenshots/kartaro-<unix time>.png` in the current directory and shows a notification.
-- `kartaro --screenshot <path> [--project <key>] [--open <id>|settings|settings-agents|workflow|git-server|issues|request|plan|plan-page|plan-page-graph|plan-approval|plan-progress|plan-timeline|plan-graph|plan-change|plan-change-request|plan-change-working|plan-change-error|plan-revert|plans|plans-timeline|costs|chats|chat|schedules|schedules-month|schedules-week|schedule|agents|new-project|help|quick-add|my-tasks|waiting|review|switcher|palette|terminal|<id>@<image path>] [--theme <theme>]` saves one PNG, then quits.
+- `kartaro --screenshot <path>` saves one PNG, then quits.
+  The options and the targets of `--open` are in [cli/commands.md](../../cli/commands.md#--screenshot).
   It does not send `show` to an open GUI (G-74).
   `<id>@<path>` opens the task and shows the image `path` of its code round large.
   With `quick-add`, the capture takes the quick-add window.
-- `make shot`, `make docs-shots`: see [development.md](../../development.md#screenshots).
+- `make shot`, `make docs-shots`: see [development.md](../../development/screenshots.md#screenshots).
 
 ## Start time
 
