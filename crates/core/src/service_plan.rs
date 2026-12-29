@@ -242,6 +242,19 @@ pub(super) fn add_card(
     title: &str,
     description: &str,
 ) -> Result<Task, Error> {
+    let task = add_card_without_change(tx, actor, id, title, description)?;
+    service_plan_review::plan_changed(tx, id)?;
+    Ok(task)
+}
+
+/// Adds a card to an approved plan without the hook of a plan change. The caller resets the review.
+pub(super) fn add_card_without_change(
+    tx: &Transaction,
+    actor: &Actor,
+    id: i64,
+    title: &str,
+    description: &str,
+) -> Result<Task, Error> {
     // The list of files or the output of a check can be larger than a card can have.
     let description = service_forge::start(description, MAX_TEXT_BYTES).to_string();
     let item = PlanItem { title: title.into(), description, ..Default::default() };
@@ -266,7 +279,6 @@ pub(super) fn add_card(
     tx.execute("UPDATE plans SET items = ?1 WHERE id = ?2", params![json(&items)?, id])?;
     tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [id])?;
     set_state(tx, &plan, PlanState::Approved, "")?;
-    service_plan_review::plan_changed(tx, id)?;
     load_task(tx, task.id)
 }
 

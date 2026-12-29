@@ -179,11 +179,9 @@ pub(super) fn review_verdict(
         let can_return = changes_return(tx, wf, &runs, task.id, (run.entry, run.round))?;
         if can_return {
             let plan_id = task.plan.ok_or_else(|| Error::Invalid("the review card has no plan".into()))?;
-            let correction = service_plan::add_card(tx, &bot(), plan_id, CORRECTION_TITLE, comment)?;
+            let correction = service_plan::add_card_without_change(tx, &bot(), plan_id, CORRECTION_TITLE, comment)?;
             let card = review_card(tx, plan_id)?.ok_or_else(|| Error::NotFound("no review card".into()))?;
-            if card.status != Status::Todo {
-                reset_review(tx, &card)?;
-            }
+            reset_review(tx, &card)?;
             tx.execute(
                 "INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)",
                 params![card.id, correction.id],
@@ -258,12 +256,13 @@ pub(super) fn review_state(conn: &Connection, plan: &Plan) -> Result<PlanReviewS
         }
         _ => return Ok(PlanReviewState::NoReview),
     }
+    let (entry, _) = service_workflow::last_entry(conn, card.id)?;
     let runs = load_runs(conn, "WHERE r.task_id = ?1 ORDER BY r.id DESC", card.id)?;
-    let active: bool = runs.iter().any(|r| r.rule == RuleKind::Review && r.state.active() && r.verdict.is_none());
-    if active {
+    let runs: Vec<_> = runs.into_iter().filter(|r| r.entry == entry && r.rule == RuleKind::Review).collect();
+    if runs.iter().any(|r| r.state.active() && r.verdict.is_none()) {
         return Ok(PlanReviewState::InProgress);
     }
-    if let Some(run) = runs.iter().find(|r| r.rule == RuleKind::Review) {
+    if let Some(run) = runs.first() {
         if run.verdict == Some(Verdict::Changes) {
             return Ok(PlanReviewState::ChangesRequested);
         }

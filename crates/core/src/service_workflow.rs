@@ -169,7 +169,7 @@ pub(super) fn apply_autonomy(tx: &Transaction, project_id: i64, setup: &Autonomy
 }
 
 /// The ID of the last status change of the task and the status before it.
-fn last_entry(conn: &Connection, task_id: i64) -> Result<(i64, Option<String>), Error> {
+pub(super) fn last_entry(conn: &Connection, task_id: i64) -> Result<(i64, Option<String>), Error> {
     Ok(conn
         .query_row(
             "SELECT id, old_value FROM task_changes WHERE task_id = ?1 AND field = 'status' ORDER BY id DESC LIMIT 1",
