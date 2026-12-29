@@ -133,7 +133,7 @@ pub(super) fn check_shared_order(conn: &Connection, task: &Task, target: &str, k
 /// An error when a card of the plan is not finished or has an agent at work.
 pub(super) fn check_plan_finished(conn: &Connection, plan_id: i64) -> Result<(), Error> {
     let open: i64 = conn.query_row(
-        "SELECT count(*) FROM tasks WHERE plan_id = ?1 AND status NOT IN ('done', 'archived')",
+        "SELECT count(*) FROM tasks WHERE plan_id = ?1 AND plan_review = 0 AND status NOT IN ('done', 'archived')",
         [plan_id],
         |r| r.get(0),
     )?;
@@ -143,7 +143,7 @@ pub(super) fn check_plan_finished(conn: &Connection, plan_id: i64) -> Result<(),
     let active: bool = conn.query_row(
         &format!(
             "SELECT EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id \
-             WHERE t.plan_id = ?1 AND r.state IN {ACTIVE_RUNS})"
+             WHERE t.plan_id = ?1 AND t.plan_review = 0 AND r.state IN {ACTIVE_RUNS})"
         ),
         [plan_id],
         |r| r.get(0),
@@ -162,7 +162,7 @@ pub(super) fn check_plan_merge(conn: &Connection, plan_id: i64) -> Result<CardBr
     let shared: bool = conn.query_row("SELECT shared_branch = 1 FROM plans WHERE id = ?1", [plan_id], |r| r.get(0))?;
     if shared {
         let sql = "SELECT p.key || '#' || t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
-                   WHERE t.plan_id = ?1 AND t.status = 'done' AND EXISTS (SELECT 1 FROM code_rounds r \
+                   WHERE t.plan_id = ?1 AND t.plan_review = 0 AND t.status = 'done' AND EXISTS (SELECT 1 FROM code_rounds r \
                    WHERE r.id = (SELECT MAX(x.id) FROM code_rounds x WHERE x.task_id = t.id) \
                    AND (r.branch IS NOT NULL OR EXISTS (SELECT 1 FROM card_worktrees w WHERE w.task_id = t.id)) \
                    AND EXISTS (SELECT 1 FROM code_commits c WHERE c.round_id = r.id) \
@@ -188,7 +188,7 @@ pub(super) fn open_plan_merge(conn: &Connection, plan: &crate::Plan) -> Result<O
     let merged: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM merges m JOIN tasks t ON t.id = m.task_id WHERE t.plan_id = ?1 \
          AND m.branch = ?2 AND m.revert_commit = '' \
-         AND m.created_at >= (SELECT COALESCE(MAX(status_at), 0) FROM tasks WHERE plan_id = ?1 AND status = 'done'))",
+         AND m.created_at >= (SELECT COALESCE(MAX(status_at), 0) FROM tasks WHERE plan_id = ?1 AND plan_review = 0 AND status = 'done'))",
         params![plan.id, branch.branch],
         |r| r.get(0),
     )?;
@@ -198,7 +198,7 @@ pub(super) fn open_plan_merge(conn: &Connection, plan: &crate::Plan) -> Result<O
 /// The cards that have code in the branch of a plan: a merge into the plan branch, or the card
 /// worktree of a plan with one agent (P-73, P-152). Includes archived cards.
 pub(super) fn plan_cards(conn: &Connection, plan_id: i64, branch: &str) -> Result<Vec<(i64, i64)>, Error> {
-    let sql = "SELECT t.id, t.project_id FROM tasks t WHERE t.plan_id = ?1 \
+    let sql = "SELECT t.id, t.project_id FROM tasks t WHERE t.plan_id = ?1 AND t.plan_review = 0 \
                AND (EXISTS (SELECT 1 FROM merges m WHERE m.task_id = t.id AND m.target = ?2 AND m.revert_commit = '') \
                OR EXISTS (SELECT 1 FROM card_worktrees w WHERE w.task_id = t.id AND w.branch = ?2)) ORDER BY t.id";
     let mut stmt = conn.prepare_cached(sql)?;
@@ -401,6 +401,9 @@ impl Service {
         }
         let task = service_workflow::move_by_workflow(&tx, &task, Status::Done, actor)?;
         tx.execute("DELETE FROM merge_queue WHERE task_id = ?1", [task.id])?;
+        if !task.plan_review && shared_plan_branch(&tx, task.id)?.is_some() {
+            service_plan_review::card_merged(&tx, &task)?;
+        }
         tx.commit()?;
         Ok(task)
     }
@@ -440,6 +443,7 @@ impl Service {
         }
         tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [plan_id])?;
         tx.execute("UPDATE plans SET auto_merge = '', auto_fixes = 0 WHERE id = ?1", [plan_id])?;
+        service_plan_review::finish_plan_merge(&tx, plan_id)?;
         tx.commit()?;
         Ok(())
     }

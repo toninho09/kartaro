@@ -385,8 +385,8 @@ impl Service {
     pub(super) fn plan_spent(&self, plan_id: i64) -> Result<Spent, Error> {
         let mut stmt = self.conn.prepare_cached(&format!(
             "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.plan_id = ?1 OR s.run_id IN \
-             (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1) \
-             OR s.task_id IN (SELECT id FROM tasks WHERE plan_id = ?1)"
+             (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1 AND t.plan_review = 0) \
+             OR s.task_id IN (SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0)"
         ))?;
         Ok(stmt.query_row([plan_id], spent_row)?)
     }

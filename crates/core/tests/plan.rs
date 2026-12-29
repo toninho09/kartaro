@@ -1222,3 +1222,65 @@ fn a_plan_suggests_reviewers_and_the_approval_keeps_them() {
     let choices: Vec<_> = tasks.into_iter().map(|t| t.reviewers).collect();
     assert_eq!(choices, [items[0].reviewers.clone(), Some(nobody), chosen]);
 }
+
+#[test]
+fn plan_reviewers_keep_explicit_choices_and_follow_the_project() {
+    let (mut s, dir) = setup_file("plan-reviewers");
+    let mut wf = s.workflow("api").unwrap();
+    wf.review.enabled = true;
+    wf.review_name = "Reviewer".into();
+    wf.extra_reviewers = vec![Reviewer { name: "Security".into(), ..Default::default() }];
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let plan = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap();
+    assert_eq!(plan.reviewers, None);
+    assert_eq!(s.plan_review_state(plan.id).unwrap(), PlanReviewState::NoReview);
+
+    let choice = s.plan_reviewers(plan.id, &named(&["Reviewer", "Security"])).unwrap();
+    let saved = s.set_plan_reviewers(&Actor::Human, plan.id, Some(&choice)).unwrap();
+    assert_eq!(saved.reviewers, Some(choice.clone()));
+    assert_eq!(s.plan(plan.id).unwrap().reviewers, Some(choice));
+
+    let cleared = s.set_plan_reviewers(&Actor::Human, plan.id, None).unwrap();
+    assert_eq!(cleared.reviewers, None);
+    let nobody = s.plan_reviewers(plan.id, &[]).unwrap();
+    assert!(nobody.is_nobody());
+    assert_eq!(s.set_plan_reviewers(&Actor::Human, plan.id, Some(&nobody)).unwrap().reviewers, Some(nobody));
+
+    assert!(matches!(s.set_plan_reviewers(&agent(), plan.id, None), Err(Error::Forbidden(_))));
+    let foreign = CardReviewers { project: Some(vec![99]), members: Vec::new() };
+    assert!(s.set_plan_reviewers(&Actor::Human, plan.id, Some(&foreign)).is_err());
+
+    let many: Vec<i64> = (0..9)
+        .map(|i| {
+            let draft = MemberDraft { name: format!("M{i}"), choice: AgentChoice::of("claude"), ..Default::default() };
+            s.create_member(&Actor::Human, "api", draft).unwrap()
+        })
+        .collect();
+    let nine = CardReviewers { project: Some(Vec::new()), members: many };
+    let error = s.set_plan_reviewers(&Actor::Human, plan.id, Some(&nine)).unwrap_err().to_string();
+    assert!(error.contains("at most 8 reviewers"), "{error}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_plan_review_card_is_not_a_card_or_a_finished_card() {
+    let (mut s, dir) = setup_file("plan-review-card");
+    let (id, cards) = shared_plan(&mut s, &dir, &["a"]);
+    set_status(&mut s, &cards[0].reference, Status::Done);
+    let review =
+        s.create_task(&Actor::Human, "api", NewTask { title: "Review the plan".into(), ..Default::default() }).unwrap();
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET plan_id = ?1, plan_item = NULL, plan_review = 1 WHERE id = ?2",
+            rusqlite::params![id, review.id],
+        )
+        .unwrap();
+    let listed = s.finished_plans().unwrap();
+    assert_eq!(listed, [FinishedPlan { id, project: "api".into(), goal: "a".into(), cards: 1, archived: false }]);
+    let project = s.project("api").unwrap().id;
+    let progress = s.project_plans(project).unwrap();
+    assert_eq!(progress[0].cards.len(), 1);
+    assert!(progress[0].cards[0].as_ref().is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}

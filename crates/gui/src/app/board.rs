@@ -341,6 +341,7 @@ mod tests {
             waits_on: Vec::new(),
             waits_on_plans: Vec::new(),
             plan: None,
+            plan_review: false,
             steps: Vec::new(),
             parent: None,
             children: (0, 0),

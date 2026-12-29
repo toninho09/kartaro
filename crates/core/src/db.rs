@@ -823,6 +823,11 @@ ALTER TABLE plans ADD COLUMN conflict_base TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN conflict_branch TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN conflict_files TEXT NOT NULL DEFAULT '';
 "#,
+    // 77: the reviewers of the final review of a plan and the mark of its review card (P-154).
+    r#"
+ALTER TABLE plans ADD COLUMN reviewers TEXT;
+ALTER TABLE tasks ADD COLUMN plan_review INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The version of the schema that this program writes.

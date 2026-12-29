@@ -180,6 +180,8 @@ pub struct Plan {
     pub same_agent: bool,
     /// The cards of the plan share one branch, the branch of the plan (P-152).
     pub shared_branch: bool,
+    /// The reviewers of the final review of the plan (P-154). `None`: follow the project.
+    pub reviewers: Option<CardReviewers>,
     /// The human archived the plan (P-82). Its state stays `approved`.
     pub archived: bool,
     /// The plans that must finish before a card of this plan starts (P-85).
@@ -221,6 +223,33 @@ pub struct PlanContext {
     pub branch: Option<String>,
 }
 
+/// The state of the final review of a plan (P-154).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanReviewState {
+    NoReview,
+    InProgress,
+    Approved,
+    ChangesRequested,
+    Failed,
+}
+
+impl PlanReviewState {
+    pub const NONE: Self = Self::NoReview;
+    pub const RUNNING: Self = Self::InProgress;
+    pub const CHANGES: Self = Self::ChangesRequested;
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoReview => "none",
+            Self::InProgress => "in_progress",
+            Self::Approved => "approved",
+            Self::ChangesRequested => "changes_requested",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 /// A plan with the cards that it created (P-38).
 #[derive(Clone, Debug)]
 pub struct PlanProgress {
@@ -239,6 +268,8 @@ pub struct PlanProgress {
     pub merge_stopped: String,
     /// The human can revert the merges of the plan (P-94).
     pub revertable: bool,
+    /// The state of the final review of the plan (P-154).
+    pub review: PlanReviewState,
 }
 
 impl PlanProgress {

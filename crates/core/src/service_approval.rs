@@ -184,6 +184,10 @@ impl Service {
         let mut found = Vec::new();
         for id in ids {
             let plan = service_plan::load_plan(&self.conn, id)?;
+            let review = service_plan_review::review_state(&self.conn, &plan)?;
+            if !matches!(review, crate::plan::PlanReviewState::NoReview | crate::plan::PlanReviewState::Approved) {
+                continue;
+            }
             if let Some(branch) = service_merge::open_plan_merge(&self.conn, &plan)? {
                 let commit = if plan.shared_branch {
                     self.repo_path(key)?.and_then(|repo| crate::merge::branch_commit(&repo, &branch.branch))

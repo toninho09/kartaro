@@ -3457,3 +3457,20 @@ fn a_failed_reviewer_of_a_card_that_left_review_is_not_the_latest() {
     assert_eq!(detail.task.status, Status::Todo);
     assert!(!detail.is_latest_run(runs[0].id));
 }
+
+#[test]
+fn a_plan_review_card_has_no_author_agent() {
+    let dir = temp("plan-review-no-author");
+    let repo = repo_in(&dir);
+    let s = plan_project(&dir, &repo, &items(&["a"]), true);
+    let card = s.task("api#1").unwrap();
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE tasks SET plan_item = NULL, plan_review = 1 WHERE id = ?1", [card.id])
+        .unwrap();
+    let card = s.task("api#1").unwrap();
+    assert!(card.plan_review && card.plan.is_some());
+    let candidates = dispatch::queue(&s, "api", &config::Config::default()).unwrap();
+    assert!(candidates.iter().all(|c| c.reference != "api#1"), "{candidates:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -484,6 +484,15 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         let kind = if status != task.status { "task.moved" } else { "task.updated" };
         record(tx, kind, task.project_id, Some(task.id))?;
     }
+    let was_finished = task.status.finished();
+    let plan_id = task.plan;
+    let was_review_card = task.plan_review;
     let task = load_task(tx, task.id)?;
+    if !was_review_card
+        && was_finished != status.finished()
+        && let Some(plan_id) = plan_id
+    {
+        service_plan_review::plan_changed(tx, plan_id)?;
+    }
     Ok(task)
 }

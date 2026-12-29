@@ -61,6 +61,8 @@ mod service_memory;
 mod service_merge;
 #[path = "service_plan.rs"]
 mod service_plan;
+#[path = "service_plan_review.rs"]
+mod service_plan_review;
 #[path = "service_project.rs"]
 mod service_project;
 #[path = "service_question.rs"]
@@ -336,7 +338,7 @@ impl<'a> Waits<'a> {
     /// before the write too. When a write archives a card, the card does not count.
     fn shared_plan_cards(&self, plan_id: i64) -> Result<Vec<i64>, Error> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id FROM tasks WHERE plan_id = ?1 AND (status <> 'archived' OR id = ?2) AND id <> ?3",
+            "SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0 AND (status <> 'archived' OR id = ?2) AND id <> ?3",
         )?;
         let rows =
             stmt.query_map([plan_id, self.open_card.unwrap_or(0), self.closed_card.unwrap_or(0)], |r| r.get(0))?;
@@ -364,8 +366,8 @@ impl<'a> Waits<'a> {
             value = self.conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM merges m JOIN tasks t ON t.id = m.task_id \
                  WHERE t.plan_id = ?1 AND m.branch = ?2 AND m.revert_commit = '' \
-                 AND NOT EXISTS (SELECT 1 FROM tasks x WHERE x.plan_id = ?1 AND x.status NOT IN ('done', 'archived')) \
-                 AND m.created_at >= (SELECT COALESCE(MAX(status_at), 0) FROM tasks x WHERE x.plan_id = ?1 AND x.status = 'done'))",
+                 AND NOT EXISTS (SELECT 1 FROM tasks x WHERE x.plan_id = ?1 AND x.plan_review = 0 AND x.status NOT IN ('done', 'archived')) \
+                 AND m.created_at >= (SELECT COALESCE(MAX(status_at), 0) FROM tasks x WHERE x.plan_id = ?1 AND x.plan_review = 0 AND x.status = 'done'))",
                 params![plan_id, branch],
                 |r| r.get(0),
             )?;
@@ -433,7 +435,7 @@ impl<'a> Waits<'a> {
             let cards: Vec<i64> = if self.plan_is_shared(plan_id)? {
                 self.shared_plan_cards(plan_id)?
             } else {
-                column(self.conn, "SELECT id FROM tasks WHERE plan_id = ?1", plan_id)?
+                column(self.conn, "SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0", plan_id)?
             };
             let mut out: Vec<WaitEdge> = cards.into_iter().map(|id| WaitEdge { node: id, shared: None }).collect();
             out.extend(self.plan_wait_edges(plan_id)?);
