@@ -714,6 +714,37 @@ fn the_cards_of_a_plan_share_one_branch() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// "Run agent" on a card of the plan counts as a start of the plan (P-149, P-152).
+#[test]
+fn a_run_agent_start_counts_as_the_start_of_the_plan() {
+    let dir = temp("plan-agent-start");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
+    // "Run agent" on card 1 makes its worktree and saves its branch with no run.
+    let folder = dispatch::card_folder(&s, &dir, "api#1", None).unwrap();
+    let task = s.task("api#1").unwrap();
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO agent_sessions (project_id, kind, task_id, agent, session, folder, created_at, started_at, branch) \
+             VALUES (?1, 'task', ?2, 'claude', '', ?3, 0, 0, 'kartaro/api-1')",
+            (task.project_id, task.id, folder.to_string_lossy()),
+        )
+        .unwrap();
+    // The branch of the plan has a commit of the work of "Run agent". It is not old work.
+    std::fs::write(folder.join("a.txt"), "a").unwrap();
+    git(&folder, &["add", "a.txt"]);
+    git(&folder, &["commit", "-q", "-m", "a"]);
+    put(&repo, "kartaro/api-1", "kartaro/api-plan1");
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let b = s.run(started[0].id).unwrap();
+    assert!(PathBuf::from(b.folder.unwrap()).ends_with("worktrees/api-2"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_first_card_of_the_plan_does_not_start_on_an_old_branch() {
     let dir = temp("plan-old-branch");

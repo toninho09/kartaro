@@ -1789,8 +1789,8 @@ impl Service {
     /// plan is the work of the plan, not old work (P-100, P-152).
     pub(crate) fn plan_started(&self, task_id: i64) -> Result<bool, Error> {
         Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id JOIN tasks c ON c.plan_id = t.plan_id \
-             WHERE c.id = ?1 AND r.branch IS NOT NULL)",
+            "SELECT EXISTS (SELECT 1 FROM card_worktrees w JOIN tasks t ON t.id = w.task_id JOIN tasks c ON c.plan_id = t.plan_id \
+             WHERE c.id = ?1)",
             [task_id],
             |r| r.get(0),
         )?)
