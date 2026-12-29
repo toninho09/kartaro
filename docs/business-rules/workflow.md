@@ -73,7 +73,8 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 - The state of the card decides, not the event. Thus a card that moved while Kartaro was closed starts later.
 - A card gets one run for each entry in a column. A move by an agent also counts as an entry.
-- The order is: priority, then `review`, `changes`, `work`, then the board order.
+- The order is: priority, then the number of open cards that depend on the card (more first), then `review`, `changes`, `work`, then the board order.
+- The blocked count reads `task_deps` only. It includes direct and indirect dependents. It counts each card one time, and it excludes cards in `done` or `archived`. The waits between plans do not count.
 - `claim_run` checks the card and saves the run in one transaction. The board and `kartaro work` cannot start the same card. A card has one active run at most; only parallel reviewers work together (P-124). `next_task` skips a card with an active run.
 - A human-only card does not start. For `work` and `changes`, a card with an owner does not start.
 
