@@ -228,9 +228,7 @@ impl KartaroApp {
 
         div()
             .id("plan-graph-scroll")
-            .flex_1()
-            .min_h_0()
-            .w_full()
+            .size_full()
             .overflow_scroll()
             .restrict_scroll_to_axis()
             .track_scroll(&self.plan_graph.scroll)

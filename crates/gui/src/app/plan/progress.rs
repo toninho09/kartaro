@@ -57,7 +57,7 @@ fn status_age(t: &Task, now: i64) -> String {
 }
 
 /// The text of the short line below the title of a card: what it needs first, else what blocks it,
-/// else its agent, its status and its age.
+/// else its status and its age.
 fn note_text(details: &CardDetails, t: &Task, now: i64) -> String {
     if let Some(why) = details.need {
         return why.to_string();
@@ -65,11 +65,7 @@ fn note_text(details: &CardDetails, t: &Task, now: i64) -> String {
     if let Some(blocked) = &details.blocked {
         return blocked.clone();
     }
-    let status = status_age(t, now);
-    match &details.agent {
-        Some(agent) => format!("{agent} · {status}"),
-        None => status,
-    }
+    status_age(t, now)
 }
 
 impl KartaroApp {
@@ -530,8 +526,6 @@ mod tests {
         t.status_at = 100;
         let mut details = CardDetails { need: None, blocked: None, agent: None };
         assert_eq!(note_text(&details, &t, 160), "Doing for 1m");
-        details.agent = Some("pi".into());
-        assert_eq!(note_text(&details, &t, 160), "pi · Doing for 1m");
         details.blocked = Some("Waits for api#3".into());
         assert_eq!(note_text(&details, &t, 160), "Waits for api#3");
         details.need = Some("Asks you");
