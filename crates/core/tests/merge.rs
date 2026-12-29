@@ -1415,6 +1415,8 @@ fn a_failed_check_returns_the_card_and_the_third_one_stops_it() {
 }
 
 #[test]
+// Windows has no signals.
+#[cfg_attr(windows, ignore = "the test stops the check with a signal")]
 fn a_check_that_cannot_run_keeps_the_card_in_review() {
     let (dir, repo) = repo("later-error");
     let (mut s, _, folder) = project(&dir, &repo, "");
