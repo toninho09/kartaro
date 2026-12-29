@@ -57,6 +57,38 @@ fn two_processes_send_an_alert_one_time() {
 }
 
 #[test]
+fn each_plan_limit_sends_one_alert() {
+    let (dir, mut svc) = board("plan-budget", r#"echo "$KARTARO_ALERT_KIND" >> out"#);
+    let cfg = config::read(&dir).unwrap();
+    let human = Actor::Human;
+    let plan = svc.start_plan(&human, "api", "Goal", kartaro_core::AgentChoice::of("pi")).unwrap();
+    svc.set_plan_budget(&human, plan.id, Some(50), Some(100)).unwrap();
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    conn.execute(
+        "INSERT INTO agent_sessions (project_id, kind, plan_id, agent, session, folder, created_at, started_at, cost, input)
+         VALUES (?1, 'plan', ?2, 'pi', '', '/', 1, 1, 0.5, 100)",
+        (svc.project("api").unwrap().id, plan.id),
+    ).unwrap();
+    for _ in 0..2 {
+        svc.collect_alerts(&settings(&cfg)).unwrap();
+    }
+    let pending = svc.pending_alerts().unwrap();
+    let budgets: Vec<_> = pending.iter().filter(|a| a.alert.kind == config::AlertKind::PlanBudget).collect();
+    assert_eq!(budgets.len(), 2);
+    assert!(budgets.iter().any(|a| a.alert.body == "plan budget ($0.50/$0.50)"));
+    assert!(budgets.iter().any(|a| a.alert.body == "plan budget (100/100 tokens)"));
+    assert!(budgets.iter().all(|a| svc.alert_is_current(a).unwrap()));
+    svc.set_plan_budget(&human, plan.id, Some(51), Some(100)).unwrap();
+    assert!(!svc.alert_is_current(budgets.iter().find(|a| a.alert.body.contains('$')).unwrap()).unwrap());
+    svc.set_plan_budget(&human, plan.id, Some(50), Some(100)).unwrap();
+    dispatch::exec_alerts(&mut svc, &dir).unwrap();
+    svc.collect_alerts(&settings(&cfg)).unwrap();
+    assert!(svc.pending_alerts().unwrap().is_empty());
+    assert_eq!(std::fs::read_to_string(dir.join("out")).unwrap().lines().filter(|l| *l == "plan_budget").count(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn a_command_that_fails_keeps_the_alert_for_another_attempt() {
     let (dir, mut svc) = board("fail", "echo x >> out; exit 7");
     dispatch::exec_alerts(&mut svc, &dir).unwrap();

@@ -836,6 +836,11 @@ ALTER TABLE runs ADD COLUMN code_round INTEGER NOT NULL DEFAULT 0;
     r#"
 ALTER TABLE runs ADD COLUMN escalation INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 80: optional budgets for each plan (P-c145).
+    r#"
+ALTER TABLE plans ADD COLUMN cost_limit_cents INTEGER CHECK (cost_limit_cents > 0);
+ALTER TABLE plans ADD COLUMN token_limit INTEGER CHECK (token_limit > 0);
+"#,
 ];
 
 /// The version of the schema that this program writes.

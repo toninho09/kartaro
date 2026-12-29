@@ -470,6 +470,24 @@ fn the_cost_of_a_plan_includes_its_planner() {
 }
 
 #[test]
+fn only_the_human_sets_the_plan_budget() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("pi")).unwrap();
+    assert_eq!((plan.cost_limit_cents, plan.token_limit), (None, None));
+    let items = [item("a", &[])];
+    s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    assert!(matches!(s.set_plan_budget(&agent(), plan.id, Some(50), None), Err(Error::Forbidden(_))));
+    assert!(matches!(s.set_plan_budget(&Actor::Human, plan.id, Some(-1), None), Err(Error::Invalid(_))));
+    let saved = s.set_plan_budget(&Actor::Human, plan.id, Some(50), Some(100)).unwrap();
+    assert_eq!((saved.cost_limit_cents, saved.token_limit), (Some(50), Some(100)));
+    s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    let approved = s.plan(plan.id).unwrap();
+    assert_eq!((approved.cost_limit_cents, approved.token_limit), (Some(50), Some(100)));
+    let cleared = s.set_plan_budget(&Actor::Human, plan.id, None, None).unwrap();
+    assert_eq!((cleared.cost_limit_cents, cleared.token_limit), (None, None));
+}
+
+#[test]
 fn a_new_card_goes_in_an_approved_plan() {
     let mut s = setup();
     let id = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap().id;

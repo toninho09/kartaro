@@ -34,12 +34,13 @@ pub enum AlertKind {
     PlanFailed,
     ScheduleFailed,
     DayBudget,
+    PlanBudget,
     UsageLimit,
 }
 
 impl AlertKind {
     /// All the kinds, in the order of Settings.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Question,
         Self::Review,
         Self::AgentWaiting,
@@ -50,6 +51,7 @@ impl AlertKind {
         Self::PlanFailed,
         Self::ScheduleFailed,
         Self::DayBudget,
+        Self::PlanBudget,
         Self::UsageLimit,
     ];
 
@@ -66,6 +68,7 @@ impl AlertKind {
             Self::PlanFailed => "plan_failed",
             Self::ScheduleFailed => "schedule_failed",
             Self::DayBudget => "day_budget",
+            Self::PlanBudget => "plan_budget",
             Self::UsageLimit => "usage_limit",
         }
     }
@@ -85,6 +88,7 @@ impl AlertKind {
             Self::PlanFailed => ("Planning failed", "The agent stopped before it sent a plan."),
             Self::ScheduleFailed => ("Schedule failed", "The agent of a schedule failed."),
             Self::DayBudget => ("Daily budget reached", "No agent of the project starts again today."),
+            Self::PlanBudget => ("Plan budget reached", "No new automatic run starts in the plan."),
             Self::UsageLimit => ("Usage limit", "An agent CLI is at its usage limit."),
         }
     }

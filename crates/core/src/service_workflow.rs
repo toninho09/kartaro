@@ -413,6 +413,10 @@ fn candidates(
         return Ok(Vec::new());
     }
     let day = service_session::day_budget(conn, project.id, wf)?;
+    let mut plan_budgets = HashMap::new();
+    for hold in service_session::plan_budget_holds(conn, project.id)? {
+        plan_budgets.entry(hold.plan).or_insert(hold.reason);
+    }
     let blocked_count = blocked_counts(conn)?;
     let (busy, used) = (busy_slots(conn, project.id)?, used_slots(conn, project.id)?);
     // A run that starts takes its card to `doing` in a moment, so it counts for the WIP limit.
@@ -532,10 +536,15 @@ fn candidates(
             let author = kind != RuleKind::Review;
             // The limits do not stop a run that the human started again.
             let own_start = resume.is_none_or(|r| r.resume_at.is_some());
-            // The limit of the card itself holds it in the queue of the next card (P-70). The budget
-            // of the day does not: it stops all the cards of the project together.
+            // The card and plan budgets hold the card in the queue of the next card (P-70).
+            // The day budget stops all the cards of the project together.
             let card_budget = if own_start { service_session::card_budget(conn, task.id, human, wf)? } else { None };
-            let budget = if own_start { card_budget.clone().or_else(|| day.clone()) } else { None };
+            let plan_budget = task.plan.and_then(|id| plan_budgets.get(&id)).filter(|_| own_start);
+            let budget = if own_start {
+                card_budget.clone().or_else(|| plan_budget.cloned()).or_else(|| day.clone())
+            } else {
+                None
+            };
             let plan_busy = match plan {
                 Some(id) => plan_busy(conn, id, &task, resume)?,
                 None => None,
@@ -576,6 +585,7 @@ fn candidates(
             let at_limit = (resume.is_none() && count >= wf.max_runs) || card_budget.is_some();
             let held = (author && task.waiting && task.status == Status::Todo)
                 || at_limit
+                || plan_budget.is_some()
                 || (kind == RuleKind::Review && queued.contains(&task.id))
                 || plan_busy.is_some();
             let order = (
