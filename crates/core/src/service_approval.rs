@@ -185,7 +185,11 @@ impl Service {
         for id in ids {
             let plan = service_plan::load_plan(&self.conn, id)?;
             if let Some(branch) = service_merge::open_plan_merge(&self.conn, &plan)? {
-                let commit = self.round_commit("t.plan_id = ?1", id)?;
+                let commit = if plan.shared_branch {
+                    self.repo_path(key)?.and_then(|repo| crate::merge::branch_commit(&repo, &branch.branch))
+                } else {
+                    self.round_commit("t.plan_id = ?1", id)?
+                };
                 found.push(AutoPlan { plan_id: id, goal: plan.goal, branch: branch.branch, commit });
             }
         }
@@ -224,8 +228,21 @@ impl Service {
         if fixes >= MAX_PLAN_FIXES {
             stop_plan(&tx, q, &format!("{why}; {fixes} cards did not fix it"))?;
         } else {
+            let shared: bool =
+                tx.query_row("SELECT shared_branch = 1 FROM plans WHERE id = ?1", [q.plan_id], |r| r.get(0))?;
+            let text = if shared {
+                let (key, next): (String, i64) = tx.query_row(
+                    "SELECT p.key, p.next_number FROM plans l JOIN projects p ON p.id = l.project_id WHERE l.id = ?1",
+                    [q.plan_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                let branch = crate::worktree::branch(&format!("{key}-{next}"));
+                text.replacen(" into the branch,", &format!(" into the branch `{branch}`,"), 1)
+            } else {
+                text.to_string()
+            };
             let title = format!("Fix the merge into {}", q.order.target);
-            service_plan::add_card(&tx, &q.actor(), q.plan_id, &title, text)?;
+            service_plan::add_card(&tx, &q.actor(), q.plan_id, &title, &text)?;
             tx.execute("UPDATE plans SET auto_fixes = auto_fixes + 1 WHERE id = ?1", [q.plan_id])?;
         }
         tx.commit()?;

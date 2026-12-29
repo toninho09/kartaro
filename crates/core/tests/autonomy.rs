@@ -756,4 +756,66 @@ fn an_automatic_project_merges_the_cards_of_a_plan_into_the_plan_branch() {
     assert!(!b.repo.join("f1").exists() && !b.repo.join("f2").exists());
     let prefs = b.s.merge_prefs("api").unwrap();
     assert_ne!(prefs.target, plan_branch);
+    // The plan merges into the base branch with the type of the project.
+    rusqlite::Connection::open(b.dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE projects SET merge_prefs = '{\"target\":\"main\",\"kind\":\"squash\"}' WHERE key = 'api'", [])
+        .unwrap();
+    b.merge();
+    assert_eq!(std::fs::read_to_string(b.repo.join("f1")).unwrap(), "x\n");
+    assert_eq!(std::fs::read_to_string(b.repo.join("f2")).unwrap(), "x\n");
+    for n in [1, 2] {
+        assert_eq!(b.s.last_merge("api", n).unwrap().unwrap().target, "main");
+    }
+}
+
+#[test]
+fn a_conflict_of_a_shared_plan_creates_a_card_that_merges_the_base() {
+    let mut b = Bench::new("plan-shared-conflict", Autonomy::Automatic);
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [PlanItem { title: "a".into(), ..Default::default() }];
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    rusqlite::Connection::open(b.dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .unwrap();
+    b.work("api#1", "f", "from card\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status("api#1"), Status::Done);
+    assert!(!b.repo.join("f").exists());
+    // The base branch changes the same file before the plan merges.
+    commit(&b.repo, "f", "from main\n");
+    b.merge();
+    let detail = b.s.task_detail("api#2").unwrap();
+    assert_eq!(detail.task.title, "Fix the merge into main");
+    let text = &detail.task.description;
+    assert!(text.contains("Merge `main` into the branch `kartaro/api-2`"), "{text}");
+    assert_eq!(detail.task.status, Status::Todo);
+
+    // The agent of the fix card merges the base branch into its card branch and resolves the conflict.
+    b.tick();
+    let run = b.last_run("api#2");
+    let folder = PathBuf::from(run.folder.unwrap());
+    let out = Command::new("git").arg("-C").arg(&folder).args(["merge", "--no-edit", "main"]).output().unwrap();
+    assert!(!out.status.success(), "the merge has no conflict");
+    std::fs::write(folder.join("f"), "both\n").unwrap();
+    git(&folder, &["add", "-A"]);
+    git(&folder, &["commit", "-q", "-m", "fix"]);
+    let sha = git(&folder, &["rev-parse", "HEAD"]);
+    let agent = Actor::Agent("claude".into());
+    let to = |status| TaskUpdate { status: Some(status), ..Default::default() };
+    b.s.update_task(&agent, "api#2", to(Status::Doing)).unwrap();
+    let snap = repo::snapshot(&folder, &CodeSpec::Commits(vec![sha])).unwrap();
+    let up = TaskUpdate { code: Some(CodeChange::Round(snap)), check: Some(1), ..to(Status::Review) };
+    b.s.update_task(&agent, "api#2", up).unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    b.verdict("api#2", Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status("api#2"), Status::Done);
+    assert_eq!(b.s.last_merge("api", 2).unwrap().unwrap().target, format!("kartaro/api-plan{id}"));
+    b.merge();
+    assert_eq!(std::fs::read_to_string(b.repo.join("f")).unwrap(), "both\n");
+    assert_eq!(b.s.last_merge("api", 2).unwrap().unwrap().target, "main");
 }

@@ -69,8 +69,26 @@ pub(super) fn check_free(conn: &Connection, task: &Task) -> Result<(), Error> {
     Ok(())
 }
 
-/// The branch of a plan with one agent (P-73). `None`: no card started in a worktree.
+/// The branch of a plan with one agent (P-73), or of a plan that shares one branch (P-152).
+/// `None`: no card started in a worktree.
 pub(super) fn plan_branch(conn: &Connection, plan_id: i64) -> Result<Option<CardBranch>, Error> {
+    let shared: Option<String> = conn
+        .prepare_cached(
+            "SELECT p.key FROM plans l JOIN projects p ON p.id = l.project_id WHERE l.id = ?1 AND l.shared_branch = 1",
+        )?
+        .query_row([plan_id], |r| r.get(0))
+        .optional()?;
+    if let Some(key) = shared {
+        let started: bool = conn
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM card_worktrees w JOIN tasks t ON t.id = w.task_id WHERE t.plan_id = ?1)",
+            )?
+            .query_row([plan_id], |r| r.get(0))?;
+        if !started {
+            return Ok(None);
+        }
+        return Ok(Some(CardBranch { branch: crate::worktree::branch(&format!("{key}-plan{plan_id}")), folder: None }));
+    }
     let sql = "SELECT w.branch, w.folder FROM card_worktrees w JOIN tasks t ON t.id = w.task_id JOIN plans l ON l.id = t.plan_id \
                WHERE l.id = ?1 AND l.same_agent = 1 ORDER BY w.created_at DESC, w.run_id DESC LIMIT 1";
     let row = |r: &Row| Ok(CardBranch { branch: r.get(0)?, folder: r.get::<_, Option<String>>(1)?.map(PathBuf::from) });
@@ -125,23 +143,55 @@ pub(super) fn check_plan_finished(conn: &Connection, plan_id: i64) -> Result<(),
 }
 
 /// Gives the branch of a plan that can merge: all its cards are finished and no agent works (P-73).
+/// For a plan that shares one branch, all its cards with code in the last round must be in that branch.
 pub(super) fn check_plan_merge(conn: &Connection, plan_id: i64) -> Result<CardBranch, Error> {
     check_plan_finished(conn, plan_id)?;
-    plan_branch(conn, plan_id)?.ok_or_else(|| Error::Invalid(format!("plan {plan_id} has no branch")))
+    let branch = plan_branch(conn, plan_id)?.ok_or_else(|| Error::Invalid(format!("plan {plan_id} has no branch")))?;
+    let shared: bool = conn.query_row("SELECT shared_branch = 1 FROM plans WHERE id = ?1", [plan_id], |r| r.get(0))?;
+    if shared {
+        let sql = "SELECT p.key || '#' || t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
+                   WHERE t.plan_id = ?1 AND t.status = 'done' AND EXISTS (SELECT 1 FROM code_rounds r \
+                   WHERE r.id = (SELECT MAX(x.id) FROM code_rounds x WHERE x.task_id = t.id) \
+                   AND (r.branch IS NOT NULL OR EXISTS (SELECT 1 FROM card_worktrees w WHERE w.task_id = t.id)) \
+                   AND EXISTS (SELECT 1 FROM code_commits c WHERE c.round_id = r.id) \
+                   AND NOT EXISTS (SELECT 1 FROM merges m WHERE m.task_id = t.id AND m.target = ?2 \
+                   AND m.revert_commit = '' AND m.created_at >= r.created_at)) ORDER BY t.id";
+        let refs: Vec<String> = conn
+            .prepare_cached(sql)?
+            .query_map(params![plan_id, branch.branch], |r| r.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        if !refs.is_empty() {
+            return Err(Error::Invalid(format!("the code of {} is not in the branch of the plan", refs.join(", "))));
+        }
+    }
+    Ok(branch)
 }
 
-/// The branch of a plan that can merge and has no merge after the last change of its cards.
+/// The branch of a plan that can merge and has no merge of the plan branch after the last change of its cards.
 pub(super) fn open_plan_merge(conn: &Connection, plan: &crate::Plan) -> Result<Option<CardBranch>, Error> {
-    if !plan.same_agent {
+    if !plan.same_agent && !plan.shared_branch {
         return Ok(None);
     }
+    let Some(branch) = plan_branch(conn, plan.id)? else { return Ok(None) };
     let merged: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM merges m JOIN tasks t ON t.id = m.task_id WHERE t.plan_id = ?1 \
+         AND m.branch = ?2 AND m.revert_commit = '' \
          AND m.created_at >= (SELECT COALESCE(MAX(status_at), 0) FROM tasks WHERE plan_id = ?1 AND status = 'done'))",
-        [plan.id],
+        params![plan.id, branch.branch],
         |r| r.get(0),
     )?;
     if merged { Ok(None) } else { Ok(check_plan_merge(conn, plan.id).ok()) }
+}
+
+/// The cards that have code in the branch of a plan: a merge into the plan branch, or the card
+/// worktree of a plan with one agent (P-73, P-152). Includes archived cards.
+pub(super) fn plan_cards(conn: &Connection, plan_id: i64, branch: &str) -> Result<Vec<(i64, i64)>, Error> {
+    let sql = "SELECT t.id, t.project_id FROM tasks t WHERE t.plan_id = ?1 \
+               AND (EXISTS (SELECT 1 FROM merges m WHERE m.task_id = t.id AND m.target = ?2 AND m.revert_commit = '') \
+               OR EXISTS (SELECT 1 FROM card_worktrees w WHERE w.task_id = t.id AND w.branch = ?2)) ORDER BY t.id";
+    let mut stmt = conn.prepare_cached(sql)?;
+    let rows = stmt.query_map(params![plan_id, branch], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<Result<Vec<(i64, i64)>, _>>()?)
 }
 
 /// Saves the merge of the branch of a card, in its history too. The caller commits.
@@ -331,6 +381,12 @@ impl Service {
         if shared_plan_branch(&tx, task.id)?.is_none() {
             save_prefs(&tx, task.project_id, merged)?;
         }
+        if let Actor::Agent(agent) = actor
+            && let Some(plan) = service_workflow::shared_branch_plan(&tx, task.id)?
+        {
+            tx.execute("UPDATE plans SET auto_merge = ?1 WHERE id = ?2", params![agent, plan])?;
+            tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [plan])?;
+        }
         let task = service_workflow::move_by_workflow(&tx, &task, Status::Done, actor)?;
         tx.execute("DELETE FROM merge_queue WHERE task_id = ?1", [task.id])?;
         tx.commit()?;
@@ -362,13 +418,7 @@ impl Service {
         let tx = self.write()?;
         check_plan_merge(&tx, plan_id)?;
         let ts = now();
-        let mut stmt = tx.prepare(
-            "SELECT t.id, t.project_id FROM tasks t WHERE t.plan_id = ?1 \
-             AND EXISTS (SELECT 1 FROM card_worktrees w WHERE w.task_id = t.id AND w.branch = ?2) ORDER BY t.id",
-        )?;
-        let rows = stmt.query_map(params![plan_id, merged.branch], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        let cards = rows.collect::<Result<Vec<(i64, i64)>, _>>()?;
-        drop(stmt);
+        let cards = plan_cards(&tx, plan_id, &merged.branch)?;
         for (task_id, project_id) in &cards {
             insert_merge(&tx, *task_id, actor, merged, delete_branch, ts)?;
             record(&tx, "task.updated", *project_id, Some(*task_id))?;
@@ -380,6 +430,29 @@ impl Service {
         tx.execute("UPDATE plans SET auto_merge = '', auto_fixes = 0 WHERE id = ?1", [plan_id])?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// The plan branch commit and id of the last plan merge of the plan of a card.
+    pub(crate) fn last_plan_merge(&self, task_id: i64, branch: &str) -> Result<Option<(String, i64)>, Error> {
+        let sql = "SELECT m.branch_commit, m.id FROM merges m JOIN tasks t ON t.id = m.task_id \
+                   WHERE t.plan_id = (SELECT plan_id FROM tasks WHERE id = ?1) AND m.branch = ?2 \
+                   AND m.revert_commit = '' ORDER BY m.id DESC LIMIT 1";
+        Ok(self.conn.query_row(sql, params![task_id, branch], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    /// The branch commit and id of the last card merge into the branch of its plan.
+    pub(crate) fn last_card_merge_into_plan(&self, task_id: i64, target: &str) -> Result<Option<(String, i64)>, Error> {
+        let sql = "SELECT m.merge_commit, m.id FROM merges m JOIN tasks t ON t.id = m.task_id \
+                   WHERE t.plan_id = (SELECT plan_id FROM tasks WHERE id = ?1) AND m.target = ?2 \
+                   AND m.revert_commit = '' ORDER BY m.id DESC LIMIT 1";
+        Ok(self.conn.query_row(sql, params![task_id, target], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    /// The branch commit of the last merge of a card into the branch of its plan.
+    pub(crate) fn card_merge_commit(&self, task_id: i64, branch: &str, target: &str) -> Result<Option<String>, Error> {
+        let sql = "SELECT m.branch_commit FROM merges m WHERE m.task_id = ?1 AND m.branch = ?2 \
+                   AND m.target = ?3 AND m.revert_commit = '' ORDER BY m.id DESC LIMIT 1";
+        Ok(self.conn.query_row(sql, params![task_id, branch, target], |r| r.get(0)).optional()?)
     }
 
     /// The last merge of a card that is not reverted.
@@ -400,7 +473,12 @@ impl Service {
             "SELECT m.id, p.key, m.branch, m.branch_commit FROM merges m JOIN tasks t ON t.id = m.task_id \
              JOIN projects p ON p.id = t.project_id WHERE m.delete_branch = 1 AND t.status IN ('done', 'archived') \
              AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.state IN {ACTIVE_RUNS}) \
-             AND NOT {OPEN_PLAN_SQL}"
+             AND NOT {OPEN_PLAN_SQL} AND NOT EXISTS (SELECT 1 FROM plans l JOIN projects pp ON pp.id = l.project_id \
+             WHERE l.id = t.plan_id AND l.shared_branch = 1 AND m.branch = 'kartaro/' || pp.key || '-plan' || l.id \
+             AND (EXISTS (SELECT 1 FROM tasks o WHERE o.plan_id = l.id AND o.status NOT IN ('done', 'archived')) \
+             OR EXISTS (SELECT 1 FROM runs x JOIN tasks o ON o.id = x.task_id WHERE o.plan_id = l.id \
+             AND x.state IN {ACTIVE_RUNS}) OR EXISTS (SELECT 1 FROM merges c JOIN tasks o ON o.id = c.task_id \
+             WHERE o.plan_id = l.id AND c.target = m.branch AND c.revert_commit = '' AND c.created_at > m.created_at)))"
         ))?;
         let rows = stmt.query_map([], |r| {
             Ok(OldBranch { merge_id: r.get(0)?, project: r.get(1)?, branch: r.get(2)?, commit: r.get(3)? })

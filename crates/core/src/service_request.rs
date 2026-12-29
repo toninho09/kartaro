@@ -2,7 +2,7 @@
 //! of git and of the network.
 
 use super::service_forge::{load_forge, need_human};
-use super::service_merge::{check_free, check_merge, check_plan_merge, insert_merge};
+use super::service_merge::{check_free, check_merge, check_plan_merge, insert_merge, plan_cards};
 use super::service_workflow::move_by_workflow;
 use super::*;
 use crate::forge::{CiState, Delivery, ForgeSettings, OnOpen, OnProblem, RequestState, RequestStatus, ReviewState};
@@ -420,13 +420,9 @@ impl Service {
         let settings = load_forge(&tx, project)?;
         let cards: Vec<i64> = match q.of {
             RequestOf::Card(id) => vec![id],
-            RequestOf::Plan(plan) => tx
-                .prepare(
-                    "SELECT t.id FROM tasks t WHERE t.plan_id = ?1 \
-                     AND EXISTS (SELECT 1 FROM card_worktrees w WHERE w.task_id = t.id AND w.branch = ?2) ORDER BY t.id",
-                )?
-                .query_map(params![plan, q.branch], |r| r.get(0))?
-                .collect::<Result<_, _>>()?,
+            RequestOf::Plan(plan) => {
+                plan_cards(&tx, plan, &q.branch)?.into_iter().map(|(task_id, _)| task_id).collect()
+            }
         };
         let merged = Merged {
             branch: q.branch.clone(),

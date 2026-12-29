@@ -1040,3 +1040,271 @@ fn the_check_of_a_card_of_a_plan_with_many_agents_names_both_branches() {
     assert!(!repo.join("b").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A project with a plan with many agents (P-152). The SQL sets the flow before the last task does it.
+fn shared_setup(dir: &Path, repo: &Path, titles: &[&str], parallel: i64) -> (Service, dispatch::Dispatcher, i64) {
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(repo)).unwrap();
+    let work = Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    let wf = Workflow {
+        work,
+        concurrency: Concurrency::Worktree,
+        max_parallel: parallel,
+        base_branch: "main".into(),
+        ..Default::default()
+    };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items: Vec<PlanItem> = titles.iter().map(|t| PlanItem { title: (*t).into(), ..Default::default() }).collect();
+    s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .unwrap();
+    let d = dispatch::Dispatcher::new(dir.to_path_buf(), platform::posix_program("true"), true, None);
+    (s, d, id)
+}
+
+fn branch_of(reference: &str) -> String {
+    format!("kartaro/{}", reference.replace('#', "-"))
+}
+
+fn review_and_merge_card(
+    s: &mut Service,
+    d: &mut dispatch::Dispatcher,
+    dir: &Path,
+    repo: &Path,
+    reference: &str,
+    file: &str,
+    text: &str,
+) {
+    let run =
+        d.tick(s, &config::Config::default()).started.into_iter().find(|(r, _)| r.reference == reference).unwrap().0;
+    let folder = PathBuf::from(run.folder.unwrap());
+    commit(&folder, file, text);
+    s.end_run(run.id, "").unwrap();
+    s.update_task(&Actor::Human, reference, TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    let sha = merge::branch_commit(repo, &branch_of(reference)).unwrap();
+    s.queue_plan_card(&Actor::Human, reference, &sha).unwrap();
+    dispatch::exec_merges(s, dir, "api").unwrap();
+    assert_eq!(status(s, s.task(reference).unwrap().number), Status::Done);
+}
+
+#[test]
+fn a_shared_plan_waits_for_its_cards_its_agents_and_its_code() {
+    let (dir, repo_path) = repo("shared-check");
+    let (mut s, mut d, id) = shared_setup(&dir, &repo_path, &["a", "b"], 9);
+    let config = config::Config::default();
+    assert!(s.can_merge_plan(id).unwrap_err().to_string().contains("2 cards that are not finished"));
+    let started = d.tick(&mut s, &config).started;
+    assert_eq!(started.len(), 2);
+    // A card in done without a merge into the plan branch stops the merge, and the error names it.
+    let run = started.iter().find(|(r, _)| r.reference == "api#1").unwrap().0.clone();
+    let other = started.iter().find(|(r, _)| r.reference == "api#2").unwrap().0.clone();
+    s.end_run(other.id, "").unwrap();
+    let folder = PathBuf::from(run.folder.clone().unwrap());
+    commit(&folder, "one", "1\n");
+    s.end_run(run.id, "").unwrap();
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    let spec = CodeSpec::Branch { branch: branch_of("api#1"), base: "main".into() };
+    let snap = repo::snapshot(&repo_path, &spec).unwrap();
+    let up = TaskUpdate { code: Some(CodeChange::Round(snap)), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", up).unwrap();
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
+    s.update_task(&Actor::Human, "api#2", TaskUpdate { status: Some(Status::Archived), ..Default::default() }).unwrap();
+    let e = s.can_merge_plan(id).unwrap_err().to_string();
+    assert!(e.contains("api#1") && e.contains("not in the branch of the plan"), "{e}");
+    // A round sent as commits has no branch. The worktree of the card gives the branch.
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    let sha = merge::branch_commit(&repo_path, &branch_of("api#1")).unwrap();
+    let snap = repo::snapshot(&folder, &CodeSpec::Commits(vec![sha])).unwrap();
+    let up = TaskUpdate { code: Some(CodeChange::Round(snap)), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", up).unwrap();
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
+    let e = s.can_merge_plan(id).unwrap_err().to_string();
+    assert_eq!(e, "the code of api#1 is not in the branch of the plan");
+
+    // An archived card does not stop the merge.
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Archived), ..Default::default() }).unwrap();
+    assert!(s.can_merge_plan(id).is_ok());
+
+    // An active agent stops the merge.
+    let (dir2, repo2) = repo("shared-active");
+    let (mut s2, mut d2, id2) = shared_setup(&dir2, &repo2, &["a"], 1);
+    let _ = d2.tick(&mut s2, &config);
+    // The workflow refuses done while an agent works. Set the status directly to test the plan check.
+    rusqlite::Connection::open(dir2.join("kartaro.db"))
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET status = 'done' WHERE project_id = (SELECT id FROM projects WHERE key = 'api') AND number = 1",
+            [],
+        )
+        .unwrap();
+    let e = s2.can_merge_plan(id2).unwrap_err().to_string();
+    assert_eq!(e, format!("an agent still works on plan {id2}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir2);
+}
+
+#[test]
+fn a_shared_plan_merge_includes_archived_cards_and_waits_for_card_merges() {
+    let (dir, repo) = repo("shared-merge");
+    let (mut s, mut d, id) = shared_setup(&dir, &repo, &["a", "b"], 9);
+    let config = config::Config::default();
+    let started = d.tick(&mut s, &config).started;
+    for (i, run) in started.iter().enumerate() {
+        let (run, file, text) = (&run.0, ["one", "two"][i], ["1\n", "2\n"][i]);
+        commit(Path::new(run.folder.as_ref().unwrap()), file, text);
+        s.end_run(run.id, "").unwrap();
+    }
+    for r in ["api#1", "api#2"] {
+        s.update_task(&Actor::Human, r, TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    }
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let sha1 = merge::branch_commit(&repo, &branch_of("api#1")).unwrap();
+    s.queue_plan_card(&Actor::Human, "api#1", &sha1).unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!(s.can_merge_plan(id).unwrap_err().to_string(), format!("plan {id} has 1 cards that are not finished"));
+    let sha2 = merge::branch_commit(&repo, &branch_of("api#2")).unwrap();
+    s.queue_plan_card(&Actor::Human, "api#2", &sha2).unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    s.update_task(&Actor::Human, "api#2", TaskUpdate { status: Some(Status::Archived), ..Default::default() }).unwrap();
+    let branch = s.can_merge_plan(id).unwrap();
+    assert_eq!(branch.branch, plan_branch);
+    assert!(branch.folder.is_none());
+    let merged = merge::merge(&repo, &plan_branch, "main", MergeKind::Merge, "the plan").unwrap();
+    s.finish_plan_merge(&Actor::Human, id, &merged, false).unwrap();
+    assert!(repo.join("one").is_file() && repo.join("two").is_file());
+    for n in [1, 2] {
+        assert_eq!(s.last_merge("api", n).unwrap().unwrap().target, "main");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_squash_after_the_plan_merge_recreates_the_plan_branch_without_a_conflict() {
+    let (dir, repo) = repo("shared-squash");
+    let (mut s, mut d, id) = shared_setup(&dir, &repo, &["a"], 1);
+    let config = config::Config::default();
+    review_and_merge_card(&mut s, &mut d, &dir, &repo, "api#1", "shared", "old\n");
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let merged = merge::merge(&repo, &plan_branch, "main", MergeKind::Squash, "the plan").unwrap();
+    s.finish_plan_merge(&Actor::Human, id, &merged, false).unwrap();
+    assert_eq!(std::fs::read_to_string(repo.join("shared")).unwrap(), "old\n");
+
+    // An old card starts again in its own branch, made again from the base branch.
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Todo), ..Default::default() }).unwrap();
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    assert_eq!(run.reference, "api#1");
+    assert_eq!(run.branch.as_deref(), Some(branch_of("api#1").as_str()));
+    let folder = PathBuf::from(run.folder.unwrap());
+    commit(&folder, "reopened", "yes\n");
+    commit(&folder, "again", "yes\n");
+    s.end_run(run.id, "").unwrap();
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    let sha = merge::branch_commit(&repo, &branch_of("api#1")).unwrap();
+    s.queue_plan_card(&Actor::Human, "api#1", &sha).unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!(status(&s, 1), Status::Done);
+
+    // A new card starts from the current base branch too, and has no false conflict.
+    let next = s.add_plan_card(&Actor::Human, id, "next", "").unwrap();
+    let queue = dispatch::queue(&s, "api", &config).unwrap();
+    let c = queue.iter().find(|c| c.reference == next.reference).unwrap();
+    assert!(c.blocked.is_none(), "{:?} status {:?}", c.blocked, s.task(&next.reference).unwrap().status);
+    let started = d.tick(&mut s, &config).started;
+    assert!(!started.is_empty(), "no start; blocked {:?}", dispatch::queue(&s, "api", &config).unwrap());
+    let (run, _) = started.into_iter().next().unwrap();
+    assert_eq!(run.reference, next.reference);
+    let folder = PathBuf::from(run.folder.unwrap());
+    commit(&folder, "new", "new\n");
+    commit(&folder, "shared", "new\n");
+    s.end_run(run.id, "").unwrap();
+    s.update_task(&Actor::Human, &next.reference, TaskUpdate { status: Some(Status::Review), ..Default::default() })
+        .unwrap();
+    let sha = merge::branch_commit(&repo, &branch_of(&next.reference)).unwrap();
+    s.queue_plan_card(&Actor::Human, &next.reference, &sha).unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    let merged = merge::merge(&repo, &plan_branch, "main", MergeKind::Squash, "the plan again").unwrap();
+    s.finish_plan_merge(&Actor::Human, id, &merged, false).unwrap();
+    assert!(repo.join("again").is_file() && repo.join("new").is_file());
+    assert_eq!(std::fs::read_to_string(repo.join("shared")).unwrap(), "new\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_shared_plan_branch_with_extra_commits_stays_and_the_card_waits() {
+    let (dir, repo) = repo("shared-extra");
+    let (mut s, mut d, id) = shared_setup(&dir, &repo, &["a"], 1);
+    let config = config::Config::default();
+    review_and_merge_card(&mut s, &mut d, &dir, &repo, "api#1", "one", "old\n");
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let merged = merge::merge(&repo, &plan_branch, "main", MergeKind::Squash, "the plan").unwrap();
+    s.finish_plan_merge(&Actor::Human, id, &merged, true).unwrap();
+    let tmp = dir.join("extra");
+    git(&repo, &["worktree", "add", "-q", tmp.to_str().unwrap(), &plan_branch]);
+    commit(&tmp, "extra", "x\n");
+    let extra = git(&repo, &["rev-parse", &plan_branch]);
+    git(&repo, &["worktree", "remove", "--force", tmp.to_str().unwrap()]);
+    let next = s.add_plan_card(&Actor::Human, id, "next", "").unwrap();
+    assert!(d.tick(&mut s, &config).started.is_empty());
+    let queue = dispatch::queue(&s, "api", &config).unwrap();
+    let c = queue.into_iter().find(|c| c.reference == next.reference).unwrap();
+    let reason = c.blocked.unwrap();
+    assert!(reason.contains(&plan_branch) && reason.contains("after the last merge of the plan"), "{reason}");
+    assert_eq!(git(&repo, &["rev-parse", &plan_branch]), extra);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_external_dependency_waits_for_the_merge_of_the_plan() {
+    let (dir, repo) = repo("shared-ext");
+    let (mut s, mut d, id) = shared_setup(&dir, &repo, &["a"], 1);
+    let config = config::Config::default();
+    let ext = NewTask { title: "ext".into(), waits_on: vec!["api#1".into()], ..Default::default() };
+    s.create_task(&Actor::Human, "api", ext).unwrap();
+    review_and_merge_card(&mut s, &mut d, &dir, &repo, "api#1", "one", "old\n");
+    let blocked = |s: &Service| {
+        dispatch::queue(s, "api", &config).unwrap().into_iter().find(|c| c.reference == "api#2").unwrap().blocked
+    };
+    assert!(blocked(&s).is_some());
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let merged = merge::merge(&repo, &plan_branch, "main", MergeKind::Merge, "the plan").unwrap();
+    s.finish_plan_merge(&Actor::Human, id, &merged, false).unwrap();
+    assert_eq!(blocked(&s), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn cards_reopened_after_the_plan_merge_start_in_the_same_tick() {
+    let (dir, repo) = repo("shared-reopen");
+    let (mut s, mut d, id) = shared_setup(&dir, &repo, &["a", "b"], 9);
+    let config = config::Config::default();
+    let started = d.tick(&mut s, &config).started;
+    assert_eq!(started.len(), 2);
+    for (i, (run, _)) in started.iter().enumerate() {
+        let folder = PathBuf::from(run.folder.clone().unwrap());
+        commit(&folder, ["one", "two"][i], ["1\n", "2\n"][i]);
+        s.end_run(run.id, "").unwrap();
+    }
+    for r in ["api#1", "api#2"] {
+        s.update_task(&Actor::Human, r, TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    }
+    for r in ["api#1", "api#2"] {
+        let sha = merge::branch_commit(&repo, &branch_of(r)).unwrap();
+        s.queue_plan_card(&Actor::Human, r, &sha).unwrap();
+    }
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let merged = merge::merge(&repo, &plan_branch, "main", MergeKind::Merge, "the plan").unwrap();
+    s.finish_plan_merge(&Actor::Human, id, &merged, false).unwrap();
+    for r in ["api#1", "api#2"] {
+        s.update_task(&Actor::Human, r, TaskUpdate { status: Some(Status::Todo), ..Default::default() }).unwrap();
+    }
+    let mut next: Vec<String> = d.tick(&mut s, &config).started.into_iter().map(|(r, _)| r.reference).collect();
+    next.sort();
+    assert_eq!(next, ["api#1", "api#2"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

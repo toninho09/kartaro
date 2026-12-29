@@ -70,7 +70,13 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - The check runs on the merged code, with the code of the card and the branch of the plan. It uses the worktree of the card (P-149), as the merge of a card does.
 - With a conflict or a failed check, the card goes to `todo`. The comment names the two branches and tells the agent to merge the branch of the plan into the branch of the card. It tells the agent not to change the branch of the plan. The agent fixes the branch of the card and sends the card to review again.
 - A card without a branch (the project does not use worktrees) goes to `done` as before.
-- The plan merges into the base branch when all its cards are done or archived, as above.
+- The plan merges into the base branch when all its cards are done or archived, as above. A card in `done` with commits in its last code round needs a merge into the branch of the plan that is not reverted and is equal to or later than that round. A card has a branch when it has a worktree or when the round names one. Else the plan merge stops with an error that names the card. An `archived` card does not stop the merge.
+- `open_plan_merge` counts only merges whose branch is the branch of the plan. A merge of a card does not make the plan look integrated. The merge of the plan selects the cards that have a non-reverted merge into the branch of the plan, also when the card is archived.
+- The branch of the plan stays while the plan has work. Kartaro can delete an integrated branch of a card.
+- After the plan merges into the base branch, new work starts from the current base branch. When a new or reopened card starts, Kartaro recreates the branch of the plan from the current base branch only when the branch is still at the commit of the last plan merge. When the branch has more commits, Kartaro does not change it: the card waits and the reason names the branch. Kartaro also recreates an integrated branch of an old card. The plan needs one more merge at the end.
+- When a card needs a fix for a conflict or a failed check, its comment asks the agent to merge the base branch into the branch of the card. The card enters the branch of the plan through the usual flow.
+- In an automatic project (P-84), the approval of a card by an agent also sets `plans.auto_merge` and removes the old row in `plan_merges` when the card enters the branch of the plan.
+- A human can open one pull request for the plan, with the branch of the plan. `can_request` accepts the plan.
 
 **Merge queue** (P-67). `crates/core/src/service_queue.rs` has the rules. `crates/core/src/dispatch/merges.rs` is the process `kartaro merge-exec <key>`.
 
