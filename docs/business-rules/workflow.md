@@ -160,7 +160,10 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 
 - Kartaro counts the rounds with the verdict `changes` after the last move of the card by a human, as for `review_rounds`. When the count reaches `escalation_rounds`, the next run of the rule `changes` is of the escalation agent. The next runs of `changes` stay with it until a human moves the card.
 - The escalation agent wins over the agent of the card, the routes and the author of the conversation (P-61). The agent of a plan with one agent (P-72) does not apply to this run. The rules `work` and `review` do not change.
-- The escalation agent always starts a new conversation the first time. Its next run of `changes` continues the last conversation of the escalation agent of the card. The other agents do not continue that conversation. Thus the agent of the card starts a new conversation after a move by a human.
+- The escalation agent starts a new conversation on its first run. With `keep_conversation` on, the next automatic run of `changes` can continue that conversation. A move by a human resets the count and prevents reuse of that escalation conversation.
+- "Send again" (P-71) and "Start over" (P-151) start a new conversation. For `changes`, they select the escalation agent if the count has reached the threshold. They do not reset the count.
+- A return from review for a conflict or a failed check does not count as a request for changes.
+- A plan with one agent ignores escalation runs when it selects the agent and conversation of the next card.
 - The escalation agent is a standalone agent: it cannot be a member of the team. The reserve agent (P-95) applies to its runs in the same way as to the other agents.
 
 **Quiet agents and the time limit** (P-57).

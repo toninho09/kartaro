@@ -203,6 +203,12 @@ fn changes_rounds(conn: &Connection, task_id: i64, runs: &[Run]) -> Result<HashS
         .collect())
 }
 
+fn should_escalate(conn: &Connection, task: &Task, wf: &Workflow, kind: RuleKind, runs: &[Run]) -> Result<bool, Error> {
+    Ok(kind == RuleKind::Changes
+        && !wf.escalation.agent.is_empty()
+        && wf.escalates(changes_rounds(conn, task.id, runs)?.len() as i64))
+}
+
 /// `true` when the verdict `changes` in the round `present` (the entry and the number) sends the card back
 /// to `todo`: the rule is on and the card has review rounds left after the last move by the human. `runs`
 /// are all the runs of the card.
@@ -465,8 +471,9 @@ fn candidates(
         }
         for (resume, reviewer) in starts {
             let mut kept = None;
-            let mut escalated = false;
+            let escalated;
             let (kind, entry, reviewer, mut mode, mut choice) = if let Some(run) = resume {
+                escalated = run.escalation;
                 (run.rule, run.entry, run.reviewer, Some(run.mode), run.choice.clone())
             } else {
                 let mut mode = wf.rule(kind).mode;
@@ -477,8 +484,7 @@ fn candidates(
                 }
                 // The escalation agent wins over the agent of the card, the routes and the author of the
                 // conversation (P-c142).
-                escalated =
-                    kind == RuleKind::Changes && wf.escalates(changes_rounds(conn, task.id, &runs)?.len() as i64);
+                escalated = should_escalate(conn, &task, wf, kind, &runs)?;
                 let planned = match plan {
                     Some(id) if kind != RuleKind::Review && !escalated => plan_agent(conn, &task, id, wf, kind, None)?,
                     _ => None,
@@ -705,6 +711,12 @@ fn kept_conversation(
     let run = runs.iter().find(|r| s.owner == SessionOwner::Run(r.id));
     if run.is_some_and(|r| r.escalation) != escalation {
         return Ok(None);
+    }
+    if escalation {
+        let human = last_human_entry(conn, task.id)?;
+        if !wf.keep_conversation || run.is_none_or(|r| r.entry < human) {
+            return Ok(None);
+        }
     }
     let worktree = s.branch.is_some() || run.is_some_and(|r| r.branch.is_some());
     // Some CLIs give the ID only after the end of the process.
@@ -1432,7 +1444,9 @@ impl Service {
         if rule != RuleKind::Review {
             clear_owner(&tx, &task, actor)?;
         }
-        let mut choice = new_choice(&tx, &task, &wf, rule, None)?;
+        let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
+        let escalation = should_escalate(&tx, &task, &wf, rule, &runs)?;
+        let mut choice = if escalation { wf.escalation.clone() } else { new_choice(&tx, &task, &wf, rule, None)? };
         let mut reviewer = 0;
         let entry = last_entry(&tx, task.id)?.0;
         // A send to the reviewers opens a round, from the first one (P-123).
@@ -1442,12 +1456,11 @@ impl Service {
             if let Some(first) = present_reviewers(&tx, &wf, &task)?.reviewers.into_iter().next() {
                 (reviewer, choice) = (first.id, first.choice);
             }
-            let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
             present_round(&runs, entry).0 + 1
         } else {
             0
         };
-        let new = NewRun { task_id: task.id, rule, entry, reviewer, round, escalation: false };
+        let new = NewRun { task_id: task.id, rule, entry, reviewer, round, escalation };
         let id = queue_run(&tx, &wf, new, choice, config)?;
         set_state(&tx, &find_run(&tx, id)?, RunState::Queued, "")?;
         tx.commit()?;
@@ -1680,7 +1693,11 @@ impl Service {
                 None
             } else {
                 let wf = load_workflow(&tx, task.project_id)?;
-                let choice = expand(&tx, new_choice(&tx, &task, &wf, run.rule, Some(id))?)?;
+                let escalation = should_escalate(&tx, &task, &wf, run.rule, &runs)?;
+                let choice =
+                    if escalation { wf.escalation.clone() } else { new_choice(&tx, &task, &wf, run.rule, Some(id))? };
+                let choice = expand(&tx, choice)?;
+                tx.execute("UPDATE runs SET escalation = ?1 WHERE id = ?2", params![escalation, id])?;
                 let mode = config.run_mode(&choice, wf.rule(run.rule).mode);
                 Some(save_choice(&tx, &run, choice, mode, config, actor)?)
             };
