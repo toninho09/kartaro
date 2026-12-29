@@ -633,3 +633,34 @@ fn a_merge_into_a_branch_that_is_only_on_the_server() {
             .is_ok_and(|o| !o.status.success())
     );
 }
+
+/// The cards of a plan with many agents merge in the local repository into the branch of the plan.
+/// Only the plan opens a request (P-152).
+#[test]
+fn a_card_of_a_plan_with_many_agents_merges_into_the_plan_branch() {
+    let mut b = Bench::new("plan-shared", |s| s.on_problem = OnProblem::Agent);
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = ["p", "q"].map(|title| PlanItem { title: title.into(), ..Default::default() });
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    rusqlite::Connection::open(b.dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .unwrap();
+    let run = b.d.tick(&mut b.s, &Config::default()).started.remove(0).0;
+    commit(Path::new(run.folder.as_ref().unwrap()), "p", "x\n");
+    b.s.end_run(run.id, "").unwrap();
+    let card = b.s.task(&run.reference).unwrap();
+    let to = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+    b.s.update_task(&Actor::Human, &run.reference, to).unwrap();
+    let e = b.s.can_request(RequestOf::Card(card.id)).unwrap_err().to_string();
+    assert_eq!(e, "the plan has the pull request");
+    assert!(b.s.can_merge(&run.reference).is_ok());
+    let commit = merge::branch_commit(&b.repo, &format!("kartaro/api-{}", card.number)).unwrap();
+    b.s.queue_plan_card(&Actor::Human, &run.reference, &commit).unwrap();
+    dispatch::exec_merges(&mut b.s, &b.dir, "api").unwrap();
+    assert_eq!(b.s.task(&run.reference).unwrap().status, Status::Done);
+    let plan_branch = format!("kartaro/api-plan{id}");
+    assert!(merge::branch_commit(&b.repo, &plan_branch).is_some());
+    assert!(!b.repo.join("p").exists());
+}

@@ -722,3 +722,38 @@ fn with_the_step_changes_off_a_planned_card_waits_in_review() {
     let id = b.s.task(&r).unwrap().id;
     assert_eq!(b.s.stalled_cards().unwrap()[&id], "the reviewer still asks for changes");
 }
+
+#[test]
+fn an_automatic_project_merges_the_cards_of_a_plan_into_the_plan_branch() {
+    let mut b = Bench::new("plan-shared", Autonomy::Automatic);
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [
+        PlanItem { title: "a".into(), ..Default::default() },
+        PlanItem { title: "b".into(), waits_on: vec![1], ..Default::default() },
+    ];
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
+    rusqlite::Connection::open(b.dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .unwrap();
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let approve = |b: &mut Bench, r: &str, file: &str| {
+        b.work(r, file, "x\n");
+        b.verdict(r, Verdict::Approve);
+        b.merge();
+        assert_eq!(b.status(r), Status::Done);
+    };
+    approve(&mut b, "api#1", "f1");
+    assert!(merge::branch_commit(&b.repo, "kartaro/api-1").is_some());
+    assert!(merge::branch_commit(&b.repo, &plan_branch).is_some());
+    assert!(!b.repo.join("f1").exists());
+    let last = b.s.last_merge("api", 1).unwrap().unwrap();
+    assert_eq!(last.target, plan_branch);
+    assert!(git(&b.repo, &["show", &format!("{plan_branch}:f1")]).contains('x'));
+    approve(&mut b, "api#2", "f2");
+    assert!(git(&b.repo, &["show", &format!("{plan_branch}:f2")]).contains('x'));
+    assert!(!b.repo.join("f1").exists() && !b.repo.join("f2").exists());
+    let prefs = b.s.merge_prefs("api").unwrap();
+    assert_ne!(prefs.target, plan_branch);
+}

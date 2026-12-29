@@ -304,10 +304,18 @@ pub fn delete_branch(repo: &Path, branch: &str, commit: &str) -> bool {
 
 /// The comment for the agent when a branch has a conflict. `owner` is `this card` or `the plan`.
 pub fn conflict_comment(owner: &str, target: &str, files: &[String]) -> String {
+    conflict_comment_into(owner, target, None, files)
+}
+
+/// The comment for the agent when a branch has a conflict, with the branch of the card for a plan that
+/// shares one branch (P-152).
+pub fn conflict_comment_into(owner: &str, target: &str, card: Option<&str>, files: &[String]) -> String {
     let files: Vec<String> = files.iter().map(|f| format!("- `{f}`")).collect();
+    let branch = card.map_or_else(|| "the branch".to_string(), |card| format!("the branch `{card}`"));
+    let keep = card.map_or_else(String::new, |_| format!(" The agent does not change `{target}`."));
     format!(
-        "The branch of {owner} has a conflict with `{target}`. Merge `{target}` into the branch, fix the conflict \
-         and send the card to review again. The files:\n\n{}",
+        "The branch of {owner} has a conflict with `{target}`. Merge `{target}` into {branch}, fix the conflict \
+         and send the card to review again.{keep} The files:\n\n{}",
         files.join("\n")
     )
 }

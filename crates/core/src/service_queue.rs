@@ -110,6 +110,17 @@ pub(super) fn approver(name: &str) -> Actor {
     if name.is_empty() { Actor::Human } else { Actor::Agent(name.into()) }
 }
 
+/// The merge order of a card of a plan that shares one branch (P-152).
+fn plan_card_order(task: &Task, branch: &str, commit: &str) -> MergeOrder {
+    MergeOrder {
+        target: branch.into(),
+        kind: MergeKind::Merge,
+        message: crate::merge::message(&task.title, &task.reference),
+        delete_branch: true,
+        branch_commit: commit.into(),
+    }
+}
+
 impl Service {
     /// The cards in the queues of all the projects, the next one first.
     pub fn merge_queue(&self) -> Result<Vec<QueuedMerge>, Error> {
@@ -124,12 +135,33 @@ impl Service {
         }
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
-        service_merge::need_local(&tx, task.project_id)?;
+        if service_merge::shared_plan_branch(&tx, task.id)?.is_none() {
+            service_merge::need_local(&tx, task.project_id)?;
+        }
+        service_merge::check_shared_order(&tx, &task, &order.target, order.kind)?;
         service_merge::check_merge(&tx, &task)?;
         if load_queue(&tx, "t.id = ?1", task.id)?.iter().any(|q| q.working) {
             return Err(Error::Invalid(format!("a merge of {} works already", task.reference)));
         }
         insert_merge_order(&tx, &task, order, "")?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Adds a card of a plan that shares one branch to the merge queue, into the branch of the plan
+    /// (P-152). `commit` is the commit of the card that the human saw.
+    pub fn queue_plan_card(&mut self, actor: &Actor, reference: &str, commit: impl AsRef<str>) -> Result<(), Error> {
+        need_human(actor)?;
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        let branch = service_merge::shared_plan_branch(&tx, task.id)?
+            .ok_or_else(|| Error::Invalid(format!("{} is not a card of a plan with one branch", task.reference)))?;
+        service_merge::check_merge(&tx, &task)?;
+        if load_queue(&tx, "t.id = ?1", task.id)?.iter().any(|q| q.working) {
+            return Err(Error::Invalid(format!("a merge of {} works already", task.reference)));
+        }
+        let order = plan_card_order(&task, &branch, commit.as_ref());
+        insert_merge_order(&tx, &task, &order, "")?;
         tx.commit()?;
         Ok(())
     }

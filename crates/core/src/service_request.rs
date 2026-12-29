@@ -189,26 +189,30 @@ fn problems(s: &RequestStatus) -> String {
 impl Service {
     /// The branch, the settings and the texts of a new request, or why the card cannot have one now.
     pub fn can_request(&self, of: RequestOf) -> Result<RequestStart, Error> {
-        let (project, card, number, title, description, filter, id) = match of {
+        let (project, card, number, title, description, filter, id, shared) = match of {
             RequestOf::Card(id) => {
                 let task = load_task(&self.conn, id)?;
+                let shared = service_merge::shared_plan_branch(&self.conn, task.id)?.is_some();
                 check_merge(&self.conn, &task)?;
                 let card = self.review_branches()?.remove(&id);
                 let card = card.ok_or_else(|| Error::Invalid(format!("{} has no branch", task.reference)))?;
                 let title = crate::merge::message(&task.title, &task.reference);
-                (task.project, card, task.number.to_string(), title, task.description, "t.id = ?1", id)
+                (task.project, card, task.number.to_string(), title, task.description, "t.id = ?1", id, shared)
             }
             RequestOf::Plan(id) => {
                 let plan = self.plan(id)?;
                 let card = check_plan_merge(&self.conn, id)?;
                 let goal: String = plan.goal.lines().next().unwrap_or_default().chars().take(72).collect();
                 let title = crate::merge::message(&goal, &format!("plan {id}"));
-                (plan.project, card, format!("plan{id}"), title, plan.summary, "t.plan_id = ?1", id)
+                (plan.project, card, format!("plan{id}"), title, plan.summary, "t.plan_id = ?1", id, false)
             }
         };
         let settings = self.forge(&project)?;
         if settings.delivery != Delivery::Request {
             return Err(Error::Invalid(format!("project {project} merges in the local repository")));
+        }
+        if shared {
+            return Err(Error::Invalid("the plan has the pull request".into()));
         }
         let mut stmt = self.conn.prepare(&format!(
             "SELECT i.host, i.path, i.number, i.url FROM issue_links i JOIN tasks t ON t.id = i.task_id \
