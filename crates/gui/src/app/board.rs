@@ -265,7 +265,7 @@ impl KartaroApp {
             conflict: self.conflict_mark(t.id, cx),
             queue: self.queue_mark(t.id, cx),
             since: self.board_runs.get(&t.id).filter(|r| r.state.active()).map_or(t.status_at, |r| r.started_at),
-            approve_label: self.approve_label(&t.project, t.id),
+            approve_label: self.approve_label(&t.project, t.id, t.plan_review),
             request: self.request_mark(t.id, cx),
             approval: self.approval_mark(t.id, cx),
             cost: self.card_cost(t.id, format!("card-cost-{id}-{}", lane.unwrap_or(usize::MAX)), cx),

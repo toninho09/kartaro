@@ -264,6 +264,9 @@ impl KartaroApp {
         {
             page.workflow = wf;
         }
+        let key = self.project().map(|p| p.key.clone());
+        self.current_workflow =
+            key.and_then(|key| self.svc.workflow(&key).or_log("read.workflow").map(|workflow| (key, workflow)));
         self.project_plans = match self.current {
             Some(id) => self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default(),
             None => Vec::new(),

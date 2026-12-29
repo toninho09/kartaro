@@ -191,7 +191,7 @@ impl KartaroApp {
             .child(property(Lucide::Link, "Waits on", self.waits_field(Some(t), cx), cx))
             .child(property(Lucide::ListChecks, "Steps", self.steps_field(cx), cx));
         if let Some(plan) = &d.plan {
-            let link = plan_link(plan, t.project_id, cx);
+            let link = plan_link(plan, t.project_id, t.plan_review, cx);
             properties = properties.child(property(Lucide::ListOrdered, "Plan", link, cx));
         }
         // One level of subtasks (P-30): a task with subtasks has no parent, and a subtask has no subtasks.
@@ -394,8 +394,12 @@ impl KartaroApp {
             .child(self.task_text(cx))
             .child(self.attachments_section(&d.attachments, cx))
             .child(self.properties_section(&d.task, properties.into_any_element(), cx))
-            .children(self.queue_section(d.task.id, cx))
-            .children(self.request_section(d.task.id, d.plan.as_ref().map(|p| p.id), cx))
+            .children((!d.task.plan_review).then(|| self.queue_section(d.task.id, cx)).flatten())
+            .children(
+                (!d.task.plan_review)
+                    .then(|| self.request_section(d.task.id, d.plan.as_ref().map(|p| p.id), cx))
+                    .flatten(),
+            )
             .children(self.runs_section(&d, cx))
             .children(self.conversation_section(&d, cx))
             .children(self.timeline_section(&d.task, cx))
@@ -507,7 +511,7 @@ impl KartaroApp {
                     .small()
                     .on_click(cx.listener(|this, _, window, cx| this.send_reply(window, cx))),
             );
-        if self.revertable && t.status == Status::Done {
+        if self.revertable && t.status == Status::Done && !t.plan_review {
             let reference = t.reference.clone();
             actions = actions.child(
                 Button::new("revert-task")
@@ -520,7 +524,7 @@ impl KartaroApp {
         if review {
             let approve_ref = t.reference.clone();
             let changes_ref = t.reference.clone();
-            let approve = self.approve_label(&t.project, t.id);
+            let approve = self.approve_label(&t.project, t.id, t.plan_review);
             actions = actions
                 .child(
                     Button::new("request-changes-task")

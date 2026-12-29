@@ -67,23 +67,28 @@ impl KartaroApp {
             this.update_selected(TaskUpdate { agent: Some(choice), ..Default::default() }, cx);
         })
         .detach();
-        let reviewer_picker = ReviewerPicker::new(cx);
+        let reviewer_picker = ReviewerPicker::new(cx, "reviewer-card");
         cx.subscribe_in(&reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
             this.update_selected(TaskUpdate { reviewers: Some(choice.clone()), ..Default::default() }, cx);
         })
         .detach();
-        let plan_reviewer_picker = ReviewerPicker::new(cx);
+        let plan_reviewer_picker = ReviewerPicker::new(cx, "reviewer-plan-card");
         cx.subscribe_in(&plan_reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
-            this.set_plan_reviewers(choice.clone(), cx);
+            this.set_draft_card_reviewers(choice.clone(), cx);
         })
         .detach();
-        let new_reviewer_picker = ReviewerPicker::new(cx);
+        let new_reviewer_picker = ReviewerPicker::new(cx, "reviewer-new-card");
         cx.subscribe_in(&new_reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
             if let Some(n) = &mut this.new_card {
                 n.reviewers = choice.clone();
                 n.error = None;
             }
             cx.notify();
+        })
+        .detach();
+        let plan_final_reviewer_picker = ReviewerPicker::new(cx, "reviewer-plan-final");
+        cx.subscribe_in(&plan_final_reviewer_picker, window, |this, _, ReviewersPicked(choice), _, cx| {
+            this.set_plan_final_reviewers(choice.clone(), cx);
         })
         .detach();
         let custom_models_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example gpt-6, opus"));
@@ -398,6 +403,8 @@ impl KartaroApp {
             reviewer_picker,
             plan_reviewer_picker,
             new_reviewer_picker,
+            plan_final_reviewer_picker,
+            current_workflow: None,
             detail_reviewers: None,
             agent_lists: HashMap::new(),
             default_pickers: Vec::new(),

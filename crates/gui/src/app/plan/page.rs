@@ -1014,6 +1014,15 @@ impl KartaroApp {
                 }),
             ),
         );
+        let show_final = !page.same_agent && page.worktrees;
+        let final_review = show_final.then(|| {
+            v_flex()
+                .flex_none()
+                .gap_1()
+                .child(section_label("Final review", cx))
+                .child(self.render_plan_final_reviewers(&plan.project, &page.workflow, plan.reviewers.as_ref(), cx))
+                .into_any_element()
+        });
         let ask = match comments {
             _ if stopped && !news => "Ask again".to_string(),
             0 => "Ask for changes".to_string(),
@@ -1056,6 +1065,7 @@ impl KartaroApp {
                     })
                     .on_click(cx.listener(|this, _, window, cx| this.ask_plan_changes(window, cx))),
             )
+            .children(final_review)
             .child(
                 Button::new("plan-approve")
                     .label(format!("Create {}", cards(count)))

@@ -275,6 +275,8 @@ pub struct PlanProgress {
     pub revertable: bool,
     /// The state of the final review of the plan (P-154).
     pub review: PlanReviewState,
+    /// The card of the final review (P-154).
+    pub review_card: Option<crate::Task>,
 }
 
 impl PlanProgress {

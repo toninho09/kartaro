@@ -68,7 +68,7 @@ Open it with "+" on a column (that status), "New card" in the menu of the arrow 
 
 `crates/gui/src/app/merge.rs`. "Approve" of a card with a branch is "Approve and merge…", in the task dialog and on the card. It opens a dialog:
 
-- The branch, the target (a menu of the local branches), and a summary: commits, files and lines, or the files with a conflict.
+- The branch, the target (a menu of the local branches), and a summary: commits, files and lines, or the files with a conflict. For a plan, a warning shows when the final review is not approved (P-154). The human can continue anyway.
 - The type ("Merge commit" or "Squash"), the commit message, and "Delete the branch" (on).
 - "Add to queue" (P-67) approves the card and closes the dialog. The queue merges it after the cards before it.
 - "Approve without merge" only moves the card. A drag to Done does the same. For a card of a plan with a shared branch, both add the card to the merge queue instead, and the target is the plan branch (P-149, P-152). This card does not open the merge dialog or the pull request dialog.
@@ -93,7 +93,7 @@ Git runs on a background thread. The base branch is in Settings of the project �
 
 `crates/gui/src/app/request.rs`. In a project that merges on its git server, "Approve" of a card with a branch is "Approve and open PR…" (GitHub) or "Approve and open MR…" (GitLab). After the request opens, it is "Push changes…".
 
-- The branch on the server, the target, and the summary of the changes or the conflict.
+- The branch on the server, the target, and the summary of the changes or the conflict. For a plan, a warning shows when the final review is not approved (P-154). The human can continue anyway.
 - "Title", "Text", "Draft" and, on GitLab, "Squash the commits". The text starts with the template of the repository, the description of the card and `Closes #<n>`.
 - A warning when the target is not the default branch: the issue can stay open.
 - After a failed check: the end of the output and "Push anyway".
@@ -112,6 +112,7 @@ Git runs on a background thread. The base branch is in Settings of the project �
 - A warning with the cards that wait on this card: they can need the code, and they do not change. Another warning when older merges of the card are not reverted: only the last one is.
 - With a conflict: at most 8 files and the count of the others, and "Revert" is disabled.
 - When the target does not have the code any more, there is no new commit and the card only moves.
+- The card of the final review of a plan has no merge, pull request or revert action (P-154). In its task dialog, "Plan" says "final review", and the card shows no queue or pull request section.
 
 Git runs on a background thread. The revert continues and saves when the user closes the dialog. While a folder has the branch of the card open, the dialog shows `the worktree of <id> is still open; try again after it closes` and changes nothing. After success, the notice is `Reverted api#12 in main`. After an error, the card stays in `done` and the user can try again.
 

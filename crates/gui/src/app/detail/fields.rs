@@ -171,7 +171,12 @@ pub(super) fn ref_chip(
 }
 
 /// The plan of the card: its number, its goal and the position of the card. A click opens the plan.
-pub(super) fn plan_link(plan: &PlanContext, project_id: i64, cx: &mut Context<KartaroApp>) -> AnyElement {
+pub(super) fn plan_link(
+    plan: &PlanContext,
+    project_id: i64,
+    plan_review: bool,
+    cx: &mut Context<KartaroApp>,
+) -> AnyElement {
     let id = plan.id;
     let hover_bg = cx.theme().accent;
     let goal = plan.goal.lines().next().unwrap_or_default().to_string();
@@ -190,12 +195,11 @@ pub(super) fn plan_link(plan: &PlanContext, project_id: i64, cx: &mut Context<Ka
         .on_click(cx.listener(move |this, _, window, cx| this.open_plan_of_card(id, project_id, window, cx)))
         .child(div().flex_none().child(format!("#{id}")))
         .child(div().min_w_0().truncate().child(goal))
-        .child(
-            div()
-                .flex_none()
-                .text_color(cx.theme().muted_foreground)
-                .child(format!("card {} of {}", plan.position, plan.total)),
-        )
+        .child(div().flex_none().text_color(cx.theme().muted_foreground).child(if plan_review {
+            "final review".to_string()
+        } else {
+            format!("card {} of {}", plan.position, plan.total)
+        }))
         .into_any_element()
 }
 

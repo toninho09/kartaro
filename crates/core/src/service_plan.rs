@@ -627,7 +627,19 @@ impl Service {
                 let revertable = (plan.same_agent || plan.shared_branch)
                     && service_revert::check_plan_revert(&self.conn, &plan).is_ok();
                 let review = service_plan_review::review_state(&self.conn, &plan)?;
-                Ok(PlanProgress { plan, cards, spent, branch, merge, merge_blocked, merge_stopped, revertable, review })
+                let review_card = service_plan_review::review_card(&self.conn, plan.id)?;
+                Ok(PlanProgress {
+                    plan,
+                    cards,
+                    spent,
+                    branch,
+                    merge,
+                    merge_blocked,
+                    merge_stopped,
+                    revertable,
+                    review,
+                    review_card,
+                })
             })
             .collect()
     }
