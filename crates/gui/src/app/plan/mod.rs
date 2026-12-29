@@ -5,6 +5,7 @@
 
 mod archive;
 mod goal;
+mod graph;
 mod list;
 mod page;
 mod panel;
@@ -35,7 +36,8 @@ use crate::theme;
 use crate::theme::px;
 
 pub(super) use goal::GoalForm;
-pub(super) use list::PlansView;
+pub(in crate::app) use graph::GraphState;
+pub(super) use list::{PlansMode, PlansView};
 pub(super) use page::{PlanPage, PlanTab};
 pub(super) use timeline::Zoom;
 

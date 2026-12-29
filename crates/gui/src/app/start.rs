@@ -372,6 +372,7 @@ impl KartaroApp {
             plans_view: None,
             last_pages: HashMap::new(),
             plans_roadmap: false,
+            plan_graph: Default::default(),
             plan_zoom: Default::default(),
             card_line: None,
             card_zoom: Default::default(),
@@ -738,15 +739,18 @@ impl KartaroApp {
                         this.open_plan(plan.id, plan::PlanTab::Card, window, cx);
                     }
                 }
-                "plan-progress" | "plan-timeline" => {
+                "plan-progress" | "plan-timeline" | "plan-graph" => {
                     let in_progress = |p: &kartaro_core::PlanProgress| {
                         p.plan.state == kartaro_core::PlanState::Approved && !p.plan.archived && !p.finished()
                     };
                     if let Some(plan) = this.project_plans.iter().find(|p| in_progress(p)) {
                         this.show_plans(Some(plan.plan.id), cx);
-                        if target == "plan-timeline" {
-                            this.show_timeline(true, cx);
-                        }
+                        let mode = match target.as_str() {
+                            "plan-timeline" => plan::PlansMode::Timeline,
+                            "plan-graph" => plan::PlansMode::Graph,
+                            _ => plan::PlansMode::Stages,
+                        };
+                        this.show_plan_mode(mode, cx);
                     }
                 }
                 "plans-timeline" => {

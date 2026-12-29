@@ -381,6 +381,8 @@ pub struct KartaroApp {
     last_pages: HashMap<i64, navigation::ProjectPage>,
     /// The list of the plans shows the chart "Timeline".
     plans_roadmap: bool,
+    /// The scroll and the highlighted card of the graph of a plan.
+    plan_graph: plan::GraphState,
     /// The scales of the charts of one plan and of all the plans.
     plan_zoom: plan::Zoom,
     /// The timeline of the card of the task dialog, and the scale of its chart (G-190).

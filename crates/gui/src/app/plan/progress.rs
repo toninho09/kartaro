@@ -1,5 +1,6 @@
 //! The page of a plan with cards (P-38): the progress, what needs the user and the stages with the real cards.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
@@ -8,11 +9,13 @@ use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
+use kartaro_core::plan_graph::PlanGraph;
 use kartaro_core::timeline::{milestone, newest_first};
 use kartaro_core::{PlanProgress, PlanState, Status, Task, age, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
-use super::list::{plan_number, progress_bar};
+use super::graph::{Click as GraphClick, GraphLine, GraphNode};
+use super::list::{PlansMode, plan_number, progress_bar};
 use super::page::badge;
 use super::stages::STAGE_W;
 use super::timeline::{ChartRow, Click, Place, chart, period};
@@ -28,6 +31,45 @@ fn waits_text(t: &Task) -> Option<String> {
     let plans = t.waits_on_plans.iter().map(|id| format!("plan #{id}"));
     let waits: Vec<_> = t.waits_on.iter().cloned().chain(plans).collect();
     (!waits.is_empty()).then(|| format!("Waits for {}", waits.join(", ")))
+}
+
+/// The state of a card that the progress card and the graph node show.
+struct CardDetails {
+    need: Option<&'static str>,
+    blocked: Option<String>,
+    agent: Option<String>,
+}
+
+impl KartaroApp {
+    fn card_details(&self, t: &Task) -> CardDetails {
+        CardDetails {
+            need: self.needs_user(t),
+            // Why the card does not move: the workflow says it, else the cards and plans that it waits for.
+            blocked: self.run_waiting.get(&t.id).cloned().or_else(|| waits_text(t)),
+            agent: self.board_runs.get(&t.id).map(|r| r.choice.agent.clone()).or_else(|| t.owner.clone()),
+        }
+    }
+}
+
+/// The status and the age of a card, for example "Doing for 2m".
+fn status_age(t: &Task, now: i64) -> String {
+    format!("{} for {}", t.status.label(), age(t.status_at, now))
+}
+
+/// The text of the short line below the title of a card: what it needs first, else what blocks it,
+/// else its agent, its status and its age.
+fn note_text(details: &CardDetails, t: &Task, now: i64) -> String {
+    if let Some(why) = details.need {
+        return why.to_string();
+    }
+    if let Some(blocked) = &details.blocked {
+        return blocked.clone();
+    }
+    let status = status_age(t, now);
+    match &details.agent {
+        Some(agent) => format!("{agent} · {status}"),
+        None => status,
+    }
 }
 
 impl KartaroApp {
@@ -147,18 +189,35 @@ impl KartaroApp {
                         }))
                 }))
         });
-        let timeline = self.plans_view.is_some_and(|v| v.timeline);
-        let options = [("plan-tab-stages", "Stages"), ("plan-tab-timeline", "Timeline")];
-        let tabs = h_flex().flex_none().px_3().pt_2().child(self.selector(options, timeline, Self::show_timeline, cx));
-        if timeline {
-            let chart = self.render_plan_timeline(p, cx);
-            return v_flex()
-                .size_full()
-                .child(top)
-                .children(needs)
-                .child(tabs)
-                .child(div().flex_1().min_h_0().child(chart))
-                .into_any_element();
+        let mode = self.plans_view.map(|v| v.mode).unwrap_or_default();
+        let options = [
+            (PlansMode::Stages, ("plan-tab-stages", "Stages")),
+            (PlansMode::Timeline, ("plan-tab-timeline", "Timeline")),
+            (PlansMode::Graph, ("plan-tab-graph", "Graph")),
+        ];
+        let tabs = h_flex().flex_none().px_3().pt_2().child(self.selector(&options, mode, Self::show_plan_mode, cx));
+        match mode {
+            PlansMode::Timeline => {
+                let chart = self.render_plan_timeline(p, cx);
+                return v_flex()
+                    .size_full()
+                    .child(top)
+                    .children(needs)
+                    .child(tabs)
+                    .child(div().flex_1().min_h_0().child(chart))
+                    .into_any_element();
+            }
+            PlansMode::Graph => {
+                let graph = self.render_plan_graph(p, cx);
+                return v_flex()
+                    .size_full()
+                    .child(top)
+                    .children(needs)
+                    .child(tabs)
+                    .child(div().flex_1().min_h_0().child(graph))
+                    .into_any_element();
+            }
+            PlansMode::Stages => {}
         }
         // The stages of the plan stay, also when the dependencies of the cards change later.
         let numbers = stages(&p.plan.agent_draft().items);
@@ -235,18 +294,21 @@ impl KartaroApp {
         v_flex().size_full().child(top).children(needs).child(tabs).child(stages).into_any_element()
     }
 
-    /// A segmented control with two options. `second`: the second one is selected.
-    pub(super) fn selector(
+    /// A segmented control with typed options. Each option has its value, its id and its label.
+    pub(super) fn selector<T: Copy + PartialEq + 'static>(
         &self,
-        options: [(&'static str, &'static str); 2],
-        second: bool,
-        select: fn(&mut Self, bool, &mut Context<Self>),
+        options: &[(T, (&'static str, &'static str))],
+        selected: T,
+        select: fn(&mut Self, T, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let buttons = [false, true].into_iter().zip(options).map(|(value, (id, label))| {
-            segment(id, label, second == value, cx).on_click(cx.listener(move |this, _, _, cx| select(this, value, cx)))
-        });
-        let buttons: Vec<_> = buttons.collect();
+        let buttons: Vec<_> = options
+            .iter()
+            .map(|&(value, (id, label))| {
+                segment(id, label, selected == value, cx)
+                    .on_click(cx.listener(move |this, _, _, cx| select(this, value, cx)))
+            })
+            .collect();
         let theme = cx.theme();
         h_flex().flex_none().p(px(2.)).rounded(theme.radius).bg(theme.muted).children(buttons)
     }
@@ -308,15 +370,90 @@ impl KartaroApp {
         }
     }
 
+    /// The graph of the dependencies of the cards (G-198).
+    fn render_plan_graph(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
+        let graph = PlanGraph::from_progress(p);
+        let started = now();
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let green = theme::hex(theme::GREEN);
+        let gray = muted.opacity(0.45);
+        let mut rows: HashMap<usize, usize> = HashMap::new();
+        let mut nodes = Vec::new();
+        for (index, card) in p.cards.iter().enumerate() {
+            let Some(t) = card else { continue };
+            let Some(column) = graph.columns.get(index).copied().flatten() else { continue };
+            let row = {
+                let next = rows.entry(column).or_insert(0);
+                let row = *next;
+                *next += 1;
+                row
+            };
+            let (before, after) = graph.chain(index);
+            let details = self.card_details(t);
+            let note =
+                if let Some(why) = details.need {
+                    h_flex().child(badge(why, theme::question_color(), cx)).into_any_element()
+                } else if details.blocked.is_some() {
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .line_clamp(1)
+                        .text_ellipsis()
+                        .child(note_text(&details, t, started))
+                        .into_any_element()
+                } else {
+                    let status = div().min_w_0().truncate().child(status_age(t, started));
+                    h_flex()
+                        .gap_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .text_xs()
+                        .text_color(muted)
+                        .children(details.agent.as_ref().map(|agent| {
+                            h_flex().flex_none().gap_1().child(avatar(agent, 14., cx)).child(agent.clone())
+                        }))
+                        .child(status)
+                        .into_any_element()
+                };
+            let reference = t.reference.clone();
+            let click: GraphClick = Rc::new(cx.listener(move |this, _, window, cx| {
+                let _ = this.open_reference(&reference, window, cx);
+            }));
+            let mut chain = before;
+            chain.extend(after);
+            chain.push(index);
+            nodes.push(GraphNode {
+                index,
+                column,
+                row,
+                icon: theme::status_icon(t.status, cx).xsmall().into_any_element(),
+                reference: t.reference.clone(),
+                mark: self.run_mark(t.id, cx),
+                title: crate::app::widgets::plain_title(&t.title),
+                note: Some(note),
+                chain,
+                click,
+            });
+        }
+        let lines = graph
+            .lines
+            .iter()
+            .filter_map(|&(from, to)| {
+                let origin = p.cards.get(from)?.as_ref()?;
+                let color = if origin.status.finished() { green } else { gray };
+                Some(GraphLine { from, to, color })
+            })
+            .collect();
+        self.render_graph(nodes, lines, cx)
+    }
+
     fn render_progress_card(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let accent = theme::hex(theme::ACCENT);
         let finished = t.status.finished();
-        let need = self.needs_user(t);
-        // Why the card does not move: the workflow says it, else the cards and plans that it waits for.
-        let blocked = self.run_waiting.get(&t.id).cloned().or_else(|| waits_text(t));
-        let agent = self.board_runs.get(&t.id).map(|r| r.choice.agent.clone()).or_else(|| t.owner.clone());
+        let CardDetails { need, blocked, agent } = self.card_details(t);
         let reference = t.reference.clone();
         v_flex()
             .id(("plan-progress-card", t.id as u64))
@@ -359,7 +496,7 @@ impl KartaroApp {
                     .text_xs()
                     .text_color(muted)
                     .children(agent.map(|a| h_flex().gap_1().child(avatar(&a, 14., cx)).child(a)))
-                    .child(format!("{} for {}", t.status.label(), age(t.status_at, now())))
+                    .child(status_age(t, now()))
                     .child(div().flex_1())
                     .children(self.card_cost(t.id, format!("plan-cost-{}", t.id), cx)),
             )
@@ -384,5 +521,20 @@ mod tests {
             let shown = matches!(status, Status::Backlog | Status::Todo);
             assert_eq!(waits_text(&t), shown.then(|| "Waits for api#3, plan #2".to_string()), "{status:?}");
         }
+    }
+
+    #[test]
+    fn the_third_line_shows_the_first_existing_reason() {
+        let mut t = task();
+        t.status = Status::Doing;
+        t.status_at = 100;
+        let mut details = CardDetails { need: None, blocked: None, agent: None };
+        assert_eq!(note_text(&details, &t, 160), "Doing for 1m");
+        details.agent = Some("pi".into());
+        assert_eq!(note_text(&details, &t, 160), "pi · Doing for 1m");
+        details.blocked = Some("Waits for api#3".into());
+        assert_eq!(note_text(&details, &t, 160), "Waits for api#3");
+        details.need = Some("Asks you");
+        assert_eq!(note_text(&details, &t, 160), "Asks you");
     }
 }

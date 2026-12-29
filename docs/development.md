@@ -168,7 +168,7 @@ Use screenshots to check the GUI and to update the docs. Agents can read the PNG
 make shot                          # PNG of the GUI with the data in KHOME → screenshots/kartaro.png
 make shot OPEN=api#1 OUT=/tmp/a.png  # open a task dialog first
 make shot ACTIVITY=1 OUT=/tmp/a.png # open the activity panel first
-make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 27 names
+make docs-shots                    # sample data → docs/images/<name>-{light,dark}.png, 28 names
 make docs-shots ONLY=team-board    # only team-board-light.png and team-board-dark.png
 make docs-shots ONLY="board task-dark"  # board in the two themes, task only in the dark theme
 ```
@@ -179,7 +179,7 @@ and `code-image` (an image of a code round large).
 
 The names of the team are `team-board` (a project with plans and a workflow at work), `agents` (the view Agents),
 `workflow` (the page Workflow), `plan-goal` (the dialog of the goal), `plan` (the page of a draft), `plans` (the tab
-Plans), `plan-progress` (the progress of a plan), `plan-timeline` (the chart of that plan), `plans-timeline` (the chart of all the plans), `costs` (the tab Costs), `schedules`, `schedules-month` (the
+Plans), `plan-progress` (the progress of a plan), `plan-timeline` (the chart of that plan), `plan-graph` (the graph of that plan), `plans-timeline` (the chart of all the plans), `costs` (the tab Costs), `schedules`, `schedules-month` (the
 calendar), `team-task` (a card at work in the workflow) and `team-code` (the code panel with the notes of a reviewer).
 
 The images of `docs/images` have a width of 1400 px. `scripts/docs-shots.sh` resamples them with `sips` after the capture:

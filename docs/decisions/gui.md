@@ -1321,3 +1321,11 @@
 - **Decision**: Each row of the model list of the agent picker has a star. The favorites are for each CLI and live in `config.toml` in `[agent_defaults.<cli>]` as `favorite_models`. The favorites come first, in the order of the list of the CLI. A favorite that the CLI does not list stays hidden in the list and stays in `config.toml`. All the lists of the picker have the star: Settings, card, workflow, plan, schedules and chats.
 - **Reason**: Request of the human (2026-12-28): the human uses some models more than the others.
 - **Consequence**: See [gui/settings.md](../gui/settings.md). Code: `crates/gui/src/app/agent_picker.rs`, `crates/core/src/config/agents.rs`.
+
+## G-198 — The graph view of a plan
+
+- **Date**: 2026-12-28
+- **Status**: Accepted
+- **Decision**: The progress page of a plan has the selector "Stages | Timeline | Graph". The graph is a component that receives ready nodes and lines and does not know the plans. It uses `PlanGraph` for the columns, the lines and the chain of each card. Nodes have a fixed width and height and stand in columns and rows. Curved lines go behind the nodes, from the right middle of the origin to the left middle of the destination. A line is green when the origin is finished, else gray. A click opens the card. The pointer on a node highlights its complete chain before and after and makes the rest faint.
+- **Reason**: Request of the human (2026-12-28): the human needs to see the dependencies of the cards of a plan.
+- **Consequence**: See [gui/agents.md](../gui/agents.md). Code: `crates/gui/src/app/plan/graph.rs`, `crates/core/src/plan_graph.rs`.
