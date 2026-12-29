@@ -1313,3 +1313,11 @@
 - **Decision**: Each attachment has "Open" and "Show in folder". A click on its thumbnail also opens it. "Open" gives the file to the app of the system, and is only on the file types in `OPEN_TYPES`: images, PDF, text, documents, sound and video.
 - **Reason**: Request of the human (2026-12-27): the dialog showed the attachments, but the human could not open them. An agent can attach a file of any type, so a type that can start a program (for example `.desktop`, `.command`, `.exe`) does not open with one click.
 - **Consequence**: See [gui/task-dialog.md](../gui/task-dialog.md). There is no "Download": "Show in folder" gives the file, with its name in `files/`. Code: `crates/gui/src/app/detail/attachments.rs`.
+
+## G-197 — Favorite models in the lists of the agent picker
+
+- **Date**: 2026-12-28
+- **Status**: Accepted
+- **Decision**: Each row of the model list of the agent picker has a star. The favorites are for each CLI and live in `config.toml` in `[agent_defaults.<cli>]` as `favorite_models`. The favorites come first, in the order of the list of the CLI. A favorite that the CLI does not list stays hidden in the list and stays in `config.toml`. All the lists of the picker have the star: Settings, card, workflow, plan, schedules and chats.
+- **Reason**: Request of the human (2026-12-28): the human uses some models more than the others.
+- **Consequence**: See [gui/settings.md](../gui/settings.md). Code: `crates/gui/src/app/agent_picker.rs`, `crates/core/src/config/agents.rs`.
