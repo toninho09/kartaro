@@ -426,6 +426,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | G-196 | 2026-12-27 | Accepted | "Open" and "Show in folder" on the attachments of a card. |
 | G-197 | 2026-12-28 | Accepted | A star on each row of the model list of the agent picker marks the favorite models of each CLI. |
 | G-198 | 2026-12-28 | Accepted | The progress page of a plan has the selector "Stages \| Timeline \| Graph", with the dependencies of the cards in columns and lines. |
+| G-199 | 2026-12-28 | Accepted | The page of a draft has the selector "Stages \| Graph" with the dependencies of the draft on the screen. |
 | T-01 | 2026-12-19 | Accepted | Performance targets. |
 | T-02 | 2026-12-19 | Changed | Toolchain `beta` (Rust 1.101). |
 | T-03 | 2026-12-19 | Changed | `runtime_shaders`: no Xcode at build time. |

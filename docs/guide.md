@@ -173,7 +173,7 @@ The sidebar shows the state of each terminal: a green icon while it works, a mut
 
 1. Click "Plan with agent" in the header, or right click the project and click "Plan with agent…". Write the goal and select the agent.
 2. Answer its questions in the terminal. The agent needs the Kartaro tools (section 3).
-3. The draft shows in stages. The cards of one stage can run at the same time. Select a card to read it. Edit it, clear its checkbox to leave it out, or add a card. Your changes save themselves.
+3. The draft shows in stages. The cards of one stage can run at the same time. Select a card to read it. Edit it, clear its checkbox to leave it out, or add a card. Your changes save themselves. The selector "Stages | Graph" shows the dependencies of the draft before you create the cards. The checkbox and "Add a card" are only in "Stages".
 4. To get a better draft, write a comment on a card or on the plan, then click "Ask for changes". The new draft shows what changed.
 5. Click "Create … cards". Until then, the board does not change.
    To do plans one after the other, select the first plan in "Waits for". No agent starts a card of the second plan before the first plan is finished. With worktrees, the code of the first plan must also be merged. You can change this later on the page of the plan.

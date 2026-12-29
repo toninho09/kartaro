@@ -727,7 +727,7 @@ impl KartaroApp {
                 }
                 "guide" => this.open_view(Scope::Guide, cx),
                 "switcher" => this.open_switcher(window, cx),
-                "plan-page" => {
+                "plan-page" | "plan-page-graph" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone())
                         && let Some(plan) = this
                             .plans
@@ -737,6 +737,9 @@ impl KartaroApp {
                             .or_else(|| this.plans.iter().find(|p| p.project == key))
                     {
                         this.open_plan(plan.id, plan::PlanTab::Card, window, cx);
+                        if target == "plan-page-graph" {
+                            this.select_draft_mode(plan::DraftMode::Graph, cx);
+                        }
                     }
                 }
                 "plan-progress" | "plan-timeline" | "plan-graph" => {

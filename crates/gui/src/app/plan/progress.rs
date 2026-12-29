@@ -423,12 +423,14 @@ impl KartaroApp {
                 index,
                 column,
                 row,
-                icon: theme::status_icon(t.status, cx).xsmall().into_any_element(),
+                icon: Some(theme::status_icon(t.status, cx).xsmall().into_any_element()),
                 reference: t.reference.clone(),
                 mark: self.run_mark(t.id, cx),
                 title: crate::app::widgets::plain_title(&t.title),
                 note: Some(note),
                 chain,
+                selected: false,
+                skipped: false,
                 click,
             });
         }
