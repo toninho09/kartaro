@@ -232,7 +232,7 @@ pub(super) fn json(value: &impl serde::Serialize) -> Result<String, Error> {
 }
 
 /// The new cards of a draft, without their dependencies.
-fn new_tasks(items: &[PlanItem], status: Status) -> Result<Vec<NewTask>, Error> {
+pub(super) fn new_tasks(items: &[PlanItem], status: Status) -> Result<Vec<NewTask>, Error> {
     check_items(items)?;
     items
         .iter()
@@ -899,6 +899,7 @@ impl Service {
             .collect::<Result<Vec<_>, _>>()?;
         service_plan_review::cancel_review_runs(&tx, &plan, "the plan is archived")?;
         set_archived(&tx, &plan, Some(now()))?;
+        service_plan_change::cancel(&tx, id)?;
         for card in cards {
             let reference = load_task(&tx, card)?.reference;
             let up = TaskUpdate { status: Some(Status::Archived), ..Default::default() };

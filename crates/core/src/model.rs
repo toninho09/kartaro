@@ -307,7 +307,10 @@ pub struct Task {
     /// The subtasks: the finished count and the total (P-30). (0, 0) for a task with no subtasks.
     #[serde(skip)]
     pub children: (i64, i64),
-    /// `true` when a task in `waits_on`, a subtask or a plan in `waits_on_plans` is not finished.
+    /// Why a pending change to the plan holds the card.
+    #[serde(skip)]
+    pub plan_change_hold: Option<String>,
+    /// `true` when a dependency, subtask or pending plan change holds the card.
     pub waiting: bool,
     pub comments: i64,
     pub created_at: i64,

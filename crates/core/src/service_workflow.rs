@@ -549,7 +549,9 @@ fn candidates(
                 Some(id) => plan_busy(conn, id, &task, resume)?,
                 None => None,
             };
-            let blocked = if project.paused {
+            let blocked = if task.plan_change_hold.is_some() {
+                task.plan_change_hold.clone()
+            } else if project.paused {
                 Some("the project is paused".to_string())
             } else if !has_folder {
                 Some("link the repository folder first".into())
@@ -585,6 +587,7 @@ fn candidates(
             let at_limit = (resume.is_none() && count >= wf.max_runs) || card_budget.is_some();
             let held = (author && task.waiting && task.status == Status::Todo)
                 || at_limit
+                || task.plan_change_hold.is_some()
                 || plan_budget.is_some()
                 || (kind == RuleKind::Review && queued.contains(&task.id))
                 || plan_busy.is_some();

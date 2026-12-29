@@ -298,7 +298,8 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
                 moved.waits_on = open_refs(tx, ids)?;
                 moved.waiting = !moved.waits_on.is_empty()
                     || !moved.waits_on_plans.is_empty()
-                    || moved.children.0 < moved.children.1;
+                    || moved.children.0 < moved.children.1
+                    || moved.plan_change_hold.is_some();
             }
             check_agent_move(tx, &moved, me, status)?;
         }

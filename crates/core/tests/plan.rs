@@ -3,6 +3,7 @@
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
 
+use kartaro_core::config::Config;
 use kartaro_core::plan::{Change, can_wait, prompt, remove_item, stages, swap_items};
 use kartaro_core::plan_graph::PlanGraph;
 use kartaro_core::prompts::PromptKind;
@@ -1325,4 +1326,257 @@ fn the_plan_review_card_is_not_a_card_or_a_finished_card() {
     assert_eq!(progress[0].cards.len(), 1);
     assert!(progress[0].cards[0].as_ref().is_some());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn change_card(task: &Task, card: PlanChangeCard) -> PlanChangeOp {
+    PlanChangeOp::Change { reference: task.reference.clone(), card }
+}
+
+fn remove_card(task: &Task) -> PlanChangeOp {
+    PlanChangeOp::Remove { reference: task.reference.clone() }
+}
+
+fn create_card(title: &str) -> PlanChangeOp {
+    PlanChangeOp::Create { card: PlanChangeCard { title: title.into(), ..Default::default() } }
+}
+
+#[test]
+fn plan_change_applies_all_operations_and_keeps_positions() {
+    let mut s = setup();
+    let ana = member(&mut s, "Ana", "");
+    let (id, cards) = approved(&mut s, &["Remove", "Change", "Keep"]);
+    set_status(&mut s, &cards[1].reference, Status::Backlog);
+    s.update_task(
+        &Actor::Human,
+        &cards[1].reference,
+        TaskUpdate { waits_on: Some(vec![cards[0].reference.clone()]), ..Default::default() },
+    )
+    .unwrap();
+    let reviewers = CardReviewers { project: Some(vec![]), members: vec![] };
+    let ops = [
+        remove_card(&cards[0]),
+        change_card(
+            &cards[1],
+            PlanChangeCard {
+                title: "Changed".into(),
+                description: "New text".into(),
+                steps: vec!["Check it".into()],
+                tags: vec!["API".into()],
+                priority: Some(0),
+                waits_on: vec![PlanChangeDependency::New(1)],
+                member: Some(ana),
+                reviewers: Some(reviewers.clone()),
+            },
+        ),
+        PlanChangeOp::Create {
+            card: PlanChangeCard {
+                title: "New".into(),
+                waits_on: vec![PlanChangeDependency::Card(cards[2].reference.clone())],
+                ..Default::default()
+            },
+        },
+    ];
+    let sent = s.propose_plan_change(&agent(), id, None, "Update the design", &ops).unwrap();
+    assert_eq!(sent.before[&cards[0].reference].title, "Remove");
+    assert_eq!(sent.before[&cards[1].reference].title, "Change");
+    assert_eq!(s.plan_change(id).unwrap().unwrap(), sent);
+    assert_eq!(s.task(&cards[0].reference).unwrap().status, Status::Todo);
+    assert!(s.task("api#4").is_err());
+    s.approve_plan_change(&Actor::Human, id, sent.revision, "Use this design").unwrap();
+    let removed = s.task(&cards[0].reference).unwrap();
+    assert_eq!((removed.status, removed.plan), (Status::Archived, None));
+    let changed = s.task(&cards[1].reference).unwrap();
+    assert_eq!(
+        (changed.status, changed.title.as_str(), changed.description.as_str()),
+        (Status::Backlog, "Changed", "New text")
+    );
+    assert_eq!(changed.steps, [Step { text: "Check it".into(), done: false }]);
+    assert_eq!(changed.tags, ["api"]);
+    assert_eq!(changed.priority, Some(0));
+    assert_eq!(changed.waits_on, ["api#4"]);
+    assert_eq!(changed.agent.unwrap().member, Some(ana));
+    assert_eq!(changed.reviewers, Some(reviewers));
+    assert_eq!(s.task("api#4").unwrap().waits_on, [cards[2].reference.clone()]);
+    let plan = s.plan(id).unwrap();
+    assert_eq!(plan.state, PlanState::Approved);
+    assert_eq!(plan.items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["Changed", "Keep", "New"]);
+    assert_eq!(plan.items[0].waits_on, [3]);
+    assert_eq!(plan.items[2].waits_on, [2]);
+    let detail = s.task_detail(&cards[2].reference).unwrap();
+    assert_eq!(detail.plan.unwrap().position, 2);
+    let answered = s.plan_change(id).unwrap().unwrap();
+    assert_eq!(answered.state, PlanChangeState::Approved);
+    assert_eq!(answered.comment, "Use this design");
+}
+
+#[test]
+fn plan_change_holds_affected_cards_until_refusal() {
+    let mut s = setup();
+    s.link_repo("api", "https://example.com/example/api", Some(std::path::Path::new("/"))).unwrap();
+    let mut wf = s.workflow("api").unwrap();
+    wf.work.enabled = true;
+    wf.work.choice = AgentChoice::of("claude");
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let (id, cards) = approved(&mut s, &["Remove", "Change", "Keep"]);
+    let [a, b, c] = cards.as_slice() else { panic!("expected three cards") };
+    let prior = s.run_candidates("api").unwrap();
+    let ops = [remove_card(a), change_card(b, PlanChangeCard { title: "New title".into(), ..Default::default() })];
+    let sent = s.propose_plan_change(&agent(), id, None, "Change it", &ops).unwrap();
+    let candidates = s.run_candidates("api").unwrap();
+    for card in [a, b] {
+        let held = candidates.iter().find(|c| c.task_id == card.id).unwrap();
+        assert!(held.held && held.blocked.as_deref().unwrap().contains("Change it"));
+        let task = s.task(&card.reference).unwrap();
+        assert!(task.waiting && task.plan_change_hold.unwrap().contains("Change it"));
+    }
+    assert!(s.claim_run(&prior[0], &Config::default()).unwrap().is_none());
+    assert!(candidates.iter().find(|r| r.task_id == c.id).unwrap().blocked.is_none());
+    let claimed = s.next_task("one", c.project_id, "").unwrap().unwrap();
+    assert_eq!(claimed.id, c.id);
+    assert!(s.next_task("one", c.project_id, "").unwrap().is_none());
+    s.refuse_plan_change(&Actor::Human, id, sent.revision, "Keep this design").unwrap();
+    let task = s.task(&a.reference).unwrap();
+    assert!(!task.waiting && task.plan_change_hold.is_none());
+    assert!(s.next_task("one", c.project_id, "").unwrap().is_some());
+}
+
+#[test]
+fn plan_change_rejects_started_cards_even_after_they_return_to_todo() {
+    let mut s = setup();
+    let (id, cards) = approved(&mut s, &["Started", "New"]);
+    let started = s.next_task("worker", cards[0].project_id, "").unwrap().unwrap();
+    let ops = [remove_card(&started)];
+    for status in [Status::Review, Status::Todo] {
+        set_status(&mut s, &started.reference, status);
+        let err = s.propose_plan_change(&agent(), id, None, "Change it", &ops).unwrap_err();
+        assert!(err.to_string().contains(&started.reference), "{err}");
+    }
+    assert!(s.plan_change(id).unwrap().is_none());
+    let untouched = &cards[1].reference;
+    set_status(&mut s, untouched, Status::Doing);
+    set_status(&mut s, untouched, Status::Todo);
+    assert!(s.propose_plan_change(&agent(), id, None, "Change it", &[remove_card(&cards[1])]).is_ok());
+}
+
+#[test]
+fn plan_change_checks_the_final_dependencies_on_submit_and_approval() {
+    let mut s = setup();
+    let (id, cards) = approved(&mut s, &["A", "B"]);
+    let depend = |ref_: &str| PlanChangeCard {
+        title: "Updated".into(),
+        waits_on: vec![PlanChangeDependency::Card(ref_.into())],
+        ..Default::default()
+    };
+    let ops =
+        [change_card(&cards[0], depend(&cards[1].reference)), change_card(&cards[1], depend(&cards[0].reference))];
+    let err = s.propose_plan_change(&agent(), id, None, "Cycle", &ops).unwrap_err().to_string();
+    assert!(err.contains("cycle") || err.contains("already waits on"), "{err}");
+    let external = s
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: "External".into(), waits_on: vec![cards[0].reference.clone()], ..Default::default() },
+        )
+        .unwrap();
+    let ops = [remove_card(&cards[0]), create_card("New")];
+    let err = s.propose_plan_change(&agent(), id, None, "Remove A", &ops).unwrap_err().to_string();
+    assert!(err.contains(&external.reference) && err.contains(&cards[0].reference), "{err}");
+    assert!(s.task("api#4").is_err());
+    set_status(&mut s, &external.reference, Status::Done);
+    let sent = s.propose_plan_change(&agent(), id, None, "Remove A", &ops).unwrap();
+    set_status(&mut s, &external.reference, Status::Todo);
+    assert!(s.approve_plan_change(&Actor::Human, id, sent.revision, "OK").is_err());
+    assert_eq!(s.plan_change(id).unwrap().unwrap().state, PlanChangeState::Pending);
+    assert_eq!(s.task(&cards[0].reference).unwrap().status, Status::Todo);
+    assert!(s.task("api#4").is_err());
+}
+
+#[test]
+fn plan_change_cannot_overwrite_a_human_edit_or_start() {
+    let mut s = setup();
+    let (id, cards) = approved(&mut s, &["A", "B"]);
+    for task in &cards {
+        let ops = [remove_card(task), create_card("New")];
+        let sent = s.propose_plan_change(&agent(), id, None, "Change it", &ops).unwrap();
+        if task.id == cards[0].id {
+            s.update_task(
+                &Actor::Human,
+                &task.reference,
+                TaskUpdate { description: Some("Human edit".into()), ..Default::default() },
+            )
+            .unwrap();
+        } else {
+            set_status(&mut s, &task.reference, Status::Doing);
+        }
+        let err = s.approve_plan_change(&Actor::Human, id, sent.revision, "OK").unwrap_err().to_string();
+        assert!(err.contains(&task.reference), "{err}");
+        assert!(s.task("api#3").is_err());
+    }
+}
+
+#[test]
+fn plan_change_checks_author_source_revision_and_human_decision() {
+    let mut s = setup();
+    let (id, cards) = approved(&mut s, &["Source 1", "Source 2", "Target"]);
+    let worker = Actor::agent("worker").unwrap();
+    let source = |i: usize| Some(cards[i].reference.as_str());
+    let ops = [remove_card(&cards[2])];
+    let send = |s: &mut Service, actor: &Actor, source| s.propose_plan_change(actor, id, source, "Change it", &ops);
+    assert!(send(&mut s, &Actor::Human, None).is_err());
+    assert!(send(&mut s, &worker, None).is_err());
+    assert!(send(&mut s, &worker, source(0)).is_err());
+    for card in &cards[..2] {
+        let claimed = s.next_task(worker.name(), card.project_id, "").unwrap().unwrap();
+        assert_eq!(claimed.id, card.id);
+    }
+    assert!(send(&mut s, &agent(), source(0)).is_err());
+    let first = send(&mut s, &worker, source(0)).unwrap();
+    assert!(send(&mut s, &worker, source(1)).is_err());
+    assert!(send(&mut s, &agent(), None).is_err());
+    let second = send(&mut s, &worker, source(0)).unwrap();
+    assert_eq!(second.revision, first.revision + 1);
+    assert!(s.approve_plan_change(&Actor::Human, id, first.revision, "Old").is_err());
+    assert!(s.approve_plan_change(&worker, id, second.revision, "No").is_err());
+    assert!(s.refuse_plan_change(&worker, id, second.revision, "No").is_err());
+    s.refuse_plan_change(&Actor::Human, id, second.revision, "Keep the target").unwrap();
+    let err = send(&mut s, &worker, source(0)).unwrap_err().to_string();
+    assert!(err.contains("Keep the target"), "{err}");
+    assert!(send(&mut s, &worker, source(1)).is_ok());
+    assert!(send(&mut s, &worker, source(0)).unwrap_err().to_string().contains("Keep the target"));
+}
+
+#[test]
+fn plan_change_holds_the_merge_and_archive_cancels_it() {
+    let (mut s, dir) = setup_file("change-merge");
+    let (id, cards) = approved(&mut s, &["A"]);
+    set_status(&mut s, &cards[0].reference, Status::Done);
+    let db = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    db.execute(
+        "INSERT INTO plan_merges (plan_id, target, kind, message, branch_commit, approved_by, created_at)
+         VALUES (?1, 'main', 'merge', 'Merge the plan', 'abc', 'reviewer', 1)",
+        [id],
+    )
+    .unwrap();
+    let queued = || {
+        db.query_row("SELECT EXISTS (SELECT 1 FROM plan_merges WHERE plan_id = ?1)", [id], |r| r.get::<_, bool>(0))
+            .unwrap()
+    };
+    let ops = [create_card("New")];
+    let sent = s.propose_plan_change(&agent(), id, None, "Do not merge yet", &ops).unwrap();
+    assert!(s.can_merge_plan(id).unwrap_err().to_string().contains("pending change proposal"));
+    s.refuse_plan_change(&Actor::Human, id, sent.revision, "Merge now").unwrap();
+    assert!(s.can_merge_plan(id).unwrap_err().to_string().contains("has no branch"));
+    assert!(queued());
+    let sent = s.propose_plan_change(&agent(), id, None, "Change it", &ops).unwrap();
+    s.approve_plan_change(&Actor::Human, id, sent.revision, "OK").unwrap();
+    assert!(!queued());
+    s.propose_plan_change(&agent(), id, None, "Another change", &ops).unwrap();
+    s.archive_plan(&Actor::Human, id).unwrap();
+    assert_eq!(s.plan_change(id).unwrap().unwrap().state, PlanChangeState::Cancelled);
+    assert!(s.propose_plan_change(&agent(), id, None, "Change it", &ops).unwrap_err().to_string().contains("archived"));
+    s.unarchive_plan(&Actor::Human, id).unwrap();
+    assert_eq!(s.plan_change(id).unwrap().unwrap().state, PlanChangeState::Cancelled);
+    drop(db);
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
 }

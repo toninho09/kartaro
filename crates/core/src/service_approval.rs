@@ -218,7 +218,7 @@ impl Service {
     }
 
     pub(crate) fn plan_still_queued(&self, q: &PlanMerge) -> Result<bool, Error> {
-        Ok(load_plan_merges(&self.conn)?.contains(q))
+        Ok(!service_plan_change::pending(&self.conn, q.plan_id)? && load_plan_merges(&self.conn)?.contains(q))
     }
 
     /// The branch of the plan does not fit the target: a new card fixes it. After `MAX_PLAN_FIXES` cards, the

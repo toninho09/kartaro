@@ -841,6 +841,40 @@ ALTER TABLE runs ADD COLUMN escalation INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE plans ADD COLUMN cost_limit_cents INTEGER CHECK (cost_limit_cents > 0);
 ALTER TABLE plans ADD COLUMN token_limit INTEGER CHECK (token_limit > 0);
 "#,
+    // 81: changes to approved plans (P-c148).
+    r#"
+CREATE TABLE plan_changes (
+    plan_id INTEGER PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    author TEXT NOT NULL,
+    source_id INTEGER,
+    source TEXT,
+    reason TEXT NOT NULL,
+    operations TEXT NOT NULL,
+    before TEXT NOT NULL,
+    state TEXT NOT NULL,
+    comment TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE plan_change_cards (
+    plan_id INTEGER NOT NULL REFERENCES plan_changes(plan_id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL,
+    reference TEXT NOT NULL,
+    stale INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (task_id, plan_id)
+);
+CREATE INDEX plan_change_cards_plan ON plan_change_cards(plan_id);
+CREATE TABLE plan_change_refusals (
+    plan_id INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    comment TEXT NOT NULL,
+    PRIMARY KEY (plan_id, task_id)
+);
+CREATE TRIGGER plan_change_card_stale AFTER INSERT ON events
+WHEN NEW.kind IN ('task.updated', 'task.moved', 'task.deleted', 'attachment.added', 'attachment.deleted')
+BEGIN
+    UPDATE plan_change_cards SET stale = 1 WHERE task_id = NEW.task_id;
+END;
+"#,
 ];
 
 /// The version of the schema that this program writes.

@@ -90,6 +90,10 @@ pub mod notice {
         (format!("The plan for {project} is ready"), format!("{cards} cards to review"))
     }
 
+    pub fn plan_change_title(project: &str, plan: i64) -> String {
+        format!("{project}: Change to plan #{plan}")
+    }
+
     pub fn plan_failed_title(project: &str) -> String {
         format!("The planning for {project} failed")
     }

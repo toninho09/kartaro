@@ -219,6 +219,15 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 - `archived` is a finished status. Thus a card outside the plan that waits on a card of an archived plan can start. The workflow cancels a review run of a moved card. It does not stop the process of an author that already works.
 - Unarchive brings back only the plan. The cards stay in `archived`, because Kartaro does not keep their old statuses.
 - `project_plans` also returns the archived plans.
+- **Changes to an approved plan** (P-c148). The planner or the agent that owns a card in `doing` in the plan can send a proposal.
+  - A proposal has a reason and operations to change, remove or create cards. A change supplies all editable fields. A dependency uses the reference of an existing card or the position among new cards, from 1.
+  - Only cards in `backlog` or `todo` that did not start can change or leave. A card that returned from review cannot change or leave.
+  - One proposal waits per plan. Only the same agent name and source card can replace it. A replacement increases the revision.
+  - Affected cards show the reason for the hold. The dispatcher and `next_task` skip them. Other cards continue. The plan merge waits.
+  - Only the human can approve or refuse a revision. The answer has a comment. Approval checks all operations again and applies them in one transaction. If an affected card changed or started after submission, the error names the card.
+  - Approval moves removed cards to `archived` and takes them out of the plan. No open card can still depend on a removed card. New cards start in `todo`. Approval invalidates the current approval of the final merge, as adding a card does.
+  - Refusal releases the cards. The source card cannot send a new proposal until the human asks again. The error gives the refusal comment. A different source card can still send a proposal.
+  - The plan stays `approved`. Archiving cancels a pending proposal. An archived plan does not accept a proposal.
 - **Plan budget** (P-c145). Only the human can set or clear the cost and token limits with `Service::set_plan_budget`. Set them on a draft or an approved plan that is not archived. There is no project default. An empty limit does not stop runs. During approval, `Service::approve_plan_with_budget` saves the limits in the same transaction as the cards.
 - The budget uses the same totals as plan progress: the planner and all plan cards. The final review card does not count. The cost limit counts only known cost. The token limit counts input and output tokens.
 - **A plan waits for other plans** (P-85). The table `plan_deps` has the plans that the human selected with `set_plan_waits`, for a draft or an approved plan. No agent starts a card of the plan before all those plans finish: the cards wait as with `waits_on` (rule 6).
