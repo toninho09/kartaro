@@ -64,6 +64,8 @@ A card in `review` with a branch of the workflow can merge when a human approves
 
 **Plan with many agents** (P-152). With worktrees, a plan with many agents has one branch for all its cards: `kartaro/<key>-plan<id>`. Each card keeps its own worktree and branch `kartaro/<key>-<number>`, which starts at the branch of the plan.
 
+- New plans with many agents in a project with worktrees use this flow by default. `Service::approve_plan` sets `plans.shared_branch = 1` in the transaction of the approval, before it checks the dependencies for cycles. A plan with one agent, a plan in a project without worktrees, and a plan that was approved before this change keep `plans.shared_branch = 0` and use the old flow (P-73).
+
 - The branch of the plan can take the code of the base branch (P-153). `Service::update_plan_branch` makes one merge commit of the base branch into the branch of the plan in the repository folder, with `merge::merge` (P-149). It does not run the check command. A conflict or an error leaves the branch as it was.
 
 **Final review of the plan** (P-154). A shared-branch plan (`plans.shared_branch = 1`) with many agents gets one final review by agents before its automatic merge.
@@ -78,7 +80,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - When a card of the plan depends on a card out of the plan and the base branch is not in the branch of the plan (P-73), the dispatcher (`dispatch::start_project`) calls the update before it starts the card. A conflict keeps the card waiting. The cause text is `merge <base> into <branch> first: <files>`, with the sorted conflict files. The dispatcher saves `conflict_base`, `conflict_branch` and `conflict_files` in `plans`. It does not try the update again while those commits do not change. An update with no conflict clears them. The update records `plan.changed`.
 - A human can update the branch with `update_plan_branch`. An agent gets `agents cannot update the plan branch`. The other errors are `plan <n> has no branch`, `the branch <b> is already in <base>`, and `the branch <b> already has the code of <base>`. The function returns `PlanUpdate`: the branch, the base, the commit, `new_commit`, and the conflict files. A conflict returns the files and does not change the branch.
 - The update takes the merge queue lock of the project (`merge-<key>`). When the queue works, the automatic update waits and the card stays blocked; a human request gives `a merge of <key> works already`.
-- A plan with one agent keeps the old flow and has no branch to update.
+- A plan with one agent keeps the old flow and has no branch to update. A plan that was approved before this change also keeps the old flow.
 
 - The approval of a card of the plan puts it in the merge queue with `queue_plan_card` (P-67). The target is the branch of the plan, the type is a merge commit, the message is the message of the card, and the branch of the card is deleted. The human does not select the target or the type. The approval has the commit that the human saw.
 - In an automatic project (P-84), the approval of a reviewer agent uses the same target and type (`approve_cards`). The merge does not change the last target and type of the project (`merge_prefs`).

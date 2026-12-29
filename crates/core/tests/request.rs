@@ -643,10 +643,6 @@ fn a_card_of_a_plan_with_many_agents_merges_into_the_plan_branch() {
     let items = ["p", "q"].map(|title| PlanItem { title: title.into(), ..Default::default() });
     b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
     b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
-    rusqlite::Connection::open(b.dir.join("kartaro.db"))
-        .unwrap()
-        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
-        .unwrap();
     let run = b.d.tick(&mut b.s, &Config::default()).started.remove(0).0;
     commit(Path::new(run.folder.as_ref().unwrap()), "p", "x\n");
     b.s.end_run(run.id, "").unwrap();
@@ -672,10 +668,6 @@ fn a_plan_with_many_agents_has_one_request() {
     let items = ["p"].map(|title| PlanItem { title: title.into(), ..Default::default() });
     b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
     b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
-    rusqlite::Connection::open(b.dir.join("kartaro.db"))
-        .unwrap()
-        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
-        .unwrap();
     let run = b.d.tick(&mut b.s, &Config::default()).started.remove(0).0;
     commit(Path::new(run.folder.as_ref().unwrap()), "p", "x\n");
     b.s.end_run(run.id, "").unwrap();

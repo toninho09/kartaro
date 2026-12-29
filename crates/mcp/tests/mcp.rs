@@ -893,14 +893,12 @@ async fn update_task_sends_code_for_review() {
     assert!(out.contains(&line), "{out}");
 
     // A code round with the branch of a card and the plan branch as base shows only the card (P-149).
+    let wf = Workflow { concurrency: kartaro_core::Concurrency::Worktree, ..svc.workflow("api").unwrap() };
+    svc.set_workflow(&Actor::Human, "api", wf).unwrap();
     let plan = svc.start_plan(&Actor::Human, "api", "Plan", AgentChoice::of("claude")).unwrap();
     let items = [kartaro_core::PlanItem { title: "Card".into(), ..Default::default() }];
     svc.propose_plan(&Actor::Agent("claude".into()), plan.id, None, &items).unwrap();
     svc.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
-    rusqlite::Connection::open(&db)
-        .unwrap()
-        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [plan.id])
-        .unwrap();
     let plan_branch = format!("kartaro/api-plan{}", plan.id);
     git(&repo, &["branch", &plan_branch, "main"]);
     git(&repo, &["checkout", "-q", &plan_branch]);
@@ -1248,11 +1246,11 @@ async fn propose_plan_sends_a_draft() {
     assert!(data["task"]["plan"]["message"].as_str().unwrap().contains("the commits of this task"));
 
     // A plan with a shared branch has a destination branch for its cards (P-149).
+    let wf = Workflow { concurrency: kartaro_core::Concurrency::Worktree, ..svc.workflow("api").unwrap() };
+    svc.set_workflow(&Actor::Human, "api", wf).unwrap();
     let shared = svc.start_plan(&Actor::Human, "api", "Shared", AgentChoice::of("claude")).unwrap();
     svc.propose_plan(&Actor::Agent("claude".into()), shared.id, None, &items).unwrap();
     let shared_card = svc.approve_plan(&Actor::Human, shared.id, "", &items, Status::Todo, false).unwrap().remove(0);
-    let conn = rusqlite::Connection::open(&db).unwrap();
-    conn.execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [shared.id]).unwrap();
     let (_, out, data) = call_full(&client, "get_task", json!({"id": shared_card.reference})).await;
     let branch = format!("kartaro/api-plan{}", shared.id);
     assert!(
@@ -1275,6 +1273,7 @@ async fn propose_plan_sends_a_draft() {
     let review = svc
         .create_task(&Actor::Human, "api", NewTask { title: "Review the plan".into(), ..Default::default() })
         .unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute(
         "UPDATE tasks SET plan_id = ?1, plan_item = NULL, plan_review = 1 WHERE id = ?2",
         rusqlite::params![shared.id, review.id],

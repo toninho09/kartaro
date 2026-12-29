@@ -633,10 +633,15 @@ fn head(dir: &Path, reference: &str) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-/// A project in worktrees, with `main` as base, one run at a time, and a plan of many agents with
-/// `items`. `shared`: the cards of the plan share one branch (P-152). The last task of the plan turns
-/// the column on in `approve_plan`. The tests turn it on here.
+/// A project in worktrees, with `main` as base, one run at a time, and a plan with `items`. `shared`:
+/// the plan has many agents and shares one branch (P-152). `false`: one agent.
 fn plan_project(dir: &Path, repo: &Path, items: &[PlanItem], shared: bool) -> Service {
+    plan_project_with(dir, repo, items, !shared, false)
+}
+
+/// A project as `plan_project`. `same_agent`: one agent does all the cards. `legacy`: the plan keeps
+/// the old flow with the column off, as a plan approved before the new flow.
+fn plan_project_with(dir: &Path, repo: &Path, items: &[PlanItem], same_agent: bool, legacy: bool) -> Service {
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
     s.link_repo("api", &format!("path:{}", repo.display()), Some(repo)).unwrap();
@@ -644,11 +649,11 @@ fn plan_project(dir: &Path, repo: &Path, items: &[PlanItem], shared: bool) -> Se
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
     let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("pi")).unwrap().id;
     s.propose_plan(&agent("pi"), id, None, items).unwrap();
-    s.approve_plan(&Actor::Human, id, "", items, Status::Todo, false).unwrap();
-    if shared {
+    s.approve_plan(&Actor::Human, id, "", items, Status::Todo, same_agent).unwrap();
+    if legacy {
         rusqlite::Connection::open(dir.join("kartaro.db"))
             .unwrap()
-            .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+            .execute("UPDATE plans SET shared_branch = 0 WHERE id = ?1", [id])
             .unwrap();
     }
     s
@@ -1096,7 +1101,7 @@ fn a_card_of_the_plan_stays_the_next_card_with_no_base_branch() {
 fn a_plan_with_no_shared_branch_keeps_the_old_flow() {
     let dir = temp("plan-no-branch");
     let repo = repo_in(&dir);
-    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), false);
+    let mut s = plan_project_with(&dir, &repo, &items(&["a", "b"]), false, true);
     let started = tick(&dir, &mut s);
     assert_eq!(started.len(), 1);
     assert_eq!(s.run(started[0].id).unwrap().branch.as_deref(), Some("kartaro/api-1"));
