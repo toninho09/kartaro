@@ -9,6 +9,8 @@ Items marked **Decision** need an answer from the project owner before work star
 
 Open items of the repository reviews of 2026-12-19, 2026-12-20 and 2026-12-21.
 
+- Cost of the review on real cards (kartaro#151): measure the share of the reviews in the cost of the cards, after 10 real cards with the new version. Compare it with the 60% that the real board had on 2026-12-29. The test cards of kartaro#151 are too small for this. **not verified**.
+- Full workflow with a real CLI (kartaro#151, 2026-12-29): tested with Pi 1.12.0 and `zai/glm-5.3-flash`, headless, with worktrees. The steps of the human used `Service` and the CLI, not the board. Not tested: other CLIs, terminal and ACP modes, the clicks in the board, and the short second review on a branch with many files (P-c141). **not verified**.
 - Extra board windows (G-158): open them again at the next start. Show the terminals of the main window in the "Agents" view and in "Waiting for me" of an extra window. Test them on macOS: hide the main window while an extra window is open. **missing**.
 - Show `propose_plan` and `review_task` only to the agents that Kartaro starts for them (about 500 tokens). First test if each agent CLI gives its environment to the MCP server. **Decision**.
 - Structured content (M-29): test it with Gemini CLI, OpenCode, Pi and Cursor CLI. `get_task` is verified with Claude Code and Codex 0.179.0, and `list_tasks` with the code mode of Codex. `ask_human` and the memory are verified only with the `rmcp` client.
