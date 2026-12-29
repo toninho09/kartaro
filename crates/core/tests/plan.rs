@@ -790,6 +790,69 @@ fn a_plan_in_the_base_branch_does_not_wait_until_new_work() {
 }
 
 #[test]
+fn reopening_an_archived_card_of_a_shared_plan_cannot_close_a_cycle() {
+    let (mut s, dir) = setup_file("shared-reopen-archived");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "c"]);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &cards[1].reference, waits(&x.reference)).unwrap();
+    set_status(&mut s, &cards[1].reference, Status::Archived);
+    set_status(&mut s, &cards[0].reference, Status::Done);
+    let done_at = s.task(&cards[0].reference).unwrap().status_at;
+    insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
+    s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
+    // The plan is in the base branch. A reopen makes new work and includes the reopened card.
+    let err = s
+        .update_task(
+            &Actor::Human,
+            &cards[1].reference,
+            TaskUpdate { status: Some(Status::Todo), ..Default::default() },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(&cards[1].reference) && err.contains(&x.reference), "{err}");
+    assert!(err.contains(&format!("plan {plan}")), "{err}");
+    assert_eq!(s.task(&cards[1].reference).unwrap().status, Status::Archived);
+    assert_eq!(s.task(&x.reference).unwrap().waits_on.len(), 1);
+}
+
+#[test]
+fn reopening_a_card_with_a_subtask_cannot_close_a_cycle() {
+    let (mut s, dir) = setup_file("shared-reopen-subtask");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a"]);
+    set_status(&mut s, &cards[0].reference, Status::Done);
+    let done_at = s.task(&cards[0].reference).unwrap().status_at;
+    insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
+    let sub = s
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask {
+                title: "sub".into(),
+                parent: Some(cards[0].reference.clone()),
+                waits_on: vec![x.reference.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    // A card waits on its subtask: a reopen makes new work and closes the cycle.
+    let err = s
+        .update_task(
+            &Actor::Human,
+            &cards[0].reference,
+            TaskUpdate { status: Some(Status::Todo), ..Default::default() },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(&cards[0].reference) && err.contains(&sub.reference), "{err}");
+    assert!(err.contains(&x.reference) && err.contains(&format!("plan {plan}")), "{err}");
+    assert_eq!(s.task(&cards[0].reference).unwrap().status, Status::Done);
+}
+
+#[test]
 fn adding_a_card_to_a_plan_cannot_close_a_cycle() {
     let (mut s, dir) = setup_file("shared-add-card");
     let (plan, cards) = shared_plan(&mut s, &dir, &["a"]);

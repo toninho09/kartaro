@@ -318,11 +318,22 @@ struct Waits<'a> {
     conn: &'a Connection,
     in_base: HashMap<i64, bool>,
     forced_open_plan: Option<i64>,
+    open_card: Option<i64>,
 }
 
 impl<'a> Waits<'a> {
-    fn new(conn: &'a Connection, forced_open_plan: Option<i64>) -> Self {
-        Waits { conn, in_base: HashMap::new(), forced_open_plan }
+    fn new(conn: &'a Connection, forced_open_plan: Option<i64>, open_card: Option<i64>) -> Self {
+        Waits { conn, in_base: HashMap::new(), forced_open_plan, open_card }
+    }
+
+    /// The non-archived cards of a shared-branch plan. When a write reopens a card, the card counts
+    /// before the write too.
+    fn shared_plan_cards(&self, plan_id: i64) -> Result<Vec<i64>, Error> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT id FROM tasks WHERE plan_id = ?1 AND (status <> 'archived' OR id = ?2)")?;
+        let rows = stmt.query_map([plan_id, self.open_card.unwrap_or(0)], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// `true` when `plan_id` is a shared-branch plan that is in the base branch and has no new work.
@@ -382,9 +393,11 @@ impl<'a> Waits<'a> {
             if self.plan_in_base(plan)? {
                 return Ok(Vec::new());
             }
-            let cards: Vec<i64> =
-                column(self.conn, "SELECT id FROM tasks WHERE plan_id = ?1 AND status <> 'archived'", plan)?;
-            return Ok(cards.into_iter().map(|id| WaitEdge { node: id, shared: Some(plan) }).collect());
+            return Ok(self
+                .shared_plan_cards(plan)?
+                .into_iter()
+                .map(|id| WaitEdge { node: id, shared: Some(plan) })
+                .collect());
         }
         Ok(vec![WaitEdge { node: dep_id, shared: None }])
     }
@@ -411,7 +424,7 @@ impl<'a> Waits<'a> {
                 return Ok(Vec::new());
             }
             let cards: Vec<i64> = if self.plan_is_shared(plan_id)? {
-                column(self.conn, "SELECT id FROM tasks WHERE plan_id = ?1 AND status <> 'archived'", plan_id)?
+                self.shared_plan_cards(plan_id)?
             } else {
                 column(self.conn, "SELECT id FROM tasks WHERE plan_id = ?1", plan_id)?
             };
@@ -487,14 +500,16 @@ fn cycle(
     {
         return Ok(Some(format!("{} already waits on {reference}", load_task(conn, id)?.reference)));
     }
-    let forced_open_plan = if open_plan {
-        conn.query_row("SELECT plan_id FROM tasks WHERE id = ?1", [task_id], |r| r.get::<_, Option<i64>>(0))
+    let (forced_open_plan, open_card) = if open_plan {
+        let plan = conn
+            .query_row("SELECT plan_id FROM tasks WHERE id = ?1", [task_id], |r| r.get::<_, Option<i64>>(0))
             .optional()?
-            .flatten()
+            .flatten();
+        (plan, Some(task_id))
     } else {
-        None
+        (None, None)
     };
-    let mut waits = Waits::new(conn, forced_open_plan);
+    let mut waits = Waits::new(conn, forced_open_plan, open_card);
     let mut initial = Vec::new();
     for dep in waits_on {
         initial.extend(waits.expand_dep(task_id, *dep)?);
@@ -502,6 +517,8 @@ fn cycle(
     if let Some(plan) = waits.task_plan(task_id)? {
         initial.extend(waits.plan_wait_edges(plan)?);
     }
+    let subs: Vec<i64> = column(conn, "SELECT id FROM tasks WHERE parent_id = ?1", task_id)?;
+    initial.extend(subs.into_iter().map(|id| WaitEdge { node: id, shared: None }));
     let mut queue: VecDeque<Route> = VecDeque::new();
     let mut seen: HashSet<i64> = HashSet::new();
     for edge in initial {

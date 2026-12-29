@@ -101,7 +101,7 @@ struct ReachInfo {
 fn plan_reaches(conn: &Connection, from: i64, to: i64) -> Result<Option<ReachInfo>, Error> {
     let mut goals: HashSet<i64> = column(conn, "SELECT id FROM tasks WHERE plan_id = ?1", to)?.into_iter().collect();
     goals.insert(-to);
-    let mut waits = Waits::new(conn, None);
+    let mut waits = Waits::new(conn, None, None);
     let mut seen = HashSet::from([-from]);
     let mut queue = VecDeque::from([Route { node: -from, cards: Vec::new(), plans: vec![from], shared: false }]);
     while let Some(route) = queue.pop_front() {
