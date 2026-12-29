@@ -65,6 +65,12 @@ impl KartaroApp {
         cx.notify();
     }
 
+    /// Marks or unmarks a favorite model of the CLI `bin`, and saves `config.toml`.
+    pub(super) fn set_favorite_model(&mut self, bin: &str, model: &str, on: bool, cx: &mut Context<Self>) {
+        self.config.set_favorite_model(bin, model, on);
+        self.save_config(cx);
+    }
+
     /// Sets how much of the work of the agents the conversations show (G-161).
     pub(super) fn set_talk_detail(&mut self, detail: TalkDetail, cx: &mut Context<Self>) {
         self.config.gui.talk_detail = detail;
