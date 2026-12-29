@@ -39,6 +39,36 @@ pub(in crate::app) struct GraphState {
     pub hovered: Option<usize>,
 }
 
+impl GraphState {
+    /// Scrolls so that the node at `column` and `row` is visible.
+    pub(super) fn scroll_to_node(&self, column: usize, row: usize) {
+        let (x, y) = node_origin(column, row);
+        let bounds = self.scroll.bounds();
+        let (view_w, view_h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        if view_w <= 0. || view_h <= 0. {
+            return;
+        }
+        let offset = self.scroll.offset();
+        let max = self.scroll.max_offset();
+        let margin = 8.;
+        let mut ox = f32::from(offset.x);
+        let mut oy = f32::from(offset.y);
+        if x + ox - margin < 0. {
+            ox = -(x - margin);
+        } else if x + NODE_W + ox + margin > view_w {
+            ox = view_w - (x + NODE_W) - margin;
+        }
+        if y + oy - margin < 0. {
+            oy = -(y - margin);
+        } else if y + NODE_H + oy + margin > view_h {
+            oy = view_h - (y + NODE_H) - margin;
+        }
+        let ox = ox.clamp(-f32::from(max.x), 0.);
+        let oy = oy.clamp(-f32::from(max.y), 0.);
+        self.scroll.set_offset(gpui::point(px(ox), px(oy)));
+    }
+}
+
 /// A node of a graph. The caller prepares its content and its action.
 pub(in crate::app) struct GraphNode {
     /// The index of the node in the graph. The lines use the same index.
@@ -48,10 +78,10 @@ pub(in crate::app) struct GraphNode {
     /// The row in the column, from 0.
     pub row: usize,
     /// The status icon of the first line.
-    pub icon: AnyElement,
-    /// The reference of the card.
+    pub icon: Option<AnyElement>,
+    /// The reference of the card, or its position in a draft.
     pub reference: String,
-    /// The mark of the executing agent.
+    /// The mark of the executing agent, or a badge, after the reference.
     pub mark: Option<AnyElement>,
     /// The title, on one line.
     pub title: String,
@@ -59,6 +89,10 @@ pub(in crate::app) struct GraphNode {
     pub note: Option<AnyElement>,
     /// The indexes of the nodes in the full chain of this node, with this node.
     pub chain: Vec<usize>,
+    /// `true` when the node is selected.
+    pub selected: bool,
+    /// `true` when the card is left out of the draft. Its title has a line through it.
+    pub skipped: bool,
     /// The action of a click on the node.
     pub click: Click,
 }
@@ -179,10 +213,19 @@ impl KartaroApp {
                 }
             });
             let accent = theme::hex(theme::ACCENT);
+            let selected = node.selected;
+            let skipped = node.skipped;
+            let opacity = if dim {
+                0.3
+            } else if skipped {
+                0.5
+            } else {
+                1.
+            };
             let content = v_flex()
                 .size_full()
                 .gap_1()
-                .when(dim, |d| d.opacity(0.3))
+                .opacity(opacity)
                 .child(
                     h_flex()
                         .flex_none()
@@ -190,7 +233,7 @@ impl KartaroApp {
                         .gap_1p5()
                         .text_xs()
                         .text_color(theme.muted_foreground)
-                        .child(node.icon)
+                        .children(node.icon)
                         .child(node.reference)
                         .children(node.mark),
                 )
@@ -201,6 +244,7 @@ impl KartaroApp {
                         .font_weight(FontWeight::MEDIUM)
                         .line_clamp(1)
                         .text_ellipsis()
+                        .when(skipped, |d| d.line_through())
                         .child(node.title.clone()),
                 )
                 .children(node.note);
@@ -214,7 +258,7 @@ impl KartaroApp {
                 .p_2p5()
                 .rounded(theme.radius)
                 .border_1()
-                .border_color(theme.border)
+                .border_color(if selected { accent } else { theme.border })
                 .bg(theme.background)
                 .shadow(theme::card_shadow(cx))
                 .overflow_hidden()

@@ -38,7 +38,7 @@ use crate::theme::px;
 pub(super) use goal::GoalForm;
 pub(in crate::app) use graph::GraphState;
 pub(super) use list::{PlansMode, PlansView};
-pub(super) use page::{PlanPage, PlanTab};
+pub(super) use page::{DraftMode, PlanPage, PlanTab};
 pub(super) use timeline::Zoom;
 
 impl KartaroApp {
