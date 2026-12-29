@@ -349,6 +349,7 @@ impl KartaroApp {
 }
 
 /// "#14": the number that the agents use for the plan. It does not shrink beside a long goal.
+// decisions (G-148)
 pub(super) fn plan_number(id: i64, cx: &gpui::App) -> gpui::Div {
     let theme = cx.theme();
     let mono = theme.mono_font_family.clone();

@@ -492,6 +492,7 @@ newCard(TASKS[2], "doing", 0.15);
 next = 3;
 
 let wanted = new URLSearchParams(location.search).get("lang");
+// decisions (T-23)
 try { wanted ??= localStorage.getItem("lang"); } catch {}
 wanted ??= "en"; // the language of the browser does not change the page (T-26)
 setLang(wanted.toLowerCase().startsWith("pt") ? "pt" : "en");

@@ -165,6 +165,7 @@ impl Policy {
 
 /// The policy of an agent of the CLI `agent` that works in `run_dir`. `writable` and `hidden` are added to
 /// the defaults. `allowed` removes default secrets, each one as `~/` and an entry of `SECRETS`. In a git repository, it makes the protected files of git that do not exist.
+// decisions (A-35, A-44)
 pub fn policy(
     run_dir: &Path,
     agent: &str,

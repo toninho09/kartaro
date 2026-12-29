@@ -18,6 +18,7 @@ use crate::theme::px;
 /// The human chose the reviewers of a card. `None`: the card follows the project.
 pub(super) struct ReviewersPicked(pub Option<CardReviewers>);
 
+// decisions (G-191)
 pub(super) struct ReviewerPicker {
     app: WeakEntity<KartaroApp>,
     prefix: &'static str,

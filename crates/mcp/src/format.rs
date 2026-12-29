@@ -107,6 +107,7 @@ fn one_line(text: &str) -> String {
 
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
 /// Fields with default values are left out.
+// decisions (M-04)
 pub fn task_line(t: &Task) -> String {
     let mut s = format!("{} [{}]", t.reference, t.status);
     if let Some(p) = t.priority {

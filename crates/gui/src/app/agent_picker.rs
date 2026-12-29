@@ -95,6 +95,7 @@ fn matches(names: &[String], text: &str) -> Vec<String> {
 }
 
 /// The favorites first, then the other names. Each group keeps the order of `found`.
+// decisions (G-197)
 fn favorites_first(found: Vec<String>, favorites: &[String]) -> Vec<String> {
     let (mut yes, no): (Vec<String>, Vec<String>) = found.into_iter().partition(|n| favorites.contains(n));
     yes.extend(no);

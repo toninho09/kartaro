@@ -29,6 +29,7 @@ pub enum Request {
 /// Takes the lock file `$KARTARO_HOME/gui.lock`, so that only one GUI runs on a database.
 /// Returns `false` when another GUI holds the lock. The lock stays until the process ends.
 /// When the file cannot be opened, the GUI starts anyway.
+// decisions (G-77)
 pub fn lock_instance() -> bool {
     static LOCK: OnceLock<File> = OnceLock::new();
     let path = kartaro_core::db::home_dir().join("gui.lock");
@@ -62,6 +63,7 @@ fn show_first_on(path: &std::path::Path) -> bool {
 
 /// Listens on `$KARTARO_HOME/gui.sock` and reads one request per connection.
 /// The GUI replies on the request channel. An active GUI keeps its socket.
+// decisions (A-16)
 pub fn listen(tx: Sender<Request>) {
     let path = kartaro_core::db::gui_socket_path();
     if Stream::connect(&path).is_ok() {

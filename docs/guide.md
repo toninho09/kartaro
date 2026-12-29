@@ -1,3 +1,4 @@
+<!-- (P-27) -->
 # User guide
 
 This guide shows the main flows of Kartaro step by step. The reference docs give the details: [gui.md](gui.md), [mcp.md](mcp.md), [cli.md](cli.md), [search.md](search.md) and [business-rules.md](business-rules.md).
@@ -456,3 +457,4 @@ The board or `kartaro work` must run. When both are closed, nothing goes out.
 - [cli.md](cli.md): all the commands and the options.
 - [search.md](search.md): all the terms of the search syntax.
 - [business-rules.md](business-rules.md): each rule with its error text.
+

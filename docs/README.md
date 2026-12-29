@@ -1,3 +1,4 @@
+<!-- (P-28) -->
 # Kartaro documentation
 
 This folder has the reference of Kartaro: the rules, the tools, the GUI, the data and the code. [README.md](../README.md) is the presentation of the project. This index guides the reader to the reference.
@@ -31,6 +32,7 @@ This folder has the reference of Kartaro: the rules, the tools, the GUI, the dat
 | [development.md](development.md) | Toolchain, build profiles, checks, tests. How to add a migration or an MCP tool. Its files in `development/`: CI, releases, packages, screenshots, performance runs. |
 | [windows-vm.md](windows-vm.md) | How to make a Windows 11 VM on Linux from zero, and how to test Kartaro in it. |
 | [decisions/](decisions/README.md) | The decisions with their date. Each decision is in its own file `<ID>.md`. |
+<!-- (T-19) -->
 | [pending.md](pending.md) | The open work and the work that is not verified. |
 
 ## Which doc to change
@@ -57,3 +59,4 @@ When you find a copy of a fact that you change, replace the copy with a link to 
 3. When you change a behaviour, update the doc of that area in the same change (rule 9 of `AGENTS.md`).
 4. Write one sentence in each line. A line has at most 500 bytes (`make docs-check`).
 5. Use a heading and a list for an item with a long text. Use a table only for short cells.
+

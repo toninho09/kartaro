@@ -162,6 +162,7 @@ impl KartaroApp {
 
     /// The columns Todo → Doing → Review → Done, with each agent in the column that starts it, and
     /// the way back from Review to Todo. An accent arrow is a move that needs no human.
+    // decisions (G-106)
     pub(super) fn flow_diagram(&self, key: &str, cx: &mut Context<Self>) -> AnyElement {
         let wf = &self.workflow_form.saved;
         let accent = theme::hex(theme::ACCENT);

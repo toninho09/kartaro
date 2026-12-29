@@ -46,7 +46,9 @@ pub(in crate::app) struct WorkflowForm {
     /// The agent of the selected stage (P-44).
     stage_picker: Entity<AgentPicker>,
     /// The reserve agent (P-95).
+    // decisions (G-167)
     reserve_picker: Entity<AgentPicker>,
+    // decisions (G-c143)
     escalation_picker: Entity<AgentPicker>,
     /// The fields of a new row in "Agents by card" (P-41).
     route: Route,

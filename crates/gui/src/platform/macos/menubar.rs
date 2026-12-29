@@ -452,6 +452,7 @@ const MODIFIER_CONTROL: u32 = 0x1000;
 
 /// Carbon event class `keyb` and event kind `kEventHotKeyPressed`.
 const K_EVENT_CLASS_KEYBOARD: u32 = 0x6B65_7962;
+// decisions (T-08)
 const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
 /// The signature of the one hotkey of Kartaro: `KRTQ`.
 const HOT_KEY_SIGNATURE: u32 = 0x4B52_5451;

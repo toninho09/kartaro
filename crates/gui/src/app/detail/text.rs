@@ -32,6 +32,7 @@ pub(super) fn quoted_line(n: &kartaro_core::LineRef, cx: &App) -> AnyElement {
 }
 
 /// One button of a segmented control. The selected button is a raised surface (G-78).
+// decisions (G-27)
 pub(in crate::app) fn segment(
     id: &'static str,
     label: &'static str,
@@ -110,6 +111,7 @@ fn segments(text: &str) -> Vec<Segment> {
 }
 
 /// Renders `text` with Markdown. Agents write the text, so a click opens only the links of `safe_link`.
+// decisions (G-07)
 pub(in crate::app) fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>) -> TextView {
     TextView::markdown(id, text).on_link_click(|url, _, _, cx| {
         if safe_link(url) {

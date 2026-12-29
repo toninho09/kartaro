@@ -87,6 +87,7 @@ fn remove_old(db_path: &Path, prefix: &str, keep: usize) -> Result<(), Error> {
 ///
 /// The open GUI and the MCP servers can stay open: SQLite writes the pages in one transaction.
 /// The restored database has one event with a new `seq`, so each reader reads everything again.
+// decisions (A-26)
 pub fn restore(db_path: &Path, name: &str) -> Result<Restored, Error> {
     if !list(db_path)?.iter().any(|n| n == name) {
         return Err(Error::NotFound(format!("backup '{name}' not found; run `kartaro restore` to list the backups")));

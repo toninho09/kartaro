@@ -76,6 +76,7 @@ impl KartaroApp {
     }
 
     /// Puts the project `key` in `section`. A move to a group or to PROJECTS also unpins it.
+    // decisions (G-21)
     pub(super) fn place_project(&mut self, key: &str, section: &Section, cx: &mut Context<Self>) {
         let gui = &mut self.config.gui;
         match section {

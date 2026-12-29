@@ -344,6 +344,7 @@ impl Conversation {
     }
 
     /// The line below the field: the agent, the model, the effort, the context, the cost and the limit.
+    // decisions (G-177)
     fn render_facts(&self, cx: &App) -> Div {
         let agent = &self.session.agent;
         let name = self
@@ -454,6 +455,7 @@ fn tool_body(tool: &Tool, cx: &App) -> Div {
 
 impl KartaroApp {
     /// The header of a conversation: its state, its name and the button that ends it.
+    // decisions (G-172)
     pub(in crate::app) fn talk_header(&self, talk: &Entity<Conversation>, cx: &mut Context<Self>) -> Div {
         let t = talk.read(cx);
         let (id, running) = (t.id, t.running());

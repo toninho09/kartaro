@@ -568,6 +568,7 @@ impl KartaroApp {
     }
 
     /// Creates the cards that are not left out and shows their progress (P-38).
+    // decisions (P-76)
     pub(super) fn approve_plan(&mut self, id: i64, budget: Limits, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.plan_page.as_ref().filter(|p| p.id == id) else { return };
         let (items, status) = (page.draft.selected(), page.status);

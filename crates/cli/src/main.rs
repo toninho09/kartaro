@@ -41,6 +41,7 @@ mod watch;
 use args::{Cli, Cmd, DevCmd, IssuesCmd, OnOff, ProjectCmd};
 use watch::watch;
 
+// decisions (A-01)
 fn main() -> Result<()> {
     let started = Instant::now();
     let matches = Cli::command().get_matches();
@@ -311,11 +312,13 @@ fn current_identity() -> Result<String> {
     repo::identities(&cwd).into_iter().next().context("cannot read the current directory")
 }
 
+// decisions (A-10)
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
         Cmd::Mcp { .. } | Cmd::McpServe { .. } | Cmd::Doctor | Cmd::Restore { .. } | Cmd::SandboxExec { .. } => {
             unreachable!()
         }
+        // decisions (A-20)
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {
@@ -344,6 +347,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
         Cmd::SessionSetup { id } => kartaro_core::dispatch::exec_session_setup(svc, &kartaro_core::db::home_dir(), id)?,
         Cmd::Project { command } => project(command, svc)?,
+        // decisions (P-24)
         Cmd::List { query, project, all } => {
             let pid = match project.as_deref() {
                 None if all => None,

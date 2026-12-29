@@ -207,6 +207,7 @@ fn revert_text(reverted: &Reverted) -> String {
 
 impl Service {
     /// The merges of a plan and its revert details, or why the plan cannot revert now.
+    // decisions (P-87)
     pub fn can_revert_plan(&self, plan_id: i64) -> Result<PlanRevert, Error> {
         check_plan_revert(&self.conn, &self.plan(plan_id)?)
     }

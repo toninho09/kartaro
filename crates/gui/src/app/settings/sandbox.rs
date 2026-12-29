@@ -117,6 +117,7 @@ impl KartaroApp {
             || self.talks.iter().map(|t| t.read(cx)).any(|t| t.session.project == key && t.session.running)
     }
 
+    // decisions (G-174)
     pub(super) fn render_sandbox_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(p) = self.edited_project() else { return div().into_any_element() };
         let (key, sandbox) = (p.key.clone(), p.sandbox.clone());

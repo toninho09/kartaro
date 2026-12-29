@@ -261,6 +261,7 @@ pub const MAX_REVIEWERS: usize = 8;
 /// choice with two empty lists has no reviewer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+// decisions (G-184)
 pub struct CardReviewers {
     /// The `Reviewer::id` of the reviewers of the project. `None`: all of them, also the new ones.
     pub project: Option<Vec<i64>>,

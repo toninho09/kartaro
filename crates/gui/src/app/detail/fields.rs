@@ -129,6 +129,7 @@ impl KartaroApp {
 }
 
 /// The visible IDs as links. A click opens the task dialog of that task. A status shows as a dot.
+// decisions (G-20)
 pub(super) fn ref_links<'a>(
     refs: impl IntoIterator<Item = (&'a str, Option<Status>)>,
     cx: &mut Context<KartaroApp>,
@@ -172,6 +173,7 @@ pub(super) fn ref_chip(
 }
 
 /// The plan of the card: its number, its goal and the position of the card. A click opens the plan.
+// decisions (G-178)
 pub(super) fn plan_link(
     plan: &PlanContext,
     project_id: i64,
@@ -205,6 +207,7 @@ pub(super) fn plan_link(
 }
 
 /// A property row: an icon and a fixed-width label, then the value (G-78).
+// decisions (G-08)
 pub(super) fn property(
     icon: Lucide,
     label: &'static str,

@@ -20,6 +20,7 @@ use crate::theme::px;
 use super::{KartaroApp, Scope, title_bar};
 
 /// The time a toast stays on the screen.
+// decisions (G-12)
 pub(super) const TOAST: Duration = Duration::from_secs(6);
 
 impl KartaroApp {
@@ -55,6 +56,7 @@ impl KartaroApp {
     }
 
     /// Starts the 1.5 s confetti after a human move that empties the review column (G-42).
+    // decisions (G-52)
     pub(super) fn celebrate(&mut self, cx: &mut Context<Self>) {
         if !self.config.gui.celebrations {
             return;
@@ -118,6 +120,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
+    // decisions (G-10, G-143)
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         // The title: the icon of the view in a tinted square, and its name (G-78). The sidebar has the project (G-159).
         let view_mark = |icon: Icon, color: gpui::Hsla| {

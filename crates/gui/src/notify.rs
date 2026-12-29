@@ -9,6 +9,7 @@ use kartaro_core::journal::OrLog;
 pub use crate::platform::notify::post;
 
 /// Posts a notification on a separate thread. An error goes in the service log.
+// decisions (G-03)
 pub fn send(title: String, message: String) {
     std::thread::spawn(move || post(&title, &message).or_log("notification"));
 }

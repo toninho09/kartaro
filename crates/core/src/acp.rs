@@ -48,6 +48,7 @@ pub(crate) fn write_failure(events: &Path, output: &str) -> std::io::Result<()> 
 }
 
 /// Tells the conversation that the setup of its worktree starts (`on`) or ends.
+// decisions (P-115)
 pub(crate) fn write_setup(events: &Path, on: bool) -> std::io::Result<()> {
     let line = format!("{}\n", json!({"kind": "worktree_setup", "on": on, "at": crate::now()}));
     platform::open_log(events)?.write_all(line.as_bytes())
@@ -410,6 +411,7 @@ impl<'a> Talk<'a> {
     }
 
     /// The message starts with `/` and the name of a command that the agent has.
+    // decisions (P-125)
     fn is_command(&self, text: &str) -> bool {
         let name = text.strip_prefix('/').and_then(|t| t.split(char::is_whitespace).next());
         name.is_some_and(|name| self.commands.iter().any(|c| c == name))

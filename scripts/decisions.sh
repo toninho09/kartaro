@@ -9,6 +9,7 @@ cd docs/decisions
 files=$(ls | grep -E '^[PMAGT]-(c[0-9]+|d[0-9]{8}|[0-9]+)(-[0-9]+)?\.md$' | sort -t- -k1,1 -k2,2V -k3,3n)
 
 # shellcheck disable=SC2086
+# decisions (A-d20261229-5, P-c136)
 awk '
   function fail(id, text) { print "decisions: docs/decisions/" id ".md: " text > "/dev/stderr"; bad = 1 }
   FNR == 1 {

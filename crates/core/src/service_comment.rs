@@ -145,6 +145,7 @@ impl Service {
 
     /// Changes the text of a `note` comment and sets `edited_at`.
     /// A human changes any note comment. An agent changes only its own note comments.
+    // decisions (A-13)
     pub fn update_comment(
         &mut self,
         actor: &Actor,

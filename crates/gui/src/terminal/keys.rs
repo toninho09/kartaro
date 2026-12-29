@@ -41,6 +41,7 @@ pub(super) fn wheel_bytes(mode: TermMode, lines: i32, col: usize, row: usize) ->
 
 /// The bytes that a key sends, or `None` for plain text (the input handler sends it) and for
 /// keys that the terminal does not use.
+// decisions (G-139)
 pub(crate) fn key_bytes(ks: &Keystroke, app_cursor: bool) -> Option<Vec<u8>> {
     let m = &ks.modifiers;
     // The xterm modifier parameter: 1 + shift + 2·alt + 4·ctrl.

@@ -1,6 +1,7 @@
 //! The board window: state, data and actions. The views are in the submodules.
 //! Doc: docs/architecture/crates.md
 
+// decisions (G-06, G-107)
 mod actions;
 mod activity;
 mod agent_picker;
@@ -241,6 +242,7 @@ impl GroupBy {
     }
 }
 
+// decisions (G-14, G-125, G-51)
 pub struct KartaroApp {
     svc: Service,
     /// The main window, when this window is an extra one (G-158). `None` in the main window.

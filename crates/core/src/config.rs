@@ -27,6 +27,7 @@ pub use gui::{
 };
 pub use integrations::{Destination, IntegrationsConfig, NtfyConfig, SlackConfig, SlackMode, TelegramConfig};
 
+// decisions (A-06)
 const FILE: &str = "config.toml";
 
 /// The limits of `stop_grace_s`.

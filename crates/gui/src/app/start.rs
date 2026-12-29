@@ -981,6 +981,7 @@ impl KartaroApp {
 
 /// Waits for the changes of the database on its own thread (A-24), so an idle board does not wake the
 /// main thread. Each receiver gets one message for a change and for each `HEARTBEAT`.
+// decisions (G-18, G-05)
 pub(super) fn watch_database() -> (async_channel::Receiver<()>, async_channel::Receiver<()>) {
     let ((board, board_rx), (runs, runs_rx)) = (async_channel::bounded(1), async_channel::bounded(1));
     std::thread::spawn(move || {

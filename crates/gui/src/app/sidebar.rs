@@ -196,6 +196,7 @@ fn mark(icon: impl Into<Icon>, cx: &gpui::App) -> AnyElement {
 
 impl KartaroApp {
     /// One sidebar item for each saved filter, with its count and a context menu (G-85).
+    // decisions (G-175)
     fn render_view_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let muted = cx.theme().muted_foreground;
         let weak = cx.entity().downgrade();

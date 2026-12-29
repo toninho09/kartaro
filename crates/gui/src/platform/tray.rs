@@ -13,6 +13,7 @@ use crate::platform;
 use crate::platform::tray_icon::TrayIcon;
 
 /// The maximum number of cards in the menu.
+// decisions (G-19)
 pub(crate) const MAX_CARDS: usize = 20;
 /// The color of the dot on the icon when something waits for the user (RGBA).
 const DOT: [u8; 4] = [239, 68, 68, 255];

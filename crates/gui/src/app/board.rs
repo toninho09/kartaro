@@ -260,6 +260,7 @@ impl KartaroApp {
             unread: self.unread.contains(&t.id),
             run: self.run_mark(t.id, cx),
             next: self.next_cards.contains(&t.id).then(|| match self.run_waiting.get(&t.id) {
+                // decisions (G-144)
                 Some(reason) => format!("Next card for the agents: {reason}"),
                 None => "Next card for the agents".to_string(),
             }),

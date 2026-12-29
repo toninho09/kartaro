@@ -12,6 +12,7 @@ pub(super) struct WatchSpec<'a> {
 }
 
 /// Prints one event per line until the process stops (Ctrl-C).
+// decisions (A-11)
 pub(super) fn watch(
     svc: &mut Service,
     project: Option<&str>,

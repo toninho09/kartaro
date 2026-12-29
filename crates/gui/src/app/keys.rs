@@ -3,6 +3,7 @@
 
 use super::*;
 
+// decisions (G-02, G-22)
 pub fn bindings() -> Vec<KeyBinding> {
     // A text field in the board (the search of Archived, G-92) gets its keys, not the shortcuts.
     let board = Some("Board && !Input");
