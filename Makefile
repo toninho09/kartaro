@@ -5,7 +5,8 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 # Data folder for manual runs. It keeps your real board (~/.kartaro) safe.
-KHOME ?= /tmp/kartaro-dev
+# One test board for each checkout.
+KHOME ?= /tmp/kartaro-dev-$(notdir $(CURDIR))
 # Number of tasks for `make seed`.
 N ?= 5000
 

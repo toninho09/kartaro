@@ -108,10 +108,19 @@ Read the doc for the area before you change it. Start at `docs/business-rules.md
 13. When you find an improvement that the task does not ask for, do not implement it. Suggest it as a next step in your final message.
 14. Windows is not a priority. Test on Windows (`docs/windows-vm.md`) only when the `windows` job on GitHub fails or the user asks for it.
 
+## Test databases
+
+NEVER use the real board to test or to try a change. The default data folder is `~/.kartaro`.
+
+- Before each manual run of the binary that you build (GUI, CLI or `kartaro mcp`), set a new data folder: `KARTARO_HOME=$(mktemp -d) target/debug/kartaro ...`.
+- An agent that Kartaro starts can have `KARTARO_HOME` of the real board, also in a worktree. Always set your own value.
+- In automatic tests, use a temporary folder for each test. Do not use the `KARTARO_HOME` of the environment.
+- The MCP tools `mcp__kartaro__*` of your session use the real board. Use them only for your work on the card, not to test a change.
+- `make seed`, `make run` and `make shot` use `/tmp/kartaro-dev-<folder name>`. Each checkout has its own board.
+
 ## Traps
 
 - The toolchain is `stable`. GPUI 0.3.0 needs Rust 1.101 or later. If the build does not find `str::trim_prefix`, run `rustup update stable`.
-- For manual runs, set `KARTARO_HOME` (the Makefile uses `/tmp/kartaro-dev`). Without it, you change the user's real board in `~/.kartaro`.
 - An agent that Kartaro starts has its variables. Run the tests without them: `env -u KARTARO_HOME -u KARTARO_TALK -u KARTARO_MEMBER make check`.
 - A GPUI build uses about 5 GB of disk. Check free space before `make release`.
 - `gpui_platform` needs the `font-kit` feature. Without it GPUI uses `NoopTextSystem` and the window shows no text.
