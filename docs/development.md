@@ -178,7 +178,7 @@ filter chips), `select` (the selection bar), `quick-add`, `help` (the shortcuts)
 and `code-image` (an image of a code round large).
 
 The names of the team are `team-board` (a project with plans and a workflow at work), `agents` (the view Agents),
-`workflow` (the page Workflow), `plan-goal` (the dialog of the goal), `plan` (the page of a draft), `plan-page-graph` (the graph of that draft), `plans` (the tab
+`workflow` (the page Workflow), `plan-goal` (the dialog of the goal), `plan` (the page of a draft), `plans` (the tab
 Plans), `plan-progress` (the progress of a plan), `plan-timeline` (the chart of that plan), `plan-graph` (the graph of that plan), `plans-timeline` (the chart of all the plans), `costs` (the tab Costs), `schedules`, `schedules-month` (the
 calendar), `team-task` (a card at work in the workflow) and `team-code` (the code panel with the notes of a reviewer).
 

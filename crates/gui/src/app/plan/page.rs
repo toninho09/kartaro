@@ -76,6 +76,8 @@ pub(in crate::app) struct PlanPage {
     change: u64,
     pub(super) selected: usize,
     pub(super) view: DraftMode,
+    /// The node to scroll to after the graph renders.
+    pending_graph_scroll: Option<(usize, usize)>,
     pub(in crate::app) tab: PlanTab,
     /// The fields, while the user edits the selected card.
     pub(super) edit: Option<ItemInputs>,
@@ -178,6 +180,7 @@ impl KartaroApp {
             change: 0,
             selected: 0,
             view: DraftMode::Stages,
+            pending_graph_scroll: None,
             tab,
             edit: None,
             comment: notes.clone(),
@@ -315,8 +318,8 @@ impl KartaroApp {
                 .flatten()
         };
         self.plan_graph.hovered = None;
-        if let Some((column, row)) = position {
-            self.plan_graph.scroll_to_node(column, row);
+        if let Some(page) = &mut self.plan_page {
+            page.pending_graph_scroll = position;
         }
         cx.notify();
     }
@@ -622,7 +625,7 @@ impl KartaroApp {
         }
     }
 
-    /// The dependency graph of the cards of a draft (G-198).
+    /// The dependency graph of the cards of a draft (G-199).
     fn render_plan_draft_graph(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
         let Some(page) = &self.plan_page else { return div().into_any_element() };
         let items = &page.draft.items;
@@ -717,6 +720,16 @@ impl KartaroApp {
             _ => {
                 let width = (window.viewport_size().width * 0.36).clamp(px(300.), px(460.));
                 let view = self.plan_page.as_ref().map_or(DraftMode::Stages, |p| p.view);
+                if view == DraftMode::Graph
+                    && let Some((column, row)) = self.plan_page.as_mut().and_then(|p| p.pending_graph_scroll.take())
+                {
+                    cx.on_next_frame(window, move |this, _, cx| {
+                        if this.plan_page.as_ref().is_some_and(|p| p.view == DraftMode::Graph) {
+                            this.plan_graph.scroll_to_node(column, row);
+                            cx.notify();
+                        }
+                    });
+                }
                 let options = [
                     (DraftMode::Stages, ("plan-draft-stages", "Stages")),
                     (DraftMode::Graph, ("plan-draft-graph", "Graph")),
