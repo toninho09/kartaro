@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used)]
 
 use kartaro_core::plan::{Change, can_wait, prompt, remove_item, stages, swap_items};
+use kartaro_core::plan_graph::PlanGraph;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::*;
 
@@ -166,6 +167,48 @@ fn stages_follow_the_dependencies() {
     let chain: Vec<_> = (1..=50).map(|n| item("x", if n < 50 { vec![n + 1] } else { vec![] }.as_slice())).collect();
     assert_eq!(stages(&draft(chain).items)[0], 50);
     assert_eq!(stages(&draft(vec![item("a", &[2]), item("b", &[1]), item("c", &[])]).items), [0, 0, 1]);
+}
+
+#[test]
+fn the_graph_uses_the_current_dependencies_of_the_cards() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
+    let items = [item("a", &[]), item("b", &[]), item("c", &[])];
+    s.propose_plan(&agent(), plan.id, None, &items).unwrap();
+    let tasks = s.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
+    let refs: Vec<String> = tasks.iter().map(|t| t.reference.clone()).collect();
+    // The dependencies change after the approval.
+    s.update_task(&Actor::Human, &refs[1], TaskUpdate { waits_on: Some(vec![refs[0].clone()]), ..Default::default() })
+        .unwrap();
+    s.update_task(
+        &Actor::Human,
+        &refs[2],
+        TaskUpdate { waits_on: Some(vec![refs[0].clone(), refs[1].clone()]), ..Default::default() },
+    )
+    .unwrap();
+    // A card outside the plan makes no node and no line.
+    let outside =
+        s.create_task(&Actor::Human, "api", NewTask { title: "outside".into(), ..Default::default() }).unwrap();
+    s.update_task(
+        &Actor::Human,
+        &refs[0],
+        TaskUpdate { waits_on: Some(vec![outside.reference]), ..Default::default() },
+    )
+    .unwrap();
+    let project = s.project("api").unwrap().id;
+    let progress = s.project_plans(project).unwrap().into_iter().find(|p| p.plan.id == plan.id).unwrap();
+    let graph = PlanGraph::from_progress(&progress);
+    assert_eq!(graph.columns, [Some(1), Some(2), Some(3)]);
+    assert_eq!(graph.lines, [(0, 1), (1, 2)]);
+    assert_eq!(graph.chain(2), (vec![0, 1], vec![]));
+
+    // A deleted card has no node. The indexes still point to the cards of the plan.
+    s.delete_task(&Actor::Human, &refs[1]).unwrap();
+    let progress = s.project_plans(project).unwrap().into_iter().find(|p| p.plan.id == plan.id).unwrap();
+    let graph = PlanGraph::from_progress(&progress);
+    assert_eq!(graph.columns, [Some(1), None, Some(2)]);
+    assert_eq!(graph.lines, [(0, 2)]);
+    assert_eq!(graph.chain(2), (vec![0], vec![]));
 }
 
 #[test]

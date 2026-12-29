@@ -27,6 +27,7 @@ pub mod merge_check;
 pub mod model;
 pub mod models;
 pub mod plan;
+pub mod plan_graph;
 pub mod platform;
 pub mod prompts;
 mod quota;
