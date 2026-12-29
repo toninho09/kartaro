@@ -243,16 +243,17 @@ pub(super) fn review_state(conn: &Connection, plan: &Plan) -> Result<PlanReviewS
                 [card.id],
                 |r| r.get(0),
             )?;
-            if waiting {
-                let failed: bool = conn.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM runs r JOIN task_deps d ON d.waits_on_id = r.task_id \
-                     WHERE d.task_id = ?1 AND r.id = (SELECT MAX(x.id) FROM runs x WHERE x.task_id = r.task_id \
-                     AND x.rule <> 'review') AND r.state = 'failed')",
-                    [card.id],
-                    |r| r.get(0),
-                )?;
-                return Ok(if failed { PlanReviewState::Failed } else { PlanReviewState::ChangesRequested });
+            if !waiting {
+                return Ok(PlanReviewState::NoReview);
             }
+            let failed: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM runs r JOIN task_deps d ON d.waits_on_id = r.task_id \
+                 WHERE d.task_id = ?1 AND r.id = (SELECT MAX(x.id) FROM runs x WHERE x.task_id = r.task_id \
+                 AND x.rule <> 'review') AND r.state = 'failed')",
+                [card.id],
+                |r| r.get(0),
+            )?;
+            return Ok(if failed { PlanReviewState::Failed } else { PlanReviewState::ChangesRequested });
         }
         _ => return Ok(PlanReviewState::NoReview),
     }

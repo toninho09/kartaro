@@ -1039,6 +1039,7 @@ fn a_plan_change_stops_the_review_and_late_verdicts_fail() {
     b.s.add_plan_card(&Actor::Human, id, "extra", "").unwrap();
     assert_eq!(b.s.run(run.id).unwrap().state, kartaro_core::RunState::Cancelled);
     assert_eq!(b.s.task("api#2").unwrap().status, Status::Todo);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::NoReview);
     assert!(b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "late", Some(run.id)).is_err());
     assert_eq!(b.s.task("api#2").unwrap().status, Status::Todo);
 
@@ -1167,4 +1168,48 @@ fn the_human_merge_finishes_the_plan_review_and_stops_its_run() {
     assert_eq!(b.status("api#2"), Status::Done);
     assert_eq!(b.s.run(run.id).unwrap().state, kartaro_core::RunState::Cancelled);
     assert_eq!(b.s.run(run.id).unwrap().reason, "the plan merged");
+
+    // A revert of the plan resets the review card to todo with no review.
+    let plan_revert = b.s.can_revert_plan(id).unwrap();
+    let message = revert::message("a", &format!("plan {id}"), &plan_revert.commits);
+    let reverted = revert::revert(&b.repo, &plan_revert.commits, &plan_revert.target, &message).unwrap();
+    b.s.finish_plan_revert(&Actor::Human, id, &plan_revert.merge_ids, &reverted, None).unwrap();
+    assert_eq!(b.status("api#2"), Status::Todo);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::NoReview);
+}
+
+#[test]
+fn a_new_card_after_the_approval_starts_a_new_review() {
+    let mut b = Bench::new("plan-review-new-card", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = shared_bench_plan(&mut b, Some(Some(vec!["Reviewer".into()])), explicit_item());
+    b.work("api#1", "f", "x\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    b.tick();
+    let old = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "ok", Some(old.id)).unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::Approved);
+
+    // A new card invalidates the approval and stops the automatic merge.
+    b.s.add_plan_card(&Actor::Human, id, "extra", "").unwrap();
+    assert_eq!(b.status("api#2"), Status::Todo);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::NoReview);
+    b.tick();
+    b.merge();
+    assert!(!b.repo.join("f").exists());
+    assert_eq!(b.status("api#3"), Status::Todo);
+
+    // The new card finishes: a new review round starts.
+    b.work("api#3", "g", "y\n");
+    b.verdict("api#3", Verdict::Approve);
+    b.merge();
+    b.tick();
+    assert_eq!(b.status("api#2"), Status::Review);
+    let new = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    assert_ne!(new.id, old.id);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::InProgress);
 }
