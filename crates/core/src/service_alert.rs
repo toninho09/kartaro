@@ -413,9 +413,7 @@ impl Service {
             // A card or a plan that goes on and stops again gives a new alert.
             let again = [AlertKind::CardStopped, AlertKind::PlanFailed].iter().any(|k| kind == k.as_str());
             let recovered = again && !current.contains(&key);
-            // Keep the alert key if the human sets the same plan limit again.
-            let expired =
-                kind != AlertKind::PlanBudget.as_str() && !pending && created_at < old && !current.contains(&key);
+            let expired = !pending && created_at < old && !current.contains(&key);
             if recovered || expired {
                 changes.delete.push(id);
             } else {
