@@ -363,25 +363,7 @@ fn same_card(before: &PlanItem, after: &PlanItem, old: &[Option<usize>]) -> bool
 /// The stage of each card, from 1. A card of stage 1 waits for no card. Another card is one stage
 /// after the last card that it waits for. A card that is left out holds no card. 0: a cycle.
 pub fn stages(items: &[DraftItem]) -> Vec<usize> {
-    let mut stages = vec![0; items.len()];
-    // Each pass finds at least one card, or the rest is a cycle.
-    loop {
-        let mut found = false;
-        for i in 0..items.len() {
-            if stages[i] > 0 {
-                continue;
-            }
-            let mut deps = items[i].item.waits_on.iter().filter(|n| items.get(**n - 1).is_some_and(|d| !d.skip));
-            let last = deps.try_fold(0, |max, n| (stages[n - 1] > 0).then(|| stages[n - 1].max(max)));
-            if let Some(last) = last {
-                stages[i] = last + 1;
-                found = true;
-            }
-        }
-        if !found {
-            return stages;
-        }
-    }
+    crate::plan_graph::columns(&crate::plan_graph::draft_deps(items))
 }
 
 /// `true` when the card `i` can wait for the card `on` (indexes) with no cycle.
