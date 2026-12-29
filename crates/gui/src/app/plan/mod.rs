@@ -4,6 +4,7 @@
 //! `archive` is the archive of a plan. `waits` selects the plans that a plan waits for (P-85).
 
 mod archive;
+mod budget;
 mod goal;
 mod graph;
 mod list;
@@ -263,6 +264,7 @@ impl KartaroApp {
             && let Some(wf) = self.svc.workflow(&plan.project).or_log("read.workflow")
         {
             page.workflow = wf;
+            page.estimate = self.svc.draft_estimate(&plan.project, 1).or_log("read.draft_estimate").unwrap_or_default();
         }
         let key = self.project().map(|p| p.key.clone());
         self.current_workflow =

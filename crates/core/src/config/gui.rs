@@ -111,6 +111,7 @@ pub enum NotificationKind {
     ScheduleFailed,
     PlanFailed,
     DayBudget,
+    PlanBudget,
     UsageLimit,
     CardConflict,
     RequestProblem,
@@ -122,7 +123,7 @@ impl NotificationKind {
         [Self::PlanReady, Self::PlanComplete, Self::AgentsIdle, Self::ScheduleDone, Self::ConversationWaiting];
 
     /// The kinds that tell about a problem, in the order of Settings.
-    pub const PROBLEMS: [Self; 10] = [
+    pub const PROBLEMS: [Self; 11] = [
         Self::CardStopped,
         Self::AgentFailed,
         Self::AgentQuiet,
@@ -130,6 +131,7 @@ impl NotificationKind {
         Self::ScheduleFailed,
         Self::PlanFailed,
         Self::DayBudget,
+        Self::PlanBudget,
         Self::UsageLimit,
         Self::CardConflict,
         Self::RequestProblem,
@@ -152,6 +154,7 @@ impl NotificationKind {
             Self::ScheduleFailed => ("Schedule failed", "The agent of a schedule failed."),
             Self::PlanFailed => ("Planning failed", "The agent stopped before it sent a plan."),
             Self::DayBudget => ("Daily budget reached", "No agent of the project starts again today."),
+            Self::PlanBudget => ("Plan budget reached", "No new automatic run starts in the plan."),
             Self::UsageLimit => {
                 ("Usage limit", "An agent CLI is at its usage limit. The text gives the time of the restart.")
             }

@@ -16,6 +16,7 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::plan::{Change, stages};
 use kartaro_core::plan_graph::PlanGraph;
 use kartaro_core::prompts::PromptKind;
+use kartaro_core::usage::DraftEstimate;
 use kartaro_core::{
     AcpRequestKind, Actor, Concurrency, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status,
     Workflow,
@@ -25,6 +26,7 @@ use super::super::board::pill;
 use super::super::{
     Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, priority_bars, section_label, split_list,
 };
+use super::budget::{Limits, estimate_text};
 use super::graph::{Click as GraphClick, GraphLine, GraphNode};
 use super::list::plan_number;
 use super::{PlansView, cards};
@@ -70,6 +72,7 @@ pub(in crate::app) struct PlanPage {
     pub id: i64,
     /// The draft on the screen. A change goes here first, then to the database.
     pub(super) draft: Draft,
+    pub(super) estimate: DraftEstimate,
     /// `true` when `draft` has a change that is not in the database.
     dirty: bool,
     /// Grows with each change, so that only the last timer saves.
@@ -176,6 +179,7 @@ impl KartaroApp {
         self.plan_page = Some(PlanPage {
             id,
             draft,
+            estimate: self.svc.draft_estimate(&plan.project, 1).or_log("read.draft_estimate").unwrap_or_default(),
             dirty: false,
             change: 0,
             selected: 0,
@@ -550,18 +554,28 @@ impl KartaroApp {
         self.select_plan_tab(PlanTab::Agent, window, cx);
     }
 
-    /// Creates the cards that are not left out and shows their progress (P-38).
-    fn approve_plan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn confirm_plan_approval(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = &self.plan_page else { return };
         if let Some(i) = page.draft.items.iter().position(|d| !d.skip && d.item.title.trim().is_empty()) {
             self.select_plan_card(i, window, cx);
             self.edit_plan_card(window, cx);
             return self.error(format!("Card {} has no title", i + 1), cx);
         }
-        let (id, items, status) = (page.id, page.draft.selected(), page.status);
+        if let Some(plan) = self.plans.iter().find(|p| p.id == page.id && p.state == PlanState::Ready) {
+            self.open_plan_budget(plan, Some(format!("Create {}", cards(page.draft.selected().len()))), window, cx);
+        }
+    }
+
+    /// Creates the cards that are not left out and shows their progress (P-38).
+    pub(super) fn approve_plan(&mut self, id: i64, budget: Limits, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(page) = self.plan_page.as_ref().filter(|p| p.id == id) else { return };
+        let (items, status) = (page.draft.selected(), page.status);
         let (summary, same_agent) = (page.draft.summary.clone(), page.same_agent);
-        match self.try_write(cx, |svc| svc.approve_plan(&Actor::Human, id, &summary, &items, status, same_agent)) {
+        match self.try_write(cx, |svc| {
+            svc.approve_plan_with_budget(&Actor::Human, id, &summary, &items, (status, same_agent), Some(budget))
+        }) {
             Ok(tasks) => {
+                window.close_dialog(cx);
                 if let Some(talk) = self.plan_talk(id, cx) {
                     self.send_talk(talk, AcpRequestKind::Close, cx);
                 }
@@ -770,6 +784,11 @@ impl KartaroApp {
         let header = self.render_plan_header(&plan, cx);
         let intro = self.render_plan_intro(&plan, cx);
         let notes = if ready { self.render_plan_notes(&plan, cx) } else { Vec::new() };
+        let estimate = self
+            .plan_page
+            .as_ref()
+            .filter(|_| ready)
+            .and_then(|page| estimate_text(page.estimate, page.draft.items.iter().filter(|d| !d.skip).count()));
         let footer = ready.then(|| self.render_plan_footer(&plan, cx));
         let focus = self.plan_page.as_ref()?.focus.clone();
         Some(
@@ -795,6 +814,10 @@ impl KartaroApp {
                 .child(intro)
                 .children(notes)
                 .child(div().flex_1().min_h_0().w_full().child(body))
+                .children(
+                    estimate
+                        .map(|text| div().px_4().py_1().text_xs().text_color(cx.theme().muted_foreground).child(text)),
+                )
                 .children(footer)
                 .into_any_element(),
         )
@@ -1072,7 +1095,7 @@ impl KartaroApp {
                     .primary()
                     .small()
                     .disabled(count == 0)
-                    .on_click(cx.listener(|this, _, window, cx| this.approve_plan(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.confirm_plan_approval(window, cx))),
             )
             .into_any_element()
     }

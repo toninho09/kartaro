@@ -182,6 +182,9 @@ PLAN_C = insert_plan(P, PLAN_C_GOAL, PLAN_C_ITEMS, "claude", "approved", ago(day
 PLAN_D = insert_plan(project_id("web"), PLAN_D_GOAL, PLAN_D_ITEMS, "pi", "approved", ago(days=5), ago(days=5))
 PLAN_E = insert_plan(project_id("api"), PLAN_E_GOAL, PLAN_E_ITEMS, "pi", "ready", ago(hours=1, minutes=20), ago(hours=1, minutes=10), summary="- Subscriptions use the `graphql-transport-ws` protocol only.\n- A subscription ends after 1 hour. The client connects again.")
 
+# A budget with some use on the progress page.
+cur.execute("UPDATE plans SET cost_limit_cents = 1500, token_limit = 3000000 WHERE id = ?", (PLAN_A,))
+
 # The cards. `number` is the number on the board.
 T = {}
 
