@@ -513,7 +513,8 @@ impl KartaroApp {
                 }
                 if let Some(task) = tasks.first() {
                     self.set_scope(Scope::Project(task.project_id));
-                    self.plans_view = Some(PlansView { project: task.project_id, open: Some(id), timeline: false });
+                    self.plans_view =
+                        Some(PlansView { project: task.project_id, open: Some(id), mode: super::PlansMode::Stages });
                     self.reload(cx);
                 }
                 self.focus_main(window, cx);

@@ -16,14 +16,26 @@ use super::page::{PlanTab, badge};
 use crate::theme;
 use crate::theme::px;
 
+/// The view of the progress page of a plan.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum PlansMode {
+    /// The stages and the cards.
+    #[default]
+    Stages,
+    /// The chart "Timeline".
+    Timeline,
+    /// The dependency graph.
+    Graph,
+}
+
 /// The tab "Plans" of one project.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) struct PlansView {
     pub project: i64,
     /// The plan whose progress shows. `None`: the list.
     pub open: Option<i64>,
-    /// The progress shows the chart "Timeline" in place of the stages.
-    pub timeline: bool,
+    /// The view of the progress page.
+    pub mode: PlansMode,
 }
 
 impl KartaroApp {
@@ -43,20 +55,22 @@ impl KartaroApp {
         self.leave_schedules();
         self.leave_costs();
         self.leave_chats();
-        self.plans_view = Some(PlansView { project, open, timeline: false });
+        self.plans_view = Some(PlansView { project, open, mode: PlansMode::Stages });
         self.load_plan_timelines();
         self.plan_zoom.go_to_end();
         self.plan_zoom.unhover();
         self.roadmap_zoom.unhover();
+        self.plan_graph.hovered = None;
         // The board and its selection are not on the screen.
         self.selection.clear();
         cx.notify();
     }
 
-    /// Selects "Stages" or "Timeline" on the progress of a plan.
-    pub(in crate::app) fn show_timeline(&mut self, timeline: bool, cx: &mut Context<Self>) {
+    /// Selects the view of the progress page of a plan.
+    pub(in crate::app) fn show_plan_mode(&mut self, mode: PlansMode, cx: &mut Context<Self>) {
         if let Some(view) = &mut self.plans_view {
-            view.timeline = timeline;
+            view.mode = mode;
+            self.plan_graph.hovered = None;
             cx.notify();
         }
     }
@@ -184,14 +198,14 @@ impl KartaroApp {
             .small()
             .prefix(Icon::new(Lucide::Search).xsmall().text_color(muted))
             .cleanable(true);
-        let options = [("plans-tab-list", "List"), ("plans-tab-timeline", "Timeline")];
+        let options = [(false, ("plans-tab-list", "List")), (true, ("plans-tab-timeline", "Timeline"))];
         let toolbar = h_flex()
             .flex_none()
             .w_full()
             .max_w(px(860.))
             .gap_2()
             .child(div().flex_1().child(search))
-            .child(self.selector(options, self.plans_roadmap, Self::show_roadmap, cx));
+            .child(self.selector(&options, self.plans_roadmap, Self::show_roadmap, cx));
         if self.plans_roadmap {
             // The chart has the full width.
             return v_flex()
