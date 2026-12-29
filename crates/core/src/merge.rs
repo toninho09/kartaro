@@ -257,6 +257,33 @@ pub(crate) fn prepare(
     Ok(done(commit, branch_tree.trim() == p.tree, true))
 }
 
+/// Merges `branch` into `target` with a merge commit, also when the code is already there.
+/// An error leaves the target as it was.
+pub(crate) fn merge_with_commit(repo: &Path, branch: &str, target: &str, message: &str) -> Result<Merged, Error> {
+    let p = preview(repo, branch, target)?;
+    if !p.conflicts.is_empty() {
+        return Err(Error::Invalid(format!("{branch} has a conflict with {target}")));
+    }
+    if message.trim().is_empty() {
+        return Err(Error::Invalid("the commit message is empty".into()));
+    }
+    let args = ["commit-tree", &p.tree, "-p", &p.target_commit, "-p", &p.branch_commit, "-m", message.trim()];
+    let commit = run(repo, &args)?.trim().to_string();
+    let branch_tree = run(repo, &["rev-parse", &format!("{}^{{tree}}", p.branch_commit)])?;
+    let merged = Merged {
+        branch: branch.into(),
+        branch_commit: p.branch_commit.clone(),
+        target: target.into(),
+        commit,
+        new_commit: true,
+        kind: MergeKind::Merge,
+        check: MergeCheck::None,
+    };
+    let prepared = Prepared { merged, target_commit: p.target_commit.clone(), same_code: branch_tree.trim() == p.tree };
+    apply(repo, &prepared)?;
+    Ok(prepared.merged)
+}
+
 /// The count of files and of added and removed lines in `git diff --numstat <args>`.
 pub(crate) fn diff_counts(repo: &Path, args: &[&str]) -> Result<(usize, usize, usize), Error> {
     let stat = run(repo, &[&["diff", "--numstat"], args].concat())?;

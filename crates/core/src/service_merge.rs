@@ -34,6 +34,18 @@ pub struct CardMerge {
     pub on_server: bool,
 }
 
+/// The result of an update of the branch of a plan from its base branch (P-152).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanUpdate {
+    pub branch: String,
+    pub base: String,
+    /// The commit of the branch of the plan after the update. It does not change with a conflict.
+    pub commit: String,
+    pub new_commit: bool,
+    /// The files with a conflict. Empty: the update succeeded.
+    pub conflicts: Vec<String>,
+}
+
 /// An error when the code of the project goes to a git server: then the server merges (P-92).
 pub(super) fn need_local(conn: &Connection, project_id: i64) -> Result<(), Error> {
     let forge = service_forge::load_forge(conn, project_id)?;
@@ -499,4 +511,172 @@ impl Service {
         tx.commit()?;
         Ok(())
     }
+    /// Updates the branch of a plan with many agents from its base branch (P-152, P-149). Only a human
+    /// can call it. A conflict keeps the branch as it was and returns the files.
+    pub fn update_plan_branch(&mut self, actor: &Actor, plan_id: i64) -> Result<PlanUpdate, Error> {
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot update the plan branch".into()));
+        }
+        self.update_plan_branch_inner(plan_id, true)?
+            .ok_or_else(|| Error::Invalid(format!("plan {plan_id} has no branch")))
+    }
+
+    /// Updates the branch of the plan of a card when the dispatcher found `merge <base> into <plan> first`.
+    /// A busy merge queue makes the card wait: the function returns `None` (P-152).
+    pub(crate) fn update_plan_branch_auto_for_task(&mut self, task_id: i64) -> Result<Option<PlanUpdate>, Error> {
+        let Some(plan_id) = service_workflow::shared_branch_plan(&self.conn, task_id)? else { return Ok(None) };
+        self.update_plan_branch_inner(plan_id, false)
+    }
+
+    /// The files of the conflict saved in the plan, when the base and plan branch commits are the same.
+    pub(crate) fn plan_conflict_files(
+        &self,
+        task_id: i64,
+        repo: &Path,
+        base: &str,
+        branch: &str,
+    ) -> Result<Option<Vec<String>>, Error> {
+        let Some(plan_id) = service_workflow::shared_branch_plan(&self.conn, task_id)? else { return Ok(None) };
+        let saved = load_plan_conflict(&self.conn, plan_id)?;
+        if saved.files.is_empty() || saved.base.is_empty() || saved.branch.is_empty() {
+            return Ok(None);
+        }
+        let Some(base_commit) = crate::worktree::base_commit(repo, base) else { return Ok(None) };
+        let Some(branch_commit) = crate::merge::branch_commit(repo, branch) else { return Ok(None) };
+        if saved.base == base_commit && saved.branch == branch_commit { Ok(Some(saved.files)) } else { Ok(None) }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn update_plan_branch_inner(&mut self, plan_id: i64, human: bool) -> Result<Option<PlanUpdate>, Error> {
+        let plan = self.plan(plan_id)?;
+        let project = find_project(&self.conn, &plan.project)?;
+        let branch = if plan.shared_branch { plan_branch(&self.conn, plan_id)?.map(|b| b.branch) } else { None };
+        let Some(branch) = branch else {
+            return if human { Err(Error::Invalid(format!("plan {plan_id} has no branch"))) } else { Ok(None) };
+        };
+        let Some(repo) = self.repo_path(&project.key)? else {
+            return if human { Err(Error::Invalid("the repository folder does not exist".into())) } else { Ok(None) };
+        };
+        let configured = self.workflow(&project.key)?.base_branch;
+        let empty = configured.is_empty();
+        let base = if empty { crate::merge::current_branch(&repo).unwrap_or_default() } else { configured };
+        let missing_base = || {
+            if base.is_empty() {
+                "the base branch does not exist".to_string()
+            } else {
+                format!("the base branch {base} does not exist")
+            }
+        };
+        if crate::merge::branch_commit(&repo, &branch).is_none() {
+            return if human { Err(Error::Invalid(format!("plan {plan_id} has no branch"))) } else { Ok(None) };
+        }
+        if human && crate::worktree::base_commit(&repo, &base).is_none() {
+            return Err(Error::Invalid(missing_base()));
+        }
+        let io = |e: std::io::Error| Error::Invalid(format!("cannot update the plan branch: {e}"));
+        let runs = crate::dispatch::runs_dir(self.home());
+        std::fs::create_dir_all(&runs).map_err(io)?;
+        let lock = crate::dispatch::lock_file(&runs, &crate::dispatch::merge_stem(&project.key)).map_err(io)?;
+        if lock.try_lock().is_err() {
+            return if human {
+                Err(Error::Invalid(format!("a merge of {} works already", project.key)))
+            } else {
+                Ok(None)
+            };
+        }
+        let Some(base_commit) = crate::worktree::base_commit(&repo, &base) else {
+            return if human { Err(Error::Invalid(missing_base())) } else { Ok(None) };
+        };
+        let Some(tip) = crate::merge::branch_commit(&repo, &branch) else {
+            return if human { Err(Error::Invalid(format!("plan {plan_id} has no branch"))) } else { Ok(None) };
+        };
+        let base_name = if empty { "the base branch" } else { base.as_str() };
+        if human && crate::merge::is_ancestor(&repo, &tip, &base_commit) {
+            let text = format!("the branch {branch} is already in {base_name}");
+            return Err(Error::Invalid(text));
+        }
+        let saved = load_plan_conflict(&self.conn, plan_id)?;
+        if !saved.files.is_empty() && saved.base == base_commit && saved.branch == tip {
+            return Ok(Some(PlanUpdate { branch, base, commit: tip, new_commit: false, conflicts: saved.files }));
+        }
+        let preview = crate::merge::preview(&repo, &base, &branch)?;
+        if preview.merged {
+            if human {
+                let text = format!("the branch {branch} already has the code of {base_name}");
+                return Err(Error::Invalid(text));
+            }
+            if crate::merge::is_ancestor(&repo, &base_commit, &tip) {
+                if !saved.files.is_empty() || !saved.base.is_empty() || !saved.branch.is_empty() {
+                    self.save_plan_conflict(plan_id, project.id, "", "", &[])?;
+                }
+                return Ok(None);
+            }
+            let message = format!("merge {base} into {branch}");
+            let merged = crate::merge::merge_with_commit(&repo, &base, &branch, &message)?;
+            self.save_plan_conflict(plan_id, project.id, "", "", &[])?;
+            return Ok(Some(PlanUpdate {
+                branch,
+                base,
+                commit: merged.commit,
+                new_commit: merged.new_commit,
+                conflicts: Vec::new(),
+            }));
+        }
+        if !preview.conflicts.is_empty() {
+            let mut conflicts = preview.conflicts;
+            conflicts.sort();
+            conflicts.dedup();
+            self.save_plan_conflict(plan_id, project.id, &base_commit, &tip, &conflicts)?;
+            return Ok(Some(PlanUpdate { branch, base, commit: tip, new_commit: false, conflicts }));
+        }
+        let message = format!("merge {base} into {branch}");
+        let merged = crate::merge::merge(&repo, &base, &branch, MergeKind::Merge, &message)?;
+        self.save_plan_conflict(plan_id, project.id, "", "", &[])?;
+        Ok(Some(PlanUpdate {
+            branch,
+            base,
+            commit: merged.commit,
+            new_commit: merged.new_commit,
+            conflicts: Vec::new(),
+        }))
+    }
+
+    fn save_plan_conflict(
+        &mut self,
+        plan_id: i64,
+        project_id: i64,
+        base: &str,
+        branch: &str,
+        files: &[String],
+    ) -> Result<(), Error> {
+        let text = if files.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string(files).map_err(|e| Error::Invalid(e.to_string()))?
+        };
+        let tx = self.write()?;
+        tx.execute(
+            "UPDATE plans SET conflict_base = ?1, conflict_branch = ?2, conflict_files = ?3 WHERE id = ?4",
+            params![base, branch, text, plan_id],
+        )?;
+        record(&tx, "plan.changed", project_id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+struct PlanConflict {
+    base: String,
+    branch: String,
+    files: Vec<String>,
+}
+
+fn load_plan_conflict(conn: &Connection, plan_id: i64) -> Result<PlanConflict, Error> {
+    let (base, branch, text): (String, String, String) = conn.query_row(
+        "SELECT conflict_base, conflict_branch, conflict_files FROM plans WHERE id = ?1",
+        [plan_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let files = if text.is_empty() { Vec::new() } else { serde_json::from_str(&text).unwrap_or_default() };
+    Ok(PlanConflict { base, branch, files })
 }

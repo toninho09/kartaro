@@ -683,6 +683,13 @@ fn put(repo: &Path, from: &str, to: &str) {
     git(repo, &["fetch", "-q", ".", &format!("{from}:{to}")]);
 }
 
+/// Commits `file` with `text` in `repo` (the checked out branch).
+fn commit_main(repo: &Path, file: &str, text: &str) {
+    std::fs::write(repo.join(file), text).unwrap();
+    git(repo, &["add", file]);
+    git(repo, &["commit", "-q", "-m", "base"]);
+}
+
 #[test]
 fn the_cards_of_a_plan_share_one_branch() {
     let dir = temp("plan-branch");
@@ -850,11 +857,192 @@ fn a_card_of_the_plan_waits_for_a_merge_into_the_plan_branch() {
     // The base is not in the branch of the plan: the card waits for that merge (P-73).
     assert_eq!(why(&s, "api#2").as_deref(), Some("merge main into kartaro/api-plan1 first"));
     assert_eq!(next(&s), None);
-    put(&repo, "main", "kartaro/api-plan1");
+    // The dispatcher merges the base into the plan branch, and the card starts.
     let started = tick(&dir, &mut s);
     assert_eq!(started.len(), 1);
     let b = s.run(started[0].id).unwrap();
-    assert!(PathBuf::from(b.folder.unwrap()).join("x.txt").exists());
+    let folder = PathBuf::from(b.folder.unwrap());
+    assert!(folder.join("x.txt").exists());
+    assert_eq!(head(&repo, "kartaro/api-plan1"), head(&folder, "HEAD"));
+    let parents = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["rev-list", "--parents", "-n", "1", "kartaro/api-plan1"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&parents.stdout).split_whitespace().count(), 3, "a merge commit");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_conflict_keeps_the_plan_branch_and_the_card_waits() {
+    let dir = temp("plan-update-conflict");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
+    let x = add(&mut s, "x").reference;
+    let up = TaskUpdate { waits_on: Some(vec![x.clone()]), ..Default::default() };
+    s.update_task(&Actor::Human, "api#2", up).unwrap();
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let a = s.run(started[0].id).unwrap();
+    commit_file(&a, "a.txt", "plan");
+    put(&repo, "kartaro/api-1", "kartaro/api-plan1");
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(s.run(started[0].id).unwrap().reference, x);
+    commit_file(&s.run(started[0].id).unwrap(), "a.txt", "base");
+    mv(&mut s, &Actor::Human, &x, Status::Done);
+    git(&repo, &["merge", "-q", "kartaro/api-3"]);
+
+    let before = head(&repo, "kartaro/api-plan1");
+    let events = || {
+        rusqlite::Connection::open(dir.join("kartaro.db"))
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM events WHERE kind = 'plan.changed'", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    let count = events();
+    assert!(tick(&dir, &mut s).is_empty());
+    assert_eq!(head(&repo, "kartaro/api-plan1"), before, "the branch does not change");
+    assert_eq!(why(&s, "api#2").as_deref(), Some("merge main into kartaro/api-plan1 first: a.txt"));
+    assert_eq!(events(), count + 1);
+    let files: String = rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .query_row("SELECT conflict_files FROM plans WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(files, r#"["a.txt"]"#);
+
+    // The commits did not change: the dispatcher does not try the conflict again.
+    assert!(tick(&dir, &mut s).is_empty());
+    assert_eq!(head(&repo, "kartaro/api-plan1"), before);
+    assert_eq!(events(), count + 1);
+
+    // The base changes to the code of the plan: the update succeeds and the card starts.
+    commit_main(&repo, "a.txt", "plan");
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(s.run(started[0].id).unwrap().reference, "api#2");
+    let files: String = rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .query_row("SELECT conflict_files FROM plans WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert!(files.is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plan_update_waits_for_the_merge_queue() {
+    let dir = temp("plan-update-lock");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
+    let x = add(&mut s, "x").reference;
+    let up = TaskUpdate { waits_on: Some(vec![x.clone()]), ..Default::default() };
+    s.update_task(&Actor::Human, "api#2", up).unwrap();
+    let started = tick(&dir, &mut s);
+    let a = s.run(started[0].id).unwrap();
+    commit_file(&a, "a.txt", "plan");
+    put(&repo, "kartaro/api-1", "kartaro/api-plan1");
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+    let started = tick(&dir, &mut s);
+    commit_file(&s.run(started[0].id).unwrap(), "x.txt", "x");
+    mv(&mut s, &Actor::Human, &x, Status::Done);
+    git(&repo, &["merge", "-q", "kartaro/api-3"]);
+
+    std::fs::create_dir_all(dir.join("runs")).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("runs/merge-api.lock"))
+        .unwrap();
+    file.lock().unwrap();
+    let before = head(&repo, "kartaro/api-plan1");
+    // The automatic update waits: the branch and the cause do not change.
+    assert!(tick(&dir, &mut s).is_empty());
+    assert_eq!(head(&repo, "kartaro/api-plan1"), before);
+    assert_eq!(why(&s, "api#2").as_deref(), Some("merge main into kartaro/api-plan1 first"));
+    // A human request gives a clear error while the merge queue works.
+    let error = s.update_plan_branch(&Actor::Human, 1).unwrap_err().to_string();
+    assert!(error.contains("a merge of api works already"), "{error}");
+    drop(file);
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(s.run(started[0].id).unwrap().reference, "api#2");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_human_can_update_the_plan_branch() {
+    let dir = temp("plan-update-human");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
+    let started = tick(&dir, &mut s);
+    let a = s.run(started[0].id).unwrap();
+    commit_file(&a, "a.txt", "plan");
+    put(&repo, "kartaro/api-1", "kartaro/api-plan1");
+    commit_main(&repo, "base.txt", "base");
+    let count: i64 = rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM events WHERE kind = 'plan.changed'", [], |r| r.get(0))
+        .unwrap();
+    let update = s.update_plan_branch(&Actor::Human, 1).unwrap();
+    assert_eq!(update.base, "main");
+    assert_eq!(update.branch, "kartaro/api-plan1");
+    assert!(update.new_commit && update.conflicts.is_empty());
+    assert_eq!(head(&repo, "kartaro/api-plan1"), update.commit);
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["merge-base", "--is-ancestor", "main", "kartaro/api-plan1"])
+        .status()
+        .unwrap();
+    assert!(out.success());
+    let after: i64 = rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM events WHERE kind = 'plan.changed'", [], |r| r.get(0))
+        .unwrap();
+    assert!(after > count);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plan_update_checks_the_request() {
+    let dir = temp("plan-update-errors");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
+    let error = s.update_plan_branch(&agent("pi"), 1).unwrap_err().to_string();
+    assert!(error.contains("agents cannot update the plan branch"), "{error}");
+    let started = tick(&dir, &mut s);
+    let a = s.run(started[0].id).unwrap();
+    commit_file(&a, "a.txt", "plan");
+    put(&repo, "kartaro/api-1", "kartaro/api-plan1");
+    commit_main(&repo, "a.txt", "plan");
+    let error = s.update_plan_branch(&Actor::Human, 1).unwrap_err().to_string();
+    assert!(error.contains("the branch kartaro/api-plan1 already has the code of main"), "{error}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_human_update_rejects_a_branch_already_in_the_base() {
+    let dir = temp("plan-update-in-base");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
+    assert_eq!(tick(&dir, &mut s).len(), 1);
+    commit_main(&repo, "base.txt", "base");
+    let error = s.update_plan_branch(&Actor::Human, 1).unwrap_err().to_string();
+    assert!(error.contains("the branch kartaro/api-plan1 is already in main"), "{error}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plan_with_one_agent_has_no_branch_to_update() {
+    let dir = temp("plan-update-single");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a"]), false);
+    assert!(tick(&dir, &mut s).len() == 1);
+    let error = s.update_plan_branch(&Actor::Human, 1).unwrap_err().to_string();
+    assert!(error.contains("plan 1 has no branch"), "{error}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

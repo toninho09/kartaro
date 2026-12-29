@@ -102,7 +102,7 @@ pub use service_memory::{
     MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MEMORY_RULE, Note, ReviewHistory, ReviewNote, answer_note,
     memory_text, review_note,
 };
-pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch};
+pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch, PlanUpdate};
 pub use service_project::ProjectSandbox;
 pub(crate) use service_project::full_path;
 use service_project::*;

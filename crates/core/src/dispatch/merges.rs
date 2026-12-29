@@ -8,7 +8,7 @@ use crate::service::PlanMerge;
 use crate::{CardBranch, CheckCommand, MergeOrder, QueuedMerge, check::CheckOutcome};
 
 /// The name of the lock file of the queue.
-pub(super) fn merge_stem(key: &str) -> String {
+pub(crate) fn merge_stem(key: &str) -> String {
     format!("merge-{key}")
 }
 

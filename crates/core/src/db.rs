@@ -817,6 +817,12 @@ SELECT task_id, branch, folder, created_at, NULL FROM agent_sessions WHERE branc
     r#"
 ALTER TABLE plans ADD COLUMN shared_branch INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 76: the conflict of an update of the branch of the plan from the base branch (P-152).
+    r#"
+ALTER TABLE plans ADD COLUMN conflict_base TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN conflict_branch TEXT NOT NULL DEFAULT '';
+ALTER TABLE plans ADD COLUMN conflict_files TEXT NOT NULL DEFAULT '';
+"#,
 ];
 
 /// The version of the schema that this program writes.
