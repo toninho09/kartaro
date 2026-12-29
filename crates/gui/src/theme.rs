@@ -412,6 +412,13 @@ mod tests {
     }
 
     #[test]
+    fn each_severity_has_its_label_and_color() {
+        assert_eq!(severity_mark(Severity::Blocker), ("Blocker", hex(RED)));
+        assert_eq!(severity_mark(Severity::Major), ("Major", hex(ORANGE)));
+        assert_eq!(severity_mark(Severity::Minor), ("Minor", hex(AMBER)));
+    }
+
+    #[test]
     fn agent_marks_are_distinct_and_never_red() {
         let names = [
             "pi",
