@@ -485,6 +485,42 @@ fn an_old_file_has_no_choice_for_the_guide() {
 }
 
 #[test]
+fn favorite_models_are_saved_per_agent() {
+    let mut cfg = Config::default();
+    assert!(cfg.favorite_models("codex").is_empty());
+    cfg.set_favorite_model("codex", "gpt-5", true);
+    assert_eq!(cfg.favorite_models("codex"), ["gpt-5".to_string()]);
+    cfg.set_favorite_model("codex", "gpt-5", true);
+    assert_eq!(cfg.favorite_models("codex"), ["gpt-5".to_string()], "no duplicate");
+    cfg.set_favorite_model("codex", "o3", true);
+    assert_eq!(cfg.favorite_models("codex"), ["gpt-5".to_string(), "o3".to_string()]);
+    cfg.set_favorite_model("claude", "opus", true);
+    assert_eq!(cfg.favorite_models("codex"), ["gpt-5".to_string(), "o3".to_string()]);
+    assert_eq!(cfg.favorite_models("claude"), ["opus".to_string()]);
+    cfg.set_favorite_model("codex", "gpt-5", false);
+    assert_eq!(cfg.favorite_models("codex"), ["o3".to_string()]);
+    assert_eq!(cfg.favorite_models("claude"), ["opus".to_string()]);
+
+    let dir = std::env::temp_dir().join(format!("kartaro-config-{}-{}", std::process::id(), unique()));
+    std::fs::create_dir_all(&dir).unwrap();
+    save(&dir, &cfg).unwrap();
+    let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+    assert!(text.contains("favorite_models"));
+    let loaded = load(&dir).unwrap();
+    assert_eq!(loaded, cfg);
+    assert_eq!(loaded.favorite_models("codex"), ["o3".to_string()]);
+
+    let mut empty = Config::default();
+    empty.set_favorite_model("codex", "gpt-5", true);
+    empty.set_favorite_model("codex", "gpt-5", false);
+    save(&dir, &empty).unwrap();
+    let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+    assert!(!text.contains("favorite_models"));
+    assert_eq!(load(&dir).unwrap(), empty);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn acp_is_on_until_the_user_turns_it_off() {
     let mut cfg: Config = toml::from_str("[agent_defaults.claude]\nmodel = \"opus\"\n").unwrap();
     let claude = AgentChoice::of("claude");
