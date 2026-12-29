@@ -263,6 +263,27 @@ impl Config {
             _ => default_command(bin, mode),
         }
     }
+
+    /// The favorite models of the CLI `bin`. Empty when the config has none.
+    pub fn favorite_models(&self, bin: &str) -> &[String] {
+        self.agent_defaults.get(bin).map_or(&[], |d| d.favorite_models.as_slice())
+    }
+
+    /// Marks or unmarks `model` as a favorite of the CLI `bin`. With `on`, the model goes at the end
+    /// when it is not there. Without `on`, the model goes away.
+    pub fn set_favorite_model(&mut self, bin: &str, model: &str, on: bool) {
+        if on {
+            let favorites = &mut self.agent_defaults.entry(bin.to_string()).or_default().favorite_models;
+            if !favorites.iter().any(|m| m == model) {
+                favorites.push(model.to_string());
+            }
+        } else if let Some(d) = self.agent_defaults.get_mut(bin) {
+            d.favorite_models.retain(|m| m != model);
+            if *d == AgentDefaults::default() {
+                self.agent_defaults.remove(bin);
+            }
+        }
+    }
 }
 
 /// The options of one agent CLI when the user selects nothing else (P-44). An empty text: the CLI decides.
@@ -279,11 +300,21 @@ pub struct AgentDefaults {
     /// The models that the lists show for the custom agent. Kartaro cannot ask its CLI.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub models: Vec<String>,
+    /// The models that the user marks as favorites for the CLI. The lists show them first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub favorite_models: Vec<String>,
 }
 
 impl Default for AgentDefaults {
     fn default() -> Self {
-        Self { profile: String::new(), model: String::new(), effort: String::new(), acp: true, models: Vec::new() }
+        Self {
+            profile: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            acp: true,
+            models: Vec::new(),
+            favorite_models: Vec::new(),
+        }
     }
 }
 
