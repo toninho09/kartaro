@@ -417,24 +417,23 @@ fn ensure_worktree(
         if let Some(tip) = merge::branch_commit(repo, &plan_branch)
             && let Some((last, last_id)) = svc.last_plan_merge(task_id, &plan_branch)?
         {
+            let base_commit = worktree::base_commit(repo, &base).ok_or_else(|| {
+                if base.is_empty() {
+                    Error::Invalid("the repository has no commit".into())
+                } else {
+                    Error::Invalid(format!("the base branch {base} does not exist"))
+                }
+            })?;
+            let clean = tip == last || merge::is_ancestor(repo, &tip, &base_commit);
             let card = svc.last_card_merge_into_plan(task_id, &plan_branch)?;
             let new_card_work = matches!(card, Some((ref commit, id)) if id > last_id && *commit == tip);
-            if tip != last && !new_card_work {
+            if !clean && !new_card_work {
                 return Err(Error::Invalid(format!(
                     "the branch {plan_branch} has commits after the last merge of the plan"
                 )));
             }
-            if tip == last {
-                let base_commit = worktree::base_commit(repo, &base).ok_or_else(|| {
-                    if base.is_empty() {
-                        Error::Invalid("the repository has no commit".into())
-                    } else {
-                        Error::Invalid(format!("the base branch {base} does not exist"))
-                    }
-                })?;
-                if tip != base_commit {
-                    merge::move_branch(repo, &plan_branch, &tip, &base_commit, "kartaro: plan branch")?;
-                }
+            if clean && tip != base_commit {
+                merge::move_branch(repo, &plan_branch, &tip, &base_commit, "kartaro: plan branch")?;
             }
         }
         if !svc.plan_started(task_id)? {
@@ -446,9 +445,11 @@ fn ensure_worktree(
             && svc.card_merge_commit(task_id, &card_branch, &plan_branch)?.as_deref() == Some(tip.as_str())
         {
             if let Some(folder) = merge::open_in(repo, &card_branch) {
-                let _ = worktree::remove(&folder);
+                worktree::remove(&folder)?;
             }
-            let _ = merge::delete_branch(repo, &card_branch, &tip);
+            if !merge::delete_branch(repo, &card_branch, &tip) {
+                return Err(Error::Invalid(format!("the branch {card_branch} stays")));
+            }
         }
     }
     if !svc.knows_branch(project, &worktree::branch(&name))? {
@@ -658,7 +659,7 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
     for c in queue.iter().filter(|c| !c.held) {
         let waits_merge = match (&repo, &base_error, c.concurrency) {
             (Some(repo), None, Concurrency::Worktree) => {
-                plan_branch_error(svc, repo, c.task_id)?.is_some()
+                plan_branch_error(svc, repo, &base, c.task_id)?.is_some()
                     || unmerged_dependency(svc, repo, &base, c.task_id, &mut found)?.is_some()
             }
             // With no base branch, no card waits on a merge.
@@ -676,12 +677,13 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
 
 /// Why a card of a plan with one branch cannot start: the branch of the plan has commits after the
 /// last merge of the plan (P-152). `None`: the card can start.
-fn plan_branch_error(svc: &Service, repo: &Path, task_id: i64) -> Result<Option<String>, Error> {
+fn plan_branch_error(svc: &Service, repo: &Path, base: &str, task_id: i64) -> Result<Option<String>, Error> {
     let Some(plan) = svc.shared_plan(task_id)? else { return Ok(None) };
     let branch = worktree::branch(&plan);
     let Some(tip) = merge::branch_commit(repo, &branch) else { return Ok(None) };
     let Some((last, last_id)) = svc.last_plan_merge(task_id, &branch)? else { return Ok(None) };
-    if tip == last {
+    let base_commit = worktree::base_commit(repo, base);
+    if tip == last || base_commit.as_deref().is_some_and(|base| merge::is_ancestor(repo, &tip, base)) {
         return Ok(None);
     }
     if let Some((commit, id)) = svc.last_card_merge_into_plan(task_id, &branch)?
@@ -725,7 +727,7 @@ fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<C
         if error.is_some() {
             continue;
         }
-        if let Some(text) = plan_branch_error(svc, &repo, c.task_id)? {
+        if let Some(text) = plan_branch_error(svc, &repo, &base, c.task_id)? {
             c.blocked = Some(text);
             continue;
         }
