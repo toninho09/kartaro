@@ -5,8 +5,8 @@
 //! The schemas use `i64` for each number: Claude Code warns about the formats `uint` and `uint32`.
 
 use kartaro_core::{
-    Answer, Comment, CommentKind, Member, MemberNote, Note, Plan, Project, Question, ReviewHistory, Status, Step,
-    TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry, Workflow, now,
+    Answer, ChangesSince, Comment, CommentKind, MAX_CHANGES_BYTES, Member, MemberNote, Note, Plan, Project, Question,
+    ReviewHistory, Status, Step, TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd, WorkLogEntry, Workflow, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -696,6 +696,10 @@ pub struct DetailOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ReviewHistoryOut")]
     pub review_history: Option<ReviewHistoryOut>,
+    /// Only with `run`, for the reviewer of the run that reviewed the card before (P-c141).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "ChangesOut")]
+    pub changes_since: Option<ChangesOut>,
     /// Why there is no task.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
@@ -706,6 +710,46 @@ impl DetailOut {
     /// The reply of `next_task` when it gives no task.
     pub fn no_task(text: String) -> Reply<Self> {
         Reply::new(text.clone(), DetailOut { message: Some(text), ..Default::default() })
+    }
+}
+
+/// The changes since the code round that the reviewer read last (P-c141).
+#[derive(Serialize, JsonSchema)]
+pub struct ChangesOut {
+    /// The code round that the reviewer read last.
+    pub base_round: i64,
+    /// The latest code round of the card.
+    pub last_round: i64,
+    /// The changes of the rounds after the base. `None` when Kartaro does not know them, or when they are
+    /// over `limit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub text: Option<String>,
+    /// The size of the changes in bytes. 0 when Kartaro does not know them.
+    #[schemars(with = "i64")]
+    pub bytes: usize,
+    /// The limit of the size of the changes in the reply.
+    #[schemars(with = "i64")]
+    pub limit: usize,
+    /// `true` when the changes are over the limit.
+    pub too_large: bool,
+    /// The command that reads the changes, when they are over the limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub command: Option<String>,
+}
+
+impl From<&ChangesSince> for ChangesOut {
+    fn from(c: &ChangesSince) -> Self {
+        ChangesOut {
+            base_round: c.base_round,
+            last_round: c.last_round,
+            text: c.text.clone(),
+            bytes: c.bytes,
+            limit: MAX_CHANGES_BYTES,
+            too_large: c.too_large,
+            command: c.command.clone(),
+        }
     }
 }
 

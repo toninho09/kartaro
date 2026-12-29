@@ -588,6 +588,16 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
         prompt += "\n\n";
         prompt += instruction;
     }
+    // The second review of a card by the same reviewer reads only the changes since its last review
+    // (P-c141). A custom prompt also gets the text.
+    let again = !resume
+        && run.rule == crate::RuleKind::Review
+        && svc.changes_since(run.task_id, run.reviewer)?.is_some_and(|c| c.text.is_some() || c.too_large);
+    if again {
+        let text = crate::prompts::REVIEW_AGAIN.replace("{ref}", &run.reference).replace("{run}", &run.id.to_string());
+        prompt += "\n\n";
+        prompt += &text;
+    }
     // A prompt with no `{moves}` must still have the number: reviewers can work at the same time.
     if moves.is_empty() && run.rule == crate::RuleKind::Review && svc.parallel_review(run.task_id)? {
         prompt += "\n\n";

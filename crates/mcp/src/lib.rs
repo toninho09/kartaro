@@ -45,10 +45,10 @@ mod args;
 mod share;
 
 pub use args::{
-    AskArgs, AskChatArgs, CodeArg, CreateArgs, CreateStatusArg, GetPlanArgs, IdArg, ListArgs, LogArgs, MemoryArgs,
-    MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanTaskArg, PointArg, QuestionArg, RememberArgs,
-    ReviewArgs, SeverityArg, StartPlanArgs, StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs,
-    WaitTasksArgs,
+    AskArgs, AskChatArgs, CodeArg, CreateArgs, CreateStatusArg, DetailArgs, GetPlanArgs, IdArg, ListArgs, LogArgs,
+    MemoryArgs, MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanTaskArg, PointArg, QuestionArg,
+    RememberArgs, ReviewArgs, SeverityArg, StartPlanArgs, StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs,
+    WaitChatArgs, WaitTasksArgs,
 };
 use args::{FileArg, plan_item};
 use share::Copies;
@@ -261,13 +261,21 @@ impl KartaroMcp {
     }
 
     /// The reply with a full task. The first task of a project in this connection also has the memory of the
-    /// project (P-43).
-    fn detail(&self, svc: &Service, reference: &str) -> Result<Reply<DetailOut>, Error> {
+    /// project (P-43). With `run`, the run of a reviewer that reviewed the card before, the reply has the changes
+    /// since the code round that the reviewer read last (P-c141).
+    fn detail(&self, svc: &Service, reference: &str, run: Option<i64>) -> Result<Reply<DetailOut>, Error> {
         let d = svc.task_detail(reference)?;
         let branch = svc.card_branch(reference)?;
         let mut text = format::task_detail(&d);
         if let Some((name, base)) = &branch {
             text += &format!("\n\nbranch: {name} (base {base})");
+        }
+        let changes_since = match run {
+            Some(run) => svc.run_changes_since(reference, run)?,
+            None => None,
+        };
+        if let Some(c) = &changes_since {
+            text += &format!("\n\n{}", format::changes_since(c));
         }
         let mut memory = None;
         let mut seen = self.remembered.lock().unwrap_or_else(|p| p.into_inner());
@@ -291,6 +299,7 @@ impl KartaroMcp {
                 branch: branch.map(|(name, base)| BranchOut { name, base }),
                 memory,
                 review_history,
+                changes_since: changes_since.as_ref().map(Into::into),
                 message: None,
             },
         ))
@@ -435,7 +444,7 @@ impl KartaroMcp {
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
             match svc.next_task(&agent, p.id, &filter) {
-                Ok(Some(t)) => self.detail(svc, &t.reference),
+                Ok(Some(t)) => self.detail(svc, &t.reference, None),
                 Ok(None) if query.is_empty() => Ok(DetailOut::no_task(format!("no task ready in {}", p.key))),
                 Ok(None) => Ok(DetailOut::no_task(format!("no task ready in {} for {query}", p.key))),
                 // A paused project and the WIP limit are replies, not errors, for the agent.
@@ -476,11 +485,11 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Get one task with description and comments. The argument is `id`, the task reference: {\"id\": \"api#12\"}.",
+        description = "Get one task with description and comments. `id` is the task reference: {\"id\": \"api#12\"}. With `run`, a reviewer gets the changes since the code round that it read last.",
         output_schema = schema_for_output::<DetailOut>()
     )]
-    async fn get_task(&self, Parameters(args): Parameters<IdArg>) -> ToolResult<DetailOut> {
-        self.with(|svc| self.detail(svc, &args.id))
+    async fn get_task(&self, Parameters(args): Parameters<DetailArgs>) -> ToolResult<DetailOut> {
+        self.with(|svc| self.detail(svc, &args.id, args.run))
     }
 
     #[tool(

@@ -19,7 +19,7 @@ const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.
      r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
      EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
      AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile, r.resume_at, r.sandbox, \
-     r.reviewer, r.round, r.member_id \
+     r.reviewer, r.round, r.member_id, r.code_round \
      FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
 
 fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
@@ -34,6 +34,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         entry: r.get(5)?,
         reviewer: r.get(23)?,
         round: r.get(24)?,
+        code_round: r.get(26)?,
         choice: AgentChoice {
             agent: r.get(6)?,
             model: r.get(18)?,
@@ -1836,7 +1837,12 @@ impl Service {
         if !notes.is_empty() {
             record(&tx, "comment.added", task.project_id, Some(task.id))?;
         }
-        tx.execute("UPDATE runs SET verdict = ?1 WHERE id = ?2", params![verdict.as_str(), run.id])?;
+        // The reviewer read the last code round: it is the base of the changes of its next review (P-c141).
+        let code_round = last.as_ref().map_or(0, |(id, _, _)| *id);
+        tx.execute(
+            "UPDATE runs SET verdict = ?1, code_round = ?2 WHERE id = ?3",
+            params![verdict.as_str(), code_round, run.id],
+        )?;
         // `settle_runs` ends a headless run when its process ends (P-51).
         if !run.headless() {
             set_state(&tx, run, RunState::Done, "")?;

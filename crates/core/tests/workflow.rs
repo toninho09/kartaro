@@ -3043,6 +3043,65 @@ fn the_prompt_of_a_send_matches_the_work_in_the_folder() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Sends the card to review with a code round that has the changes `since` the round before it.
+fn send_code(s: &mut Service, r: &str, since: Option<&str>) {
+    let CodeChange::Round(mut snapshot) = round() else { unreachable!() };
+    snapshot.since = since.map(Into::into);
+    let up = TaskUpdate { status: Some(Status::Review), code: Some(CodeChange::Round(snapshot)), ..Default::default() };
+    s.update_task(&Actor::Agent("fake".into()), r, up).unwrap();
+}
+
+#[test]
+fn the_second_review_of_a_reviewer_reads_only_the_changes() {
+    let (dir, mut s, mut config) = with_agent("review-again", "exit 0\n", true);
+    let rule =
+        Rule { enabled: true, mode: Some(RunMode::Headless), choice: AgentChoice::of("fake"), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { review: rule, ..s.workflow("api").unwrap() }).unwrap();
+    let mut d = dispatcher(&dir, &nothing(), true);
+    let reviewer = Actor::Agent("fake".into());
+    let script = |run: &Run| std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    let again = "You reviewed this card before. Now do a short review.";
+    // `true` when `part` comes after the prompt `head` in the script.
+    let after = |text: &str, head: &str| text.find(head).zip(text.find(again)).is_some_and(|(a, b)| a < b);
+    let verdict = |s: &mut Service, dir: &Path, run: &Run, text: &str| {
+        s.review_task(&reviewer, "api#1", Verdict::Changes, text, Some(run.id), &[]).unwrap();
+        dispatch::exec(s, dir, run.id).unwrap();
+    };
+
+    // The first review of the reviewer is complete.
+    send_code(&mut s, "api#1", None);
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    let text = script(&run);
+    assert!(text.contains("Review the code of api#1") && !text.contains(again), "{text}");
+    verdict(&mut s, &dir, &run, "wrong");
+
+    // The human sends the card to the same reviewer: it reads only the changes since that round.
+    send_code(&mut s, "api#1", Some("diff of round 2"));
+    s.send_to_agent(&Actor::Human, "api#1", RuleKind::Review, &config).unwrap();
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    let text = script(&run);
+    assert!(after(&text, "Review the code of api#1"), "{text}");
+    assert!(text.contains(&format!("{{\"id\": \"api#1\", \"run\": {}}}", run.id)), "{text}");
+    verdict(&mut s, &dir, &run, "still wrong");
+
+    // The prompt of the human stays, with the part of the second review after it.
+    config.set_prompt(PromptKind::Review, "Read {ref} your way").unwrap();
+    send_code(&mut s, "api#1", Some("diff of round 3"));
+    s.send_to_agent(&Actor::Human, "api#1", RuleKind::Review, &config).unwrap();
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    let text = script(&run);
+    assert!(after(&text, "Read api#1 your way"), "{text}");
+    verdict(&mut s, &dir, &run, "wrong again");
+
+    // Kartaro does not know the changes: the review is complete.
+    send_code(&mut s, "api#1", None);
+    s.send_to_agent(&Actor::Human, "api#1", RuleKind::Review, &config).unwrap();
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    let text = script(&run);
+    assert!(text.contains("Read api#1 your way") && !text.contains(again), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Approves a plan with one agent (P-72) and gives the references of its cards.
 fn one_agent_plan(s: &mut Service, titles: &[&str]) -> Vec<String> {
     let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("pi")).unwrap().id;

@@ -56,6 +56,8 @@ Open points of the first sandbox (A-35, A-37, A-39).
 
 ## Missing
 
+- Second review of a reviewer (P-c141): an option of the project to turn the short review off. Now all the projects use it. **missing**.
+- Second review of a reviewer (P-c141): a diff screen with the changes since the code round that a reviewer read last. Now only `get_task` gives them. **missing**.
 - Reviewers of a card (P-142): a saved choice keeps an archived member and a removed reviewer, but a write with one of them fails. A client that reads the choice, changes it and writes it must remove these IDs first, or `Service` must accept the IDs that the saved choice has. **missing**.
 
 ## Partial

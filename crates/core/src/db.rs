@@ -828,6 +828,10 @@ ALTER TABLE plans ADD COLUMN conflict_files TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN reviewers TEXT;
 ALTER TABLE tasks ADD COLUMN plan_review INTEGER NOT NULL DEFAULT 0;
 "#,
+    // 78: the code round that a reviewer read last, for the changes since that round (P-c141).
+    r#"
+ALTER TABLE runs ADD COLUMN code_round INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The version of the schema that this program writes.

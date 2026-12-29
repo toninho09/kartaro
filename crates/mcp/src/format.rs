@@ -1,8 +1,9 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    Answer, CodeRound, Comment, CommentKind, Draft, Member, MemberNote, Note, Plan, PlanContext, ReviewHistory, Status,
-    TalkAnswer, Task, TaskDetail, Workflow, age, lease_expired, memory_text, now, size_text,
+    Answer, ChangesSince, CodeRound, Comment, CommentKind, Draft, MAX_CHANGES_BYTES, Member, MemberNote, Note, Plan,
+    PlanContext, ReviewHistory, Status, TalkAnswer, Task, TaskDetail, Workflow, age, lease_expired, memory_text, now,
+    size_text,
 };
 use std::fmt::Write;
 
@@ -65,6 +66,30 @@ pub fn review_history(key: &str, history: &ReviewHistory) -> String {
         }
     }
     s
+}
+
+/// The changes since the code round that the reviewer read last (P-c141).
+pub fn changes_since(c: &ChangesSince) -> String {
+    let head = format!("changes since round {}:", c.base_round);
+    let after = if c.base_round + 1 == c.last_round {
+        format!("round {}", c.last_round)
+    } else {
+        format!("rounds {} to {}", c.base_round + 1, c.last_round)
+    };
+    if let Some(text) = &c.text {
+        if text.is_empty() {
+            return format!("{head} none. The card has no new code since your last review.");
+        }
+        return format!("{head} {after}, {} bytes\n{text}", c.bytes);
+    }
+    if c.too_large {
+        let how = match &c.command {
+            Some(command) => format!("Read them with `{command}`."),
+            None => format!("Read them in the commits of {after} above."),
+        };
+        return format!("{head} {} bytes, over the limit of {} bytes. {how}", c.bytes, MAX_CHANGES_BYTES);
+    }
+    format!("{head} {after}, not known. Do a complete review.")
 }
 
 /// The UTC time of a timestamp as `HH:MM`.

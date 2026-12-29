@@ -36,7 +36,7 @@ The tools that take the `id` of a card also accept the name `task` (M-38). The s
 | `focus` | — | `the human is looking at <id>` when the human has a task dialog open in the GUI, or `no card open` (GUI closed, no socket or no card dialog). A selected card on the board does not count. |
 | `next_task` | `project?`, `query?` | Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), `project '<key>' is paused by the human; no task` when the project is paused, or `project '<key>' is at its WIP limit (<doing>/<limit>)` when the project is at its WIP limit. |
 | `list_tasks` | `query?`, `project?`, `limit?` (default 200, minimum 1) | One line per task, up to `limit` lines. `limit: 0` gives `limit must be 1 or more`. When the reply cuts the list, the last line is `... <N> more; add a query`. `query` uses the [search syntax](search.md). `sort:` orders the list. `is:mine` and `owner:me` mean the tasks owned by this agent. |
-| `get_task` | `id` | Full task with description, attachments and comments. The first task of each project in a connection (also from `next_task`) ends with the memory of the project (P-43). During a review, it ends with the review notes of the other cards (M-32). A card with an active or failed run of the workflow has the line `workflow: <rule> by <agent> <state>`. A card from an issue has the line `issue: <url>`, and a card with a pull request has `pull request: <url> (<state>). The human pushes: do not push.` (`issue` and `pull_request` in the structured content, P-92). An answer comment shows the value of each question. |
+| `get_task` | `id` | Full task with description, attachments and comments. The first task of each project in a connection (also from `next_task`) ends with the memory of the project (P-43). During a review, it ends with the review notes of the other cards (M-32). A card with an active or failed run of the workflow has the line `workflow: <rule> by <agent> <state>`. A card from an issue has the line `issue: <url>`, and a card with a pull request has `pull request: <url> (<state>). The human pushes: do not push.` (`issue` and `pull_request` in the structured content, P-92). A reviewer that reviewed the card before sends also `run`, its review run: the reply has a part with the changes since the code round that it read last ([below](#changes-since-the-last-review-p-c141), P-c141). An answer comment shows the value of each question. |
 | `remember` | `note`, `project?` | `the note waits for the human in <key>`. Suggests a note for the memory of the project (P-43, M-27). |
 | `get_memory` | `project?` | The accepted notes of the project, or `the memory of <key> is empty`. |
 | `my_memory` | `add?`, `change?` (`id`, `note`), `delete?` (ID) | Only for a member of a team, see [The memory of a member](#the-memory-of-a-member). With no argument, it reads. With one of them, it makes one change with no approval. The reply is always the present list: `your memory:` and one line `- [<id>] <note>` for each note, or `your memory is empty`. Two changes in one call are an error. |
@@ -141,6 +141,23 @@ comments:
 ```
 
 A note on many lines (`50-52`) quotes all its code lines, at most 50.
+
+### Changes since the last review (P-c141)
+
+A reviewer that comes back to a card reads only the changes after the code round that it read last. The prompt of its second review says it: read the points of the last review, then call `get_task` with `id` and `run` (the number of its review run, the same as in `review_task`).
+
+```json
+{"id": "api#12", "run": 7}
+```
+
+The reply has a part `changes since round <base>:` (`base` = the code round of the last verdict of that reviewer). The structured content has the same data in `changes_since`: `base_round`, `last_round`, `text`, `bytes`, `limit`, `too_large`, `command`.
+
+- The changes are known and under the limit (32 KiB): `changes since round 1: round 2, 412 bytes` and the changes on the next lines. They are the `since` patches of the rounds after the base, together. With many rounds: `rounds 2 to 4, 900 bytes`.
+- The card has no code round after the base: `changes since round 1: none. The card has no new code since your last review.`
+- The changes are over the limit: `changes since round 2: 40000 bytes, over the limit of 32768 bytes. Read them with `git diff abc123..def456`.` The command uses the last commit of the base and the last commit of the latest round. Without them: `Read them in the commits of rounds 3 to 4 above.`
+- One round after the base has no `since` patch (the agent CLI sent no diff): `changes since round 1: rounds 2 to 3, not known. Do a complete review.`
+
+Errors: `the run <n> is not a run of <id>` and `the run <n> is not a review run`. Without `run`, the reply has no `changes since` part.
 
 ### Questions in a conversation
 
