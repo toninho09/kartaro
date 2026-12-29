@@ -915,6 +915,13 @@ fn a_plan_waits_for_the_merge_of_the_other_plan() {
         let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
         let (run, _) = d.tick(&mut s, &config).started.remove(0);
         assert_eq!(run.reference, "api#1");
+        let progress = s
+            .project_plans(s.task("api#1").unwrap().project_id)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.plan.id == first)
+            .unwrap();
+        assert_eq!(progress.branch, None);
         commit(Path::new(run.folder.as_ref().unwrap()), "b", "one\n");
         s.end_run(run.id, "").unwrap();
         s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();

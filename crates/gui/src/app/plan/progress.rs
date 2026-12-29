@@ -167,15 +167,20 @@ impl KartaroApp {
                     })
                     .when(p.plan.shared_branch && p.branch.is_some(), |d| {
                         let id = p.plan.id;
-                        let busy = self.plan_updating == Some(id);
+                        let busy = self.plan_updating.is_some();
+                        let own = self.plan_updating == Some(id);
                         d.child(
                             Button::new("plan-update")
-                                .label(if busy { "Updating…" } else { "Update from base" })
+                                .label(if own { "Updating…" } else { "Update from base" })
                                 .icon(Lucide::RefreshCw)
                                 .outline()
                                 .xsmall()
                                 .disabled(busy)
-                                .tooltip("Merge the base branch into the plan branch (P-153)")
+                                .tooltip(if busy {
+                                    "Wait for the update of the plan branch to end"
+                                } else {
+                                    "Merge the base branch into the plan branch (P-153)"
+                                })
                                 .on_click(cx.listener(move |this, _, _, cx| this.update_plan_from_base(id, cx))),
                         )
                     })

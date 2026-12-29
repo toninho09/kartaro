@@ -572,7 +572,11 @@ impl Service {
                     }
                 }
                 let spent = self.plan_spent(plan.id)?;
-                let branch = service_merge::plan_branch(&self.conn, plan.id)?.map(|b| b.branch);
+                let branch = if plan.shared_branch {
+                    service_merge::plan_branch(&self.conn, plan.id)?.map(|b| b.branch)
+                } else {
+                    None
+                };
                 let merge = service_merge::open_plan_merge(&self.conn, &plan)?;
                 let all_done = plan.state == PlanState::Approved && cards.iter().flatten().all(|t| t.status.finished());
                 let merge_blocked = if all_done && plan.shared_branch && merge.is_none() {
