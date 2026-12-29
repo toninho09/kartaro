@@ -735,7 +735,7 @@ fn an_automatic_project_merges_the_cards_of_a_plan_into_the_plan_branch() {
     b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
     rusqlite::Connection::open(b.dir.join("kartaro.db"))
         .unwrap()
-        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .execute(r#"UPDATE plans SET shared_branch = 1, reviewers = '{"project":[],"members":[]}' WHERE id = ?1"#, [id])
         .unwrap();
     let plan_branch = format!("kartaro/api-plan{id}");
     let approve = |b: &mut Bench, r: &str, file: &str| {
@@ -778,7 +778,7 @@ fn a_conflict_of_a_shared_plan_creates_a_card_that_merges_the_base() {
     b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
     rusqlite::Connection::open(b.dir.join("kartaro.db"))
         .unwrap()
-        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .execute(r#"UPDATE plans SET shared_branch = 1, reviewers = '{"project":[],"members":[]}' WHERE id = ?1"#, [id])
         .unwrap();
     b.work("api#1", "f", "from card\n");
     b.verdict("api#1", Verdict::Approve);
@@ -818,4 +818,88 @@ fn a_conflict_of_a_shared_plan_creates_a_card_that_merges_the_base() {
     b.merge();
     assert_eq!(std::fs::read_to_string(b.repo.join("f")).unwrap(), "both\n");
     assert_eq!(b.s.last_merge("api", 2).unwrap().unwrap().target, "main");
+}
+
+#[test]
+fn the_plan_reviews_its_whole_code_before_the_merge() {
+    let mut b = Bench::new("plan-review", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    wf.auto_approve = true;
+    wf.changes.enabled = true;
+    wf.review_rounds = 2;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let it = PlanItem { title: "a".into(), ..Default::default() };
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, Some("Use cookies"), std::slice::from_ref(&it)).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "Use cookies", &[it], Status::Todo, false).unwrap();
+    rusqlite::Connection::open(b.dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .unwrap();
+    let choice = b.s.plan_reviewers(id, &["Reviewer".into()]).unwrap();
+    b.s.set_plan_reviewers(&Actor::Human, id, Some(&choice)).unwrap();
+    assert_eq!(b.s.plan(id).unwrap().reviewers, Some(choice));
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::NoReview);
+
+    let r = "api#1";
+    b.work(r, "f", "x\n");
+    b.verdict(r, Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status(r), Status::Done);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::InProgress);
+    let card = b.s.task("api#2").unwrap();
+    assert_eq!(card.title, "Review the plan");
+    assert!(card.plan_review && card.status == Status::Review);
+    let run = {
+        b.tick();
+        let runs = b.s.active_runs().unwrap();
+        runs.into_iter().find(|run| run.reference == "api#2" && run.rule == RuleKind::Review).unwrap()
+    };
+    let moves = b.s.run_moves(&run).unwrap();
+    assert!(moves.contains("whole plan"), "{moves}");
+    assert!(moves.contains("goal") && moves.contains("Use cookies"), "{moves}");
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "ok", Some(run.id)).unwrap();
+    b.s.settle_runs(|_| false).unwrap();
+    assert_eq!(b.status("api#2"), Status::Done);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::Approved);
+    for _ in 0..4 {
+        b.tick();
+        b.merge();
+    }
+    assert_eq!(std::fs::read_to_string(b.repo.join("f")).unwrap(), "x\n");
+    assert_eq!(b.status("api#1"), Status::Done);
+    assert_eq!(b.status("api#2"), Status::Done);
+}
+
+#[test]
+fn a_plan_review_request_creates_a_correction_card_and_another_round() {
+    let mut b = Bench::new("plan-review-changes", Autonomy::Automatic);
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.base_branch = "main".into();
+    wf.changes.enabled = true;
+    wf.review_rounds = 1;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let it = PlanItem { title: "a".into(), ..Default::default() };
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, std::slice::from_ref(&it)).unwrap();
+    b.s.approve_plan(&Actor::Human, id, "", &[it], Status::Todo, false).unwrap();
+    rusqlite::Connection::open(b.dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .unwrap();
+    let choice = b.s.plan_reviewers(id, &["Reviewer".into()]).unwrap();
+    b.s.set_plan_reviewers(&Actor::Human, id, Some(&choice)).unwrap();
+    b.work("api#1", "f", "x\n");
+    b.verdict("api#1", Verdict::Approve);
+    b.merge();
+    b.tick();
+    let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "fix the file", Some(run.id)).unwrap();
+    assert_eq!(b.status("api#2"), Status::Todo);
+    assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::ChangesRequested);
+    let fix = b.s.task("api#3").unwrap();
+    assert!(fix.title.contains("Fix") && fix.description.contains("fix the file"));
+    assert!(fix.status == Status::Todo && fix.plan == Some(id));
+    assert!(b.s.task("api#2").unwrap().waiting);
 }

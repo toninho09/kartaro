@@ -85,13 +85,15 @@ impl PromptKind {
             }
             Self::Review => {
                 "Review the code of {ref} in Kartaro. Read the task with get_task {\"id\": \"{ref}\"}, \
-                 then the commits of its latest code round and the code around them. Check that the code \
-                 does all that the task asks and nothing else, has no bugs, has tests, follows the rules \
-                 of the repository, and solves each point of the reviews before. Run the tests if you \
-                 can, but do not change files. Report only problems that you confirmed in the code. Then \
-                 call review_task with the id {ref}: use changes only when something must change before \
-                 the merge, else approve. In the comment, give the file, the line, the problem and the \
-                 fix of each point, the most important first, and mark the optional ones.\n\n{moves}\n\n{project_instructions}"
+                 then the commits of its latest code round and the code around them. If this is the final \
+                 review of a plan, the latest code round is the whole plan branch against its base, and \
+                 the moves give the goal and the decisions of the plan. Check that the code does all that \
+                 the task asks and nothing else, has no bugs, has tests, follows the rules of the \
+                 repository, and solves each point of the reviews before. Run the tests if you can, but do \
+                 not change files. Report only problems that you confirmed in the code. Then call \
+                 review_task with the id {ref}: use changes only when something must change before the \
+                 merge, else approve. In the comment, give the file, the line, the problem and the fix of \
+                 each point, the most important first, and mark the optional ones.\n\n{moves}\n\n{project_instructions}"
             }
             Self::Resume => {
                 "You worked on this task before, but you do not have that conversation. Read the latest \

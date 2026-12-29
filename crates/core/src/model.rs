@@ -331,6 +331,9 @@ pub struct Task {
     /// The reviewers that the human chose for the card (P-142). `None`: the card follows the project.
     #[serde(skip)]
     pub reviewers: Option<CardReviewers>,
+    /// The card is the final review card of its plan (P-154).
+    #[serde(skip)]
+    pub plan_review: bool,
 }
 
 /// `true` when the lease that started at `lease_at` is expired at `now` (rule 12).

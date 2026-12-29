@@ -133,7 +133,7 @@ pub(super) fn check_plan_revert(conn: &Connection, plan: &crate::Plan) -> Result
     let rows = conn
         .prepare_cached(
             "SELECT m.id, m.branch, m.target, m.merge_commit, m.new_commit FROM merges m \
-             JOIN tasks t ON t.id = m.task_id WHERE t.plan_id = ?1 AND m.revert_commit = '' ORDER BY m.id DESC",
+             JOIN tasks t ON t.id = m.task_id WHERE t.plan_id = ?1 AND t.plan_review = 0 AND m.revert_commit = '' ORDER BY m.id DESC",
         )?
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<Result<Vec<(i64, String, String, String, bool)>, _>>()?;
@@ -172,9 +172,9 @@ pub(super) fn check_plan_revert(conn: &Connection, plan: &crate::Plan) -> Result
         let mut stmt = conn.prepare(
             "SELECT DISTINCT branch FROM (\
                SELECT m.branch AS branch FROM merges m JOIN tasks t ON t.id = m.task_id \
-               WHERE t.plan_id = ?1 \
+               WHERE t.plan_id = ?1 AND t.plan_review = 0 \
                UNION SELECT w.branch FROM card_worktrees w JOIN tasks t ON t.id = w.task_id \
-               WHERE t.plan_id = ?1) WHERE branch <> ?2 ORDER BY branch",
+               WHERE t.plan_id = ?1 AND t.plan_review = 0) WHERE branch <> ?2 ORDER BY branch",
         )?;
         let rows = stmt.query_map(params![id, branch], |r| r.get::<_, String>(0))?;
         for name in rows {
@@ -182,7 +182,7 @@ pub(super) fn check_plan_revert(conn: &Connection, plan: &crate::Plan) -> Result
         }
     }
     let (cards, archived_cards) = conn.query_row(
-        "SELECT count(*), COALESCE(sum(status = 'archived'), 0) FROM tasks WHERE plan_id = ?1",
+        "SELECT count(*), COALESCE(sum(status = 'archived'), 0) FROM tasks WHERE plan_id = ?1 AND plan_review = 0",
         [id],
         |r| Ok((r.get::<_, i64>(0)? as usize, r.get::<_, i64>(1)? as usize)),
     )?;
@@ -190,7 +190,7 @@ pub(super) fn check_plan_revert(conn: &Connection, plan: &crate::Plan) -> Result
         conn,
         "SELECT DISTINCT p.key || '#' || t.number FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
          JOIN tasks t ON t.id = d.task_id JOIN projects p ON p.id = t.project_id \
-         WHERE w.plan_id = ?1 AND t.plan_id IS NOT ?1 ORDER BY p.key, t.number",
+         WHERE w.plan_id = ?1 AND t.plan_id IS NOT ?1 AND t.plan_review = 0 ORDER BY p.key, t.number",
         id,
     )?;
     let plans: Vec<i64> = column(conn, "SELECT plan_id FROM plan_deps WHERE waits_on_id = ?1 ORDER BY plan_id", id)?;
@@ -250,7 +250,8 @@ impl Service {
             [plan_id],
         )?;
         let comment = comment.filter(|c| !c.trim().is_empty());
-        let cards: Vec<i64> = column(&tx, "SELECT id FROM tasks WHERE plan_id = ?1 ORDER BY plan_item, id", plan_id)?;
+        let cards: Vec<i64> =
+            column(&tx, "SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0 ORDER BY plan_item, id", plan_id)?;
         for card in cards {
             let reference = load_task(&tx, card)?.reference;
             let up = TaskUpdate { status: Some(Status::Backlog), comment: comment.clone(), ..Default::default() };
@@ -259,6 +260,7 @@ impl Service {
         // An approval before the revert does not merge the next code (P-84).
         tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [plan_id])?;
         tx.execute("UPDATE plans SET auto_merge = '', auto_fixes = 0 WHERE id = ?1", [plan_id])?;
+        service_plan_review::finish_plan_revert(&tx, &plan)?;
         if plan.archived {
             service_plan::set_archived(&tx, &plan, None)?;
         }

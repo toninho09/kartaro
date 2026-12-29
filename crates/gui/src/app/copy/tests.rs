@@ -20,6 +20,7 @@ fn task() -> Task {
         waits_on: vec!["api#3".into()],
         waits_on_plans: vec![14],
         plan: None,
+        plan_review: false,
         parent: None,
         children: (0, 0),
         last_log: None,

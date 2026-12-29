@@ -204,6 +204,7 @@ pub(super) mod tests {
             waits_on: Vec::new(),
             waits_on_plans: Vec::new(),
             plan: None,
+            plan_review: false,
             parent: None,
             children: (0, 0),
             last_log: None,

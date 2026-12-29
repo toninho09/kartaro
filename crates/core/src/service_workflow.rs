@@ -56,7 +56,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
     })
 }
 
-fn load_runs(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Run>, Error> {
+pub(super) fn load_runs(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Run>, Error> {
     let mut stmt = conn.prepare_cached(&format!("SELECT {RUN_COLUMNS} {tail}"))?;
     Ok(stmt.query_map([id], run_from_row)?.collect::<Result<_, _>>()?)
 }
@@ -192,7 +192,7 @@ fn last_human_entry(conn: &Connection, task_id: i64) -> Result<i64, Error> {
 /// `true` when the verdict `changes` in the round `present` (the entry and the number) sends the card back
 /// to `todo`: the rule is on and the card has review rounds left after the last move by the human. `runs`
 /// are all the runs of the card.
-fn changes_return(
+pub(super) fn changes_return(
     conn: &Connection,
     wf: &Workflow,
     runs: &[Run],
@@ -208,7 +208,7 @@ fn changes_return(
 
 /// The number of the present review round of the stay `entry` and its runs (P-123). `runs` are all the runs
 /// of the card.
-fn present_round(runs: &[Run], entry: i64) -> (i64, Vec<&Run>) {
+pub(super) fn present_round(runs: &[Run], entry: i64) -> (i64, Vec<&Run>) {
     let stay = || runs.iter().filter(move |r| r.rule == RuleKind::Review && r.entry == entry);
     let round = stay().map(|r| r.round).max().unwrap_or(0);
     (round, stay().filter(|r| r.round == round).collect())
@@ -217,7 +217,7 @@ fn present_round(runs: &[Run], entry: i64) -> (i64, Vec<&Run>) {
 /// The reviewers that must approve a round with the runs `runs`. A reviewer that was added after the start
 /// of the round is not one of them. A round that the human sent (`round` > 0) starts at its first run, and
 /// it always has the first reviewer. The other rounds start when the card goes to `review`.
-fn required_reviewers(round: &Round, runs: &[&Run], status_at: i64) -> Vec<Reviewer> {
+pub(super) fn required_reviewers(round: &Round, runs: &[&Run], status_at: i64) -> Vec<Reviewer> {
     let sent = runs.iter().filter(|r| r.round > 0).map(|r| r.created_at).min();
     let in_round = |r: &Reviewer| match sent {
         Some(at) => r.id == 0 || r.since <= at,
@@ -226,7 +226,7 @@ fn required_reviewers(round: &Round, runs: &[&Run], status_at: i64) -> Vec<Revie
     round.reviewers_in(in_round)
 }
 
-fn approved(runs: &[&Run], reviewer: i64) -> bool {
+pub(super) fn approved(runs: &[&Run], reviewer: i64) -> bool {
     runs.iter().any(|r| r.reviewer == reviewer && r.verdict == Some(Verdict::Approve))
 }
 
@@ -417,6 +417,7 @@ fn candidates(
         } else if wf.rule(kind).enabled
             && active.next().is_none()
             && task.owner.is_none()
+            && !task.plan_review
             && !runs.iter().any(|r| r.entry == entry && r.rule == kind)
         {
             starts.push((None, None));
@@ -909,7 +910,7 @@ fn send_rule_in(conn: &Connection, task: &Task, project: &Project) -> Result<Opt
     Ok(on.then_some(kind))
 }
 
-fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Result<(), Error> {
+pub(super) fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Result<(), Error> {
     let ended = (!state.active()).then(now);
     tx.execute(
         "UPDATE runs SET state = ?1, reason = ?2, ended_at = ?3 WHERE id = ?4",
@@ -921,7 +922,7 @@ fn set_state(tx: &Transaction, run: &Run, state: RunState, reason: &str) -> Resu
 
 /// Keeps the slot of a run that stops now, until its process ends (P-97). A terminal stays open, so its run
 /// does not keep the slot.
-fn keep_slot(tx: &Transaction, run: &Run) -> Result<(), Error> {
+pub(super) fn keep_slot(tx: &Transaction, run: &Run) -> Result<(), Error> {
     if run.in_background() && run.state == RunState::Running {
         tx.execute("UPDATE runs SET stopping = 1 WHERE id = ?1", [run.id])?;
     }
@@ -1619,6 +1620,37 @@ impl Service {
                 .iter()
                 .filter(|r| r.rule == RuleKind::Review && (r.entry, r.round) == (run.entry, run.round))
                 .collect();
+            if task.plan_review {
+                let plan = match task.plan {
+                    Some(id) => Some(service_plan::load_plan(&self.conn, id)?),
+                    None => None,
+                };
+                if let Some(plan) = plan {
+                    let branch = service_merge::plan_branch(&self.conn, plan.id)?.map(|b| b.branch);
+                    let branch = branch.unwrap_or_else(|| "the branch of the plan".into());
+                    let base: &str =
+                        if wf.base_branch.is_empty() { "the base branch" } else { wf.base_branch.as_str() };
+                    lines.push(format!(
+                        "- The diff is the whole plan: the branch {branch} against {base}. Read the whole diff of the plan, not one card."
+                    ));
+                    lines.push(format!("- The goal of the plan: {}", plan.goal));
+                    if !plan.summary.trim().is_empty() {
+                        lines.push(format!("- The decisions of the plan: {}", plan.summary.trim()));
+                    }
+                }
+                lines.push(run_number_line(run.id));
+                lines.push("- Only review_task moves the card. Do not change its status with update_task.".into());
+                lines.push(if changes_return(&self.conn, &wf, &runs, run.task_id, (run.entry, run.round))? {
+                    "- changes: Kartaro opens a correction card with your comment. This card waits for it, and a new review starts when the correction enters the branch of the plan.".into()
+                } else {
+                    "- changes: the card stays in review with your comment, and the human decides.".into()
+                });
+                lines.push(
+                    "- approve: when all reviewers approve, the final review ends and Kartaro can merge the plan."
+                        .into(),
+                );
+                return Ok(lines.join("\n"));
+            }
             let round = present_reviewers(&self.conn, &wf, &task)?;
             let required = required_reviewers(&round, &done, task.status_at);
             let next = required.iter().any(|r| r.id != run.reviewer && !approved(&done, r.id));
@@ -1701,6 +1733,12 @@ impl Service {
         // `settle_runs` ends a headless run when its process ends (P-51).
         if !run.headless() {
             set_state(&tx, run, RunState::Done, "")?;
+        }
+        if task.plan_review {
+            service_plan_review::review_verdict(&tx, &task, run, verdict, comment, &wf)?;
+            let updated = load_task(&tx, task.id)?;
+            tx.commit()?;
+            return Ok(updated);
         }
         // An approval can be the last verdict after the `changes` of another reviewer.
         let own = (verdict == Verdict::Changes).then_some(actor);
