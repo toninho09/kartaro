@@ -211,6 +211,86 @@ pub struct PlanTaskArg {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ProposePlanChangeArgs {
+    pub plan: i64,
+    /// The reference of the card you work on. Only the planner can omit it.
+    pub source: Option<String>,
+    pub reason: String,
+    pub operations: Vec<PlanChangeOpArg>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PlanChangeOpArg {
+    Change { reference: String, card: PlanChangeCardArg },
+    Remove { reference: String },
+    Create { card: PlanChangeCardArg },
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanChangeCardArg {
+    pub title: String,
+    pub description: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub steps: Option<Vec<String>>,
+    /// P0 to P3. Omit for no priority.
+    pub priority: Option<String>,
+    /// A card reference or a position among create operations, from 1.
+    #[schemars(schema_with = "plan_change_dependencies")]
+    pub waits_on: Option<Vec<PlanChangeDependencyArg>>,
+    pub member: Option<String>,
+    pub reviewers: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum PlanChangeDependencyArg {
+    Card(String),
+    New(usize),
+}
+
+fn plan_change_dependencies(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "array", "items": {"type": ["string", "integer"]}})
+}
+
+impl PlanChangeCardArg {
+    pub(super) fn into_card(self, svc: &Service, plan: i64) -> Result<kartaro_core::PlanChangeCard, Error> {
+        use kartaro_core::PlanChangeDependency;
+        Ok(kartaro_core::PlanChangeCard {
+            title: self.title,
+            description: self.description.unwrap_or_default(),
+            tags: self.tags.unwrap_or_default(),
+            steps: self.steps.unwrap_or_default(),
+            priority: self.priority.as_deref().map(parse_priority).transpose()?,
+            waits_on: self
+                .waits_on
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| match d {
+                    PlanChangeDependencyArg::Card(reference) => PlanChangeDependency::Card(reference),
+                    PlanChangeDependencyArg::New(position) => PlanChangeDependency::New(position),
+                })
+                .collect(),
+            member: self.member.as_deref().map(|name| svc.plan_member(plan, name)).transpose()?,
+            reviewers: self.reviewers.as_deref().map(|names| svc.plan_reviewers(plan, names)).transpose()?,
+        })
+    }
+}
+
+impl PlanChangeOpArg {
+    pub(super) fn into_operation(self, svc: &Service, plan: i64) -> Result<kartaro_core::PlanChangeOp, Error> {
+        use kartaro_core::PlanChangeOp;
+        Ok(match self {
+            Self::Change { reference, card } => PlanChangeOp::Change { reference, card: card.into_card(svc, plan)? },
+            Self::Remove { reference } => PlanChangeOp::Remove { reference },
+            Self::Create { card } => PlanChangeOp::Create { card: card.into_card(svc, plan)? },
+        })
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GetPlanArgs {
     /// The number of the plan from your prompt or from start_plan.
     pub plan: i64,

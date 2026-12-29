@@ -197,7 +197,14 @@ fn plan_spent(conn: &Connection, plan_id: i64) -> Result<Spent, Error> {
          (SELECT r.id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.plan_id = ?1 AND t.plan_review = 0) \
          OR s.task_id IN (SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0)"
     ))?;
-    Ok(stmt.query_row([plan_id], spent_row)?)
+    let mut spent = stmt.query_row([plan_id], spent_row)?;
+    let chat = conn.query_row(
+        &format!("SELECT {SPENT_COLUMNS} FROM plan_change_requests s WHERE plan_id = ?1 AND work_secs IS NOT NULL"),
+        [plan_id],
+        spent_row,
+    )?;
+    spent.add(&chat);
+    Ok(spent)
 }
 
 impl Service {
@@ -333,6 +340,9 @@ impl Service {
                  started_at = MAX(started_at, ?1) WHERE id = ?2",
                 params![end, id],
             )?;
+        }
+        if ended {
+            super::service_plan_change_request::end_session(&tx, id, false)?;
         }
         record_session(&tx, id)?;
         tx.commit()?;

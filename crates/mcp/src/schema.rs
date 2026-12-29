@@ -86,4 +86,7 @@ fn small(schema: &mut JsonObject) {
     if let Some(Value::Object(items)) = schema.get_mut("items") {
         small(items);
     }
+    if let Some(Value::Array(choices)) = schema.get_mut("oneOf") {
+        choices.iter_mut().filter_map(Value::as_object_mut).for_each(small);
+    }
 }

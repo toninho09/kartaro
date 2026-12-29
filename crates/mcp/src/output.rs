@@ -794,6 +794,12 @@ impl From<&ChangesSince> for ChangesOut {
 /// One task of a plan. Its place in the list, from 1, is the position for `was` and `waits_on`.
 #[derive(Serialize, JsonSchema)]
 pub struct PlanTaskOut {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub can_change: Option<bool>,
     #[schemars(with = "i64")]
     pub position: usize,
     pub title: String,
@@ -831,6 +837,13 @@ pub struct PlanTaskOut {
 }
 
 #[derive(Serialize, JsonSchema)]
+pub struct PlanChangeSent {
+    pub plan: i64,
+    pub revision: i64,
+    pub message: String,
+}
+
+#[derive(Serialize, JsonSchema)]
 pub struct PlanOut {
     pub id: i64,
     pub project: String,
@@ -849,13 +862,21 @@ pub struct PlanOut {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on_plans: Vec<i64>,
     pub tasks: Vec<PlanTaskOut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<serde_json::Value>,
     /// The human has changes that they did not send yet.
     #[serde(skip_serializing_if = "is_false")]
     pub unsent_changes: bool,
 }
 
 impl PlanOut {
-    pub fn new(p: &Plan, team: &[Member], wf: &Workflow) -> Self {
+    pub fn new(
+        p: &Plan,
+        team: &[Member],
+        wf: &Workflow,
+        targets: &[kartaro_core::PlanChangeTarget],
+        proposal: Option<serde_json::Value>,
+    ) -> Self {
         let draft = format::sent_draft(p);
         let decisions = filled(&draft.summary);
         let tasks = draft.items.iter().enumerate();
@@ -868,21 +889,28 @@ impl PlanOut {
             decisions,
             human_comment: filled(&draft.notes),
             waits_on_plans: p.waits_on.iter().filter(|w| w.open).map(|w| w.id).collect(),
+            proposal,
             tasks: tasks
-                .map(|(i, d)| PlanTaskOut {
-                    position: i + 1,
-                    title: d.item.title.clone(),
-                    member: format::member_name(team, d.item.member).map(str::to_string),
-                    reviewers: wf.choice_names(d.item.reviewers.as_ref(), team),
-                    priority: priority(d.item.priority),
-                    tags: d.item.tags.clone(),
-                    waits_on: d.item.waits_on.clone(),
-                    description: filled(&d.item.description),
-                    steps: d.item.steps.clone(),
-                    left_out: d.skip,
-                    added_by_human: d.origin.is_none(),
-                    changed_by_human: draft.edited(p, i),
-                    human_comment: filled(&d.comment),
+                .map(|(i, d)| {
+                    let target = targets.iter().find(|t| t.position == i + 1);
+                    PlanTaskOut {
+                        reference: target.map(|t| t.reference.clone()),
+                        status: target.map(|t| t.status.as_str().to_string()),
+                        can_change: target.map(|t| t.can_change),
+                        position: i + 1,
+                        title: d.item.title.clone(),
+                        member: format::member_name(team, d.item.member).map(str::to_string),
+                        reviewers: wf.choice_names(d.item.reviewers.as_ref(), team),
+                        priority: priority(d.item.priority),
+                        tags: d.item.tags.clone(),
+                        waits_on: d.item.waits_on.clone(),
+                        description: filled(&d.item.description),
+                        steps: d.item.steps.clone(),
+                        left_out: d.skip,
+                        added_by_human: d.origin.is_none(),
+                        changed_by_human: draft.edited(p, i),
+                        human_comment: filled(&d.comment),
+                    }
                 })
                 .collect(),
             unsent_changes: format::unsent_changes(p),

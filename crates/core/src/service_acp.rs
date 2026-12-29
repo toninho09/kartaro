@@ -108,7 +108,7 @@ pub(super) fn check_open(tx: &Transaction, session: i64) -> Result<(), Error> {
     if open == Some(true) { Ok(()) } else { Err(Error::Invalid("the conversation ended".into())) }
 }
 
-fn add(tx: &Transaction, session: i64, kind: AcpRequestKind, body: &str) -> Result<i64, Error> {
+pub(super) fn add(tx: &Transaction, session: i64, kind: AcpRequestKind, body: &str) -> Result<i64, Error> {
     tx.execute(
         "INSERT INTO acp_requests (session_id, kind, body, created_at) VALUES (?1, ?2, ?3, ?4)",
         params![session, kind.as_str(), body, now()],
@@ -359,6 +359,7 @@ impl Service {
             [session],
         )?;
         super::service_plan::fail_chat_plan(&tx, session)?;
+        super::service_plan_change_request::end_session(&tx, session, true)?;
         record_session(&tx, session)?;
         tx.commit()?;
         Ok(())

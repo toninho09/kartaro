@@ -1546,6 +1546,31 @@ fn plan_change_checks_author_source_revision_and_human_decision() {
 }
 
 #[test]
+fn a_human_request_after_refusal_releases_the_source_card() {
+    use kartaro_core::PlanChangeRequestState;
+    let mut s = setup();
+    let (id, cards) = approved(&mut s, &["Source", "Target"]);
+    let worker = Actor::agent("worker").unwrap();
+    let source = Some(cards[0].reference.as_str());
+    s.next_task(worker.name(), cards[0].project_id, "").unwrap().unwrap();
+    let send =
+        |s: &mut Service| s.propose_plan_change(&worker, id, source, "Remove the target", &[remove_card(&cards[1])]);
+    let proposal = send(&mut s).unwrap();
+    s.refuse_plan_change(&Actor::Human, id, proposal.revision, "Keep the target").unwrap();
+    assert!(send(&mut s).is_err());
+    assert!(s.request_plan_change(&worker, id, "Try again").is_err());
+    assert!(s.request_plan_change(&Actor::Human, id, " ").is_err());
+    let request = s.request_plan_change(&Actor::Human, id, "Try a smaller change").unwrap();
+    assert_eq!(request.refusal, "Keep the target");
+    assert_eq!(request.state, PlanChangeRequestState::Queued);
+    assert_eq!(s.plan_change_request(id).unwrap(), Some(request));
+    assert!(s.request_plan_change(&Actor::Human, id, "Try again").is_err());
+    assert!(send(&mut s).is_ok());
+    assert_eq!(s.plan(id).unwrap().state, PlanState::Approved);
+    assert_eq!(s.task(&cards[1].reference).unwrap().status, Status::Todo);
+}
+
+#[test]
 fn plan_change_holds_the_merge_and_archive_cancels_it() {
     let (mut s, dir) = setup_file("change-merge");
     let (id, cards) = approved(&mut s, &["A"]);
