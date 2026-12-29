@@ -8,7 +8,7 @@
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::check::{self, CheckOutcome};
 use crate::journal::{self, OrLog};
@@ -95,6 +95,38 @@ pub fn only_check(r: &Request, stop: &dyn Fn() -> bool) -> Result<Option<CheckOu
     lock.check(r, &p.merged.commit, command, *limit, stop)
 }
 
+/// Runs the check of the project on `commit`, the code of a card in review, and changes no branch
+/// (P-d20261229-2). A merge of the card stops this check. `None`: the check stopped, or a merge works.
+pub fn check_commit(r: &Request, commit: &str, stop: &dyn Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
+    let Some((command, limit)) = &r.check else { return Ok(None) };
+    let mut lock = match Lock::take(&r.home, &r.reference) {
+        Ok(lock) => lock,
+        Err(_) if working(&r.home, &r.reference) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let marker = marker_path(&r.home, &r.reference);
+    std::fs::write(&marker, "").map_err(|e| Error::Invalid(format!("cannot start the check: {e}")))?;
+    let result = lock.check(r, commit, command, *limit, &|| !marker.exists() || stop());
+    let _ = std::fs::remove_file(&marker);
+    result
+}
+
+/// The comment for the agent when the check after the move to review failed.
+pub fn check_comment(outcome: &CheckOutcome) -> String {
+    format!(
+        "The code fails the check of the project. Run the check, fix the code and send the card to review again.\n\n{}",
+        report_block(outcome)
+    )
+}
+
+/// The end of the report, in a code block.
+fn report_block(outcome: &CheckOutcome) -> String {
+    let report = outcome.report();
+    let skip = report.chars().count().saturating_sub(COMMENT_CHARS);
+    let report: String = report.chars().skip(skip).collect();
+    format!("````\n{report}\n````")
+}
+
 /// The worktree that the check can use: it is at the branch of the card and has no changes.
 pub fn usable(card: &CardBranch) -> Option<&Path> {
     let folder = card.folder.as_deref().filter(|f| f.is_dir())?;
@@ -109,15 +141,12 @@ pub fn comment(owner: &str, target: &str, outcome: &CheckOutcome) -> String {
 /// The comment for the agent when the check of the merge failed, with the branch of the card for a plan
 /// that shares one branch (P-152).
 pub fn comment_into(owner: &str, target: &str, card: Option<&str>, outcome: &CheckOutcome) -> String {
-    let report = outcome.report();
-    let skip = report.chars().count().saturating_sub(COMMENT_CHARS);
-    let report: String = report.chars().skip(skip).collect();
     let branch = card.map_or_else(|| "the branch".to_string(), |card| format!("the branch `{card}`"));
     let keep = card.map_or_else(String::new, |_| format!(" The agent does not change `{target}`."));
     format!(
         "The branch of {owner} has no conflict with `{target}`, but the merged code fails the check of the project. \
-         Merge `{target}` into {branch}, run the check, fix the code and send the card to review again.{keep}\n\n\
-         ````\n{report}\n````"
+         Merge `{target}` into {branch}, run the check, fix the code and send the card to review again.{keep}\n\n{}",
+        report_block(outcome)
     )
 }
 
@@ -129,10 +158,18 @@ fn lock_path(home: &Path, reference: &str) -> PathBuf {
     folder(home).join(format!("{}.lock", reference.replace('#', "-")))
 }
 
-/// `true` while a merge of the card works. An agent must not start in the worktree.
+/// The file that exists while the check of a card in review holds the lock. A merge deletes it to stop the check.
+fn marker_path(home: &Path, reference: &str) -> PathBuf {
+    lock_path(home, reference).with_extension("check")
+}
+
+/// `true` while a merge or a check of the card works. An agent must not start in the worktree.
 pub fn working(home: &Path, reference: &str) -> bool {
     lock::held(&lock_path(home, reference))
 }
+
+/// The longest time that a merge waits for the end of a check in review.
+const CHECK_STOP: Duration = Duration::from_secs(20);
 
 /// The lock of one merge. The file has the folder to restore, or no text.
 struct Lock {
@@ -148,14 +185,19 @@ impl Lock {
         let path = lock_path(home, reference);
         let file = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path).map_err(io)?;
         let file = LockFile::new(file);
-        // `working` can hold the shared lock for a moment.
-        for _ in 0..20 {
+        // `working` can hold the shared lock for a moment. A check in review needs more time to stop.
+        let start = Instant::now();
+        let mut limit = Duration::from_millis(200);
+        while start.elapsed() < limit {
             if file.try_lock().is_ok() {
                 let mut lock = Self { file, home: home.into(), name: reference.replace('#', "-") };
                 return match lock.recover()? {
                     Some(kept) => Err(kept_error(&kept)),
                     None => Ok(lock),
                 };
+            }
+            if std::fs::remove_file(marker_path(home, reference)).is_ok() {
+                limit = CHECK_STOP;
             }
             std::thread::sleep(Duration::from_millis(10));
         }

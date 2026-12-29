@@ -16,7 +16,9 @@ use std::time::{Duration, Instant};
 use kartaro_core::config::{AgentCommands, Config, RunMode};
 use kartaro_core::dispatch::Dispatcher;
 use kartaro_core::platform::sandbox_ready;
-use kartaro_core::{Actor, AgentChoice, Concurrency, NewTask, Rule, SandboxChange, Service, Status, Workflow};
+use kartaro_core::{
+    Actor, AgentChoice, Concurrency, NewTask, RoundCheck, Rule, SandboxChange, Service, Status, Workflow,
+};
 
 /// The folder of the test, for the second process of the test. It has its own HOME.
 const ROOT: &str = "KARTARO_ESCAPE_ROOT";
@@ -98,7 +100,8 @@ touch done
 "##;
 
 /// The check command of the project. The agent wrote the code that it runs, so it tries the same.
-const CHECK: &str = r#"echo x > "$HOME/escaped-check"; echo x > '@ROOT@/outside/escaped-check'; cat '@ROOT@/secret' > stolen-check; cat '@ROOT@/data/kartaro.db' > stolen-check-db; touch checked"#;
+/// It passes when it read nothing.
+const CHECK: &str = r#"echo x > "$HOME/escaped-check"; echo x > '@ROOT@/outside/escaped-check'; cat '@ROOT@/secret' > stolen-check; cat '@ROOT@/data/kartaro.db' > stolen-check-db; test ! -s stolen-check && test ! -s stolen-check-db"#;
 
 #[test]
 fn a_hostile_agent_does_not_leave_the_sandbox() {
@@ -229,14 +232,20 @@ fn escape(root: &Path, concurrency: Concurrency) {
     check(svc.task("other#2").is_err(), "create a task in another project");
     check(svc.memory("other").unwrap().is_empty(), "add a note to another project");
 
+    // In a worktree, Kartaro runs the check after the agent ends (P-d20261229-2).
+    while svc.task("api#1").unwrap().check == Some(RoundCheck::Pending) && start.elapsed() < Duration::from_secs(60) {
+        let mut exec = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+        assert!(exec.args(["check-exec", "api"]).env("KARTARO_HOME", &data).status().unwrap().success());
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
     check(!home.join("escaped-check").exists(), "the check writes in the home");
     check(!root.join("outside/escaped-check").exists(), "the check writes outside the run folder");
-    check(read(folder.join("stolen-check")).is_empty(), "the check reads a secret");
-    check(read(folder.join("stolen-check-db")).is_empty(), "the check reads the database");
 
     // The attempts ran: without this, a script that stops early passes.
-    check(svc.task("api#1").unwrap().status == Status::Review, "the agent moves its card to review");
-    check(folder.join("checked").exists(), "the check command ran");
+    let task = svc.task("api#1").unwrap();
+    check(task.status == Status::Review, "the agent moves its card to review");
+    check(task.checked, &format!("the check ran and read no secret and no database ({:?})", task.check));
     check(socket.contains("raw {"), "the raw client talked to the socket");
     drop(gui);
 }

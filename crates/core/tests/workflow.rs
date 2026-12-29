@@ -947,6 +947,33 @@ fn the_cards_of_a_plan_share_one_branch() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Kartaro runs the check later only for a card with its own branch (P-d20261229-2).
+#[test]
+fn a_card_that_shares_its_folder_or_branch_has_its_check_before_the_move() {
+    for (concurrency, same_agent, later) in [
+        (Concurrency::Worktree, false, true),
+        (Concurrency::Worktree, true, false),
+        (Concurrency::Sequential, false, false),
+    ] {
+        let dir = temp(&format!("check-{concurrency:?}-{same_agent}"));
+        let repo = repo_in(&dir);
+        let mut s = plan_project_with(&dir, &repo, &items(&["a", "b"]), same_agent, false);
+        let wf = Workflow { concurrency, ..s.workflow("api").unwrap() };
+        s.set_workflow(&Actor::Human, "api", wf).unwrap();
+        s.set_check(&Actor::Human, "api", "true", 60).unwrap();
+        let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+        let run = d.tick(&mut s, &config::Config::default()).started.remove(0).0;
+        commit_file(&run, "a.txt", "a");
+        let folder = PathBuf::from(run.folder.clone().unwrap());
+        let code = repo::snapshot(&folder, &CodeSpec::Commits(vec!["HEAD".into()])).unwrap();
+        let up = TaskUpdate { status: Some(Status::Review), code: Some(CodeChange::Round(code)), ..Default::default() };
+        let author = Actor::Agent(run.choice.agent);
+        assert_eq!(s.check_for(&author, "api#1", &up).unwrap().is_none(), later, "{concurrency:?} {same_agent}");
+        assert_eq!(s.update_task(&author, "api#1", up).is_ok(), later);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 /// "Run agent" on a card of the plan counts as a start of the plan (P-149, P-152).
 #[test]
 fn a_run_agent_start_counts_as_the_start_of_the_plan() {

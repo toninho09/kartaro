@@ -32,7 +32,9 @@ pub(super) fn set_resolved(
 pub(super) fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<CodeRound>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, round, author, author_kind, branch, base, files, added, removed, patch IS NOT NULL, created_at,
-                check_secs, since_patch IS NOT NULL
+                check_secs, since_patch IS NOT NULL,
+                CASE WHEN check_state = 'failed' OR (SELECT status FROM tasks WHERE id = task_id) = 'review'
+                     THEN check_state ELSE '' END, check_note
          FROM code_rounds WHERE task_id = ?1 ORDER BY round",
     )?;
     let mut rounds = stmt
@@ -56,6 +58,7 @@ pub(super) fn load_rounds(conn: &Connection, task_id: i64, files: &Path) -> Resu
                 created_at: r.get(10)?,
                 check_secs: r.get(11)?,
                 since: r.get(12)?,
+                check: RoundCheck::from_db(&r.get::<_, String>(13)?, &r.get::<_, String>(14)?),
             })
         })?
         .collect::<Result<Vec<_>, _>>()?;

@@ -27,6 +27,7 @@ The filter has "All" (default) and "Needs action" (tasks in `awaiting_human` or 
 When the event feed shows a task that moved to a status in `[gui] notify_statuses` (default: `awaiting_human`, `review`, G-154), the GUI sends a system notification. For `awaiting_human`, the title is "<id> asks you" and the text is the first open question. For `review`, the title is "<id> is ready for review" and the text is the title of the task. For each other status, the title is "<id> is <status>" and the text is the title of the task.
 The GUI does not notify about changes that the user made in the same window.
 In an automatic project (P-84), a card that goes to Review gives no notification and no sound. A card that stops, or a plan that does not merge, gives one with the reason.
+A card in Review that waits for its check gives the notification and the sound when the check passes. In each project, a check that cannot run, or that failed 3 times, gives a notification with the reason (P-d20261229-2).
 
 Settings → Notifications → "Notifications" turns them all off (`[gui] notifications`, G-94). The groups below it select the statuses and the kinds (G-154). `[gui] muted_notifications` has the kinds that are off:
 

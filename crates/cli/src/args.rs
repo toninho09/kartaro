@@ -227,6 +227,9 @@ pub(super) enum Cmd {
     /// The process that sends the alerts. Kartaro starts it.
     #[command(hide = true)]
     AlertExec,
+    /// The process that checks the cards in review of a project. Kartaro starts it.
+    #[command(hide = true)]
+    CheckExec { key: String },
     /// The process of the merge queue of a project. Kartaro starts it.
     #[command(hide = true)]
     MergeExec { key: String },

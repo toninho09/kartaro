@@ -271,11 +271,12 @@ pub(super) fn card(
     // The size of the latest code round (G-80), and a check mark when its check passed (P-29).
     let checked = t.checked;
     let code = t.code_stat.map(|(added, removed)| {
-        let text = if checked {
-            format!("Code: {added} lines added, {removed} removed. The check passed.")
-        } else {
-            format!("Code: {added} lines added, {removed} removed")
-        };
+        let mut text = format!("Code: {added} lines added, {removed} removed");
+        if let Some(check) = &t.check {
+            text += &format!(" · {}", check.text());
+        } else if checked {
+            text += ". The check passed.";
+        }
         h_flex()
             .id(SharedString::from(format!("card-code-{actions_group}")))
             .flex_none()
@@ -283,6 +284,7 @@ pub(super) fn card(
             .items_center()
             .tooltip(tooltip_text(text))
             .child(crate::app::code::stat(added, removed, cx))
+            .children(t.check.as_ref().map(|c| crate::app::code::check_icon(c, cx)))
             .when(checked, |d| {
                 d.child(Icon::new(gpui_kit_assets::IconName::CircleCheck).xsmall().text_color(theme::hex(theme::GREEN)))
             })

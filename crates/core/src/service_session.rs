@@ -484,11 +484,13 @@ impl Service {
                COALESCE(SUM(s.cost) FILTER (WHERE s.work_secs > 0), 0.0) \
              FROM agent_sessions s JOIN runs r ON r.id = s.run_id WHERE r.task_id = ?1 GROUP BY r.agent, r.model"
         ))?;
-        // `a.id` is the last approval of the card.
+        // `a.id` is the last approval of the card. A return for a failed check is a failed check, not a return.
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.id, w.agent, w.model, \
                (SELECT COUNT(*) FROM task_changes c WHERE c.task_id = t.id AND c.field = 'status' \
-                AND c.old_value = 'review' AND c.new_value = 'todo' AND c.id < a.id), \
+                AND c.old_value = 'review' AND c.new_value = 'todo' AND c.id < a.id \
+                AND NOT EXISTS (SELECT 1 FROM task_changes k WHERE k.id = (SELECT MAX(id) FROM task_changes \
+                WHERE task_id = t.id AND id < c.id) AND k.field = 'check' AND k.new_value NOT LIKE 'check passed%')), \
                (SELECT COUNT(*) FROM work_log l WHERE l.task_id = t.id AND l.created_at <= a.created_at \
                 AND (l.body LIKE 'check failed (%' OR l.body LIKE 'check timed out after %')) \
              FROM tasks t JOIN task_changes a ON a.id = (SELECT MAX(id) FROM task_changes WHERE task_id = t.id \

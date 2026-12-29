@@ -19,7 +19,7 @@ use kartaro_core::acp::TalkTools;
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_OPTIONS, MAX_PLAN_ITEMS,
     MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, ReviewPoint,
-    Service, Severity, Status, Step, TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions,
+    RoundCheck, Service, Severity, Status, Step, TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions,
     parse_priority, plan::MAX_SUMMARY_BYTES, repo,
 };
 use kartaro_core::{gui_client, journal};
@@ -558,7 +558,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Change a task and add a comment in one call. In a project linked to a repo, status review needs `code`. It runs the check command of the project first: on a failure the task does not move and you get the end of the output. Status todo gives the task back.",
+        description = "Change a task and add a comment in one call. In a project linked to a repo, status review needs `code`. It can run the check command of the project first: on a failure the task does not move and you get the end of the output. Status todo gives the task back.",
         output_schema = schema_for_output::<TaskReply>()
     )]
     async fn update_task(
@@ -652,7 +652,13 @@ impl KartaroMcp {
         files.extend(sent);
         self.with(|svc| {
             // The change and the files go in one transaction. A bad change changes nothing.
+            let to_review = up.status == Some(Status::Review);
             let task = svc.update_task_with_files(&actor, &args.id, up, &files)?;
+            let pending = (to_review && task.check == Some(RoundCheck::Pending)).then(|| {
+                "check pending; Kartaro runs it now. End your work: a failure sends the card back to todo.".into()
+            });
+            let notes: Vec<String> = notice.into_iter().chain(pending).collect();
+            let notice = (!notes.is_empty()).then(|| notes.join("\n"));
             Ok(TaskReply::with_message(format::task_line(&task), &task, notice))
         })
     }
@@ -899,7 +905,7 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
 }
 
 /// What the client tells the model about the server.
-const INSTRUCTIONS: &str = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or the branch of the task, or none: true when there is no code. Each new code replaces the one that the task shows: always send all the commits of the task, also those of earlier rounds (after a rebase or amend, their new SHAs), never only the new ones. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.";
+const INSTRUCTIONS: &str = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or the branch of the task, or none: true when there is no code. Each new code replaces the one that the task shows: always send all the commits of the task, also those of earlier rounds (after a rebase or amend, their new SHAs), never only the new ones. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. If the reply says `check pending`, end your work: Kartaro runs the check, and a failure sends the card back to todo. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.";
 const CHAT_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. When you need an answer from them to continue, call ask_in_chat, and do not end your turn with a question.";
 /// The agent gets `propose_plan` from the MCP server in its own settings.
 const NO_PROPOSE_PLAN: &str =

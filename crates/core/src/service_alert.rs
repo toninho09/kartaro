@@ -463,6 +463,10 @@ impl Service {
                     body: notice::PLAN_NOT_MERGED.1.into(),
                     mark: 0,
                 }),
+                // The end of the check makes the card ready for the review (P-d20261229-2).
+                ("check.passed", Some(t)) if t.status == Status::Review => {
+                    moves.insert(t.id, (ev, t));
+                }
                 ("task.moved", Some(t)) => {
                     moves.insert(t.id, (ev, t));
                 }
@@ -472,6 +476,8 @@ impl Service {
         for (ev, t) in moves.into_values() {
             let kind = match t.status {
                 Status::AwaitingHuman => AlertKind::Question,
+                // The alert waits for the check. `stopped_cards` tells when Kartaro cannot run it.
+                Status::Review if matches!(t.check, Some(RoundCheck::Pending | RoundCheck::Error(_))) => continue,
                 Status::Review if !self.reviews_itself(&t)? => AlertKind::Review,
                 _ => continue,
             };

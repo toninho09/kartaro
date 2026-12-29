@@ -24,6 +24,7 @@ use crate::{
 
 mod acp;
 mod alerts;
+mod checks;
 mod exec;
 mod logs;
 mod merges;
@@ -33,6 +34,8 @@ mod requests;
 pub(crate) use acp::chat_choice;
 pub use acp::{continue_chat, exec_talk, exec_talk_with, start_chat, start_talk};
 pub use alerts::exec_alerts;
+pub use checks::exec_checks;
+use checks::{check_stem, next_check};
 pub use exec::{exec, exec_schedule, exec_session_setup, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
@@ -124,6 +127,7 @@ impl Dispatcher {
                 tick.check("approvals", &project.key, approve_cards(svc, &project.key));
             }
             tick.check("merge queue", &project.key, self.start_merges(svc, &project.key));
+            tick.check("checks", &project.key, self.start_checks(svc, &project.key));
             tick.check("pull requests", &project.key, self.start_requests(svc, &project.key));
             tick.check("plan changes", &project.key, self.start_plan_changes(svc, config, &project.key));
             let result = self.start_project(svc, config, &project.key, &mut tick.started);
@@ -142,6 +146,15 @@ impl Dispatcher {
         }
         let args = ["merge-exec".to_string(), key.to_string()];
         self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot start the merge queue: {e}")))
+    }
+
+    /// Starts the process that checks the cards in review, when one waits for its check (P-d20261229-2).
+    fn start_checks(&self, svc: &Service, key: &str) -> Result<(), Error> {
+        if next_check(svc, &self.home, key)?.is_none() || alive(&runs_dir(&self.home), &check_stem(key)) {
+            return Ok(());
+        }
+        let args = ["check-exec".to_string(), key.to_string()];
+        self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot start the check: {e}")))
     }
 
     /// Starts the process that looks at the pull requests, when one is due (P-93).
@@ -322,7 +335,8 @@ impl Dispatcher {
             || svc.plan_change_work()?
             || svc.finished_worktrees()?.iter().any(|(_, _, f)| f.is_dir() && !self.kept.contains(f));
         for project in svc.list_projects()? {
-            busy = busy || !svc.run_candidates(&project.key)?.is_empty();
+            busy =
+                busy || !svc.run_candidates(&project.key)?.is_empty() || !svc.pending_checks(&project.key)?.is_empty();
         }
         if busy {
             return Ok(BUSY_PAUSE);

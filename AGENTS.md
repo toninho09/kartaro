@@ -79,6 +79,7 @@ All the text that you read stays in your context. Find the place first, then rea
 | `crates/core/src/service_chat.rs` | The conversations of a project, with no card. |
 | `crates/core/src/first_commit.rs` | The git state of a folder and its first commit, for a new project. |
 | `crates/core/src/merge.rs`, `service_merge.rs`, `service_revert.rs` | Merge of the branch of a card and its revert. `revert.rs` has the git code of the revert. `service_queue.rs` has the merge queue, `dispatch/merges.rs` its process. |
+| `crates/core/src/service_check.rs`, `dispatch/checks.rs` | The check of a card after its move to `review`, and its process. |
 | `crates/core/src/alert.rs`, `service_alert.rs`, `dispatch/alerts.rs` | The external alerts: the command, the queue and the process that sends. |
 | `crates/core/src/integrations/`, `http.rs`, `secrets.rs` | Telegram, Slack and ntfy, their HTTP client and `secrets.toml`. `crates/gui/src/app/settings/integrations.rs` is the page, with one file for each form. |
 | `crates/core/src/forge.rs`, `forge/`, `service_forge.rs` | GitHub and GitLab through `gh` and `glab`. The issues. `crates/gui/src/app/issues.rs` is their dialog. |

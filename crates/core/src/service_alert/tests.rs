@@ -114,6 +114,48 @@ fn a_human_move_and_an_automatic_review_send_nothing() {
     assert!(collect(&mut s, &on()).is_empty());
 }
 
+/// A card in review with a code round whose check has the state `state`.
+fn checking(s: &mut Service, title: &str, state: &str) -> String {
+    let card = claim(s, title);
+    to_review(s, &card);
+    s.conn
+        .execute(
+            "INSERT INTO code_rounds (task_id, round, author_kind, author, branch, base, files, added, removed, patch, \
+             created_at, check_state, check_note) \
+             SELECT id, 1, 'agent', 'a', 'b', 'main', 1, 1, 0, '', 1, ?2, 'no sandbox' FROM tasks WHERE number = ?1",
+            params![find_task(&s.conn, &card).unwrap().number, state],
+        )
+        .unwrap();
+    card
+}
+
+#[test]
+fn the_review_alert_waits_for_the_check() {
+    let mut s = setup();
+    collect(&mut s, &on());
+    let card = checking(&mut s, "Login", "pending");
+    assert!(collect(&mut s, &on()).is_empty());
+    let check = s.pending_checks("api").unwrap().remove(0);
+    assert_eq!(check.reference, card);
+    let outcome = crate::check::CheckOutcome {
+        name: "check",
+        passed: true,
+        exit: Some(0),
+        timed_out: false,
+        secs: 3,
+        tail: String::new(),
+    };
+    let kartaro = Actor::Agent("kartaro".into());
+    assert!(s.finish_check(&kartaro, &check, Ok(outcome.clone())).unwrap());
+    assert_eq!(kinds(&collect(&mut s, &on())), [AlertKind::Review]);
+    // The result of an old check changes nothing.
+    assert!(!s.finish_check(&kartaro, &check, Ok(outcome)).unwrap());
+
+    // A check that cannot run needs the human, in a project with no automatic approval too.
+    checking(&mut s, "Other", "error");
+    assert_eq!(kinds(&collect(&mut s, &on())), [AlertKind::Review, AlertKind::CardStopped]);
+}
+
 #[test]
 fn the_first_collect_and_a_turn_on_send_nothing_old() {
     let mut s = setup();

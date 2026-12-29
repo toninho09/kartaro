@@ -182,16 +182,25 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
     Ok(())
 }
 
-/// The check that an update must pass (P-29). See `Service::check_for`.
+/// The check of an agent move to `review`.
+pub(super) enum NeededCheck {
+    No,
+    /// The update needs a passed check before it writes (P-29): the command and the time limit.
+    Now(String, Duration),
+    /// Kartaro runs the check after the move (P-d20261229-2).
+    Later,
+}
+
+/// The check that an update needs. See `Service::check_for`.
 pub(super) fn needed_check(
     conn: &Connection,
     actor: &Actor,
     task: &Task,
     up: &TaskUpdate,
-) -> Result<Option<(String, Duration)>, Error> {
-    let Actor::Agent(me) = actor else { return Ok(None) };
+) -> Result<NeededCheck, Error> {
+    let Actor::Agent(me) = actor else { return Ok(NeededCheck::No) };
     if up.status != Some(Status::Review) || task.status == Status::Review || matches!(up.code, Some(CodeChange::None)) {
-        return Ok(None);
+        return Ok(NeededCheck::No);
     }
     // A move that the agent cannot make does not run the check or write in the work log.
     check_agent_move(conn, task, me, Status::Review)?;
@@ -208,9 +217,12 @@ pub(super) fn needed_check(
             Ok((r.get(0)?, r.get(1)?))
         })?;
     if command.is_empty() {
-        return Ok(None);
+        return Ok(NeededCheck::No);
     }
-    Ok(Some((command, Duration::from_secs(timeout.max(1) as u64))))
+    if service_check::runs_later(conn, task.id)? {
+        return Ok(NeededCheck::Later);
+    }
+    Ok(NeededCheck::Now(command, Duration::from_secs(timeout.max(1) as u64)))
 }
 
 /// The body of `update_task`, in the transaction `tx`. Does not commit.
@@ -332,7 +344,7 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     // An agent move to `review` needs new code (M-21) and, in a project with a check command, a
     // passed check (P-29).
     let check = needed_check(tx, actor, &task, &up)?;
-    if check.is_some() && up.check.is_none() {
+    if matches!(check, NeededCheck::Now(..)) && up.check.is_none() {
         return Err(Error::Invalid(format!("{} needs a passed check", task.reference)));
     }
 
@@ -422,6 +434,7 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         record(tx, "comment.added", task.project_id, Some(task.id))?;
     }
     let mut changes: Vec<(&str, String, String)> = Vec::new();
+    let mut again = false;
     if let Some(CodeChange::Round(snap)) = &up.code {
         if snap.branch.is_some()
             && let Some(id) = service_workflow::same_agent_plan(tx, task.id)?
@@ -429,11 +442,17 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         {
             return Err(Error::Invalid("send code with commits: the branch has all the cards of the plan".into()));
         }
+        // New code for a card that waits for its check: the check starts again.
+        again = status == Status::Review && matches!(task.check, Some(RoundCheck::Pending | RoundCheck::Error(_)));
         let round = insert_round(tx, task.id, actor, snap, ts)?;
         changes.push(("code", String::new(), format!("round {round}")));
     }
     // A passed check goes on the latest round: the round of this update, or the round before it.
-    if let (Some(_), Some(secs)) = (&check, up.check) {
+    let later = matches!(check, NeededCheck::Later) && up.check.is_none();
+    if status != task.status || again {
+        service_check::set_pending(tx, task.id, later || again)?;
+    }
+    if let (NeededCheck::Now(..) | NeededCheck::Later, Some(secs)) = (&check, up.check) {
         tx.execute(
             "UPDATE code_rounds SET check_secs = ?1
              WHERE id = (SELECT id FROM code_rounds WHERE task_id = ?2 ORDER BY round DESC LIMIT 1)",

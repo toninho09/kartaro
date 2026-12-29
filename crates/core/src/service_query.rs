@@ -359,7 +359,9 @@ impl Service {
     pub fn open_task_states(&self) -> Result<Vec<TaskState>, Error> {
         let filter = self.task_filter(None, "is:open")?;
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT p.key || '#' || t.number, t.status, t.owner, t.lease_at \
+            "SELECT p.key || '#' || t.number, t.status, t.owner, t.lease_at, \
+             t.status = 'review' AND COALESCE((SELECT check_state FROM code_rounds WHERE task_id = t.id \
+             ORDER BY round DESC LIMIT 1), '') = 'pending' \
              FROM tasks t JOIN projects p ON p.id = t.project_id WHERE {}",
             filter.sql
         ))?;

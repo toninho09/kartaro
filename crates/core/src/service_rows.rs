@@ -12,7 +12,7 @@ pub(super) const TASK_COLUMNS: &str = concat!(
         WHERE d.task_id = t.id ORDER BY wp.key, w.number)), \
      (SELECT count(*) FROM comments c WHERE c.task_id = t.id), \
      t.status_at, t.steps, t.lease_at, \
-     (SELECT added || ' ' || removed || ' ' || (check_secs IS NOT NULL) FROM code_rounds WHERE task_id = t.id ORDER BY round DESC LIMIT 1), \
+     (SELECT added || ' ' || removed || ' ' || (check_secs IS NOT NULL) || ' ' || check_state || ' ' || check_note FROM code_rounds WHERE task_id = t.id ORDER BY round DESC LIMIT 1), \
      (SELECT pp.key || '#' || pt.number FROM tasks pt JOIN projects pp ON pp.id = pt.project_id WHERE pt.id = t.parent_id), \
      (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id), \
      (SELECT count(*) FROM tasks c WHERE c.parent_id = t.id AND c.status IN ('done', 'archived')), \
@@ -62,9 +62,11 @@ pub(super) fn sort_tasks(tasks: &mut [Task], order: &Order) {
 fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
     let key: String = r.get(1)?;
     let number: i64 = r.get(3)?;
-    // The latest code round: `added removed checked`, for example `12 3 1`.
+    // The latest code round: `added removed checked state note`, for example `12 3 0 failed check failed (exit 1, 2 s)`.
     let code: Option<String> = r.get(20)?;
+    let code: Vec<&str> = code.as_deref().map(|s| s.splitn(5, ' ').collect()).unwrap_or_default();
     let status = r.get_ref(6)?.as_str()?;
+    let in_review = status == Status::Review.as_str();
     let split = |v: Option<String>| -> Vec<String> {
         v.map(|s| s.split(' ').filter(|x| !x.is_empty()).map(String::from).collect()).unwrap_or_default()
     };
@@ -93,11 +95,16 @@ fn task_from_row(r: &Row) -> rusqlite::Result<Task> {
         comments: r.get(16)?,
         status_at: r.get(17)?,
         lease_at: r.get(19)?,
-        code_stat: code.as_deref().and_then(|s| {
-            let mut parts = s.split(' ');
-            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
-        }),
-        checked: code.as_deref().is_some_and(|s| s.ends_with(" 1")),
+        code_stat: match code[..] {
+            [added, removed, ..] => added.parse().ok().zip(removed.parse().ok()),
+            _ => None,
+        },
+        checked: code.get(2) == Some(&"1"),
+        check: match code[..] {
+            [_, _, _, state, note] => RoundCheck::from_db(state, note),
+            _ => None,
+        }
+        .filter(|c| in_review || matches!(c, RoundCheck::Failed(_))),
         parent: r.get(21)?,
         children: (r.get(23)?, r.get(22)?),
         last_log: r.get(24)?,
@@ -138,6 +145,7 @@ pub(super) fn state_row(r: &Row) -> rusqlite::Result<TaskState> {
             .map_err(|e| rusqlite::Error::FromSqlConversionFailure(1, rusqlite::types::Type::Text, Box::new(e)))?,
         owner: r.get(2)?,
         lease_at: r.get(3)?,
+        checking: r.get(4)?,
     })
 }
 
