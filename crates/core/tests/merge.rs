@@ -1116,6 +1116,16 @@ fn a_shared_plan_waits_for_its_cards_its_agents_and_its_code() {
     s.update_task(&Actor::Human, "api#2", TaskUpdate { status: Some(Status::Archived), ..Default::default() }).unwrap();
     let e = s.can_merge_plan(id).unwrap_err().to_string();
     assert!(e.contains("api#1") && e.contains("not in the branch of the plan"), "{e}");
+    // A round sent as commits has no branch. The worktree of the card gives the branch.
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    let sha = merge::branch_commit(&repo_path, &branch_of("api#1")).unwrap();
+    let snap = repo::snapshot(&folder, &CodeSpec::Commits(vec![sha])).unwrap();
+    let up = TaskUpdate { code: Some(CodeChange::Round(snap)), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", up).unwrap();
+    s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
+    let e = s.can_merge_plan(id).unwrap_err().to_string();
+    assert_eq!(e, "the code of api#1 is not in the branch of the plan");
+
     // An archived card does not stop the merge.
     s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Archived), ..Default::default() }).unwrap();
     assert!(s.can_merge_plan(id).is_ok());

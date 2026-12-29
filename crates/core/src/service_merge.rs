@@ -152,7 +152,8 @@ pub(super) fn check_plan_merge(conn: &Connection, plan_id: i64) -> Result<CardBr
         let sql = "SELECT p.key || '#' || t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
                    WHERE t.plan_id = ?1 AND t.status = 'done' AND EXISTS (SELECT 1 FROM code_rounds r \
                    WHERE r.id = (SELECT MAX(x.id) FROM code_rounds x WHERE x.task_id = t.id) \
-                   AND r.branch IS NOT NULL AND EXISTS (SELECT 1 FROM code_commits c WHERE c.round_id = r.id) \
+                   AND (r.branch IS NOT NULL OR EXISTS (SELECT 1 FROM card_worktrees w WHERE w.task_id = t.id)) \
+                   AND EXISTS (SELECT 1 FROM code_commits c WHERE c.round_id = r.id) \
                    AND NOT EXISTS (SELECT 1 FROM merges m WHERE m.task_id = t.id AND m.target = ?2 \
                    AND m.revert_commit = '' AND m.created_at >= r.created_at)) ORDER BY t.id";
         let refs: Vec<String> = conn
