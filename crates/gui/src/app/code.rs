@@ -19,9 +19,11 @@ use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::scroll::ScrollableElement;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{
-    Actor, CodePatches, CodeRound, HUMAN, LineNote, LineRef, MAX_NOTE_LINES, Side, TaskDetail, TaskUpdate, age, now,
+    Actor, CodePatches, CodeRound, HUMAN, LineNote, LineRef, MAX_NOTE_LINES, Severity, Side, TaskDetail, TaskUpdate,
+    age, now,
 };
 
+use super::board::pill;
 use super::detail::segment;
 use super::{KartaroApp, avatar, tooltip_text};
 use crate::theme;
@@ -75,6 +77,8 @@ enum Note {
         lines: Option<String>,
         /// Who resolved the note.
         resolved: Option<String>,
+        /// The severity of a point of a review (P-c139). `None` for a note of a human and for an old note.
+        severity: Option<Severity>,
     },
     Editor,
 }
@@ -238,6 +242,7 @@ impl KartaroApp {
                         created_at: c.created_at,
                         lines: at.is_range().then(|| at.lines()),
                         resolved: c.resolved.as_ref().map(|(by, _)| by.clone()),
+                        severity: c.severity,
                     };
                     add(ElementId::NamedInteger("note".into(), c.id as u64), at, note);
                 }
@@ -829,11 +834,13 @@ pub(super) fn stat(added: u32, removed: u32, cx: &App) -> impl IntoElement + use
         .child(div().text_color(theme.red).child(format!("−{removed}")))
 }
 
-/// A line note under its code line: the avatar, the author, the age and the text.
-/// A resolved note is pale. The human resolves it or opens it again (P-58).
+/// A line note under its code line: the avatar, the author, the severity of a review point (P-c140),
+/// the age and the text. A resolved note is pale. The human resolves it or opens it again (P-58).
 fn note_card(id: &ElementId, note: &Note, app: gpui::WeakEntity<KartaroApp>, cx: &App) -> AnyElement {
-    let (Note::Saved { author, author_kind, body, created_at, lines, resolved }, ElementId::NamedInteger(_, comment)) =
-        (note, id)
+    let (
+        Note::Saved { author, author_kind, body, created_at, lines, resolved, severity },
+        ElementId::NamedInteger(_, comment),
+    ) = (note, id)
     else {
         return div().into_any_element();
     };
@@ -878,6 +885,10 @@ fn note_card(id: &ElementId, note: &Note, app: gpui::WeakEntity<KartaroApp>, cx:
                         .gap_1()
                         .text_xs()
                         .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+                        .when_some(*severity, |d, severity| {
+                            let (text, color) = theme::severity_mark(severity);
+                            d.child(pill(text.into(), color, cx))
+                        })
                         .when_some(lines.as_ref(), |d, lines| {
                             d.child(div().text_color(theme.muted_foreground).child(format!("· lines {lines}")))
                         })

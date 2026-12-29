@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU16, Ordering};
 
 use gpui::{App, AssetSource, BoxShadow, Hsla, Pixels, Rgba, SharedString, Styled, Window, rgb};
 use gpui_component::{ActiveTheme, Icon, Theme, ThemeMode, ThemeRegistry};
-use kartaro_core::Status;
 use kartaro_core::config::ThemeChoice;
+use kartaro_core::{Severity, Status};
 
 const THEMES: &str = include_str!("../themes/kartaro.json");
 const LIGHT: &str = "Kartaro Light";
@@ -349,6 +349,16 @@ pub fn priority_color(priority: Option<u8>, cx: &App) -> Hsla {
 /// The color of the orange mark for questions to the human.
 pub fn question_color() -> Hsla {
     hex(ORANGE)
+}
+
+/// The text and the color of the severity of a review point (P-c140). The colors are the colors
+/// of the priorities: blocker is red, major is orange and minor is amber.
+pub fn severity_mark(severity: Severity) -> (&'static str, Hsla) {
+    match severity {
+        Severity::Blocker => ("Blocker", hex(RED)),
+        Severity::Major => ("Major", hex(ORANGE)),
+        Severity::Minor => ("Minor", hex(AMBER)),
+    }
 }
 
 /// A stable color for the square of a project in the sidebar.
