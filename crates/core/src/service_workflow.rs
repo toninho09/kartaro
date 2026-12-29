@@ -1749,8 +1749,9 @@ impl Service {
         let required = required_reviewers(&present_reviewers(&tx, &wf, &task)?, &done, task.status_at);
         let completes = !required.is_empty() && required.iter().all(|r| r.id == run.reviewer || approved(&done, r.id));
         if verdict == Verdict::Approve && wf.auto_approve && completes {
-            // The dispatcher merges the card (P-84).
-            tx.execute("UPDATE runs SET auto_approve = 1 WHERE id = ?1", [run.id])?;
+            // The dispatcher merges the card (P-84). An older approval loses its mark: a second approval of
+            // the card moves it to `done` before its merge.
+            tx.execute("UPDATE runs SET auto_approve = (id = ?1) WHERE task_id = ?2", [run.id, task.id])?;
         }
         tx.commit()?;
         Ok(updated)

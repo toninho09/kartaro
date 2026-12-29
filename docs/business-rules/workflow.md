@@ -57,6 +57,7 @@ A workflow starts agents when cards move (P-32). The rules are in `crates/core/s
 **Automatic approval** (P-84, `crates/core/src/service_approval.rs`). With `auto_approve`, the `approve` that completes a review round (P-123) finishes the card. A partial approval does not merge, does not move the card and is not the final approval. The dispatcher does it, not the tool of the agent.
 
 - A card with its own branch goes in the merge queue (rule 20). A card with no branch, or in a plan with one agent, goes to `done`.
+- A card has one approval to use: the last one. When the reviewers approve the card again in the same stay in `review`, the older approval loses its mark (`runs.auto_approve`).
 - The approval is for the last commit of the last code round. Newer code does not merge, and the card stays in `review` with the reason.
 - Only an approval from after the option was turned on counts. Kartaro uses it one time: a card that the human takes out of the queue does not come back. When the human turns the option off, the approvals of the reviewer that did not merge yet leave the merge queue and wait for the human, also when the option comes back. The approvals of the human stay in the queue, and a merge that stopped keeps its reason.
 - In a project that merges on its git server, the approval does not push. The card waits in `review` for the human (P-92).

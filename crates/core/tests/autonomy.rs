@@ -273,6 +273,22 @@ fn a_card_with_no_branch_goes_to_done() {
 }
 
 #[test]
+fn a_second_approval_of_the_same_stay_in_review_still_merges() {
+    let mut b = Bench::new("twice", Autonomy::Automatic);
+    let r = b.card("a");
+    b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    // The human asks for another review before Kartaro uses the first approval.
+    b.s.send_to_agent(&Actor::Human, &r, RuleKind::Review, &config()).unwrap();
+    b.verdict(&r, Verdict::Approve);
+    let runs = b.s.runs(b.s.task(&r).unwrap().id).unwrap();
+    assert_eq!(runs.iter().filter(|run| run.verdict == Some(Verdict::Approve)).count(), 2);
+    b.merge();
+    assert_eq!(b.status(&r), Status::Done);
+    assert_eq!(std::fs::read_to_string(b.repo.join("f")).unwrap(), "x\n");
+}
+
+#[test]
 fn code_after_the_review_does_not_merge() {
     let mut b = Bench::new("late", Autonomy::Automatic);
     let r = b.card("a");
