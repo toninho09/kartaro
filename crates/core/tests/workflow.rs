@@ -181,6 +181,118 @@ fn the_order_is_priority_then_review_before_work() {
 }
 
 #[test]
+fn the_card_with_more_blocked_cards_starts_first() {
+    let mut s = setup(all_on());
+    let add_wait = |s: &mut Service, title: &str, on: &str| {
+        s.create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: title.into(), waits_on: vec![on.into()], ..Default::default() },
+        )
+        .unwrap()
+    };
+    let order = |s: &Service| s.run_candidates("api").unwrap().into_iter().map(|c| c.reference).collect::<Vec<_>>();
+    let x = add(&mut s, "x");
+    let a = add(&mut s, "a");
+    let b = add_wait(&mut s, "b", &a.reference);
+    let c = add_wait(&mut s, "c", &b.reference);
+    // Chain: a blocks b and c, b blocks c. A blocked card with an earlier position loses.
+    assert_eq!(order(&s), [a.reference, b.reference, x.reference, c.reference]);
+
+    // Diamond: z blocks p, q and r. a blocks b, c and d through the diamond; d counts one time.
+    let mut d = setup(all_on());
+    let z = add(&mut d, "z");
+    for title in ["p", "q", "r"] {
+        add_wait(&mut d, title, &z.reference);
+    }
+    let a = add(&mut d, "a");
+    let b = add_wait(&mut d, "b", &a.reference);
+    let c = add_wait(&mut d, "c", &a.reference);
+    let dd = d
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: "d".into(), waits_on: vec![b.reference, c.reference], ..Default::default() },
+        )
+        .unwrap();
+    let all = order(&d);
+    assert_eq!(&all[..2], [z.reference.as_str(), a.reference.as_str()]);
+    assert!(all.contains(&dd.reference));
+}
+
+#[test]
+fn a_finished_dependent_does_not_count() {
+    let mut s = setup(all_on());
+    let y = add(&mut s, "y");
+    s.create_task(
+        &Actor::Human,
+        "api",
+        NewTask { title: "py".into(), waits_on: vec![y.reference.clone()], ..Default::default() },
+    )
+    .unwrap();
+    let a = add(&mut s, "a");
+    let b = s
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: "b".into(), waits_on: vec![a.reference.clone()], ..Default::default() },
+        )
+        .unwrap();
+    let c = s
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: "c".into(), waits_on: vec![a.reference.clone()], ..Default::default() },
+        )
+        .unwrap();
+    mv(&mut s, &Actor::Human, &b.reference, Status::Done);
+    // a has only c open, the same as y. y has the earlier position, so y is first.
+    let order = s.run_candidates("api").unwrap().into_iter().map(|c| c.reference).collect::<Vec<_>>();
+    assert_eq!(&order[..2], [y.reference.as_str(), a.reference.as_str()]);
+    assert!(order.contains(&c.reference));
+}
+
+#[test]
+fn a_higher_priority_still_wins_over_blocked_cards() {
+    let mut s = setup(all_on());
+    let a = add(&mut s, "a");
+    for title in ["b", "c"] {
+        s.create_task(
+            &Actor::Human,
+            "api",
+            NewTask { title: title.into(), waits_on: vec![a.reference.clone()], ..Default::default() },
+        )
+        .unwrap();
+    }
+    let z = add(&mut s, "z");
+    s.update_task(&Actor::Human, &z.reference, TaskUpdate { priority: Some(Some(0)), ..Default::default() }).unwrap();
+    let order = s.run_candidates("api").unwrap().into_iter().map(|c| c.reference).collect::<Vec<_>>();
+    assert_eq!(order[0], z.reference);
+}
+
+#[test]
+fn a_tie_of_blocked_cards_uses_the_position() {
+    let mut s = setup(all_on());
+    let z = add(&mut s, "z");
+    s.create_task(
+        &Actor::Human,
+        "api",
+        NewTask { title: "pz".into(), waits_on: vec![z.reference.clone()], ..Default::default() },
+    )
+    .unwrap();
+    let a = add(&mut s, "a");
+    s.create_task(
+        &Actor::Human,
+        "api",
+        NewTask { title: "pa".into(), waits_on: vec![a.reference.clone()], ..Default::default() },
+    )
+    .unwrap();
+    let order = s.run_candidates("api").unwrap().into_iter().map(|c| c.reference).collect::<Vec<_>>();
+    assert_eq!(order[0], z.reference);
+    assert_eq!(order[1], a.reference);
+}
+
+#[test]
 fn author_and_reviewer_work_in_rounds() {
     let mut s = setup(Workflow { review_rounds: 1, max_runs: 4, ..all_on() });
     let r = add(&mut s, "a").reference;
@@ -844,6 +956,7 @@ fn a_card_of_the_plan_waits_for_a_merge_into_the_plan_branch() {
     let repo = repo_in(&dir);
     let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
     let x = add(&mut s, "x").reference;
+    s.update_task(&Actor::Human, &x, TaskUpdate { priority: Some(Some(3)), ..Default::default() }).unwrap();
     let up = TaskUpdate { waits_on: Some(vec![x.clone()]), ..Default::default() };
     s.update_task(&Actor::Human, "api#2", up).unwrap();
     // The plan makes its branch at the base, before the other card is in the base.
@@ -885,6 +998,7 @@ fn a_conflict_keeps_the_plan_branch_and_the_card_waits() {
     let repo = repo_in(&dir);
     let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
     let x = add(&mut s, "x").reference;
+    s.update_task(&Actor::Human, &x, TaskUpdate { priority: Some(Some(3)), ..Default::default() }).unwrap();
     let up = TaskUpdate { waits_on: Some(vec![x.clone()]), ..Default::default() };
     s.update_task(&Actor::Human, "api#2", up).unwrap();
     let started = tick(&dir, &mut s);
@@ -942,6 +1056,7 @@ fn a_plan_update_waits_for_the_merge_queue() {
     let repo = repo_in(&dir);
     let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
     let x = add(&mut s, "x").reference;
+    s.update_task(&Actor::Human, &x, TaskUpdate { priority: Some(Some(3)), ..Default::default() }).unwrap();
     let up = TaskUpdate { waits_on: Some(vec![x.clone()]), ..Default::default() };
     s.update_task(&Actor::Human, "api#2", up).unwrap();
     let started = tick(&dir, &mut s);

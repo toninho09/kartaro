@@ -354,9 +354,37 @@ fn busy_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
     )?)
 }
 
-/// The cards of the project that a rule can start, in start order: priority, then review, changes
-/// and work, then the board order. Only with `config` they have the usage limits of the agents (P-56)
-/// and the reserve agent (P-95).
+/// The number of open cards that depend on each card, directly or indirectly (`task_deps`).
+fn blocked_counts(conn: &Connection) -> Result<HashMap<i64, usize>, Error> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT d.waits_on_id, d.task_id FROM task_deps d JOIN tasks c ON c.id = d.task_id \
+         WHERE c.status NOT IN ('done', 'archived')",
+    )?;
+    let edges =
+        stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+    let mut dependents: HashMap<i64, Vec<i64>> = HashMap::new();
+    for (waits_on, task) in edges {
+        dependents.entry(waits_on).or_default().push(task);
+    }
+    let mut counts = HashMap::new();
+    for &card in dependents.keys() {
+        let mut seen = HashSet::new();
+        let mut stack = vec![card];
+        while let Some(id) = stack.pop() {
+            for &next in dependents.get(&id).into_iter().flatten() {
+                if next != card && seen.insert(next) {
+                    stack.push(next);
+                }
+            }
+        }
+        counts.insert(card, seen.len());
+    }
+    Ok(counts)
+}
+
+/// The cards of the project that a rule can start, in start order: priority, then the number of blocked
+/// cards (more first), then review, changes and work, then the board order. Only with `config` they
+/// have the usage limits of the agents (P-56) and the reserve agent (P-95).
 fn candidates(
     conn: &Connection,
     project: &Project,
@@ -367,6 +395,7 @@ fn candidates(
         return Ok(Vec::new());
     }
     let day = service_session::day_budget(conn, project.id, wf)?;
+    let blocked_count = blocked_counts(conn)?;
     let (busy, used) = (busy_slots(conn, project.id)?, used_slots(conn, project.id)?);
     // A run that starts takes its card to `doing` in a moment, so it counts for the WIP limit.
     let doing: i64 = conn.query_row(
@@ -521,7 +550,11 @@ fn candidates(
                 || at_limit
                 || (kind == RuleKind::Review && queued.contains(&task.id))
                 || plan_busy.is_some();
-            let order = (task.effective_priority(), 2 - RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0));
+            let order = (
+                task.effective_priority(),
+                std::cmp::Reverse(*blocked_count.get(&task.id).unwrap_or(&0)),
+                2 - RuleKind::ALL.iter().position(|k| *k == kind).unwrap_or(0),
+            );
             found.push((
                 order,
                 task.position,
