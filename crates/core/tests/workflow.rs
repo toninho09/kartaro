@@ -3757,3 +3757,31 @@ fn a_shared_plan_card_tests_against_the_plan_branch() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_conflict_cancels_a_queued_review_run() {
+    let dir = temp("review-conflict-queued");
+    let repo = repo_in(&dir);
+    let mut s = review_project(&dir, &repo);
+    let card = add(&mut s, "a").reference;
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let work = s.run(started[0].id).unwrap();
+    commit_file(&work, "file.txt", "card");
+    commit_main(&repo, "file.txt", "main");
+    s.end_run(work.id, "exit 0").unwrap();
+    mv(&mut s, &Actor::Human, &card, Status::Review);
+    s.send_to_agent(&Actor::Human, &card, RuleKind::Review, &config::Config::default()).unwrap();
+    let task = s.task(&card).unwrap();
+    let queued = s.runs(task.id).unwrap();
+    assert_eq!(queued[0].rule, RuleKind::Review);
+    assert_eq!(queued[0].state, RunState::Queued);
+
+    let started = tick(&dir, &mut s);
+    assert!(started.iter().all(|r| r.rule != RuleKind::Review), "no reviewer starts");
+    let detail = s.task_detail(&card).unwrap();
+    assert_eq!(detail.task.status, Status::Todo);
+    let review = detail.runs.into_iter().find(|r| r.id == queued[0].id).unwrap();
+    assert_eq!((review.state, review.reason.as_str()), (RunState::Cancelled, "the card left review"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

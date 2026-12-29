@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::merge::MergeKind;
+use crate::{RuleKind, RunState};
 
 /// What the human approved.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,6 +271,11 @@ fn return_card_tx(
     why: &str,
     comment: &str,
 ) -> Result<Task, Error> {
+    let runs = service_workflow::load_runs(tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task_id)?;
+    for run in runs.iter().filter(|r| r.rule == RuleKind::Review && r.state.active()) {
+        service_workflow::set_state(tx, run, RunState::Cancelled, "the card left review")?;
+        service_workflow::keep_slot(tx, run)?;
+    }
     record_change(tx, task_id, "merge", branch, &format!("{MERGE_FAILED}{why}"), actor, now())?;
     // A long list of files must not stop the return.
     let comment = service_forge::start(comment, MAX_TEXT_BYTES).to_string();
