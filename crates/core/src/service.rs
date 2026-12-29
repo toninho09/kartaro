@@ -271,7 +271,7 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
     }
     // Only a new subtask can close a cycle: its parent waits on it. The error drops the transaction.
     if parent_id.is_some()
-        && let Some(message) = cycle(tx, &format!("{}#{number}", project.key), id, parent_id, &dep_ids)?
+        && let Some(message) = cycle(tx, &format!("{}#{number}", project.key), id, parent_id, &dep_ids, false, None)?
     {
         return Err(Error::Invalid(message));
     }
@@ -295,61 +295,317 @@ fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     .ok_or_else(|| Error::NotFound(format!("no task {reference}")))
 }
 
-/// What the node `node` waits on. A node is the ID of a task, or the negative ID of a plan (P-85): a
-/// task waits on its dependencies, its subtasks and the plans that its plan waits for. A plan waits on
-/// its cards and on those plans. `skip` is a subtask that does not count.
-fn waits_of(conn: &Connection, node: i64, skip: i64) -> Result<Vec<i64>, Error> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT waits_on_id FROM task_deps WHERE task_id = ?1 \
-         UNION SELECT id FROM tasks WHERE parent_id = ?1 AND id <> ?2 \
-         UNION SELECT -d.waits_on_id FROM tasks t JOIN plan_deps d ON d.plan_id = t.plan_id WHERE t.id = ?1 \
-         UNION SELECT id FROM tasks WHERE plan_id = -?1 \
-         UNION SELECT -waits_on_id FROM plan_deps WHERE plan_id = -?1",
-    )?;
-    Ok(stmt.query_map([node, skip], |r| r.get(0))?.collect::<Result<_, _>>()?)
+/// One edge of the graph of dependencies. `shared` is the shared-branch plan (P-152) that expanded a
+/// dependency on one of its cards into the dependency on all its non-archived cards.
+#[derive(Clone, Copy)]
+struct WaitEdge {
+    node: i64,
+    shared: Option<i64>,
 }
 
-/// The text of a node of `waits_of` in an error.
-fn node_name(conn: &Connection, node: i64) -> Result<String, Error> {
+/// A path in the graph of dependencies. `cards` has the task IDs on the path. `plans` has the plans on
+/// the path. `shared` is `true` when the path uses a shared-branch plan.
+struct Route {
+    node: i64,
+    cards: Vec<i64>,
+    plans: Vec<i64>,
+    shared: bool,
+}
+
+/// The graph of dependencies. It also finds the shared-branch plans that are already in the base branch
+/// with no new work (P-152).
+struct Waits<'a> {
+    conn: &'a Connection,
+    in_base: HashMap<i64, bool>,
+    forced_open_plan: Option<i64>,
+    open_card: Option<i64>,
+    closed_card: Option<i64>,
+}
+
+impl<'a> Waits<'a> {
+    fn new(
+        conn: &'a Connection,
+        forced_open_plan: Option<i64>,
+        open_card: Option<i64>,
+        closed_card: Option<i64>,
+    ) -> Self {
+        Waits { conn, in_base: HashMap::new(), forced_open_plan, open_card, closed_card }
+    }
+
+    /// The non-archived cards of a shared-branch plan. When a write reopens a card, the card counts
+    /// before the write too. When a write archives a card, the card does not count.
+    fn shared_plan_cards(&self, plan_id: i64) -> Result<Vec<i64>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id FROM tasks WHERE plan_id = ?1 AND (status <> 'archived' OR id = ?2) AND id <> ?3",
+        )?;
+        let rows =
+            stmt.query_map([plan_id, self.open_card.unwrap_or(0), self.closed_card.unwrap_or(0)], |r| r.get(0))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// `true` when `plan_id` is a shared-branch plan that is in the base branch and has no new work.
+    fn plan_in_base(&mut self, plan_id: i64) -> Result<bool, Error> {
+        if let Some(&value) = self.in_base.get(&plan_id) {
+            return Ok(value);
+        }
+        let info: Option<(String, bool)> = self
+            .conn
+            .query_row(
+                "SELECT p.key, l.shared_branch FROM plans l JOIN projects p ON p.id = l.project_id WHERE l.id = ?1",
+                [plan_id],
+                |r| Ok((r.get(0)?, r.get::<_, bool>(1)?)),
+            )
+            .optional()?;
+        let mut value = false;
+        if let Some((key, true)) = info
+            && self.forced_open_plan != Some(plan_id)
+        {
+            let branch = crate::worktree::branch(&format!("{key}-plan{plan_id}"));
+            value = self.conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM merges m JOIN tasks t ON t.id = m.task_id \
+                 WHERE t.plan_id = ?1 AND m.branch = ?2 AND m.revert_commit = '' \
+                 AND NOT EXISTS (SELECT 1 FROM tasks x WHERE x.plan_id = ?1 AND x.status NOT IN ('done', 'archived')) \
+                 AND m.created_at >= (SELECT COALESCE(MAX(status_at), 0) FROM tasks x WHERE x.plan_id = ?1 AND x.status = 'done'))",
+                params![plan_id, branch],
+                |r| r.get(0),
+            )?;
+        }
+        self.in_base.insert(plan_id, value);
+        Ok(value)
+    }
+
+    fn plan_is_shared(&mut self, plan_id: i64) -> Result<bool, Error> {
+        let shared: Option<bool> = self
+            .conn
+            .query_row("SELECT shared_branch FROM plans WHERE id = ?1", [plan_id], |r| r.get::<_, bool>(0))
+            .optional()?;
+        Ok(shared.unwrap_or(false))
+    }
+
+    fn task_plan(&self, task_id: i64) -> Result<Option<i64>, Error> {
+        Ok(self
+            .conn
+            .query_row("SELECT plan_id FROM tasks WHERE id = ?1", [task_id], |r| r.get::<_, Option<i64>>(0))
+            .optional()?
+            .flatten())
+    }
+
+    /// The edges of a dependency on one task. A dependency from outside a shared-branch plan on a card
+    /// of the plan is a dependency on all non-archived cards of the plan (P-152).
+    fn expand_dep(&mut self, task_id: i64, dep_id: i64) -> Result<Vec<WaitEdge>, Error> {
+        if let Some(plan) = self.task_plan(dep_id)?
+            && self.task_plan(task_id)? != Some(plan)
+            && self.plan_is_shared(plan)?
+        {
+            if self.plan_in_base(plan)? {
+                return Ok(Vec::new());
+            }
+            return Ok(self
+                .shared_plan_cards(plan)?
+                .into_iter()
+                .map(|id| WaitEdge { node: id, shared: Some(plan) })
+                .collect());
+        }
+        Ok(vec![WaitEdge { node: dep_id, shared: None }])
+    }
+
+    fn plan_wait_edges(&mut self, plan_id: i64) -> Result<Vec<WaitEdge>, Error> {
+        let waits: Vec<i64> =
+            column(self.conn, "SELECT waits_on_id FROM plan_deps WHERE plan_id = ?1 ORDER BY waits_on_id", plan_id)?;
+        let mut out = Vec::new();
+        for id in waits {
+            if !self.plan_in_base(id)? {
+                out.push(WaitEdge { node: -id, shared: None });
+            }
+        }
+        Ok(out)
+    }
+
+    /// What the node `node` waits on. A node is the ID of a task, or the negative ID of a plan (P-85): a
+    /// task waits on its dependencies, its subtasks and the plans that its plan waits for. A plan waits on
+    /// its cards and on those plans. `skip` is a subtask that does not count.
+    fn waits_of(&mut self, node: i64, skip: i64) -> Result<Vec<WaitEdge>, Error> {
+        if node < 0 {
+            let plan_id = -node;
+            if self.plan_in_base(plan_id)? {
+                return Ok(Vec::new());
+            }
+            let cards: Vec<i64> = if self.plan_is_shared(plan_id)? {
+                self.shared_plan_cards(plan_id)?
+            } else {
+                column(self.conn, "SELECT id FROM tasks WHERE plan_id = ?1", plan_id)?
+            };
+            let mut out: Vec<WaitEdge> = cards.into_iter().map(|id| WaitEdge { node: id, shared: None }).collect();
+            out.extend(self.plan_wait_edges(plan_id)?);
+            return Ok(out);
+        }
+        let deps: Vec<i64> = column(self.conn, "SELECT waits_on_id FROM task_deps WHERE task_id = ?1", node)?;
+        let mut out = Vec::new();
+        for dep in deps {
+            out.extend(self.expand_dep(node, dep)?);
+        }
+        let subs: Vec<i64> = self
+            .conn
+            .prepare_cached("SELECT id FROM tasks WHERE parent_id = ?1 AND id <> ?2")?
+            .query_map([node, skip], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        out.extend(subs.into_iter().map(|id| WaitEdge { node: id, shared: None }));
+        if let Some(plan) = self.task_plan(node)? {
+            out.extend(self.plan_wait_edges(plan)?);
+        }
+        Ok(out)
+    }
+}
+
+/// The text of a node of the dependency graph in an error.
+pub(super) fn node_name(conn: &Connection, node: i64) -> Result<String, Error> {
     if node < 0 { Ok(format!("plan {}", -node)) } else { Ok(load_task(conn, node)?.reference) }
+}
+
+/// The error of a cycle that uses a shared-branch plan (P-152). It names the cards and the plans.
+pub(super) fn shared_cycle_text(
+    conn: &Connection,
+    node: &str,
+    reference: &str,
+    plans: &[i64],
+    cards: &[i64],
+) -> Result<String, Error> {
+    let mut plans = plans.to_vec();
+    plans.sort_unstable();
+    plans.dedup();
+    let plan_text = if plans.len() == 1 {
+        format!("through plan {}", plans[0])
+    } else {
+        let list = plans.iter().map(|id| format!("plan {id}")).collect::<Vec<_>>().join(", ");
+        format!("through {list}")
+    };
+    let mut refs = Vec::new();
+    for id in cards {
+        let reference = load_task(conn, *id)?.reference;
+        if !refs.contains(&reference) {
+            refs.push(reference);
+        }
+    }
+    let suffix = if refs.is_empty() { String::new() } else { format!(": {}", refs.join(", ")) };
+    Ok(format!("{node} already waits on {reference} {plan_text}{suffix}"))
 }
 
 /// The error of a dependency cycle: a task that the task `reference` waits on (`waits_on`) reaches a
 /// task that waits on the task again. A parent waits on its subtasks (P-30), so `parent` waits on
-/// the task. `None` when there is no cycle.
+/// the task. `None` when there is no cycle. `open_plan` is `true` when a write keeps the task open:
+/// then its shared-branch plan is not in the base branch after the write. `closed_card` is the task
+/// when the write archives it.
 fn cycle(
     conn: &Connection,
     reference: &str,
     task_id: i64,
     parent: Option<i64>,
     waits_on: &[i64],
+    open_plan: bool,
+    closed_card: Option<i64>,
 ) -> Result<Option<String>, Error> {
     if let Some(id) = parent
         && waits_on.contains(&id)
     {
         return Ok(Some(format!("{} already waits on {reference}", load_task(conn, id)?.reference)));
     }
-    // The task also waits on the plans that its plan waits for (P-85).
-    let plans = column(
-        conn,
-        "SELECT -d.waits_on_id FROM tasks t JOIN plan_deps d ON d.plan_id = t.plan_id WHERE t.id = ?1",
-        task_id,
-    )?;
-    let mut queue: VecDeque<i64> = waits_on.iter().copied().chain(plans).collect();
-    let mut seen: HashSet<i64> = queue.iter().copied().collect();
-    while let Some(node) = queue.pop_front() {
-        // The parent of the task in the database does not count: a write can change it.
-        let next = waits_of(conn, node, task_id)?;
+    let (forced_open_plan, open_card) = if open_plan {
+        let plan = conn
+            .query_row("SELECT plan_id FROM tasks WHERE id = ?1", [task_id], |r| r.get::<_, Option<i64>>(0))
+            .optional()?
+            .flatten();
+        (plan, Some(task_id))
+    } else {
+        (None, None)
+    };
+    let mut waits = Waits::new(conn, forced_open_plan, open_card, closed_card);
+    let mut initial = Vec::new();
+    for dep in waits_on {
+        initial.extend(waits.expand_dep(task_id, *dep)?);
+    }
+    if let Some(plan) = waits.task_plan(task_id)? {
+        initial.extend(waits.plan_wait_edges(plan)?);
+    }
+    let subs: Vec<i64> = column(conn, "SELECT id FROM tasks WHERE parent_id = ?1", task_id)?;
+    initial.extend(subs.into_iter().map(|id| WaitEdge { node: id, shared: None }));
+    let mut queue: VecDeque<Route> = VecDeque::new();
+    let mut seen: HashSet<i64> = HashSet::new();
+    for edge in initial {
+        if edge.node == task_id {
+            continue;
+        }
         if let Some(parent) = parent
-            && next.contains(&parent)
+            && edge.node == parent
         {
+            if let Some(plan) = edge.shared {
+                let parent_name = node_name(conn, parent)?;
+                let text = shared_cycle_text(conn, &parent_name, reference, &[plan], &[task_id, parent])?;
+                return Ok(Some(text));
+            }
             return Ok(Some(format!("{} already waits on {reference}", load_task(conn, parent)?.reference)));
         }
-        // The node closes the cycle: it waits on the task again.
-        if next.contains(&task_id) {
-            return Ok(Some(format!("{} already waits on {reference}", node_name(conn, node)?)));
+        if !seen.insert(edge.node) {
+            continue;
         }
-        queue.extend(next.into_iter().filter(|n| seen.insert(*n)));
+        let mut cards = vec![task_id];
+        if edge.node > 0 {
+            cards.push(edge.node);
+        }
+        let mut plans = Vec::new();
+        if let Some(plan) = edge.shared {
+            plans.push(plan);
+        }
+        if edge.node < 0 {
+            plans.push(-edge.node);
+        }
+        queue.push_back(Route { node: edge.node, cards, plans, shared: edge.shared.is_some() });
+    }
+    while let Some(route) = queue.pop_front() {
+        // The parent of the task in the database does not count: a write can change it.
+        let next = waits.waits_of(route.node, task_id)?;
+        if let Some(parent) = parent
+            && let Some(edge) = next.iter().find(|edge| edge.node == parent)
+        {
+            let closing = format!("{} already waits on {reference}", load_task(conn, parent)?.reference);
+            if !route.shared && edge.shared.is_none() {
+                return Ok(Some(closing));
+            }
+            let mut plans = route.plans.clone();
+            if let Some(plan) = edge.shared {
+                plans.push(plan);
+            }
+            let mut cards = route.cards;
+            cards.push(parent);
+            let text = shared_cycle_text(conn, &node_name(conn, parent)?, reference, &plans, &cards)?;
+            return Ok(Some(text));
+        }
+        for edge in next {
+            if edge.node == task_id {
+                let mut plans = route.plans.clone();
+                if let Some(plan) = edge.shared {
+                    plans.push(plan);
+                }
+                if !route.shared && edge.shared.is_none() {
+                    return Ok(Some(format!("{} already waits on {reference}", node_name(conn, route.node)?)));
+                }
+                let node = node_name(conn, route.node)?;
+                return Ok(Some(shared_cycle_text(conn, &node, reference, &plans, &route.cards)?));
+            }
+            if seen.insert(edge.node) {
+                let mut cards = route.cards.clone();
+                if edge.node > 0 && cards.last() != Some(&edge.node) {
+                    cards.push(edge.node);
+                }
+                let mut plans = route.plans.clone();
+                if let Some(plan) = edge.shared {
+                    plans.push(plan);
+                }
+                if edge.node < 0 {
+                    plans.push(-edge.node);
+                }
+                queue.push_back(Route { node: edge.node, cards, plans, shared: route.shared || edge.shared.is_some() });
+            }
+        }
     }
     Ok(None)
 }

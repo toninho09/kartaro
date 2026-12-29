@@ -89,20 +89,43 @@ pub(super) fn load_plan_context(conn: &Connection, task_id: i64) -> Result<Optio
     Ok(Some(PlanContext { id, goal, summary, position: position as usize, total: items.len(), branch }))
 }
 
-/// `true` when the plan `from` waits on the plan `to` or on one of its cards, also through other plans
-/// and cards (P-85).
-fn plan_reaches(conn: &Connection, from: i64, to: i64) -> Result<bool, Error> {
+/// The result of `plan_reaches`.
+struct ReachInfo {
+    cards: Vec<i64>,
+    plans: Vec<i64>,
+    shared: bool,
+}
+
+/// The path when the plan `from` waits on the plan `to` or on one of its cards, also through other
+/// plans and cards (P-85 and P-152).
+fn plan_reaches(conn: &Connection, from: i64, to: i64) -> Result<Option<ReachInfo>, Error> {
     let mut goals: HashSet<i64> = column(conn, "SELECT id FROM tasks WHERE plan_id = ?1", to)?.into_iter().collect();
     goals.insert(-to);
+    let mut waits = Waits::new(conn, None, None, None);
     let mut seen = HashSet::from([-from]);
-    let mut queue = VecDeque::from([-from]);
-    while let Some(node) = queue.pop_front() {
-        if goals.contains(&node) {
-            return Ok(true);
+    let mut queue = VecDeque::from([Route { node: -from, cards: Vec::new(), plans: vec![from], shared: false }]);
+    while let Some(route) = queue.pop_front() {
+        if goals.contains(&route.node) {
+            return Ok(Some(ReachInfo { cards: route.cards, plans: route.plans, shared: route.shared }));
         }
-        queue.extend(waits_of(conn, node, 0)?.into_iter().filter(|n| seen.insert(*n)));
+        for edge in waits.waits_of(route.node, 0)? {
+            if seen.insert(edge.node) {
+                let mut cards = route.cards.clone();
+                if edge.node > 0 {
+                    cards.push(edge.node);
+                }
+                let mut plans = route.plans.clone();
+                if let Some(plan) = edge.shared {
+                    plans.push(plan);
+                }
+                if edge.node < 0 {
+                    plans.push(-edge.node);
+                }
+                queue.push_back(Route { node: edge.node, cards, plans, shared: route.shared || edge.shared.is_some() });
+            }
+        }
     }
-    Ok(false)
+    Ok(None)
 }
 
 fn need_human(actor: &Actor) -> Result<(), Error> {
@@ -228,6 +251,9 @@ pub(super) fn add_card(
         "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
         params![id, items.len() as i64, task.id],
     )?;
+    if let Some(message) = cycle(tx, &task.reference, task.id, None, &[], false, None)? {
+        return Err(Error::Invalid(message));
+    }
     tx.execute("UPDATE plans SET items = ?1 WHERE id = ?2", params![json(&items)?, id])?;
     tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [id])?;
     set_state(tx, &plan, PlanState::Approved, "")?;
@@ -604,16 +630,26 @@ impl Service {
             }
         }
         // A card can wait for a later card, so the dependencies come after all the cards.
+        let mut checks = Vec::new();
         for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
             tx.execute(
                 "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
                 params![id, i as i64 + 1, task.id],
             )?;
+            let mut dep_ids = Vec::new();
             for n in &item.waits_on {
+                let dep = tasks[n - 1].id;
                 tx.execute(
                     "INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)",
-                    params![task.id, tasks[n - 1].id],
+                    params![task.id, dep],
                 )?;
+                dep_ids.push(dep);
+            }
+            checks.push((task.reference.clone(), task.id, dep_ids));
+        }
+        for (reference, task_id, dep_ids) in &checks {
+            if let Some(message) = cycle(&tx, reference, *task_id, None, dep_ids, false, None)? {
+                return Err(Error::Invalid(message));
             }
         }
         let tasks = tasks.iter().map(|t| load_task(&tx, t.id)).collect::<Result<Vec<_>, _>>()?;
@@ -661,7 +697,16 @@ impl Service {
             if other.state == PlanState::Discarded {
                 return Err(Error::Invalid(format!("plan {wait} is discarded")));
             }
-            if plan_reaches(&tx, *wait, id)? {
+            if let Some(info) = plan_reaches(&tx, *wait, id)? {
+                if info.shared {
+                    let mut plans = info.plans;
+                    plans.push(*wait);
+                    plans.push(id);
+                    let node = format!("plan {wait}");
+                    let reference = format!("plan {id}");
+                    let text = shared_cycle_text(&tx, &node, &reference, &plans, &info.cards)?;
+                    return Err(Error::Invalid(text));
+                }
                 return Err(Error::Invalid(format!("plan {wait} already waits on plan {id}")));
             }
         }

@@ -57,7 +57,11 @@ The claim does not expire. To take a task from an agent that stopped, a human mo
 - `next_task` skips waiting tasks. An agent cannot move a waiting task to `doing`.
 - The rule also applies when one `update_task` adds a dependency and moves the task to `doing`. The write fails and nothing changes.
 - The GUI dims waiting cards.
-- A task cannot wait on itself. The dependencies cannot form a cycle. A parent waits on its subtasks, so a subtask cannot wait on its parent, directly or through other tasks. The check runs for a new `waits_on` and for a new `parent`, also in `create_task`.
+- A task cannot wait on itself. The dependencies cannot form a cycle. A parent waits on its subtasks, so a subtask cannot wait on its parent, directly or through other tasks.
+- A shared-branch plan (P-152) has one branch for all its cards. Inside the plan, a card waits only on its `waits_on` cards. A card outside the plan that waits on a card of the plan waits on all non-archived cards of the plan.
+- A shared-branch plan that is in the base branch with no new work does not wait and does not count in a cycle. A new card or a new commit of a card is new work.
+- The cycle check runs for a new `waits_on`, a new `parent`, a new card in `create_task`, the cards of `approve_plan`, `set_plan_waits`, `add_plan_card`, and a status change of a card.
+- A cycle through a shared-branch plan names the cards and the plans: `<id> already waits on <id> through plan <n>: <ids>`.
 
 ## 7. Events
 
@@ -167,3 +171,4 @@ An update with attachments commits the task change and attachment rows in one tr
 | A task with subtasks cannot get a parent. | `<id> has subtasks; a task with subtasks cannot have a parent` |
 | An agent move to `review` needs a passed check (rule 17). | `<id> needs a passed check` |
 | The dependencies of a task cannot form a cycle. | `<id> already waits on <id>` (the task that closes the cycle, then the task you change) |
+| A cycle uses a shared-branch plan (P-152). | `<id> already waits on <id> through plan <n>: <ids>` (the task that closes the cycle, the task you change, the plans, then the tasks in the cycle) |

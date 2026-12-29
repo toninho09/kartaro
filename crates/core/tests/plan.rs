@@ -660,6 +660,340 @@ fn plans_and_cards_cannot_wait_in_a_cycle() {
     s.create_task(&Actor::Human, "api", new).unwrap();
 }
 
+fn setup_file(name: &str) -> (Service, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    (s, dir)
+}
+
+fn shared_plan(s: &mut Service, dir: &std::path::Path, titles: &[&str]) -> (i64, Vec<Task>) {
+    let (id, cards) = approved(s, titles);
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+        .unwrap();
+    (id, cards)
+}
+
+fn insert_plan_merge(dir: &std::path::Path, plan: i64, card: &Task, at: i64) {
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at) \
+             VALUES (?1, ?2, 'c', 'main', 'm', 'merge', 0, ?3)",
+            rusqlite::params![card.id, format!("kartaro/api-plan{plan}"), at],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_dependency_on_a_shared_plan_waits_on_all_its_cards() {
+    let (mut s, dir) = setup_file("shared-expand");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b"]);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    // X -> A (plan, A and B), B -> X.
+    let x_done = s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
+    assert!(x_done.waiting);
+    let err = s.update_task(&Actor::Human, &cards[1].reference, waits(&x.reference)).unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains(&x.reference) && text.contains(&cards[1].reference), "{text}");
+    assert!(text.contains(&format!("plan {plan}")), "{text}");
+    assert!(s.task(&cards[1].reference).unwrap().waits_on.is_empty());
+
+    // An ordinary cycle through two cards outside the plan keeps the old error.
+    let y = s.create_task(&Actor::Human, "api", NewTask { title: "y".into(), ..Default::default() }).unwrap();
+    s.update_task(&Actor::Human, &y.reference, waits(&x.reference)).unwrap();
+    let err = s.update_task(&Actor::Human, &x.reference, waits(&y.reference)).unwrap_err().to_string();
+    assert_eq!(err, format!("{} already waits on {}", y.reference, x.reference));
+
+    // X -> A (plan), Y -> X, B -> Y: two cards outside the plan and the plan.
+    let err = s.update_task(&Actor::Human, &cards[1].reference, waits(&y.reference)).unwrap_err().to_string();
+    assert!(err.contains(&x.reference) && err.contains(&y.reference), "{err}");
+    assert!(err.contains(&cards[1].reference) && err.contains(&format!("plan {plan}")), "{err}");
+    assert!(s.task(&cards[1].reference).unwrap().waits_on.is_empty());
+}
+
+#[test]
+fn a_subtask_of_a_shared_plan_cannot_wait_on_its_cards() {
+    let (mut s, dir) = setup_file("shared-parent");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b"]);
+    let err = s
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask {
+                title: "sub".into(),
+                parent: Some(cards[0].reference.clone()),
+                waits_on: vec![cards[1].reference.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(&cards[0].reference) && err.contains(&format!("plan {plan}")), "{err}");
+    assert_eq!(s.list_tasks(None, "", None).unwrap().len(), 2);
+
+    // The same cycle when an update sets the parent.
+    let z = s.create_task(&Actor::Human, "api", NewTask { title: "z".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &z.reference, waits(&cards[1].reference)).unwrap();
+    let err = s
+        .update_task(
+            &Actor::Human,
+            &z.reference,
+            TaskUpdate { parent: Some(Some(cards[0].reference.clone())), ..Default::default() },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(&cards[0].reference) && err.contains(&format!("plan {plan}")), "{err}");
+    let after = s.task(&z.reference).unwrap();
+    assert_eq!((after.parent, after.waits_on.len()), (None, 1));
+}
+
+#[test]
+fn a_plain_subtask_parent_cycle_keeps_the_old_error() {
+    let (mut s, dir) = setup_file("parent-old");
+    let (_, cards) = shared_plan(&mut s, &dir, &["a", "b"]);
+    let waits = |refs: &[&str]| TaskUpdate {
+        waits_on: Some(refs.iter().map(|r| (*r).to_string()).collect()),
+        ..Default::default()
+    };
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let y = s.create_task(&Actor::Human, "api", NewTask { title: "y".into(), ..Default::default() }).unwrap();
+    s.update_task(&Actor::Human, &x.reference, waits(&[&cards[0].reference, &y.reference])).unwrap();
+    let err = s
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask {
+                title: "sub".into(),
+                parent: Some(y.reference.clone()),
+                waits_on: vec![x.reference.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert_eq!(err, format!("{} already waits on api#5", y.reference));
+}
+
+#[test]
+fn a_cycle_between_two_shared_plans_names_both() {
+    let (mut s, dir) = setup_file("shared-two");
+    let (p, a) = shared_plan(&mut s, &dir, &["a"]);
+    let (q, b) = shared_plan(&mut s, &dir, &["b"]);
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &a[0].reference, waits(&b[0].reference)).unwrap();
+    let err = s.update_task(&Actor::Human, &b[0].reference, waits(&a[0].reference)).unwrap_err().to_string();
+    assert!(err.contains(&a[0].reference) && err.contains(&b[0].reference), "{err}");
+    assert!(err.contains(&format!("plan {p}")), "{err}");
+    assert!(err.contains(&format!("plan {q}")), "{err}");
+}
+
+#[test]
+fn a_plan_wait_between_shared_plans_cannot_close_a_cycle() {
+    let (mut s, dir) = setup_file("shared-plan-wait");
+    let (p, a) = shared_plan(&mut s, &dir, &["a"]);
+    let (q, b) = shared_plan(&mut s, &dir, &["b"]);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &b[0].reference, waits(&x.reference)).unwrap();
+    s.update_task(&Actor::Human, &x.reference, waits(&a[0].reference)).unwrap();
+    let err = s.set_plan_waits(&Actor::Human, p, &[q]).unwrap_err().to_string();
+    assert!(err.contains(&format!("plan {q} already waits on plan {p}")), "{err}");
+    assert!(err.contains(&format!("plan {p}, plan {q}")), "{err}");
+    assert!(err.contains(&b[0].reference) && err.contains(&x.reference) && err.contains(&a[0].reference), "{err}");
+    assert!(s.plan(p).unwrap().waits_on.is_empty());
+}
+
+#[test]
+fn a_cycle_through_a_plan_wait_of_a_shared_plan_names_the_plan() {
+    let (mut s, dir) = setup_file("shared-plan-wait-cycle");
+    let (p, a) = shared_plan(&mut s, &dir, &["a"]);
+    let (q, c) = shared_plan(&mut s, &dir, &["c"]);
+    s.set_plan_waits(&Actor::Human, p, &[q]).unwrap();
+    let t = s.create_task(&Actor::Human, "api", NewTask { title: "t".into(), ..Default::default() }).unwrap();
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &c[0].reference, waits(&x.reference)).unwrap();
+    s.update_task(&Actor::Human, &x.reference, waits(&t.reference)).unwrap();
+    let err = s.update_task(&Actor::Human, &t.reference, waits(&a[0].reference)).unwrap_err().to_string();
+    assert!(err.contains(&format!("plan {p}, plan {q}")), "{err}");
+    assert!(
+        err.contains(&a[0].reference)
+            && err.contains(&c[0].reference)
+            && err.contains(&x.reference)
+            && err.contains(&t.reference),
+        "{err}"
+    );
+    assert!(s.task(&t.reference).unwrap().waits_on.is_empty());
+}
+
+#[test]
+fn archiving_a_done_card_with_a_latent_cycle_is_accepted() {
+    let (mut s, dir) = setup_file("shared-archive-done");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b", "t"]);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &cards[2].reference, waits(&x.reference)).unwrap();
+    for card in &cards {
+        set_status(&mut s, &card.reference, Status::Done);
+    }
+    let done_at = cards.iter().map(|c| s.task(&c.reference).unwrap().status_at).max().unwrap();
+    insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
+    s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
+    s.update_task(&Actor::Human, &cards[1].reference, TaskUpdate { status: Some(Status::Todo), ..Default::default() })
+        .unwrap();
+    // The archived card leaves the plan list. The latent path through the plan is not a cycle.
+    let archived = s
+        .update_task(
+            &Actor::Human,
+            &cards[2].reference,
+            TaskUpdate { status: Some(Status::Archived), ..Default::default() },
+        )
+        .unwrap();
+    assert_eq!(archived.status, Status::Archived);
+    assert_eq!(s.task(&cards[1].reference).unwrap().status, Status::Todo);
+    assert_eq!(s.task(&x.reference).unwrap().waits_on.len(), 1);
+}
+
+#[test]
+fn an_approval_that_closes_a_cycle_creates_no_cards() {
+    let mut s = setup();
+    let plan = s.start_plan(&Actor::Human, "api", "x", AgentChoice::of("claude")).unwrap();
+    s.propose_plan(&agent(), plan.id, None, &[item("ok", &[])]).unwrap();
+    let cyclic = [item("a", &[2]), item("b", &[1])];
+    let err = s.approve_plan(&Actor::Human, plan.id, "", &cyclic, Status::Todo, false).unwrap_err();
+    assert!(err.to_string().contains("cycle"), "{err}");
+    assert!(s.list_tasks(None, "", None).unwrap().is_empty());
+    assert_eq!(s.plan(plan.id).unwrap().state, PlanState::Ready);
+}
+
+#[test]
+fn a_plan_in_the_base_branch_does_not_wait_until_new_work() {
+    let (mut s, dir) = setup_file("shared-base");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b"]);
+    set_status(&mut s, &cards[0].reference, Status::Done);
+    set_status(&mut s, &cards[1].reference, Status::Done);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
+    let done_at = [0, 1].map(|i| s.task(&cards[i].reference).unwrap().status_at).into_iter().max().unwrap();
+    insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
+    // The plan is in the base branch with no new work: the dependency does not close a cycle.
+    s.update_task(&Actor::Human, &cards[1].reference, waits(&x.reference)).unwrap();
+    // Reopening a card makes new work: the plan counts again and the cycle is refused.
+    let err = s
+        .update_task(
+            &Actor::Human,
+            &cards[1].reference,
+            TaskUpdate { status: Some(Status::Todo), ..Default::default() },
+        )
+        .unwrap_err();
+    let text = err.to_string();
+    assert!(text.contains(&format!("plan {plan}")), "{text}");
+    assert_eq!(s.task(&cards[1].reference).unwrap().status, Status::Done);
+}
+
+#[test]
+fn reopening_an_archived_card_of_a_shared_plan_cannot_close_a_cycle() {
+    let (mut s, dir) = setup_file("shared-reopen-archived");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "c"]);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &cards[1].reference, waits(&x.reference)).unwrap();
+    set_status(&mut s, &cards[1].reference, Status::Archived);
+    set_status(&mut s, &cards[0].reference, Status::Done);
+    let done_at = s.task(&cards[0].reference).unwrap().status_at;
+    insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
+    s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
+    // The plan is in the base branch. A reopen makes new work and includes the reopened card.
+    let err = s
+        .update_task(
+            &Actor::Human,
+            &cards[1].reference,
+            TaskUpdate { status: Some(Status::Todo), ..Default::default() },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(&cards[1].reference) && err.contains(&x.reference), "{err}");
+    assert!(err.contains(&format!("plan {plan}")), "{err}");
+    assert_eq!(s.task(&cards[1].reference).unwrap().status, Status::Archived);
+    assert_eq!(s.task(&x.reference).unwrap().waits_on.len(), 1);
+}
+
+#[test]
+fn reopening_a_card_with_a_subtask_cannot_close_a_cycle() {
+    let (mut s, dir) = setup_file("shared-reopen-subtask");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a"]);
+    set_status(&mut s, &cards[0].reference, Status::Done);
+    let done_at = s.task(&cards[0].reference).unwrap().status_at;
+    insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
+    let sub = s
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask {
+                title: "sub".into(),
+                parent: Some(cards[0].reference.clone()),
+                waits_on: vec![x.reference.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    // A card waits on its subtask: a reopen makes new work and closes the cycle.
+    let err = s
+        .update_task(
+            &Actor::Human,
+            &cards[0].reference,
+            TaskUpdate { status: Some(Status::Todo), ..Default::default() },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(&cards[0].reference) && err.contains(&sub.reference), "{err}");
+    assert!(err.contains(&x.reference) && err.contains(&format!("plan {plan}")), "{err}");
+    assert_eq!(s.task(&cards[0].reference).unwrap().status, Status::Done);
+}
+
+#[test]
+fn adding_a_card_to_a_plan_cannot_close_a_cycle() {
+    let (mut s, dir) = setup_file("shared-add-card");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a"]);
+    set_status(&mut s, &cards[0].reference, Status::Done);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
+    let done_at = s.task(&cards[0].reference).unwrap().status_at;
+    insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
+    let (other, other_cards) = approved(&mut s, &["b"]);
+    s.update_task(&Actor::Human, &other_cards[0].reference, waits(&x.reference)).unwrap();
+    s.set_plan_waits(&Actor::Human, plan, &[other]).unwrap();
+    // The plan is in the base branch, so its waits do nothing. A new card makes new work, and the
+    // card inherits the plan wait: the write closes a cycle and creates no card.
+    let err = s.add_plan_card(&Actor::Human, plan, "fix", "").unwrap_err();
+    assert!(err.to_string().contains("cycle") || err.to_string().contains("waits on"), "{err}");
+    assert_eq!(s.plan(plan).unwrap().items.len(), 1);
+    assert_eq!(s.list_tasks(None, "", None).unwrap().len(), 3);
+}
+
+#[test]
+fn a_plan_without_a_shared_branch_keeps_the_old_dependency_rule() {
+    let mut s = setup();
+    let (_, cards) = approved(&mut s, &["a", "b"]);
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
+    // Without the shared branch, X waits only A, not B.
+    s.update_task(&Actor::Human, &cards[1].reference, waits(&x.reference)).unwrap();
+}
+
 #[test]
 fn a_plan_is_finished_when_a_card_is_done_and_none_is_open() {
     let mut s = setup();

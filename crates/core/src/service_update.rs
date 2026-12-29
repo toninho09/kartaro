@@ -259,8 +259,13 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     {
         check_subtask_actor(tx, actor, id)?;
     }
-    // A write that only removes dependencies or the parent cannot make a cycle.
-    if dep_ids.as_ref().is_some_and(|ids| !ids.is_empty()) || matches!(parent_id, Some(Some(_))) {
+    let status = up.status.unwrap_or(task.status);
+    // A write that only removes dependencies or the parent cannot make a cycle. A status change can
+    // make a shared-branch plan not in the base branch, so it checks the cycle too.
+    if dep_ids.as_ref().is_some_and(|ids| !ids.is_empty())
+        || matches!(parent_id, Some(Some(_)))
+        || status != task.status
+    {
         let parent = match parent_id {
             Some(id) => id,
             None => tx.query_row("SELECT parent_id FROM tasks WHERE id = ?1", [task.id], |r| r.get(0))?,
@@ -269,13 +274,20 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
             Some(ids) => ids.clone(),
             None => column(tx, "SELECT waits_on_id FROM task_deps WHERE task_id = ?1", task.id)?,
         };
-        if let Some(message) = cycle(tx, &task.reference, task.id, parent, &ids)? {
+        if let Some(message) = cycle(
+            tx,
+            &task.reference,
+            task.id,
+            parent,
+            &ids,
+            !matches!(status, Status::Done | Status::Archived),
+            (status == Status::Archived).then_some(task.id),
+        )? {
             return Err(Error::Invalid(message));
         }
     }
 
     // Status rules and the new owner.
-    let status = up.status.unwrap_or(task.status);
     let mut owner = task.owner.clone();
     if status != task.status {
         if let Actor::Agent(me) = actor {
