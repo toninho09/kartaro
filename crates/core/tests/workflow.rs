@@ -2763,16 +2763,17 @@ fn the_quality_of_an_agent_comes_from_its_approved_cards() {
         assert_eq!(run.reference, r);
         s.end_run(run.id, "x").unwrap();
         mv(s, &Actor::Human, r, Status::Review);
+        run.id
     };
-    let good = add(&mut s, "good");
-    author(&mut s, "api#1");
+    add(&mut s, "good");
+    let good = author(&mut s, "api#1");
     mv(&mut s, &Actor::Human, "api#1", Status::Done);
-    spend(&dir, &good, now(), 1., 10);
+    spend_run(&dir, good, None, Some(1.));
 
-    let back = add(&mut s, "back");
+    add(&mut s, "back");
     let up = TaskUpdate { tags: Some(vec!["ui".into()]), ..Default::default() };
     s.update_task(&Actor::Human, "api#2", up).unwrap();
-    author(&mut s, "api#2");
+    let back = author(&mut s, "api#2");
     s.add_log(&agent("claude"), "api#2", "check failed (exit 1, 3 s):\nx").ok();
     s.add_log(&Actor::Human, "api#2", "check timed out after 9 s").unwrap();
     s.add_log(&Actor::Human, "api#2", "setup failed (exit 1, 3 s)").unwrap();
@@ -2780,7 +2781,7 @@ fn the_quality_of_an_agent_comes_from_its_approved_cards() {
     mv(&mut s, &Actor::Human, "api#2", Status::Review);
     assert_eq!(s.project_quality("api", None, None).unwrap()[0].approved, 1, "a card in review does not count");
     mv(&mut s, &Actor::Human, "api#2", Status::Done);
-    spend(&dir, &back, now(), 2., 10);
+    spend_run(&dir, back, None, Some(2.));
 
     // The last author gets the card. A card with no run does not count.
     let pi = TaskUpdate { agent: Some(Some(AgentChoice::of("pi"))), ..Default::default() };
@@ -2797,16 +2798,90 @@ fn the_quality_of_an_agent_comes_from_its_approved_cards() {
     let names: Vec<_> = q.iter().map(AgentQuality::label).collect();
     assert_eq!(names, ["claude opus", "pi"]);
     assert_eq!((q[0].approved, q[0].first_try, q[0].returned), (2, 1, 1));
-    assert!(q[0].text().starts_with("1 of 2 approved the first time · 1 back from review · "), "{}", q[0].text());
+    assert!(
+        q[0].text().starts_with("2 cards · 1 of 2 approved the first time · 1 back from review · "),
+        "{}",
+        q[0].text()
+    );
     assert!((1..=2).contains(&q[0].failed_checks), "{}", q[0].failed_checks);
     assert_eq!(q[0].card_cost().unwrap(), "$1.50 per card");
-    assert_eq!((q[1].card_cost(), q[1].text().as_str()), (None, "1 of 1 approved the first time"));
+    assert_eq!((q[1].card_cost(), q[1].text().as_str()), (None, "1 card · 1 of 1 approved the first time"));
     let ui = s.project_quality("api", None, Some("ui")).unwrap();
     assert_eq!((ui.len(), ui[0].approved, ui[0].first_try), (1, 1, 0));
     assert!(s.project_quality("api", Some(now() + 60), None).unwrap().is_empty());
     // A card that the human opened again is not approved.
     mv(&mut s, &Actor::Human, "api#3", Status::Todo);
     assert_eq!(s.project_quality("api", None, None).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Saves the conversation of a run with this work time and cost.
+fn spend_run(dir: &Path, run: i64, secs: Option<i64>, cost: Option<f64>) {
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    conn.execute(
+        "INSERT INTO agent_sessions (project_id, kind, run_id, agent, session, folder, created_at, started_at, \
+         ended_at, work_secs, cost) SELECT t.project_id, 'run', r.id, r.agent, '', '/', ?2, ?2, ?2, ?3, ?4 \
+         FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?1",
+        (run, now(), secs, cost),
+    )
+    .unwrap();
+}
+
+/// Each row of the quality has only the cost and the time of its own agent and model (P-d20261229).
+#[test]
+fn the_quality_has_the_cost_of_each_agent_and_model() {
+    let dir = temp("quality-cost");
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    // A run that ended, with its conversation.
+    let ran = |task: &Task, agent: &str, model: &str, rule: &str, secs: Option<i64>, cost: Option<f64>| {
+        let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+        conn.execute(
+            "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at) \
+             VALUES (?1, ?2, 0, ?3, ?4, 'headless', '', 'done', ?5, ?5)",
+            (task.id, rule, agent, model, now()),
+        )
+        .unwrap();
+        spend_run(&dir, conn.last_insert_rowid(), secs, cost);
+    };
+    let approve = |s: &mut Service, r: &str| {
+        mv(s, &Actor::Human, r, Status::Review);
+        mv(s, &Actor::Human, r, Status::Done);
+    };
+
+    // `pi` starts the first card and `claude opus` ends it. Two models review it.
+    let a = add(&mut s, "a");
+    ran(&a, "pi", "", "work", None, Some(0.5));
+    ran(&a, "claude", "opus", "work", Some(1800), Some(2.));
+    ran(&a, "claude", "opus", "review", Some(600), Some(1.));
+    ran(&a, "codex", "", "review", Some(600), Some(0.5));
+    // "Run agent" has no model.
+    spend(&dir, &a, now(), 9., 10);
+    approve(&mut s, "api#1");
+    // `codex` is the author of the second card and `claude opus` its reviewer.
+    let b = add(&mut s, "b");
+    ran(&b, "codex", "", "work", Some(1200), Some(1.));
+    ran(&b, "claude", "opus", "review", Some(1200), Some(3.));
+    approve(&mut s, "api#2");
+
+    let rows = |s: &Service| -> Vec<_> {
+        let row = |q: &AgentQuality| (q.label(), q.text(), q.card_cost(), q.hour_cost());
+        s.project_quality("api", None, None).unwrap().iter().map(row).collect()
+    };
+    let row = |label: &str, text: &str, card: &str, hour: Option<&str>| {
+        (label.to_string(), text.to_string(), Some(card.to_string()), hour.map(String::from))
+    };
+    let both = "2 cards · 1 of 1 approved the first time";
+    let claude = row("claude opus", &format!("{both} · 2 reviewed"), "$3.00 per card", Some("$6.00/hour"));
+    let codex = row("codex", &format!("{both} · 1 reviewed"), "$0.75 per card", Some("$3.00/hour"));
+    let pi = row("pi", "1 card", "$0.50 per card", None);
+    assert_eq!(rows(&s), [claude, codex, pi]);
+
+    // A conversation with no time or no cost does not change the cost of an hour.
+    ran(&b, "claude", "opus", "review", None, Some(2.));
+    ran(&b, "claude", "opus", "review", Some(9000), None);
+    let claude = &rows(&s)[0];
+    assert_eq!((claude.2.as_deref(), claude.3.as_deref()), (Some("$4.00+ per card"), Some("$6.00/hour")));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

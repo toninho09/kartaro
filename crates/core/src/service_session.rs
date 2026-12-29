@@ -459,7 +459,8 @@ impl Service {
     }
 
     /// The quality of each agent and model in the cards that were approved at `since` or later (P-66). A card
-    /// belongs to the agent of its last run that is not a review. `tag`: only the cards with this tag.
+    /// belongs to the agent of its last run that is not a review. The use of each run goes to its own agent
+    /// and model (P-d20261229). `tag`: only the cards with this tag.
     pub fn project_quality(
         &self,
         key: &str,
@@ -467,7 +468,12 @@ impl Service {
         tag: Option<&str>,
     ) -> Result<Vec<AgentQuality>, Error> {
         let project = find_project(&self.conn, key)?;
-        let costs = self.card_costs()?;
+        let mut used = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, r.agent, r.model, MAX(r.rule = 'review'), \
+               COALESCE(SUM(s.work_secs) FILTER (WHERE s.work_secs > 0 AND s.cost IS NOT NULL), 0), \
+               COALESCE(SUM(s.cost) FILTER (WHERE s.work_secs > 0), 0.0) \
+             FROM agent_sessions s JOIN runs r ON r.id = s.run_id WHERE r.task_id = ?1 GROUP BY r.agent, r.model"
+        ))?;
         // `a.id` is the last approval of the card.
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.id, w.agent, w.model, \
@@ -485,20 +491,31 @@ impl Service {
         let mut rows = stmt.query(params![project.id, since.unwrap_or(0), tag])?;
         let mut all: BTreeMap<(String, String), AgentQuality> = BTreeMap::new();
         while let Some(r) = rows.next()? {
-            let (agent, model): (String, String) = (r.get(1)?, r.get(2)?);
-            let new = || AgentQuality { agent: agent.clone(), model: model.clone(), ..Default::default() };
-            let q = all.entry((agent.clone(), model.clone())).or_insert_with(new);
+            let author: (String, String) = (r.get(1)?, r.get(2)?);
+            let mut author_ran = false;
+            let mut uses = used.query([r.get::<_, i64>(0)?])?;
+            while let Some(u) = uses.next()? {
+                let worker = (u.get(9)?, u.get(10)?);
+                author_ran |= worker == author;
+                let q = all.entry(worker).or_default();
+                q.cards += 1;
+                q.reviewed += u.get::<_, i64>(11)?;
+                q.spent.add(&spent_row(u)?);
+                q.timed_secs += u.get::<_, i64>(12)?;
+                q.timed_cost += u.get::<_, f64>(13)?;
+            }
+            let q = all.entry(author).or_default();
+            // The author has the card also when no conversation of its runs is saved.
+            q.cards += i64::from(!author_ran);
             let returned: i64 = r.get(3)?;
             q.approved += 1;
             q.first_try += i64::from(returned == 0);
             q.returned += returned;
             q.failed_checks += r.get::<_, i64>(4)?;
-            if let Some(spent) = costs.get(&r.get(0)?) {
-                q.spent.add(spent);
-            }
         }
-        let mut list: Vec<_> = all.into_values().collect();
-        list.sort_by_key(|q| std::cmp::Reverse(q.approved));
+        let named = |((agent, model), q)| AgentQuality { agent, model, ..q };
+        let mut list: Vec<_> = all.into_iter().map(named).collect();
+        list.sort_by_key(|q| std::cmp::Reverse((q.approved, q.cards)));
         Ok(list)
     }
 

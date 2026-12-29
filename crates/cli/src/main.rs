@@ -367,7 +367,8 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
                 out!("\nquality");
             }
             for q in quality {
-                let cost = q.card_cost().map(|c| format!(" · {c}")).unwrap_or_default();
+                let cost: String =
+                    [q.card_cost(), q.hour_cost()].into_iter().flatten().map(|c| format!(" · {c}")).collect();
                 out!("  {}  {}{cost}", q.label(), q.text());
             }
         }

@@ -148,7 +148,7 @@ top cards
   checkout#23  Changelog draft for week 49  2h 13m · 249k in · 88k out · 2.0M cache · $1.82+
 ```
 
-The last section, `quality`, has one line for each agent and model with approved cards (P-66), for example `claude opus  7 of 9 approved the first time · 3 back from review · 1 failed check · $1.20 per card`.
+The last section, `quality`, has one line for each agent and model that worked on approved cards (P-66, P-d20261229), for example `claude opus  9 cards · 7 of 9 approved the first time · 3 back from review · 1 failed check · $1.00 per card · $4.80/hour`. The costs have only the runs of that agent and model, with its reviews.
 
 A `+` after a number shows that some conversations have no value (an agent CLI that gives no tokens).
 

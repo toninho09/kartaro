@@ -129,13 +129,18 @@ pub struct AgentUsage {
     pub spent: Spent,
 }
 
-/// How good the work of one agent with one model is (P-66). Only the cards that the human or an agent
-/// moved from `review` to `done` count.
+/// How good the work of one agent with one model is, and its cost (P-66, P-d20261229). Only the cards that
+/// the human or an agent moved from `review` to `done` count.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct AgentQuality {
     pub agent: String,
     /// Empty: the CLI selected the model.
     pub model: String,
+    /// The cards that the agent worked on, as the author or as a reviewer.
+    pub cards: i64,
+    /// The cards that the agent reviewed.
+    pub reviewed: i64,
+    /// The approved cards of which the agent is the last author.
     pub approved: i64,
     /// The approved cards that never went back from the review.
     pub first_try: i64,
@@ -143,8 +148,11 @@ pub struct AgentQuality {
     pub returned: i64,
     /// How many times the check command failed for these cards.
     pub failed_checks: i64,
-    /// All the agents of these cards, with the reviewer.
+    /// The runs of this agent and model in `cards`, with its reviews.
     pub spent: Spent,
+    /// The time and the cost of the conversations that have the two values.
+    pub timed_secs: i64,
+    pub timed_cost: f64,
 }
 
 impl AgentQuality {
@@ -153,9 +161,12 @@ impl AgentQuality {
         format!("{} {}", self.agent, self.model).trim_end().into()
     }
 
-    /// For example `7 of 9 approved the first time · 3 back from review · 1 failed check`.
+    /// For example `9 cards · 7 of 9 approved the first time · 3 back from review · 1 failed check`.
     pub fn text(&self) -> String {
-        let mut text = format!("{} of {} approved the first time", self.first_try, self.approved);
+        let mut text = format!("{} card{}", self.cards, if self.cards == 1 { "" } else { "s" });
+        if self.approved > 0 {
+            text += &format!(" · {} of {} approved the first time", self.first_try, self.approved);
+        }
         if self.returned > 0 {
             text += &format!(" · {} back from review", self.returned);
         }
@@ -163,14 +174,22 @@ impl AgentQuality {
             text +=
                 &format!(" · {} failed check{}", self.failed_checks, if self.failed_checks == 1 { "" } else { "s" });
         }
+        if self.reviewed > 0 {
+            text += &format!(" · {} reviewed", self.reviewed);
+        }
         text
     }
 
     /// The mean cost of a card, for example `$1.20 per card`. `+`: some conversations have no cost.
     pub fn card_cost(&self) -> Option<String> {
-        let cost = self.spent.cost.filter(|_| self.approved > 0)? / self.approved as f64;
+        let cost = self.spent.cost.filter(|_| self.cards > 0)? / self.cards as f64;
         let plus = if self.spent.with_cost < self.spent.sessions { "+" } else { "" };
         Some(format!("${cost:.2}{plus} per card"))
+    }
+
+    /// The cost of one hour of work, for example `$4.80/hour`. `None`: no conversation has a time and a cost.
+    pub fn hour_cost(&self) -> Option<String> {
+        (self.timed_secs > 0).then(|| format!("${:.2}/hour", self.timed_cost * 3600. / self.timed_secs as f64))
     }
 }
 

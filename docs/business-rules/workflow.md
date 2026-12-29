@@ -358,7 +358,9 @@ The human can talk with an agent in a project with no card. `service_chat.rs` ha
 - **Quality** (P-66): `project_quality(key, since, tag)` counts the cards in `done` or `archived` whose last move from `review` to `done` is in the time. A card belongs to the agent and the model of its last `work` or `changes` run before this move. A card with no such run does not count.
   - "Approved the first time": the card never moved from `review` to `todo` before.
   - A failed check is a line `check failed` or `check timed out` in the work log.
-  - The cost of a card has all its agents, with the reviewer.
+  - Each row has the runs of one agent and model in these cards, with its reviews (P-d20261229). Thus a reviewer with a different agent or model has its own row. The approvals, the returns and the failed checks belong only to the last author.
+  - The cost of a card is the cost of the row divided by the number of different cards that the agent worked on. "Run agent" does not count here, because its conversation does not have the model.
+  - The cost of an hour uses only the conversations with a work time and a cost. The work time includes the time that a run waits for a human.
 - The use of a card is its runs and "Run agent". The use of a plan is its planner and the use of its cards.
 - A conversation counts on the day of its start, also when it continues later. `+` after a number: some conversations do not have it.
 
