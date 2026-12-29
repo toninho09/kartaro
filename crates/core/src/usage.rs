@@ -246,6 +246,43 @@ pub struct ProjectCosts {
 /// The number of cards in `ProjectCosts::cards`.
 pub const TOP_CARDS: usize = 10;
 
+/// The minimum number of cards with data that gives an estimate (P-c146).
+pub const MIN_ESTIMATE_CARDS: usize = 5;
+
+/// The estimate of the cost and the tokens of a draft plan (P-c146).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct DraftEstimate {
+    /// US dollars. `None`: fewer than 5 cards have cost data.
+    pub cost: Option<EstimateRange>,
+    /// New input and output tokens, without cache. `None`: fewer than 5 cards have token data.
+    pub tokens: Option<EstimateRange>,
+}
+
+/// The first quartile, the median and the third quartile, times the number of cards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct EstimateRange {
+    pub low: f64,
+    pub median: f64,
+    pub high: f64,
+}
+
+/// The estimate range of `values`, times `cards`. `None`: fewer than `MIN_ESTIMATE_CARDS` values.
+/// The quartiles interpolate between the closest ranks.
+pub(crate) fn estimate_range(values: &mut [f64], cards: usize) -> Option<EstimateRange> {
+    if values.len() < MIN_ESTIMATE_CARDS {
+        return None;
+    }
+    values.sort_by(|a, b| a.total_cmp(b));
+    let at = |q: f64| {
+        let pos = q * (values.len() - 1) as f64;
+        let i = pos.floor() as usize;
+        let j = pos.ceil() as usize;
+        values[i] + (values[j] - values[i]) * (pos - i as f64)
+    };
+    let cards = cards as f64;
+    Some(EstimateRange { low: at(0.25) * cards, median: at(0.5) * cards, high: at(0.75) * cards })
+}
+
 /// The start of the last `days` days, with today.
 pub fn since_days(days: i64, now: i64, tz: &TimeZone) -> i64 {
     schedule::hour_start(schedule::add_days(schedule::local_date(now, tz), 1 - days), 0, tz)
