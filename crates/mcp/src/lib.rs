@@ -17,9 +17,10 @@ use std::time::{Duration, Instant};
 
 use kartaro_core::acp::TalkTools;
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS,
-    MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, Service, Status, Step,
-    TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions, parse_priority, plan::MAX_SUMMARY_BYTES, repo,
+    Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_OPTIONS, MAX_PLAN_ITEMS,
+    MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, ReviewPoint,
+    Service, Severity, Status, Step, TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions,
+    parse_priority, plan::MAX_SUMMARY_BYTES, repo,
 };
 use kartaro_core::{gui_client, journal};
 use output::{
@@ -45,8 +46,9 @@ mod share;
 
 pub use args::{
     AskArgs, AskChatArgs, CodeArg, CreateArgs, CreateStatusArg, GetPlanArgs, IdArg, ListArgs, LogArgs, MemoryArgs,
-    MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanTaskArg, QuestionArg, RememberArgs, ReviewArgs,
-    StartPlanArgs, StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
+    MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanTaskArg, PointArg, QuestionArg, RememberArgs,
+    ReviewArgs, SeverityArg, StartPlanArgs, StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs,
+    WaitTasksArgs,
 };
 use args::{FileArg, plan_item};
 use share::Copies;
@@ -656,8 +658,9 @@ impl KartaroMcp {
     ) -> ToolResult<TaskReply> {
         let actor = Actor::Agent(agent_name(&peer)?);
         let verdict = Verdict::from(args.verdict);
+        let points: Vec<ReviewPoint> = args.points.unwrap_or_default().into_iter().map(ReviewPoint::from).collect();
         self.with(|svc| {
-            let task = svc.review_task(&actor, &args.id, verdict, &args.comment, args.run)?;
+            let task = svc.review_task(&actor, &args.id, verdict, &args.comment, args.run, &points)?;
             Ok(TaskReply::reply(format::task_line(&task), &task))
         })
     }

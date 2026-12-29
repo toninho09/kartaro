@@ -178,6 +178,46 @@ pub struct LineNote {
     pub body: String,
 }
 
+/// How important a point of a review is. It is a guide for the author (P-c139).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Blocker,
+    Major,
+    Minor,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Blocker => "blocker",
+            Severity::Major => "major",
+            Severity::Minor => "minor",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Severity> {
+        match s {
+            "blocker" => Some(Severity::Blocker),
+            "major" => Some(Severity::Major),
+            "minor" => Some(Severity::Minor),
+            _ => None,
+        }
+    }
+}
+
+/// One defect that a reviewer found in the code (P-c139).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReviewPoint {
+    pub file: String,
+    /// The first line of the point.
+    pub line: u32,
+    /// The last line of a point on a range.
+    pub end_line: Option<u32>,
+    pub severity: Severity,
+    pub text: String,
+}
+
 /// The limit of the line notes in one update.
 pub const MAX_NOTES: usize = 200;
 

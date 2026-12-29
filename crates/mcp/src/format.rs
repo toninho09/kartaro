@@ -275,7 +275,8 @@ pub fn task_detail(d: &TaskDetail) -> String {
                     Some((by, _)) => format!("resolved by {by}"),
                     None => "open".into(),
                 };
-                let _ = write!(s, " on {}:{} (round {}, {state}):", at.path, at.lines(), at.round);
+                let severity = c.severity.map(|s| format!(", {}", s.as_str())).unwrap_or_default();
+                let _ = write!(s, " on {}:{} (round {}{severity}, {state}):", at.path, at.lines(), at.round);
                 for line in at.code.lines() {
                     let _ = write!(s, "\n  > {}", line.trim_end());
                 }

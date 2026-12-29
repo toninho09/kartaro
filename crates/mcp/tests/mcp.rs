@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use kartaro_core::{
-    Actor, AgentChoice, Answer, CardReviewers, LineNote, LineRef, MemberDraft, NewTask, Rule, Service, Side, Status,
-    Step, TaskUpdate, Workflow,
+    Actor, AgentChoice, Answer, CardReviewers, CodeChange, CodeFile, CodeSnapshot, LineNote, LineRef, MemberDraft,
+    NewTask, Rule, Service, Side, Status, Step, TaskUpdate, Workflow,
 };
 use kartaro_mcp::{Chat, KartaroMcp};
 use rmcp::ServiceExt;
@@ -978,7 +978,7 @@ async fn update_task_sends_code_for_review() {
     let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(out.contains("(round 1, resolved by test-agent)"), "{out}");
     let note = data["task"]["comments"].as_array().unwrap().last().unwrap();
-    let on = json!({"path": "a.rs", "lines": "1-2", "round": 1, "code": "fn a() {}\nfn b() {}", "resolved_by": "test-agent"});
+    let on = json!({"path": "a.rs", "lines": "1-2", "round": 1, "state": "resolved", "code": "fn a() {}\nfn b() {}", "resolved_by": "test-agent"});
     assert_eq!((&note["id"], &note["body"], &note["on"]), (&json!(id), &json!("Merge them"), &on));
     assert_eq!(data["task"]["code"][0]["commits"], json!([sha]));
 }
@@ -1134,6 +1134,84 @@ async fn review_task_needs_a_review_run() {
     // The project has no review rounds: the card stays in review.
     let (e, out) = call(&client, "review_task", args("changes")).await;
     assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_points_save_severity_and_get_task_shows_state() {
+    let db = temp_db("review-points");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let author = Actor::Agent("claude".into());
+    let task = svc.create_task(&Actor::Human, "api", NewTask { title: "Fix".into(), ..Default::default() }).unwrap();
+    svc.update_task(&author, &task.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() })
+        .unwrap();
+    let patch = "diff --git a/a.rs b/a.rs\nnew file mode 100644\n--- /dev/null\n+++ b/a.rs\n@@ -0,0 +1,2 @@\n+fn a() {}\n+fn b() {}\n";
+    let snapshot = CodeSnapshot {
+        branch: Some("fix".into()),
+        base: Some("main".into()),
+        commits: Vec::new(),
+        files: vec![CodeFile { path: "a.rs".into(), old_path: None, added: 2, removed: 0, shown: true, image: None }],
+        patch: Some(patch.into()),
+        images: Vec::new(),
+        range: None,
+        since: None,
+    };
+    let up = TaskUpdate { status: Some(Status::Review), code: Some(CodeChange::Round(snapshot)), ..Default::default() };
+    svc.update_task(&author, &task.reference, up).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+    let candidate = svc.run_candidates("api").unwrap().remove(0);
+    svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
+
+    let bad = json!({"id": "api#1", "verdict": "approve", "comment": "Summary", "points": [
+        {"file": "a.rs", "line": 1, "severity": "urgent", "text": "Rename it"}
+    ]});
+    let (e, out) = call(&client, "review_task", bad).await;
+    assert!(e && out.contains("unknown variant"), "{out}");
+
+    let points = json!([
+        {"file": "a.rs", "line": 1, "end_line": 2, "severity": "major", "text": "Rename it"},
+        {"file": "missing.rs", "line": 8, "severity": "minor", "text": "Not in the diff"}
+    ]);
+    let args = json!({"id": "api#1", "verdict": "approve", "comment": "Summary", "points": points});
+    let (e, out, _) = call_full(&client, "review_task", args).await;
+    assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!e, "{out}");
+    let comments = data["task"]["comments"].as_array().unwrap();
+    let note = comments.iter().find(|c| !c["on"].is_null()).expect("a line note");
+    let id = note["id"].as_i64().unwrap();
+    assert_eq!(
+        (&note["body"], &note["on"]["severity"], &note["on"]["state"]),
+        (&json!("Rename it"), &json!("major"), &json!("open"))
+    );
+    assert_eq!(note["on"]["path"], "a.rs");
+    assert_eq!(note["on"]["lines"], "1-2");
+    assert!(out.contains(&format!("- #{id} reviewer")), "{out}");
+    assert!(out.contains(" on a.rs:1-2 (round 1, major, open):\n  > fn a() {}\n  > fn b() {}\n  Rename it"), "{out}");
+    let review = comments.iter().find(|c| c["body"].as_str().is_some_and(|b| b.contains("Summary"))).unwrap();
+    let body = review["body"].as_str().unwrap();
+    assert!(body.contains("missing.rs:8: Not in the diff"), "{body}");
+    assert!(out.contains("missing.rs:8: Not in the diff"), "{out}");
+
+    // The author closes the note with resolve_notes (P-58).
+    let up = TaskUpdate { resolve_notes: vec![id], ..Default::default() };
+    svc.update_task(&author, &task.reference, up).unwrap();
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(out.contains("(round 1, major, resolved by claude)"), "{out}");
+    let note = data["task"]["comments"].as_array().unwrap().iter().find(|c| c["id"] == id).unwrap();
+    assert_eq!(
+        (&note["on"]["severity"], &note["on"]["state"], &note["on"]["resolved_by"]),
+        (&json!("major"), &json!("resolved"), &json!("claude"))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

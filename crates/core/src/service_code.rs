@@ -135,6 +135,7 @@ pub(super) fn insert_note(
     task_id: i64,
     actor: &Actor,
     note: &LineNote,
+    severity: Option<Severity>,
     ts: i64,
 ) -> Result<(), Error> {
     let at = &note.at;
@@ -146,10 +147,11 @@ pub(super) fn insert_note(
     if !ok {
         return Err(Error::Invalid("a line note is for a code round of another task".into()));
     }
+    let data = severity.map(|s| format!("{{\"severity\":\"{}\"}}", s.as_str()));
     tx.execute(
-        "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at, round_id, path, line, side, code,
+        "INSERT INTO comments (task_id, author_kind, author, kind, body, data, created_at, round_id, path, line, side, code,
                                start_line, start_side)
-         VALUES (?1, ?2, ?3, ?11, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?12, ?13)",
+         VALUES (?1, ?2, ?3, ?11, ?4, ?14, ?5, ?6, ?7, ?8, ?9, ?10, ?12, ?13)",
         params![
             task_id,
             actor.kind(),
@@ -163,7 +165,8 @@ pub(super) fn insert_note(
             at.code,
             CommentKind::Note.as_str(),
             at.start,
-            at.start_side.as_str()
+            at.start_side.as_str(),
+            data
         ],
     )?;
     Ok(())

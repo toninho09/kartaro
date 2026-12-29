@@ -14,7 +14,7 @@ mod time;
 pub use activity::{ActivityItem, Event, TaskChange, WorkLogEntry};
 pub use code::{
     CodeChange, CodeCommit, CodeFile, CodeImage, CodePatches, CodeRound, CodeSnapshot, CodeSpec, LineNote, LineRef,
-    MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES, MAX_NOTE_LINES, MAX_NOTES, Side,
+    MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES, MAX_NOTE_LINES, MAX_NOTES, ReviewPoint, Severity, Side,
 };
 pub use question::{
     Answer, MAX_HEADER_CHARS, MAX_OPTIONS, MAX_QUESTIONS, Question, QuestionOption, answer_of, answer_text,
@@ -422,6 +422,9 @@ pub struct Comment {
     /// Who marked the line note as resolved, and when (P-58). `None`: the note is open.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved: Option<(String, i64)>,
+    /// The severity of a point of a review (P-c139). `None` for older and human notes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<Severity>,
 }
 
 impl Comment {
@@ -749,6 +752,7 @@ mod tests {
             edited_at: None,
             note: None,
             resolved: None,
+            severity: None,
         }
     }
 

@@ -3,6 +3,7 @@
 use super::service_reviewers::{Round, parse_choice, present_reviewers, round_choice, round_of};
 use super::*;
 use crate::TaskDetail;
+use crate::diff;
 use std::collections::HashSet;
 use std::collections::hash_map::Entry;
 
@@ -985,6 +986,26 @@ fn next_state(conn: &Connection, run: &Run, alive: bool, exit: &str) -> Result<O
     end(RunState::Failed, exit)
 }
 
+fn check_review_points(points: &[ReviewPoint]) -> Result<(), Error> {
+    if points.len() > MAX_NOTES {
+        return Err(Error::Invalid(format!("too many line notes; the limit is {MAX_NOTES}")));
+    }
+    for p in points {
+        check_comment(&p.text)?;
+        if p.file.trim().is_empty() {
+            return Err(Error::Invalid("a review point needs a file and a text".into()));
+        }
+        let end = p.end_line.unwrap_or(p.line);
+        if p.line == 0 || end < p.line {
+            return Err(Error::Invalid("the last line of a review point must be at or after the first line".into()));
+        }
+        if end - p.line + 1 > MAX_NOTE_LINES as u32 {
+            return Err(Error::Invalid(format!("a line note quotes at most {MAX_NOTE_LINES} lines")));
+        }
+    }
+    Ok(())
+}
+
 impl Service {
     pub fn workflow(&self, key: &str) -> Result<Workflow, Error> {
         load_workflow(&self.conn, find_project(&self.conn, key)?.id)
@@ -1714,9 +1735,11 @@ impl Service {
         verdict: Verdict,
         comment: &str,
         run: Option<i64>,
+        points: &[ReviewPoint],
     ) -> Result<Task, Error> {
         actor.check()?;
         check_comment(comment)?;
+        check_review_points(points)?;
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
         let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
@@ -1725,10 +1748,51 @@ impl Service {
             return Err(Error::Invalid(format!("{} is not in review", task.reference)));
         }
         let wf = load_workflow(&tx, task.project_id)?;
-        let body = format!("Review: {}\n\n{}", verdict.as_str(), comment.trim());
+        let last: Option<(i64, i64, Option<String>)> = tx
+            .query_row(
+                "SELECT id, round, patch FROM code_rounds WHERE task_id = ?1 ORDER BY round DESC LIMIT 1",
+                [task.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let mut notes = Vec::new();
+        let mut outside = Vec::new();
+        for point in points {
+            let file = point.file.trim();
+            let end = point.end_line.unwrap_or(point.line);
+            let at = last.as_ref().and_then(|(id, round, patch)| {
+                patch.as_deref().and_then(|patch| diff::line_ref(patch, *id, *round, file, point.line, end))
+            });
+            match at {
+                Some(at) => {
+                    let body = point.text.trim().to_string();
+                    notes.push((LineNote { at, body }, point.severity));
+                }
+                None => {
+                    let lines =
+                        if end != point.line { format!("{}-{end}", point.line) } else { point.line.to_string() };
+                    outside.push(format!("{file}:{lines}: {}", point.text.trim()));
+                }
+            }
+        }
+        let mut summary = comment.trim().to_string();
+        if !outside.is_empty() {
+            if !summary.is_empty() {
+                summary.push_str("\n\n");
+            }
+            summary.push_str(&outside.join("\n"));
+        }
+        let body = format!("Review: {}\n\n{}", verdict.as_str(), summary);
         check_comment(&body)?;
         let up = TaskUpdate { comment: Some(body), ..Default::default() };
         let mut updated = update_task_tx(&tx, actor, &task.reference, up)?;
+        let ts = now();
+        for (note, severity) in &notes {
+            insert_note(&tx, task.id, actor, note, Some(*severity), ts)?;
+        }
+        if !notes.is_empty() {
+            record(&tx, "comment.added", task.project_id, Some(task.id))?;
+        }
         tx.execute("UPDATE runs SET verdict = ?1 WHERE id = ?2", params![verdict.as_str(), run.id])?;
         // `settle_runs` ends a headless run when its process ends (P-51).
         if !run.headless() {

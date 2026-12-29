@@ -389,6 +389,12 @@ pub struct LineOut {
     /// `42`, or `50-52` for a range.
     pub lines: String,
     pub round: i64,
+    /// `blocker`, `major` or `minor`. Absent for a human note or an old note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub severity: Option<String>,
+    /// `open` or `resolved`.
+    pub state: String,
     pub code: String,
     /// Who solved the note. Absent: the note is open.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -435,6 +441,8 @@ impl CommentOut {
                 path: at.path.clone(),
                 lines: at.lines(),
                 round: at.round,
+                severity: c.severity.map(|s| s.as_str().to_string()),
+                state: if c.resolved.is_some() { "resolved" } else { "open" }.into(),
                 code: at.code.clone(),
                 resolved_by: c.resolved.as_ref().map(|(by, _)| by.clone()),
             }),
