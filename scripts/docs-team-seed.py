@@ -354,7 +354,7 @@ for task, agent, hours in [(1, "claude", 26), (2, "codex", 24), (3, "claude", 20
     run(task, "review", "codex", "done", ago(hours=hours, minutes=-35), ended=ago(hours=hours, minutes=-30), verdict="approve", entry=2)
 # The seed fills no task_changes, so the last status change of a card is 0. Entry 0 makes the
 # approval of the reviewer count on the board (G-138).
-RUNS[13] = run(13, "review", "codex", "done", ago(minutes=38), ended=ago(minutes=31), log="● Review checkout#13\n  ⎿  Read src/cart/merge.rs\n  ⎿  2 notes. The fix is correct, the lock needs a test.\n✓ Done.", entry=0, verdict="approve")
+RUNS[13] = run(13, "review", "codex", "done", ago(minutes=38), ended=ago(minutes=31), log="● Review checkout#13\n  ⎿  Read src/cart/merge.rs\n  ⎿  3 minor notes. The fix and test are correct.\n✓ Done.", entry=0, verdict="approve")
 
 # Code rounds of the cards in review: a branch with commits after `main`.
 
@@ -380,14 +380,16 @@ ROUND_13 = code_round(13, "claude-code", "fix/cart-merge-race", ago(minutes=42),
 ROUND_14 = code_round(14, "codex", "fix/coupon-below-zero", ago(minutes=24), git("diff", "main...fix/coupon-below-zero"),
                       [("src/coupons/apply.rs", 15, 0), ("tests/coupons_test.rs", 6, 0)], 21, 0, commits=[("c3f10ab", "Reject a coupon below zero")])
 
-# Line notes of the reviewer, comments and the question of checkout#15.
+# Line notes of the reviewer, comments and the question of checkout#15. The last value of a note is
+# its severity (P-c139). The approved review of checkout#13 has only minor points (P-c140).
+# The notes of checkout#14 are from an older review and have none.
 NOTES = [
-    (13, ROUND_13, "src/cart/merge.rs", 33, "    sqlx::query(\"SELECT id FROM carts WHERE id = $1 FOR UPDATE\").bind(cart.id).execute(&mut *tx).await?;",
-     "Good. Also lock the rows of the two carts in the order of their ID, or the two tabs can wait for each other."),
-    (13, ROUND_13, "tests/cart_test.rs", 17, "fn two_tabs_add_the_same_item() {",
-     "Add the case where the item is in the cart two times before the merge. The merge must keep one."),
-    (13, ROUND_13, "src/cart/merge.rs", 47, "    tx.commit().await?;",
-     "Nit: the commit is outside of the scope of the lock. Move it in the block.", ago(minutes=31), ago(minutes=20)),
+    (13, ROUND_13, "src/cart/merge.rs", 18, "    sqlx::query(\"SELECT id FROM carts WHERE id = $1 FOR UPDATE\").bind(cart.id).execute(&mut *tx).await?;",
+     "Add a comment to explain why this query locks the cart row.", None, None, "minor"),
+    (13, ROUND_13, "tests/cart_test.rs", 12, "fn two_tabs_add_the_same_item() {",
+     "Name the product ID so the two inputs show that they use the same product.", None, None, "minor"),
+    (13, ROUND_13, "src/cart/merge.rs", 24, "    tx.commit().await?;",
+     "Add a blank line before the commit to separate it from the merge operations.", ago(minutes=31), ago(minutes=20), "minor"),
     (14, ROUND_14, "src/coupons/apply.rs", 6, "    if coupon.value < 0 {",
      "`Coupon.value` is `u8`, so this check is never true. Parse the value with `i16` before you call `apply`."),
     (14, ROUND_14, "src/coupons/apply.rs", 18, "        let coupon = Coupon { code: \"BUG\".into(), value: 0 };",
@@ -395,11 +397,12 @@ NOTES = [
 ]
 
 
-def note(task, round_id, path, line, code, body, created=None, resolved=None):
+def note(task, round_id, path, line, code, body, created=None, resolved=None, severity=None):
     cur.execute(
-        "INSERT INTO comments (task_id, author_kind, author, kind, body, created_at, round_id, path, line, side, code, resolved_at, resolved_by) \
-         VALUES (?, 'agent', 'codex', 'note', ?, ?, ?, ?, ?, 'new', ?, ?, ?)",
-        (T[task], body, created or ago(minutes=31), round_id, path, line, code, resolved, "codex" if resolved else None),
+        "INSERT INTO comments (task_id, author_kind, author, kind, body, data, created_at, round_id, path, line, side, code, resolved_at, resolved_by) \
+         VALUES (?, 'agent', 'codex', 'note', ?, ?, ?, ?, ?, ?, 'new', ?, ?, ?)",
+        (T[task], body, json.dumps({"severity": severity}) if severity else None, created or ago(minutes=31), round_id, path, line, code,
+         resolved, "codex" if resolved else None),
     )
 
 

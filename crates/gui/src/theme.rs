@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU16, Ordering};
 
 use gpui::{App, AssetSource, BoxShadow, Hsla, Pixels, Rgba, SharedString, Styled, Window, rgb};
 use gpui_component::{ActiveTheme, Icon, Theme, ThemeMode, ThemeRegistry};
-use kartaro_core::Status;
 use kartaro_core::config::ThemeChoice;
+use kartaro_core::{Severity, Status};
 
 const THEMES: &str = include_str!("../themes/kartaro.json");
 const LIGHT: &str = "Kartaro Light";
@@ -351,6 +351,16 @@ pub fn question_color() -> Hsla {
     hex(ORANGE)
 }
 
+/// The text and the color of the severity of a review point (P-c140). The colors are the colors
+/// of the priorities: blocker is red, major is orange and minor is amber.
+pub fn severity_mark(severity: Severity) -> (&'static str, Hsla) {
+    match severity {
+        Severity::Blocker => ("Blocker", hex(RED)),
+        Severity::Major => ("Major", hex(ORANGE)),
+        Severity::Minor => ("Minor", hex(AMBER)),
+    }
+}
+
 /// A stable color for the square of a project in the sidebar.
 pub fn project_color(key: &str) -> Hsla {
     hex(project_color_hex(key))
@@ -399,6 +409,13 @@ mod tests {
             assert_eq!(name_color(tag), hex(NAME_RED));
             assert_eq!(tag_color(tag), hex(CYAN));
         }
+    }
+
+    #[test]
+    fn each_severity_has_its_label_and_color() {
+        assert_eq!(severity_mark(Severity::Blocker), ("Blocker", hex(RED)));
+        assert_eq!(severity_mark(Severity::Major), ("Major", hex(ORANGE)));
+        assert_eq!(severity_mark(Severity::Minor), ("Minor", hex(AMBER)));
     }
 
     #[test]
