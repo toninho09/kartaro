@@ -71,7 +71,7 @@ Open it with "+" on a column (that status), "New card" in the menu of the arrow 
 - The branch, the target (a menu of the local branches), and a summary: commits, files and lines, or the files with a conflict.
 - The type ("Merge commit" or "Squash"), the commit message, and "Delete the branch" (on).
 - "Add to queue" (P-67) approves the card and closes the dialog. The queue merges it after the cards before it.
-- "Approve without merge" only moves the card. A drag to Done does the same.
+- "Approve without merge" only moves the card. A drag to Done does the same. For a card of a plan with a shared branch, both add the card to the merge queue instead, and the target is the plan branch (P-149, P-152). This card does not open the merge dialog or the pull request dialog.
 - With a conflict, the main button is "Ask the agent to fix".
 - When the project has a check command (P-42), the dialog shows the seconds of the check and "Stop the check". After a failure it shows the end of the output, "Ask the agent to fix" and "Merge anyway". The merge continues when the user closes the dialog.
 - The other cards that have a conflict with this branch or change the same files (P-59).
@@ -84,6 +84,7 @@ Git runs on a background thread. The base branch is in Settings of the project �
 `crates/gui/src/app/merge_queue.rs`.
 
 - "Merge" in the selection bar shows when a selected card has a branch and is in Review. The dialog has the cards, one target, the type and "Delete the branches". It tells how many selected cards are left out. The cards must be from one project.
+- In a plan with a shared branch, each card of the plan uses its plan branch as the target and a merge commit (P-149, P-152). The other cards use the target and the type that you selected.
 - A card in the queue has a merge icon. Its tooltip has the place in the queue, "Merging into…", or why the card did not merge (red).
 - The task dialog shows the same text with "Remove from queue".
 - A notification tells when a card did not merge.
@@ -99,10 +100,11 @@ Git runs on a background thread. The base branch is in Settings of the project �
 - The card shows an icon with `#12` or `!12`. It is orange when there is a problem. The tooltip has the state.
 - The task dialog has the section "Pull request" or "Merge request": the state, "Send to agent" when there is a new problem, "Refresh" and "Open in the browser".
 - The page of a plan with one agent opens the same dialog.
+- A card of a plan with a shared branch has no pull request or merge request. It goes to the merge queue (P-149, P-152).
 
 ## Revert dialog (P-77)
 
-`crates/gui/src/app/revert.rs`. "Revert…" of a card in `done` opens a dialog. Edited fields of the task dialog ask "Discard changes?" first. The dialogs of the merge, the pull request and the revert ask the same before they close with a text that you changed (G-170).
+`crates/gui/src/app/revert.rs`. "Revert…" of a card in `done` opens a dialog. Edited fields of the task dialog ask "Discard changes?" first. The dialogs of the merge, the pull request and the revert ask the same before they close with a text that you changed (G-170). For a card of a plan with a shared branch, the target is the plan branch (P-149, P-152). When the merge already has other cards of the plan, Service tells to revert the plan. "Revert plan…" shows on the progress page when the plan can revert (P-152).
 
 - The title "Revert api#12", the short merge commit, the target, and the counts of files and lines.
 - The commit message, with the suggested text of `revert::message`, and an optional "Reason", which becomes a comment on the card.

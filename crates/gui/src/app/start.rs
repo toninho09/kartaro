@@ -368,6 +368,7 @@ impl KartaroApp {
             plan_page: None,
             guide: Default::default(),
             project_plans: Vec::new(),
+            plan_updating: None,
             plan_timelines: Default::default(),
             plans_view: None,
             last_pages: HashMap::new(),

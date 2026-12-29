@@ -572,11 +572,25 @@ impl Service {
                     }
                 }
                 let spent = self.plan_spent(plan.id)?;
+                let branch = if plan.shared_branch {
+                    service_merge::plan_branch(&self.conn, plan.id)?.map(|b| b.branch)
+                } else {
+                    None
+                };
                 let merge = service_merge::open_plan_merge(&self.conn, &plan)?;
+                let all_done = plan.state == PlanState::Approved && cards.iter().flatten().all(|t| t.status.finished());
+                let merge_blocked = if all_done && plan.shared_branch && merge.is_none() {
+                    service_merge::check_plan_merge(&self.conn, plan.id)
+                        .err()
+                        .map(|e| e.to_string())
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 let merge_stopped = service_approval::plan_stop(&self.conn, plan.id)?;
                 let revertable = (plan.same_agent || plan.shared_branch)
                     && service_revert::check_plan_revert(&self.conn, &plan).is_ok();
-                Ok(PlanProgress { plan, cards, spent, merge, merge_stopped, revertable })
+                Ok(PlanProgress { plan, cards, spent, branch, merge, merge_blocked, merge_stopped, revertable })
             })
             .collect()
     }

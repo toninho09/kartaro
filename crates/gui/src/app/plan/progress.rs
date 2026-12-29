@@ -5,13 +5,14 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, div};
+use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
 use kartaro_core::plan_graph::PlanGraph;
 use kartaro_core::timeline::{milestone, newest_first};
-use kartaro_core::{PlanProgress, PlanState, Status, Task, age, now};
+use kartaro_core::{Actor, PlanProgress, PlanState, Service, Status, Task, age, db, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
 use super::graph::{Click as GraphClick, GraphLine, GraphNode};
@@ -69,6 +70,49 @@ fn note_text(details: &CardDetails, t: &Task, now: i64) -> String {
 }
 
 impl KartaroApp {
+    /// Merges the base branch into the branch of a plan with one branch (P-152, P-153).
+    /// The git work runs off the UI thread.
+    fn update_plan_from_base(&mut self, id: i64, cx: &mut Context<Self>) {
+        if self.plan_updating.is_some() {
+            return;
+        }
+        self.plan_updating = Some(id);
+        self.git_work += 1;
+        cx.notify();
+        let work = cx.background_executor().spawn(async move {
+            let mut svc = Service::open(&db::default_db_path())?;
+            svc.update_plan_branch(&Actor::Human, id)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.git_work = this.git_work.saturating_sub(1);
+                if this.plan_updating == Some(id) {
+                    this.plan_updating = None;
+                }
+                match result {
+                    Ok(up) if up.conflicts.is_empty() => {
+                        this.notice(format!("Updated {} from {}", up.branch, up.base), cx);
+                    }
+                    Ok(up) => {
+                        let n = up.conflicts.len();
+                        let files = up.conflicts.join(", ");
+                        let text = if n == 1 {
+                            format!("Conflict in 1 file: {files}")
+                        } else {
+                            format!("Conflict in {n} files: {files}")
+                        };
+                        this.error(text, cx);
+                    }
+                    Err(e) => this.error(e.to_string(), cx),
+                }
+                this.poll(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub(super) fn render_plan_progress(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, border) = (theme.muted_foreground, theme.border);
@@ -106,16 +150,38 @@ impl KartaroApp {
                         d.child(badge("Finished", theme::hex(theme::GREEN), cx))
                     })
                     .when(p.plan.same_agent, |d| d.child(badge("Same agent", muted, cx)))
+                    .when_some(p.branch.clone(), |d, branch| {
+                        d.child(div().text_xs().text_color(muted).child(format!("Branch: {branch}")))
+                    })
                     .when(p.merge.is_some(), |d| {
                         let id = p.plan.id;
                         d.child(
                             Button::new("plan-merge")
-                                .label("Merge plan")
+                                .label("Merge")
                                 .icon(Lucide::GitMerge)
                                 .primary()
                                 .xsmall()
                                 .tooltip("Merge the branch with the code of all the cards")
                                 .on_click(cx.listener(move |this, _, window, cx| this.open_plan_merge(id, window, cx))),
+                        )
+                    })
+                    .when(p.plan.shared_branch && p.branch.is_some(), |d| {
+                        let id = p.plan.id;
+                        let busy = self.plan_updating.is_some();
+                        let own = self.plan_updating == Some(id);
+                        d.child(
+                            Button::new("plan-update")
+                                .label(if own { "Updating…" } else { "Update from base" })
+                                .icon(Lucide::RefreshCw)
+                                .outline()
+                                .xsmall()
+                                .disabled(busy)
+                                .tooltip(if busy {
+                                    "Wait for the update of the plan branch to end"
+                                } else {
+                                    "Merge the base branch into the plan branch (P-153)"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| this.update_plan_from_base(id, cx))),
                         )
                     })
                     .when(p.revertable, |d| {
@@ -141,6 +207,14 @@ impl KartaroApp {
                         .text_xs()
                         .text_color(theme::question_color())
                         .child(format!("The automatic merge stopped: {}", p.merge_stopped)),
+                )
+            })
+            .when(!p.merge_blocked.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme::question_color())
+                        .child(format!("The plan cannot merge now: {}", p.merge_blocked)),
                 )
             })
             .child(progress_bar(p, cx))

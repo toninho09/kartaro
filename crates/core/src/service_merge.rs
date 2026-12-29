@@ -313,7 +313,7 @@ impl Service {
     }
 
     /// The branch of the plan of a card when its plan shares one branch (P-152).
-    pub(crate) fn shared_plan_branch_of(&self, reference: &str) -> Result<Option<String>, Error> {
+    pub fn shared_plan_branch_of(&self, reference: &str) -> Result<Option<String>, Error> {
         let task = find_task(&self.conn, reference)?;
         shared_plan_branch(&self.conn, task.id)
     }

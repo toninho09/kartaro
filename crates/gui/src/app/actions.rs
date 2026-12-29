@@ -309,6 +309,9 @@ impl KartaroApp {
 
     /// Moves a task to `status`. With `before`, the task goes above that row of the column.
     pub(super) fn move_task(&mut self, reference: &str, status: Status, before: Option<usize>, cx: &mut Context<Self>) {
+        if status == Status::Done && self.queue_plan_card(reference, cx) {
+            return;
+        }
         let anchor = match before {
             Some(row) => match journal::found("read.task", self.svc.task(reference)).map(|t| t.project_id) {
                 Some(project) => match anchor_before(&self.columns[status.index()], reference, project, row) {
