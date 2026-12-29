@@ -25,7 +25,8 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
                 l.edits, l.asked, l.previous, l.summary, l.model, l.effort, l.profile, \
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE (s.plan_id = l.id OR s.id = l.chat_id) AND s.closed = 0 AND s.session <> '' \
                 AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL, {WAITS}, \
-                (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0), l.member_id \
+                (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0), l.member_id, \
+                l.shared_branch \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -63,6 +64,7 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
                 })
                 .collect(),
             chat: r.get(20)?,
+            shared_branch: r.get(22)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)

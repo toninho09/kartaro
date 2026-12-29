@@ -615,6 +615,306 @@ fn a_card_has_its_own_worktree() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A git repository in `dir/repo` with one commit on `main`.
+fn repo_in(dir: &Path) -> PathBuf {
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    repo
+}
+
+/// The commit of a branch or of `HEAD`.
+fn head(dir: &Path, reference: &str) -> String {
+    let out = Command::new("git").arg("-C").arg(dir).args(["rev-parse", reference]).output().unwrap();
+    assert!(out.status.success(), "git rev-parse {reference}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// A project in worktrees, with `main` as base, one run at a time, and a plan of many agents with
+/// `items`. `shared`: the cards of the plan share one branch (P-149). The last task of the plan turns
+/// the column on in `approve_plan`. The tests turn it on here.
+fn plan_project(dir: &Path, repo: &Path, items: &[PlanItem], shared: bool) -> Service {
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(repo)).unwrap();
+    let wf = Workflow { concurrency: Concurrency::Worktree, max_parallel: 1, base_branch: "main".into(), ..all_on() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("pi")).unwrap().id;
+    s.propose_plan(&agent("pi"), id, None, items).unwrap();
+    s.approve_plan(&Actor::Human, id, "", items, Status::Todo, false).unwrap();
+    if shared {
+        rusqlite::Connection::open(dir.join("kartaro.db"))
+            .unwrap()
+            .execute("UPDATE plans SET shared_branch = 1 WHERE id = ?1", [id])
+            .unwrap();
+    }
+    s
+}
+
+/// Starts the cards that can start, then ends their runs. `true` is the process: the tests start no agent.
+fn tick(dir: &Path, s: &mut Service) -> Vec<Run> {
+    // The process of `true` ends at once. A run that waits for the human ends before the tick, so its
+    // slot is free. A run that starts ends after the tick.
+    s.settle_runs(|_| false).unwrap();
+    let mut d = dispatch::Dispatcher::new(dir.to_path_buf(), platform::posix_program("true"), true, Some("api".into()));
+    let started = d.tick(s, &config::Config::default()).started.into_iter().map(|(run, _)| run).collect();
+    s.settle_runs(|_| false).unwrap();
+    started
+}
+
+/// The cards of a plan with the titles `titles`.
+fn items(titles: &[&str]) -> Vec<PlanItem> {
+    titles.iter().map(|t| PlanItem { title: (*t).into(), ..Default::default() }).collect()
+}
+
+/// The card of `run` writes `file` with `text` and commits it.
+fn commit_file(run: &Run, file: &str, text: &str) {
+    let folder = PathBuf::from(run.folder.clone().unwrap());
+    std::fs::write(folder.join(file), text).unwrap();
+    git(&folder, &["add", file]);
+    git(&folder, &["commit", "-q", "-m", file]);
+}
+
+/// Puts the code of the branch `from` in the branch `to`, with no checkout.
+fn put(repo: &Path, from: &str, to: &str) {
+    git(repo, &["fetch", "-q", ".", &format!("{from}:{to}")]);
+}
+
+#[test]
+fn the_cards_of_a_plan_share_one_branch() {
+    let dir = temp("plan-branch");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let a = s.run(started[0].id).unwrap();
+    // The card keeps its worktree and its branch. The plan has only a branch, at the base.
+    assert_eq!(a.branch.as_deref(), Some("kartaro/api-1"));
+    assert!(Path::new(a.folder.as_deref().unwrap()).ends_with("worktrees/api-1"));
+    assert_eq!(head(&repo, "kartaro/api-plan1"), head(&repo, "main"));
+    assert!(!dir.join("worktrees/api-plan1").exists());
+
+    // The code of the first card goes into the branch of the plan.
+    commit_file(&a, "a.txt", "a");
+    put(&repo, "kartaro/api-1", "kartaro/api-plan1");
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+
+    // The plan started, so its branch with its own commits is not old work (P-100). The second card
+    // starts there, with the code of the first.
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let b = s.run(started[0].id).unwrap();
+    assert_eq!(b.branch.as_deref(), Some("kartaro/api-2"));
+    let folder = PathBuf::from(b.folder.unwrap());
+    assert_eq!(std::fs::read_to_string(folder.join("a.txt")).unwrap(), "a");
+    assert_eq!(head(&folder, "HEAD"), head(&repo, "kartaro/api-plan1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_first_card_of_the_plan_does_not_start_on_an_old_branch() {
+    let dir = temp("plan-old-branch");
+    let repo = repo_in(&dir);
+    // The branch of a deleted plan with the same ID.
+    git(&repo, &["checkout", "-q", "-b", "kartaro/api-plan1"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "old"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    let old = head(&repo, "kartaro/api-plan1");
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, Some("api".into()));
+    assert!(d.tick(&mut s, &config::Config::default()).started.is_empty());
+    let run = s.recent_runs(None, 1).unwrap().remove(0);
+    assert_eq!(run.state, RunState::Failed);
+    assert!(run.reason.contains("commits of an old card"), "{}", run.reason);
+    assert!(!dir.join("worktrees/api-1").exists());
+    assert_eq!(head(&repo, "kartaro/api-plan1"), old, "the old branch stays as it is");
+
+    // The human deletes the old branch and moves the card. The plan makes its branch at the base.
+    git(&repo, &["branch", "-D", "kartaro/api-plan1"]);
+    mv(&mut s, &Actor::Human, "api#1", Status::Backlog);
+    mv(&mut s, &Actor::Human, "api#1", Status::Todo);
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(s.run(started[0].id).unwrap().branch.as_deref(), Some("kartaro/api-1"));
+    assert_eq!(head(&repo, "kartaro/api-plan1"), head(&repo, "main"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_card_of_the_plan_waits_for_the_code_of_its_dependency_in_the_plan_branch() {
+    let dir = temp("plan-inside");
+    let repo = repo_in(&dir);
+    let mut items = items(&["a", "b"]);
+    items[1].waits_on = vec![1];
+    let mut s = plan_project(&dir, &repo, &items, true);
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    commit_file(&s.run(started[0].id).unwrap(), "a.txt", "a");
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+
+    // The code of the dependency is not in the branch of the plan. The base branch is not in the check.
+    assert!(tick(&dir, &mut s).is_empty());
+    assert_eq!(why(&s, "api#2").as_deref(), Some("merge kartaro/api-1 first"));
+    assert_eq!(next(&s), None);
+    put(&repo, "kartaro/api-1", "kartaro/api-plan1");
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let b = s.run(started[0].id).unwrap();
+    assert_eq!(b.branch.as_deref(), Some("kartaro/api-2"));
+    assert!(PathBuf::from(b.folder.unwrap()).join("a.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_card_out_of_the_plan_waits_for_the_plan_in_the_base() {
+    let dir = temp("plan-outside");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a"]), true);
+    let c = NewTask { title: "c".into(), waits_on: vec!["api#1".into()], ..Default::default() };
+    s.create_task(&Actor::Human, "api", c).unwrap();
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    commit_file(&s.run(started[0].id).unwrap(), "a.txt", "a");
+    put(&repo, "kartaro/api-1", "kartaro/api-plan1");
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+
+    // The plan is not in the base branch. The dependency of the other card is the plan.
+    assert!(tick(&dir, &mut s).is_empty());
+    assert_eq!(why(&s, "api#2").as_deref(), Some("merge kartaro/api-plan1 first"));
+    assert_eq!(next(&s), None);
+    git(&repo, &["merge", "-q", "kartaro/api-plan1"]);
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let c = s.run(started[0].id).unwrap();
+    // The card out of the plan starts at the base, in its own branch.
+    assert_eq!(c.branch.as_deref(), Some("kartaro/api-2"));
+    assert!(PathBuf::from(c.folder.unwrap()).join("a.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_card_of_the_plan_waits_for_a_merge_into_the_plan_branch() {
+    let dir = temp("plan-base");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
+    let x = add(&mut s, "x").reference;
+    let up = TaskUpdate { waits_on: Some(vec![x.clone()]), ..Default::default() };
+    s.update_task(&Actor::Human, "api#2", up).unwrap();
+    // The plan makes its branch at the base, before the other card is in the base.
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(s.run(started[0].id).unwrap().reference, x);
+    commit_file(&s.run(started[0].id).unwrap(), "x.txt", "x");
+    mv(&mut s, &Actor::Human, &x, Status::Done);
+
+    assert!(tick(&dir, &mut s).is_empty());
+    assert_eq!(why(&s, "api#2").as_deref(), Some("merge kartaro/api-3 first"));
+    git(&repo, &["merge", "-q", "kartaro/api-3"]);
+    // The base is not in the branch of the plan: the card waits for that merge (P-73).
+    assert_eq!(why(&s, "api#2").as_deref(), Some("merge main into kartaro/api-plan1 first"));
+    assert_eq!(next(&s), None);
+    put(&repo, "main", "kartaro/api-plan1");
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let b = s.run(started[0].id).unwrap();
+    assert!(PathBuf::from(b.folder.unwrap()).join("x.txt").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_cards_of_a_plan_wait_when_the_project_leaves_worktrees() {
+    let dir = temp("plan-mode");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), true);
+    assert_eq!(tick(&dir, &mut s).len(), 1);
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+
+    // The branch of the plan exists. With no worktrees, the other card cannot start there.
+    let wf = Workflow { concurrency: Concurrency::Sequential, ..s.workflow("api").unwrap() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    assert!(tick(&dir, &mut s).is_empty());
+    assert_eq!(
+        why(&s, "api#2").as_deref(),
+        Some("the plan has its branch kartaro/api-plan1; use worktrees again, or archive the cards of the plan")
+    );
+    assert_eq!(next(&s), None);
+
+    // The project uses worktrees again: the card starts in its worktree.
+    let wf = Workflow { concurrency: Concurrency::Worktree, ..s.workflow("api").unwrap() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(s.run(started[0].id).unwrap().branch.as_deref(), Some("kartaro/api-2"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plan_with_no_shared_branch_keeps_the_old_flow() {
+    let dir = temp("plan-no-branch");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b"]), false);
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    assert_eq!(s.run(started[0].id).unwrap().branch.as_deref(), Some("kartaro/api-1"));
+    let has = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["rev-parse", "--verify", "-q", "kartaro/api-plan1"])
+        .output()
+        .unwrap()
+        .status
+        .success();
+    assert!(!has, "the plan makes no branch");
+
+    // With no worktrees, the other card starts in the folder of the project, with no branch.
+    mv(&mut s, &Actor::Human, "api#1", Status::Done);
+    let wf = Workflow { concurrency: Concurrency::Sequential, ..s.workflow("api").unwrap() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let started = tick(&dir, &mut s);
+    assert_eq!(started.len(), 1);
+    let b = s.run(started[0].id).unwrap();
+    assert!(b.branch.is_none());
+    assert_eq!(PathBuf::from(b.folder.unwrap()).canonicalize().unwrap(), repo.canonicalize().unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_cards_of_a_plan_are_compared_with_the_plan_branch() {
+    let dir = temp("plan-conflicts");
+    let repo = repo_in(&dir);
+    let mut s = plan_project(&dir, &repo, &items(&["a", "b", "c"]), true);
+    // No reviewer starts: the cards stay in review with the code of their work.
+    let mut wf = s.workflow("api").unwrap();
+    wf.review.enabled = false;
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    let look = |s: &Service| conflicts::Detector::default().look(s).unwrap().clone();
+    let started = tick(&dir, &mut s);
+    commit_file(&s.run(started[0].id).unwrap(), "f", "a");
+    mv(&mut s, &Actor::Human, "api#1", Status::Review);
+    // The code of the first card is in the branch of the plan. The second card continues it.
+    put(&repo, "kartaro/api-1", "kartaro/api-plan1");
+    let started = tick(&dir, &mut s);
+    commit_file(&s.run(started[0].id).unwrap(), "f", "b");
+    mv(&mut s, &Actor::Human, "api#2", Status::Review);
+    assert!(look(&s).is_empty(), "the second card starts from the work of the first");
+
+    // The third card starts from the branch of the plan too. It changes the file of the second card.
+    let started = tick(&dir, &mut s);
+    commit_file(&s.run(started[0].id).unwrap(), "f", "c");
+    mv(&mut s, &Actor::Human, "api#3", Status::Review);
+    let found = look(&s);
+    assert_eq!(found[&s.task("api#2").unwrap().id][0].text(), "Conflicts with api#3: f");
+    assert_eq!(found[&s.task("api#3").unwrap().id][0].text(), "Conflicts with api#2: f");
+    assert!(!found.contains_key(&s.task("api#1").unwrap().id), "the first card is in the plan");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A project with a folder and the agent `fake`, a script that runs `body`.
 fn with_agent(name: &str, body: &str, headless: bool) -> (PathBuf, Service, config::Config) {
     let dir = temp(name);

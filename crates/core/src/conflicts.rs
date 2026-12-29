@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::repo::git;
-use crate::{Concurrency, Error, Service, merge};
+use crate::{Concurrency, Error, Service, merge, worktree};
 
 /// The shortest time between two looks. Each look runs git for each card.
 const INTERVAL: Duration = Duration::from_secs(30);
@@ -62,19 +62,20 @@ impl Detector {
             if wf.concurrency != Concurrency::Worktree {
                 continue;
             }
-            let cards = svc.open_branches(&project.key)?;
-            let Some(repo) = svc.repo_path(&project.key)?.filter(|_| cards.len() > 1) else { continue };
+            let open = svc.open_branches(&project.key)?;
+            let Some(repo) = svc.repo_path(&project.key)?.filter(|_| open.len() > 1) else { continue };
             let base = if wf.base_branch.is_empty() { "HEAD" } else { &wf.base_branch };
             // A card with no branch in git has no changes.
-            let cards: Vec<_> = cards
-                .into_iter()
-                .filter_map(|(task, card)| {
-                    let commit = merge::branch_commit(&repo, &card.branch)?;
-                    let saved = names(&repo, &["diff", "--name-only", "-z", &format!("{base}...{commit}")]);
-                    let open = card.folder.filter(|f| f.is_dir()).map(|f| open_changes(&f)).unwrap_or_default();
-                    Some((task, card.branch, commit, saved, open))
-                })
-                .collect();
+            let mut cards = Vec::new();
+            for (task, card) in open {
+                // The cards of a plan with one branch start there, not at the base of the project (P-149).
+                let plan = svc.shared_plan(task.id)?.map(|plan| worktree::branch(&plan));
+                let start = plan.as_deref().filter(|plan| merge::branch_commit(&repo, plan).is_some()).unwrap_or(base);
+                let Some(commit) = merge::branch_commit(&repo, &card.branch) else { continue };
+                let saved = names(&repo, &["diff", "--name-only", "-z", &format!("{start}...{commit}")]);
+                let open = card.folder.filter(|f| f.is_dir()).map(|f| open_changes(&f)).unwrap_or_default();
+                cards.push((task, card.branch, commit, saved, open));
+            }
             for (i, a) in cards.iter().enumerate() {
                 // The cards of a plan with one agent have the same branch (P-73).
                 for b in cards[i + 1..].iter().filter(|b| b.1 != a.1) {

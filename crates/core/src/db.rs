@@ -804,6 +804,10 @@ BEGIN UPDATE tasks SET round_reviewers = reviewers WHERE id = NEW.id; END;
 "#,
     // The reserve agent of a member, as JSON. NULL: the member has none (P-145).
     "ALTER TABLE team_members ADD COLUMN reserve TEXT;",
+    // 74: the cards of a plan with many agents share one branch, the branch of the plan (P-149).
+    r#"
+ALTER TABLE plans ADD COLUMN shared_branch INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The version of the schema that this program writes.

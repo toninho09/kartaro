@@ -178,6 +178,8 @@ pub struct Plan {
     pub summary: String,
     /// The authors of the cards work in one conversation (P-72).
     pub same_agent: bool,
+    /// The cards of the plan share one branch, the branch of the plan (P-149).
+    pub shared_branch: bool,
     /// The human archived the plan (P-82). Its state stays `approved`.
     pub archived: bool,
     /// The plans that must finish before a card of this plan starts (P-85).

@@ -691,6 +691,9 @@ pub struct Dependency {
     pub name: String,
     pub project: String,
     pub number: i64,
+    /// The dependency is a card of the plan of the card, and the cards of the plan share one branch
+    /// (P-149). Its code must be in the branch of the plan, not in the base branch.
+    pub same_plan: bool,
 }
 
 /// The name of the worktree of a card, for example `api-12`, or of its plan, `api-plan3`. The end of the
@@ -702,6 +705,12 @@ pub(super) fn worktree_name(project: &str, number: i64, plan: Option<i64>) -> St
 /// The plan of the card, when one agent does all its cards (P-72).
 pub(super) fn same_agent_plan(conn: &Connection, task_id: i64) -> Result<Option<i64>, Error> {
     let sql = "SELECT l.id FROM tasks t JOIN plans l ON l.id = t.plan_id WHERE t.id = ?1 AND l.same_agent = 1";
+    Ok(conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?)
+}
+
+/// The plan of the card, when its cards share one branch (P-149).
+pub(super) fn shared_branch_plan(conn: &Connection, task_id: i64) -> Result<Option<i64>, Error> {
+    let sql = "SELECT l.id FROM tasks t JOIN plans l ON l.id = t.plan_id WHERE t.id = ?1 AND l.shared_branch = 1";
     Ok(conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?)
 }
 
@@ -1667,9 +1676,13 @@ impl Service {
 
     /// The dependencies of a task that are finished, for the branch check of the worktrees.
     /// A dependency in the same plan with one agent is not in the list: both cards have one branch (P-73).
+    /// A dependency in the same plan with one branch is in the list with `same_plan`: its code must be
+    /// in the branch of the plan (P-149). A card out of that plan waits for the branch of the plan in the
+    /// base branch, so the name of the plan is the name of the dependency: a squash of the plan counts too.
     /// The cards of the plans that the plan of the task waits for are also dependencies (P-85).
     pub fn finished_dependencies(&self, task_id: i64) -> Result<Vec<Dependency>, Error> {
         let plan = same_agent_plan(&self.conn, task_id)?;
+        let shared = shared_branch_plan(&self.conn, task_id)?;
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.id, p.key, t.number FROM tasks t JOIN projects p ON p.id = t.project_id \
              WHERE (t.id IN (SELECT waits_on_id FROM task_deps WHERE task_id = ?1) OR t.parent_id = ?1 \
@@ -1680,9 +1693,17 @@ impl Service {
         let mut list = Vec::new();
         for (id, project, number) in rows.collect::<Result<Vec<(i64, String, i64)>, _>>()? {
             let other = same_agent_plan(&self.conn, id)?;
-            if other.is_none() || other != plan {
-                list.push(Dependency { name: worktree_name(&project, number, other), project, number });
+            if other.is_some() && other == plan {
+                continue;
             }
+            let branch = shared_branch_plan(&self.conn, id)?;
+            let (name, same_plan) = match branch {
+                Some(id) if Some(id) == shared => (worktree_name(&project, number, None), true),
+                // A card out of the plan waits for the branch of the plan (P-149).
+                Some(id) => (worktree_name(&project, number, Some(id)), false),
+                None => (worktree_name(&project, number, other), false),
+            };
+            list.push(Dependency { name, project, number, same_plan });
         }
         Ok(list)
     }
@@ -1703,11 +1724,30 @@ impl Service {
         )?)
     }
 
-    /// The name of the worktree of the plan of a card. `None`: the card has its own worktree.
-    pub(crate) fn plan_worktree(&self, task_id: i64) -> Result<Option<String>, Error> {
+    /// The branch of the plan of a card. A plan with one agent has one worktree (P-73). The cards of a
+    /// plan with many agents share one branch (P-149). `None`: the card starts at the base branch.
+    pub(crate) fn plan_branch(&self, task_id: i64) -> Result<Option<String>, Error> {
         let task = load_task(&self.conn, task_id)?;
-        let plan = same_agent_plan(&self.conn, task_id)?;
-        Ok(plan.map(|id| worktree_name(&task.project, task.number, Some(id))))
+        let plan = same_agent_plan(&self.conn, task_id)?.or(shared_branch_plan(&self.conn, task_id)?);
+        Ok(plan.map(|id| crate::worktree::branch(&worktree_name(&task.project, task.number, Some(id)))))
+    }
+
+    /// The name of the branch of the plan of a card, when the cards of the plan share it (P-149). The
+    /// plan has no worktree. `None`: the card has no such plan.
+    pub(crate) fn shared_plan(&self, task_id: i64) -> Result<Option<String>, Error> {
+        let task = load_task(&self.conn, task_id)?;
+        Ok(shared_branch_plan(&self.conn, task_id)?.map(|id| worktree_name(&task.project, task.number, Some(id))))
+    }
+
+    /// `true` when a card of the plan of the card started in a worktree before. Then the branch of the
+    /// plan is the work of the plan, not old work (P-100, P-149).
+    pub(crate) fn plan_started(&self, task_id: i64) -> Result<bool, Error> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id JOIN tasks c ON c.plan_id = t.plan_id \
+             WHERE c.id = ?1 AND r.branch IS NOT NULL)",
+            [task_id],
+            |r| r.get(0),
+        )?)
     }
 
     /// The worktree folders of the finished cards: the run, the task and the folder. The folder of a plan
