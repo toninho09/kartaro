@@ -5,6 +5,7 @@ use super::*;
 use crate::CheckCommand;
 use crate::acp::{End, Limits};
 use crate::sandbox::Policy;
+use crate::session::AgentSession;
 use std::fs::TryLockError;
 use std::time::SystemTime;
 
@@ -72,7 +73,12 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
         Ok(r) => !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at,
         Err(e) => deleted(&e),
     };
-    let setup = set_up(svc, home, &run, || stopped(svc));
+    let setup = match (&run.folder, &run.branch) {
+        (Some(folder), Some(_)) => {
+            set_up(svc, home, &run.project, Path::new(folder), run.in_background(), || stopped(svc))
+        }
+        _ => Ok(Some(CheckOutcome { passed: true, ..Default::default() })),
+    };
     let setup = save_setup(svc, &run.reference, setup);
     // The setup does not use the time of the agent.
     let timer = WorkTimer::new(limit);
@@ -181,19 +187,40 @@ fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -
     svc.end_run_from(id, Some(run.started_at), &reason)
 }
 
-/// Runs the setup command of the project in the worktree of the run (P-64). A run in the folder of the
-/// repository has no setup.
-fn set_up(svc: &Service, home: &Path, run: &Run, stop: impl Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
-    let done = Ok(Some(CheckOutcome { passed: true, ..Default::default() }));
-    let (Some(folder), Some(_)) = (&run.folder, &run.branch) else { return done };
-    let Some(command) = svc.setup_for(&run.project)? else { return done };
-    let repo =
-        svc.repo_path(&run.project)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
-    if !run.in_background() {
+/// The setup of the worktree of a "Run agent" (`kartaro session-setup`). The script calls it before the
+/// agent. An error stops the script.
+pub fn exec_session_setup(svc: &mut Service, home: &Path, id: i64) -> Result<(), Error> {
+    let s = svc.session(id)?;
+    set_up_session(svc, home, &s, false).map_err(Error::Invalid)
+}
+
+/// Runs the setup in the worktree of a "Run agent" (P-149). A failure goes to the work log of the card.
+pub(super) fn set_up_session(svc: &mut Service, home: &Path, s: &AgentSession, background: bool) -> Result<(), String> {
+    let (SessionOwner::Task(task), Some(_)) = (s.owner, &s.branch) else { return Ok(()) };
+    let reference = svc.task_by_id(task).map_err(|e| e.to_string())?.ok_or("the card does not exist")?.reference;
+    // A new start or a deleted card closes the conversation.
+    let stop = || !svc.last_session(s.owner).is_ok_and(|l| l.is_some_and(|l| l.id == s.id));
+    let setup = set_up(svc, home, &s.project, &s.folder, background, stop);
+    save_setup(svc, &reference, setup)
+}
+
+/// Runs the setup command of the project in the worktree `folder` (P-64).
+fn set_up(
+    svc: &Service,
+    home: &Path,
+    project: &str,
+    folder: &Path,
+    background: bool,
+    stop: impl Fn() -> bool,
+) -> Result<Option<CheckOutcome>, Error> {
+    let Some(command) = svc.setup_for(project)? else {
+        return Ok(Some(CheckOutcome { passed: true, ..Default::default() }));
+    };
+    let repo = svc.repo_path(project)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+    if !background {
         println!("kartaro: setup of the worktree: {}", command.0);
     }
-    let folder = Path::new(folder);
-    let sandbox = svc.project_sandbox(&run.project)?.map(|s| s.policy(folder, "", home, Some(&repo))).transpose()?;
+    let sandbox = svc.project_sandbox(project)?.map(|s| s.policy(folder, "", home, Some(&repo))).transpose()?;
     one_setup(home, &repo, folder, &command, sandbox.as_ref(), stop)
 }
 

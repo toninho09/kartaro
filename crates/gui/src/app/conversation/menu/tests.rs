@@ -46,6 +46,7 @@ pub(in crate::app::conversation) fn talk(
         agent: "fake".into(),
         session: String::new(),
         folder: Default::default(),
+        branch: None,
         created_at: 0,
         started_at: 0,
         running: true,

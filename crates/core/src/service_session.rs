@@ -7,12 +7,13 @@ use crate::usage::{
     AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent, TOP_CARDS, Usage, by_cost,
 };
 use crate::workflow::Workflow;
+use crate::worktree;
 use jiff::tz::TimeZone;
 use std::collections::BTreeMap;
 
 const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id, s.acp, s.turn, \
      s.kind, s.title, (SELECT key FROM projects WHERE id = s.project_id), s.unread, s.pinned, \
-     (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL) \
+     (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL), s.branch \
      FROM agent_sessions s";
 
 const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
@@ -58,6 +59,7 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
         unread: r.get(16)?,
         pinned: r.get(17)?,
         member: r.get(18)?,
+        branch: r.get(19)?,
     })
 }
 
@@ -190,6 +192,15 @@ impl Service {
         let tx = self.write()?;
         close_sessions(&tx, owner)?;
         let (column, id) = owner_key(owner);
+        let branch = match owner {
+            SessionOwner::Task(id) => {
+                let task = load_task(&tx, id)?;
+                let plan = service_workflow::same_agent_plan(&tx, id)?;
+                let name = service_workflow::worktree_name(&task.project, task.number, plan);
+                folder.ends_with(Path::new("worktrees").join(&name)).then(|| worktree::branch(&name))
+            }
+            _ => None,
+        };
         let (kind, project) = match owner {
             SessionOwner::Run(_) => {
                 (CostKind::Workflow, "SELECT t.project_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?1")
@@ -207,10 +218,10 @@ impl Service {
         };
         tx.execute(
             &format!(
-                "INSERT INTO agent_sessions (project_id, kind, {column}, agent, session, folder, created_at, started_at, member_id) \
-                 VALUES (({project}), ?2, ?1, ?3, ?4, ?5, ?6, ?6, ?7)"
+                "INSERT INTO agent_sessions (project_id, kind, {column}, agent, session, folder, created_at, started_at, member_id, \
+                 branch) VALUES (({project}), ?2, ?1, ?3, ?4, ?5, ?6, ?6, ?7, ?8)"
             ),
-            params![id, kind.key(), agent, session, folder.to_string_lossy(), now(), member],
+            params![id, kind.key(), agent, session, folder.to_string_lossy(), now(), member, branch],
         )?;
         record_session(&tx, tx.last_insert_rowid())?;
         tx.commit()?;

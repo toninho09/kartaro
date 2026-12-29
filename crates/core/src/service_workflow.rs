@@ -643,8 +643,7 @@ fn kept_conversation(
 ) -> Result<Option<(AgentSession, AgentChoice)>, Error> {
     let Some(s) = service_session::author_session(conn, task.id)? else { return Ok(None) };
     let run = runs.iter().find(|r| s.owner == SessionOwner::Run(r.id));
-    // "Run agent" always works in the folder of the repository.
-    let worktree = run.is_some_and(|r| r.branch.is_some());
+    let worktree = s.branch.is_some() || run.is_some_and(|r| r.branch.is_some());
     // Some CLIs give the ID only after the end of the process.
     if worktree != (wf.concurrency == Concurrency::Worktree) || (s.session.is_empty() && !s.running) {
         return Ok(None);
@@ -723,7 +722,7 @@ pub(super) fn same_agent_plan(conn: &Connection, task_id: i64) -> Result<Option<
 /// own, by its tags or by the rule) uses that member, which continues its own last conversation in the plan
 /// (P-134). The other cards get the agent of the first author with no member. `None`: no such author
 /// started, or the human selected another CLI on the card. No conversation: the run makes a new one.
-/// `over` is a run that starts over (P-149): when it is the first author, it does not give its old values.
+/// `over` is a run that starts over (P-151): when it is the first author, it does not give its old values.
 fn plan_agent(
     conn: &Connection,
     task: &Task,
@@ -1531,7 +1530,7 @@ impl Service {
     /// Starts a failed run again, or a run that waits for a usage limit. The limit of the agent
     /// goes away: the human wants a start now. The agent continues its conversation when it can (P-39). With
     /// `fresh`, it starts over with a new one. An author run then calculates its agent, its options, its mode
-    /// and its member again, as a new run (P-149). A review run keeps its values.
+    /// and its member again, as a new run (P-151). A review run keeps its values.
     pub fn retry_run(&mut self, actor: &Actor, id: i64, fresh: Option<&Config>) -> Result<(), Error> {
         human_only(actor)?;
         let tx = self.write()?;
@@ -1733,11 +1732,11 @@ impl Service {
         Ok(worktree_name(&task.project, task.number, same_agent_plan(&self.conn, task.id)?))
     }
 
-    /// `true` when a run of the project of `key` used the branch of a worktree before.
+    /// `true` when an agent of the project of `key` used the branch of a worktree before.
     pub(crate) fn knows_branch(&self, key: &str, branch: &str) -> Result<bool, Error> {
         let project = find_project(&self.conn, key)?.id;
         Ok(self.conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id WHERE t.project_id = ?1 AND r.branch = ?2)",
+            "SELECT EXISTS (SELECT 1 FROM card_worktrees w JOIN tasks t ON t.id = w.task_id WHERE t.project_id = ?1 AND w.branch = ?2)",
             params![project, branch],
             |r| r.get(0),
         )?)
@@ -1750,12 +1749,14 @@ impl Service {
         Ok(plan.map(|id| worktree_name(&task.project, task.number, Some(id))))
     }
 
-    /// The worktree folders of the finished cards: the run, the task and the folder. The folder of a plan
-    /// is in the list when all the cards of the plan are finished (P-73).
-    pub fn finished_worktrees(&self) -> Result<Vec<(i64, String, PathBuf)>, Error> {
+    /// The worktree folders of the finished cards: the run (`None`: "Run agent"), the task and the folder.
+    /// The folder of a plan is in the list when all the cards of the plan are finished (P-73). A folder
+    /// where a "Run agent" works is not in the list.
+    pub fn finished_worktrees(&self) -> Result<Vec<(Option<i64>, String, PathBuf)>, Error> {
         let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT r.id, p.key || '#' || t.number, r.folder FROM runs r JOIN tasks t ON t.id = r.task_id \
-             JOIN projects p ON p.id = t.project_id WHERE r.branch IS NOT NULL AND r.folder IS NOT NULL \
+            "SELECT w.run_id, p.key || '#' || t.number, w.folder FROM card_worktrees w JOIN tasks t ON t.id = w.task_id \
+             JOIN projects p ON p.id = t.project_id WHERE w.folder IS NOT NULL AND NOT EXISTS (SELECT 1 FROM \
+             agent_sessions s WHERE s.task_id IS NOT NULL AND s.folder = w.folder AND s.ended_at IS NULL) \
              AND t.status IN ('done', 'archived') AND NOT EXISTS \
              (SELECT 1 FROM runs a WHERE a.task_id = t.id AND a.state IN {ACTIVE_RUNS}) AND NOT {OPEN_PLAN_SQL}"
         ))?;

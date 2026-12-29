@@ -419,7 +419,7 @@ impl Service {
             RequestOf::Plan(plan) => tx
                 .prepare(
                     "SELECT t.id FROM tasks t WHERE t.plan_id = ?1 \
-                     AND EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND r.branch = ?2) ORDER BY t.id",
+                     AND EXISTS (SELECT 1 FROM card_worktrees w WHERE w.task_id = t.id AND w.branch = ?2) ORDER BY t.id",
                 )?
                 .query_map(params![plan, q.branch], |r| r.get(0))?
                 .collect::<Result<_, _>>()?,

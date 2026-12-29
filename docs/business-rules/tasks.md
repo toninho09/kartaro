@@ -137,7 +137,7 @@ An update with attachments commits the task change and attachment rows in one tr
 - An agent can edit a task with no owner, subject to the human-only rule.
 - An agent can add a dependency to its own task in Doing.
 - A work log line from an agent marks the task as unread.
-- A linked repository keeps its local folder (`project_repos.path`, A-21). The GUI and `kartaro project link` save the folder at the link. `kartaro mcp` saves its folder when the repo has no folder. "Run agent" uses the first saved folder that exists.
+- A linked repository keeps its local folder (`project_repos.path`, A-21). The GUI and `kartaro project link` save the folder at the link. `kartaro mcp` saves its folder when the repo has no folder. "Run agent" uses the first saved folder that exists, or the worktree of the card (P-149).
 - A repository cannot link to a second project. Linking it to the same project does not change the link and records no event.
 - A project key is case-insensitive in task references and in the search terms `project:` and `id:<key>#<number>`.
 

@@ -340,6 +340,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::AcpExec { id } => dispatch::exec_talk(svc, &db::home_dir(), id)?,
         Cmd::ScheduleExec { id } => dispatch::exec_schedule(svc, &db::home_dir(), id)?,
         Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
+        Cmd::SessionSetup { id } => kartaro_core::dispatch::exec_session_setup(svc, &kartaro_core::db::home_dir(), id)?,
         Cmd::Project { command } => project(command, svc)?,
         Cmd::List { query, project, all } => {
             let pid = match project.as_deref() {

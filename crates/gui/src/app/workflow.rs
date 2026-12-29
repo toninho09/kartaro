@@ -448,7 +448,7 @@ impl KartaroApp {
             });
             buttons.push(button.on_click(stop).into_any_element());
         } else if latest && matches!(run.state, RunState::Failed | RunState::Cancelled) {
-            // A review run keeps its values (P-149). Only the author calculates them again.
+            // A review run keeps its values (P-151). Only the author calculates them again.
             let over = if run.rule == RuleKind::Review {
                 "The agent starts with a new conversation"
             } else {
@@ -456,7 +456,7 @@ impl KartaroApp {
             };
             let mut add = |key: &'static str, label: &'static str, tip: &'static str, fresh: bool| {
                 let retry = cx.listener(move |this, _, _, cx| {
-                    // The present configuration gives the agent and its options (P-149).
+                    // The present configuration gives the agent and its options (P-151).
                     // The default agent must be an installed one (P-74), as for `send_to_agent`.
                     let config = fresh.then(|| {
                         let mut config = this.config.clone();
