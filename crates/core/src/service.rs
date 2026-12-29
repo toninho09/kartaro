@@ -508,6 +508,16 @@ fn cycle(
         if edge.node == task_id {
             continue;
         }
+        if let Some(parent) = parent
+            && edge.node == parent
+        {
+            if let Some(plan) = edge.shared {
+                let parent_name = node_name(conn, parent)?;
+                let text = shared_cycle_text(conn, &parent_name, reference, &[plan], &[task_id, parent])?;
+                return Ok(Some(text));
+            }
+            return Ok(Some(format!("{} already waits on {reference}", load_task(conn, parent)?.reference)));
+        }
         if !seen.insert(edge.node) {
             continue;
         }
@@ -528,16 +538,14 @@ fn cycle(
         // The parent of the task in the database does not count: a write can change it.
         let next = waits.waits_of(route.node, task_id)?;
         if let Some(parent) = parent
-            && next.iter().any(|edge| edge.node == parent)
+            && let Some(edge) = next.iter().find(|edge| edge.node == parent)
         {
             let closing = format!("{} already waits on {reference}", load_task(conn, parent)?.reference);
-            if !route.shared && next.iter().all(|edge| edge.shared.is_none()) {
+            if !route.shared && edge.shared.is_none() {
                 return Ok(Some(closing));
             }
             let mut plans = route.plans.clone();
-            if let Some(edge) = next.iter().find(|edge| edge.node == parent)
-                && let Some(plan) = edge.shared
-            {
+            if let Some(plan) = edge.shared {
                 plans.push(plan);
             }
             let mut cards = route.cards;

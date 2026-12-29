@@ -635,6 +635,17 @@ fn shared_plan(s: &mut Service, dir: &std::path::Path, titles: &[&str]) -> (i64,
     (id, cards)
 }
 
+fn insert_plan_merge(dir: &std::path::Path, plan: i64, card: &Task, at: i64) {
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at) \
+             VALUES (?1, ?2, 'c', 'main', 'm', 'merge', 0, ?3)",
+            rusqlite::params![card.id, format!("kartaro/api-plan{plan}"), at],
+        )
+        .unwrap();
+}
+
 #[test]
 fn a_dependency_on_a_shared_plan_waits_on_all_its_cards() {
     let (mut s, dir) = setup_file("shared-expand");
@@ -655,6 +666,76 @@ fn a_dependency_on_a_shared_plan_waits_on_all_its_cards() {
     s.update_task(&Actor::Human, &y.reference, waits(&x.reference)).unwrap();
     let err = s.update_task(&Actor::Human, &x.reference, waits(&y.reference)).unwrap_err().to_string();
     assert_eq!(err, format!("{} already waits on {}", y.reference, x.reference));
+
+    // X -> A (plan), Y -> X, B -> Y: two cards outside the plan and the plan.
+    let err = s.update_task(&Actor::Human, &cards[1].reference, waits(&y.reference)).unwrap_err().to_string();
+    assert!(err.contains(&x.reference) && err.contains(&y.reference), "{err}");
+    assert!(err.contains(&cards[1].reference) && err.contains(&format!("plan {plan}")), "{err}");
+    assert!(s.task(&cards[1].reference).unwrap().waits_on.is_empty());
+}
+
+#[test]
+fn a_subtask_of_a_shared_plan_cannot_wait_on_its_cards() {
+    let (mut s, dir) = setup_file("shared-parent");
+    let (plan, cards) = shared_plan(&mut s, &dir, &["a", "b"]);
+    let err = s
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask {
+                title: "sub".into(),
+                parent: Some(cards[0].reference.clone()),
+                waits_on: vec![cards[1].reference.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(&cards[0].reference) && err.contains(&format!("plan {plan}")), "{err}");
+    assert_eq!(s.list_tasks(None, "", None).unwrap().len(), 2);
+
+    // The same cycle when an update sets the parent.
+    let z = s.create_task(&Actor::Human, "api", NewTask { title: "z".into(), ..Default::default() }).unwrap();
+    let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &z.reference, waits(&cards[1].reference)).unwrap();
+    let err = s
+        .update_task(
+            &Actor::Human,
+            &z.reference,
+            TaskUpdate { parent: Some(Some(cards[0].reference.clone())), ..Default::default() },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains(&cards[0].reference) && err.contains(&format!("plan {plan}")), "{err}");
+    let after = s.task(&z.reference).unwrap();
+    assert_eq!((after.parent, after.waits_on.len()), (None, 1));
+}
+
+#[test]
+fn a_plain_subtask_parent_cycle_keeps_the_old_error() {
+    let (mut s, dir) = setup_file("parent-old");
+    let (_, cards) = shared_plan(&mut s, &dir, &["a", "b"]);
+    let waits = |refs: &[&str]| TaskUpdate {
+        waits_on: Some(refs.iter().map(|r| (*r).to_string()).collect()),
+        ..Default::default()
+    };
+    let x = s.create_task(&Actor::Human, "api", NewTask { title: "x".into(), ..Default::default() }).unwrap();
+    let y = s.create_task(&Actor::Human, "api", NewTask { title: "y".into(), ..Default::default() }).unwrap();
+    s.update_task(&Actor::Human, &x.reference, waits(&[&cards[0].reference, &y.reference])).unwrap();
+    let err = s
+        .create_task(
+            &Actor::Human,
+            "api",
+            NewTask {
+                title: "sub".into(),
+                parent: Some(y.reference.clone()),
+                waits_on: vec![x.reference.clone()],
+                ..Default::default()
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert_eq!(err, format!("{} already waits on api#5", y.reference));
 }
 
 #[test]
@@ -692,14 +773,7 @@ fn a_plan_in_the_base_branch_does_not_wait_until_new_work() {
     let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
     s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
     let done_at = [0, 1].map(|i| s.task(&cards[i].reference).unwrap().status_at).into_iter().max().unwrap();
-    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
-    conn.execute(
-        "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at) \
-         VALUES (?1, ?2, 'c', 'main', 'm', 'merge', 0, ?3)",
-        rusqlite::params![cards[0].id, format!("kartaro/api-plan{plan}"), done_at + 1],
-    )
-    .unwrap();
-    drop(conn);
+    insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
     // The plan is in the base branch with no new work: the dependency does not close a cycle.
     s.update_task(&Actor::Human, &cards[1].reference, waits(&x.reference)).unwrap();
     // Reopening a card makes new work: the plan counts again and the cycle is refused.
@@ -724,14 +798,7 @@ fn adding_a_card_to_a_plan_cannot_close_a_cycle() {
     let waits = |on: &str| TaskUpdate { waits_on: Some(vec![on.into()]), ..Default::default() };
     s.update_task(&Actor::Human, &x.reference, waits(&cards[0].reference)).unwrap();
     let done_at = s.task(&cards[0].reference).unwrap().status_at;
-    rusqlite::Connection::open(dir.join("kartaro.db"))
-        .unwrap()
-        .execute(
-            "INSERT INTO merges (task_id, branch, branch_commit, target, merge_commit, kind, delete_branch, created_at) \
-             VALUES (?1, ?2, 'c', 'main', 'm', 'merge', 0, ?3)",
-            rusqlite::params![cards[0].id, format!("kartaro/api-plan{plan}"), done_at + 1],
-        )
-        .unwrap();
+    insert_plan_merge(&dir, plan, &cards[0], done_at + 1);
     let (other, other_cards) = approved(&mut s, &["b"]);
     s.update_task(&Actor::Human, &other_cards[0].reference, waits(&x.reference)).unwrap();
     s.set_plan_waits(&Actor::Human, plan, &[other]).unwrap();
