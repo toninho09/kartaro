@@ -247,7 +247,7 @@ impl Dispatcher {
         } else if candidate.concurrency == Concurrency::Worktree || run.branch.is_some() {
             let name = svc.card_worktree(&run.reference)?;
             let mut base = svc.workflow(&run.project)?.base_branch;
-            // The cards of a plan with one branch start at the branch of the plan (P-149). The first start
+            // The cards of a plan with one branch start at the branch of the plan (P-150). The first start
             // of a plan makes its branch. A branch with that name and its own commits is old work (P-100).
             if let Some(plan) = svc.shared_plan(run.task_id)? {
                 if !svc.plan_started(run.task_id)? {
@@ -561,7 +561,9 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
             (Some(repo), None, Concurrency::Worktree) => {
                 unmerged_dependency(svc, repo, &base, c.task_id, &mut found)?.is_some()
             }
-            // A card of a plan with one branch cannot start in a project with no worktrees now (P-149).
+            // With no base branch, no card waits on a merge.
+            (Some(_), _, Concurrency::Worktree) => false,
+            // A card of a plan with one branch cannot start in a project with no worktrees now (P-150).
             (Some(repo), _, _) => left_worktrees(svc, repo, c.task_id)?.is_some(),
             _ => false,
         };
@@ -573,7 +575,7 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
 }
 
 /// Why a card of a plan with one branch cannot start in a project with no worktrees now: the branch
-/// of the plan exists (P-149). `None`: the card can start.
+/// of the plan exists (P-150). `None`: the card can start.
 fn left_worktrees(svc: &Service, repo: &Path, task_id: i64) -> Result<Option<String>, Error> {
     let Some(plan) = svc.shared_plan(task_id)? else { return Ok(None) };
     let branch = worktree::branch(&plan);
@@ -596,7 +598,7 @@ fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<C
     let mut found = Unmerged::default();
     for c in list.iter_mut().filter(|c| free(c)) {
         if !worktree(c) {
-            // A card of a plan with one branch starts in a worktree. In a project with no worktrees now, it waits (P-149).
+            // A card of a plan with one branch starts in a worktree. In a project with no worktrees now, it waits (P-150).
             c.blocked = left_worktrees(svc, &repo, c.task_id)?;
             continue;
         }
@@ -628,7 +630,7 @@ fn unmerged_dependency(
     if dependencies.is_empty() {
         return Ok(None);
     }
-    // The branch of a plan can be older than the merge of the dependency (P-73, P-149).
+    // The branch of a plan can be older than the merge of the dependency (P-73, P-150).
     let plan = svc.plan_branch(task_id)?;
     let plan = plan.as_deref().filter(|branch| merge::branch_commit(repo, branch).is_some());
     for d in dependencies {
@@ -637,7 +639,7 @@ fn unmerged_dependency(
             let key = (d.name.clone(), merge.as_ref().map(|m| m.commit.clone()), target.to_string());
             found.entry(key).or_insert_with(|| worktree::unmerged(repo, &d.name, merge.as_ref(), target)).clone()
         };
-        // The code of a dependency in the same plan goes into the branch of the plan, not into the base (P-149).
+        // The code of a dependency in the same plan goes into the branch of the plan, not into the base (P-150).
         if d.same_plan {
             if let Some(branch) = plan.and_then(&mut unmerged) {
                 return Ok(Some(format!("merge {branch} first")));

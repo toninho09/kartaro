@@ -433,7 +433,7 @@ fn candidates(
                     (id, mode, choice) = (reviewer.id, reviewer.mode, reviewer.choice);
                 }
                 let planned = match plan {
-                    Some(id) if kind != RuleKind::Review => plan_agent(conn, &task, id, wf, kind)?,
+                    Some(id) if kind != RuleKind::Review => plan_agent(conn, &task, id, wf, kind, None)?,
                     _ => None,
                 };
                 if let Some(found) = planned {
@@ -598,16 +598,30 @@ pub(super) fn find_reserve(
 /// The next start makes a new conversation. The card has no owner, so the new agent can take it.
 fn replace_agent(tx: &Transaction, run: &Run, candidate: &Candidate, config: &Config) -> Result<(), Error> {
     let mode = config.run_mode(&candidate.choice, candidate.mode);
-    let choice = config.resolve(candidate.choice.clone(), mode);
+    save_choice(tx, run, candidate.choice.clone(), mode, config, &Actor::Human).map(|_| ())
+}
+
+/// Saves the agent, the options, the mode and the member of the run, with the defaults of `config` (P-44).
+/// The next start makes a new conversation. For an author, the card has no owner, so the new agent can take
+/// it. The folder, the branch and the log stay. The result is the saved choice.
+fn save_choice(
+    tx: &Transaction,
+    run: &Run,
+    choice: AgentChoice,
+    mode: RunMode,
+    config: &Config,
+    actor: &Actor,
+) -> Result<AgentChoice, Error> {
+    let choice = config.resolve(choice, mode);
     tx.execute(
         "UPDATE runs SET agent = ?1, model = ?2, effort = ?3, profile = ?4, mode = ?5, member_id = ?6 WHERE id = ?7",
         params![choice.agent, choice.model, choice.effort, choice.profile, mode.as_str(), choice.member, run.id],
     )?;
     service_session::close_sessions(tx, SessionOwner::Run(run.id))?;
     if run.rule != RuleKind::Review {
-        clear_owner(tx, &load_task(tx, run.task_id)?, &Actor::Human)?;
+        clear_owner(tx, &load_task(tx, run.task_id)?, actor)?;
     }
-    Ok(())
+    Ok(choice)
 }
 
 /// Removes the owner of a card, so another agent can take it.
@@ -692,7 +706,7 @@ pub struct Dependency {
     pub project: String,
     pub number: i64,
     /// The dependency is a card of the plan of the card, and the cards of the plan share one branch
-    /// (P-149). Its code must be in the branch of the plan, not in the base branch.
+    /// (P-150). Its code must be in the branch of the plan, not in the base branch.
     pub same_plan: bool,
 }
 
@@ -708,22 +722,29 @@ pub(super) fn same_agent_plan(conn: &Connection, task_id: i64) -> Result<Option<
     Ok(conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?)
 }
 
-/// The plan of the card, when its cards share one branch (P-149).
+/// The plan of the card, when its cards share one branch (P-150).
 pub(super) fn shared_branch_plan(conn: &Connection, task_id: i64) -> Result<Option<i64>, Error> {
     let sql = "SELECT l.id FROM tasks t JOIN plans l ON l.id = t.plan_id WHERE t.id = ?1 AND l.shared_branch = 1";
     Ok(conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?)
+}
+
+/// The name of the plan `id` of the card, the same as the name of its worktree when it has one (P-73).
+fn plan_name(task: &Task, id: i64) -> String {
+    worktree_name(&task.project, task.number, Some(id))
 }
 
 /// The agent of the plan and the conversation that the card continues (P-72). A card with a member (its
 /// own, by its tags or by the rule) uses that member, which continues its own last conversation in the plan
 /// (P-134). The other cards get the agent of the first author with no member. `None`: no such author
 /// started, or the human selected another CLI on the card. No conversation: the run makes a new one.
+/// `over` is a run that starts over (P-149): when it is the first author, it does not give its old values.
 fn plan_agent(
     conn: &Connection,
     task: &Task,
     plan_id: i64,
     wf: &Workflow,
     kind: RuleKind,
+    over: Option<i64>,
 ) -> Result<Option<(Option<AgentSession>, AgentChoice)>, Error> {
     let chosen = expand(conn, wf.agent_for(task, kind))?;
     // An archived member does not count.
@@ -740,6 +761,7 @@ fn plan_agent(
         match task.agent.clone() {
             Some(own) if own.agent != first.choice.agent => return Ok(None),
             Some(own) => own,
+            None if Some(first.id) == over => return Ok(None),
             None => without_archived(conn, first.choice)?,
         }
     };
@@ -751,6 +773,22 @@ fn plan_agent(
             .filter(|s| worktree == (wf.concurrency == Concurrency::Worktree) && (!s.session.is_empty() || s.running));
     }
     Ok(Some((session, choice)))
+}
+
+/// The agent of a new run of an author that makes a new conversation: of the plan with one agent (P-72),
+/// else `Workflow::agent_for` (P-41). `over` is the run that starts over (`Service::retry_run`).
+fn new_choice(
+    conn: &Connection,
+    task: &Task,
+    wf: &Workflow,
+    kind: RuleKind,
+    over: Option<i64>,
+) -> Result<AgentChoice, Error> {
+    let planned = match same_agent_plan(conn, task.id)? {
+        Some(id) if kind != RuleKind::Review => plan_agent(conn, task, id, wf, kind, over)?,
+        _ => None,
+    };
+    Ok(planned.map_or_else(|| wf.agent_for(task, kind), |(_, choice)| choice))
 }
 
 /// Why a card waits for another card of its plan (P-72): the runs of the plan work one at a time in
@@ -1299,11 +1337,7 @@ impl Service {
         if rule != RuleKind::Review {
             clear_owner(&tx, &task, actor)?;
         }
-        let planned = match same_agent_plan(&tx, task.id)? {
-            Some(id) if rule != RuleKind::Review => plan_agent(&tx, &task, id, &wf, rule)?,
-            _ => None,
-        };
-        let mut choice = planned.map_or_else(|| wf.agent_for(&task, rule), |(_, choice)| choice);
+        let mut choice = new_choice(&tx, &task, &wf, rule, None)?;
         let mut reviewer = 0;
         let entry = last_entry(&tx, task.id)?.0;
         // A send to the reviewers opens a round, from the first one (P-123).
@@ -1510,8 +1544,9 @@ impl Service {
 
     /// Starts a failed run again, or a run that waits for a usage limit. The limit of the agent
     /// goes away: the human wants a start now. The agent continues its conversation when it can (P-39). With
-    /// `fresh`, it starts over with a new one.
-    pub fn retry_run(&mut self, actor: &Actor, id: i64, fresh: bool) -> Result<(), Error> {
+    /// `fresh`, it starts over with a new one. An author run then calculates its agent, its options, its mode
+    /// and its member again, as a new run (P-149). A review run keeps its values.
+    pub fn retry_run(&mut self, actor: &Actor, id: i64, fresh: Option<&Config>) -> Result<(), Error> {
         human_only(actor)?;
         let tx = self.write()?;
         let run = find_run(&tx, id)?;
@@ -1532,11 +1567,21 @@ impl Service {
                 task.reference
             )));
         }
-        if fresh {
-            service_session::close_sessions(&tx, SessionOwner::Run(id))?;
+        let mut limit = run.choice.limit_key();
+        if let Some(config) = fresh {
+            let choice = if run.rule == RuleKind::Review {
+                service_session::close_sessions(&tx, SessionOwner::Run(id))?;
+                None
+            } else {
+                let wf = load_workflow(&tx, task.project_id)?;
+                let choice = expand(&tx, new_choice(&tx, &task, &wf, run.rule, Some(id))?)?;
+                let mode = config.run_mode(&choice, wf.rule(run.rule).mode);
+                Some(save_choice(&tx, &run, choice, mode, config, actor)?)
+            };
+            limit = choice.map_or_else(|| run.choice.limit_key(), |c| c.limit_key());
         }
         tx.execute("UPDATE runs SET resume_at = NULL WHERE id = ?1", [id])?;
-        tx.execute("DELETE FROM agent_limits WHERE agent = ?1", [run.choice.limit_key()])?;
+        tx.execute("DELETE FROM agent_limits WHERE agent = ?1", [limit])?;
         set_state(&tx, &run, RunState::Queued, "")?;
         tx.commit()?;
         Ok(())
@@ -1677,7 +1722,7 @@ impl Service {
     /// The dependencies of a task that are finished, for the branch check of the worktrees.
     /// A dependency in the same plan with one agent is not in the list: both cards have one branch (P-73).
     /// A dependency in the same plan with one branch is in the list with `same_plan`: its code must be
-    /// in the branch of the plan (P-149). A card out of that plan waits for the branch of the plan in the
+    /// in the branch of the plan (P-150). A card out of that plan waits for the branch of the plan in the
     /// base branch, so the name of the plan is the name of the dependency: a squash of the plan counts too.
     /// The cards of the plans that the plan of the task waits for are also dependencies (P-85).
     pub fn finished_dependencies(&self, task_id: i64) -> Result<Vec<Dependency>, Error> {
@@ -1699,7 +1744,7 @@ impl Service {
             let branch = shared_branch_plan(&self.conn, id)?;
             let (name, same_plan) = match branch {
                 Some(id) if Some(id) == shared => (worktree_name(&project, number, None), true),
-                // A card out of the plan waits for the branch of the plan (P-149).
+                // A card out of the plan waits for the branch of the plan (P-150).
                 Some(id) => (worktree_name(&project, number, Some(id)), false),
                 None => (worktree_name(&project, number, other), false),
             };
@@ -1725,22 +1770,24 @@ impl Service {
     }
 
     /// The branch of the plan of a card. A plan with one agent has one worktree (P-73). The cards of a
-    /// plan with many agents share one branch (P-149). `None`: the card starts at the base branch.
+    /// plan with many agents share one branch (P-150). `None`: the card starts at the base branch.
     pub(crate) fn plan_branch(&self, task_id: i64) -> Result<Option<String>, Error> {
+        if let Some(name) = self.shared_plan(task_id)? {
+            return Ok(Some(crate::worktree::branch(&name)));
+        }
         let task = load_task(&self.conn, task_id)?;
-        let plan = same_agent_plan(&self.conn, task_id)?.or(shared_branch_plan(&self.conn, task_id)?);
-        Ok(plan.map(|id| crate::worktree::branch(&worktree_name(&task.project, task.number, Some(id)))))
+        Ok(same_agent_plan(&self.conn, task_id)?.map(|id| crate::worktree::branch(&plan_name(&task, id))))
     }
 
-    /// The name of the branch of the plan of a card, when the cards of the plan share it (P-149). The
+    /// The name of the branch of the plan of a card, when the cards of the plan share it (P-150). The
     /// plan has no worktree. `None`: the card has no such plan.
     pub(crate) fn shared_plan(&self, task_id: i64) -> Result<Option<String>, Error> {
         let task = load_task(&self.conn, task_id)?;
-        Ok(shared_branch_plan(&self.conn, task_id)?.map(|id| worktree_name(&task.project, task.number, Some(id))))
+        Ok(shared_branch_plan(&self.conn, task_id)?.map(|id| plan_name(&task, id)))
     }
 
     /// `true` when a card of the plan of the card started in a worktree before. Then the branch of the
-    /// plan is the work of the plan, not old work (P-100, P-149).
+    /// plan is the work of the plan, not old work (P-100, P-150).
     pub(crate) fn plan_started(&self, task_id: i64) -> Result<bool, Error> {
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM runs r JOIN tasks t ON t.id = r.task_id JOIN tasks c ON c.plan_id = t.plan_id \

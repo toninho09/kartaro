@@ -77,8 +77,8 @@ fn a_run_waits_for_the_usage_limit_of_its_agent() {
 
     // The human starts it now, before the reset. An agent cannot.
     assert!(svc.wait_for_limit(run.id, again.started_at, until).unwrap());
-    assert!(svc.retry_run(&Actor::Agent("claude".into()), run.id, false).is_err());
-    svc.retry_run(&Actor::Human, run.id, false).unwrap();
+    assert!(svc.retry_run(&Actor::Agent("claude".into()), run.id, None).is_err());
+    svc.retry_run(&Actor::Human, run.id, None).unwrap();
     assert_eq!(start(&mut svc).id, run.id);
 
     // A run in a worktree has its own folder, so its slot is free.

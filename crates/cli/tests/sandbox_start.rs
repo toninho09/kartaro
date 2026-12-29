@@ -162,7 +162,7 @@ fn an_agent_writes_only_in_its_folders_and_a_change_applies_to_the_next_start() 
 
     // "Continue" reads the choice again.
     setup.sandbox(false);
-    setup.svc.retry_run(&Actor::Human, id, false).unwrap();
+    setup.svc.retry_run(&Actor::Human, id, None).unwrap();
     dispatcher.tick(&mut setup.svc, &setup.config);
     setup.wait(id, |run| run.state == RunState::Failed);
     assert!(setup.exists("outside/headless"));

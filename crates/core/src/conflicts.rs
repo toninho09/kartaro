@@ -68,7 +68,7 @@ impl Detector {
             // A card with no branch in git has no changes.
             let mut cards = Vec::new();
             for (task, card) in open {
-                // The cards of a plan with one branch start there, not at the base of the project (P-149).
+                // The cards of a plan with one branch start there, not at the base of the project (P-150).
                 let plan = svc.shared_plan(task.id)?.map(|plan| worktree::branch(&plan));
                 let start = plan.as_deref().filter(|plan| merge::branch_commit(&repo, plan).is_some()).unwrap_or(base);
                 let Some(commit) = merge::branch_commit(&repo, &card.branch) else { continue };
