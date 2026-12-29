@@ -183,6 +183,7 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
   - A plan is finished when all its cards are in `done` or `archived`. With worktrees, the workflow also waits until their code is in the base branch (rule 20).
   - A new or reopened card in the first plan holds the other plan again. A card that works already continues.
   - Plans, cards and subtasks cannot wait for each other in a cycle.
+  - A dependency on a card of a shared-branch plan also waits on all non-archived cards of that plan (P-152). A shared-branch plan in the base branch with no new work does not wait.
 - When the terminal closes before the first draft, the plan is `failed`. The same occurs for a plan that is `planning` when the app starts.
 
 - **A plan of a conversation** (P-105). `start_chat_plan` opens it for the agent of an open conversation of a project (P-89).
@@ -225,3 +226,4 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
 | A plan waits for itself | `a plan cannot wait on itself` |
 | A plan waits for a plan of another project | `plan <n> is in another project` |
 | The plans or their cards wait for each other | `plan <n> already waits on plan <m>` |
+| The plans or their cards wait for each other through a shared-branch plan (P-152) | `plan <n> already waits on plan <m> through plan <p>: <ids>` |
