@@ -1,5 +1,5 @@
 //! The floating card window: one card in a small window above other apps (G-48).
-//! Doc: docs/gui/system.md
+//! Doc: docs/gui/system/windows-notifications.md
 
 use gpui::prelude::*;
 use gpui::{

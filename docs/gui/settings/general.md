@@ -47,7 +47,7 @@ Each change saves at once in `config.toml` or in the database, except the fields
     A `config.toml` without the key starts with the list `waiting_statuses`.
   - **Notify me about progress** and **Notify me about problems** (G-154): one switch for each kind, all on by default.
     `[gui] muted_notifications` has the kinds that are off.
-    [system.md](../system.md#notifications) lists the kinds.
+    [system.md](../system/windows-notifications.md#notifications) lists the kinds.
   - **Away from the computer**: one line with "Open Integrations", which shows the page Integrations.
   - **Menu bar**: "Counters" shows or hides the counters next to the icon (default on, `[gui] menubar_counters`).
     The icon and its menu always stay.

@@ -67,7 +67,7 @@ The entry points. To find the code of a feature, call `codegraph_explore`. Each 
 6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
 7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
 8. When you make a decision, add it to its own file `docs/decisions/<ID>.md` with the date, status, decision, reason and consequence. The ID uses the group prefix and the card number (for example `P-c141`); a second decision of the same group in the same card adds `-2` (for example `P-c141-2`). With no card, the ID uses the date (for example `P-d20261229`). Do not edit the file of another decision. Use `make decisions` to list the decisions. When you add open work, update `docs/pending.md`. When you finish it, move it to `docs/pending-done.md`.
-9. When you change behaviour, update the doc for that area in `docs/` in the same change. When you add or move a doc, update its index and the `//! Doc:` lines. Keep a reference doc below about 10 KB.
+9. When you change behaviour, update the doc for that area in `docs/` in the same change. When you add or move a doc, update its index and the `//! Doc:` lines. Keep a reference doc below 12 KB (`make docs-check`).
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.
 12. Put code for one operating system only in a `platform` folder (A-27). `make platform-check` finds the errors.

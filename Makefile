@@ -16,7 +16,7 @@ CARGO_SHORT := --quiet --message-format short
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-check: fmt-check platform-check lint test ## Run all checks (format, platform code, clippy, tests). Run before you finish.
+check: fmt-check platform-check docs-check lint test ## Run all checks (format, platform code, docs, clippy, tests). Run before you finish.
 	@echo "check: ok"
 
 fmt: ## Format the code
@@ -27,6 +27,9 @@ fmt-check: ## Fail if the code is not formatted (prints the file names)
 
 platform-check: ## Fail if code for one system is outside the `platform` folders
 	@scripts/platform-check.sh
+
+docs-check: ## Fail on a broken doc link, a wrong `//! Doc:` path or a large reference doc
+	@scripts/docs-check.sh
 
 lint: ## Clippy, warnings are errors
 	@cargo clippy $(CARGO_SHORT) --workspace --all-targets -- -D warnings && echo "lint: ok"

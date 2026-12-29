@@ -1,7 +1,7 @@
 //! More than one board window in one process (G-158). The main window owns the work of the process:
 //! the dispatcher, the terminals, the pages of the plans, the socket, the tray icon and the notifications.
 //! An extra window is a board with its own view, dialogs and Undo.
-//! Doc: docs/gui/system.md
+//! Doc: docs/gui/system/windows-notifications.md
 
 use std::collections::{HashMap, HashSet};
 

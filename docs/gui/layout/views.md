@@ -18,7 +18,7 @@ Index: [layout.md](../layout.md).
   A group name cannot be empty and is unique (`the group name cannot be empty`, `a group with the name '<name>' exists`).
   A key of an archived or deleted project does not show.
   A long list scrolls.
-- **Open in new window** (G-158): the project menu opens the project in an extra window, see [Board windows](../system.md#board-windows).
+- **Open in new window** (G-158): the project menu opens the project in an extra window, see [Board windows](../system/windows-notifications.md#board-windows).
 - **Settings of a project** (G-102): "Settings…" in the project menu opens the dialog "Settings of <name>".
   It has the pages Project, Workflow, Budget, Memory and Columns of Settings, for the project of the menu.
   The board does not change.
