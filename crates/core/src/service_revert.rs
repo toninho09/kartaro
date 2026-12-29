@@ -64,7 +64,16 @@ fn check_revert(conn: &Connection, reference: &str) -> Result<(Task, CardRevert)
         params![commit, task.id],
         |r| r.get(0),
     )?;
-    if shared {
+    // The merge of a shared plan into the base is a merge of the plan, also when the plan has one
+    // card (P-152).
+    let plan_branch: Option<String> = conn
+        .prepare_cached(
+            "SELECT 'kartaro/' || p.key || '-plan' || l.id FROM tasks t JOIN plans l ON l.id = t.plan_id \
+             JOIN projects p ON p.id = l.project_id WHERE t.id = ?1 AND l.shared_branch = 1",
+        )?
+        .query_row([task.id], |r| r.get(0))
+        .optional()?;
+    if shared || plan_branch.as_deref() == Some(branch.as_str()) {
         let text = format!("the merge of {} also has other cards of its plan; revert the plan", task.reference);
         return Err(Error::Invalid(text));
     }
@@ -82,12 +91,16 @@ fn check_revert(conn: &Connection, reference: &str) -> Result<(Task, CardRevert)
     Ok((task, CardRevert { merge_id, branch, target, commit, older, dependents }))
 }
 
-/// The merges of a plan with one agent and what a revert changes (P-94).
+/// The merges of a plan with one agent or of a shared plan and what a revert changes (P-94).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanRevert {
-    /// All the merges of the cards that are not reverted, newest first.
+    /// The merges of the plan that are not reverted, newest first.
     pub merge_ids: Vec<i64>,
+    /// The branch of the plan.
     pub branch: String,
+    /// The branches to rename: the branch of the plan, then the branches of its cards that exist
+    /// (P-152).
+    pub branches: Vec<String>,
     pub target: String,
     /// The merge commits to revert, newest first.
     pub commits: Vec<String>,
@@ -103,9 +116,11 @@ pub struct PlanRevert {
 
 pub(super) fn check_plan_revert(conn: &Connection, plan: &crate::Plan) -> Result<PlanRevert, Error> {
     let id = plan.id;
-    if !plan.same_agent {
+    if !plan.same_agent && !plan.shared_branch {
         return Err(Error::Invalid(format!("plan {id} has no single branch; revert its cards")));
     }
+    let shared_branch = plan.shared_branch;
+    let plan_branch = crate::worktree::branch(&format!("{}-plan{}", plan.project, id));
     service_merge::check_plan_finished(conn, id)?;
     // A row with a reason is a merge that stopped: it does not start again.
     let queued: bool =
@@ -126,6 +141,11 @@ pub(super) fn check_plan_revert(conn: &Connection, plan: &crate::Plan) -> Result
     let mut commits: Vec<String> = Vec::new();
     let mut last: Option<(String, String)> = None;
     for (merge_id, branch, target, commit, new_commit) in rows {
+        // For a shared plan, only the merges of the branch of the plan into the base count.
+        // The merges of the cards into the branch of the plan are not part of this list (P-152).
+        if shared_branch && branch != plan_branch {
+            continue;
+        }
         if let Some(url) = service_request::server_merge(conn, merge_id)? {
             return Err(Error::Invalid(format!("the server merged plan {id}; revert it there: {url}")));
         }
@@ -147,6 +167,20 @@ pub(super) fn check_plan_revert(conn: &Connection, plan: &crate::Plan) -> Result
     let Some((branch, target)) = last else {
         return Err(Error::Invalid(format!("plan {id} has no merge to revert")));
     };
+    let mut branches = vec![branch.clone()];
+    if shared_branch {
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT branch FROM (\
+               SELECT m.branch AS branch FROM merges m JOIN tasks t ON t.id = m.task_id \
+               WHERE t.plan_id = ?1 \
+               UNION SELECT w.branch FROM card_worktrees w JOIN tasks t ON t.id = w.task_id \
+               WHERE t.plan_id = ?1) WHERE branch <> ?2 ORDER BY branch",
+        )?;
+        let rows = stmt.query_map(params![id, branch], |r| r.get::<_, String>(0))?;
+        for name in rows {
+            branches.push(name?);
+        }
+    }
     let (cards, archived_cards) = conn.query_row(
         "SELECT count(*), COALESCE(sum(status = 'archived'), 0) FROM tasks WHERE plan_id = ?1",
         [id],
@@ -162,7 +196,7 @@ pub(super) fn check_plan_revert(conn: &Connection, plan: &crate::Plan) -> Result
     let plans: Vec<i64> = column(conn, "SELECT plan_id FROM plan_deps WHERE waits_on_id = ?1 ORDER BY plan_id", id)?;
     dependents.extend(plans.iter().map(|p| format!("plan #{p}")));
     let archived = plan.archived;
-    Ok(PlanRevert { merge_ids, branch, target, commits, cards, archived_cards, archived, dependents })
+    Ok(PlanRevert { merge_ids, branch, branches, target, commits, cards, archived_cards, archived, dependents })
 }
 
 /// The new value of the history line of a revert.
@@ -257,6 +291,8 @@ impl Service {
         let ts = now();
         tx.execute("UPDATE merges SET revert_commit = ?1 WHERE id = ?2", params![reverted.commit, merge_id])?;
         tx.execute("UPDATE merges SET delete_branch = 0 WHERE task_id = ?1", [task.id])?;
+        // A plan merge that waited for this card cannot run now (P-84).
+        tx.execute("DELETE FROM plan_merges WHERE plan_id = (SELECT plan_id FROM tasks WHERE id = ?1)", [task.id])?;
         let text = revert_text(reverted);
         record_change(&tx, task.id, "revert", &revert.branch, &text, actor, ts)?;
         let comment = comment.filter(|c| !c.trim().is_empty());

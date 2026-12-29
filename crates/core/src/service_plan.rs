@@ -574,7 +574,8 @@ impl Service {
                 let spent = self.plan_spent(plan.id)?;
                 let merge = service_merge::open_plan_merge(&self.conn, &plan)?;
                 let merge_stopped = service_approval::plan_stop(&self.conn, plan.id)?;
-                let revertable = plan.same_agent && service_revert::check_plan_revert(&self.conn, &plan).is_ok();
+                let revertable = (plan.same_agent || plan.shared_branch)
+                    && service_revert::check_plan_revert(&self.conn, &plan).is_ok();
                 Ok(PlanProgress { plan, cards, spent, merge, merge_stopped, revertable })
             })
             .collect()
