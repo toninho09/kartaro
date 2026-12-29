@@ -10,7 +10,11 @@ use crate::plan::{
     check_summary, match_items,
 };
 use crate::prompts::PromptKind;
+use crate::usage::{DraftEstimate, estimate_range};
 use crate::workflow::Concurrency;
+
+/// The number of cards in the history of a draft estimate (P-c146).
+const ESTIMATE_CARDS: usize = 20;
 
 /// The plans that the plan `l` waits for: `14:1 15:0`. 1 = the plan is not finished (P-85).
 const WAITS: &str = concat!(
@@ -643,6 +647,38 @@ impl Service {
                 })
             })
             .collect()
+    }
+
+    /// The estimate of the cost and tokens of a draft with `cards` cards (P-c146). It uses the last
+    /// 20 cards in `done` of the project that have usage data. It writes nothing.
+    pub fn draft_estimate(&self, project: &str, cards: usize) -> Result<DraftEstimate, Error> {
+        let project = find_project(&self.conn, project)?;
+        let spent = self.card_costs()?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id FROM tasks WHERE project_id = ?1 AND status = 'done' \
+             ORDER BY status_at DESC, id DESC",
+        )?;
+        let ids = stmt.query_map([project.id], |r| r.get::<_, i64>(0))?;
+        let mut costs = Vec::new();
+        let mut tokens = Vec::new();
+        let mut used = 0;
+        for id in ids {
+            let Some(spent) = spent.get(&id?) else { continue };
+            if spent.with_cost == 0 && spent.with_tokens == 0 {
+                continue;
+            }
+            used += 1;
+            if let Some(cost) = spent.cost {
+                costs.push(cost);
+            }
+            if spent.with_tokens > 0 {
+                tokens.push((spent.input + spent.output) as f64);
+            }
+            if used == ESTIMATE_CARDS {
+                break;
+            }
+        }
+        Ok(DraftEstimate { cost: estimate_range(&mut costs, cards), tokens: estimate_range(&mut tokens, cards) })
     }
 
     /// Creates the cards of the draft in one transaction: no agent sees a card before its

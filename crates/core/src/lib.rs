@@ -62,7 +62,9 @@ pub use service::{
     ReviewerWarning, SendResult, Service, StorageUse, TalkAnswer, TalkQuestion, answer_note, memory_text, review_note,
 };
 pub use session::{AgentSession, SessionOwner};
-pub use usage::{AgentQuality, AgentUsage, CardCost, CostKind, PlanCost, ProjectCosts, Spent};
+pub use usage::{
+    AgentQuality, AgentUsage, CardCost, CostKind, DraftEstimate, EstimateRange, PlanCost, ProjectCosts, Spent,
+};
 pub use workflow::{
     AgentChoice, Autonomy, AutonomySetup, COST_RANGE, Candidate, CardReviewers, Concurrency, MAX_REVIEWERS,
     MINUTES_RANGE, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, ReviewOrder, Reviewer, ReviewerProgress, ReviewerState,

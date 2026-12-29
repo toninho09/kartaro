@@ -232,6 +232,18 @@ A human gives a goal, and an agent writes a draft of the cards (P-35). `crates/c
   - The approval and the discard do not end the conversation. Its use does not enter the cost of the plan.
   - When the conversation ends before the first draft, the plan is `failed`.
 
+**Estimate of a draft plan** (P-c146)
+
+- `Service::draft_estimate(project, cards)` estimates the cost and the tokens of a draft with `cards` cards. The read writes nothing.
+- It uses the last 20 cards in `done` of the project that have usage data. The usage of a card includes its runs and "Run agent" (P-40).
+- Each card gives one cost and one token count. The token count is the new input and the output, without the cache.
+- The cost estimate uses only the cards with cost data. A card without cost data still counts for the tokens.
+- The planner does not enter the estimate.
+- The estimate has a range with the first quartile (`low`), the median (`median`) and the third quartile (`high`). Each value is the value of the cards, multiplied by `cards`.
+- The quartiles use linear interpolation between the closest ranks.
+- With fewer than 5 cards with data of one type, there is no value for that type.
+- With 0 cards in the draft, the values are 0 when the history has enough data.
+
 **Members of the team in a plan** (P-135)
 - A draft card can have a member (`PlanItem.member`). The agent suggests it with `propose_plan`, and the human can change it. A change of the member is a change of the card. The member is an active member of the project of the plan.
 - The prompt "Plan" ends with the team: the name, "when to use", the CLI and the model of each active member. It asks for a member only when the member fits the card. A project with no team has the same prompt as before. A prompt that the user changed gets the list too. The guideline and the notes of the members are not in the list.
