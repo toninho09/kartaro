@@ -95,9 +95,9 @@ fn a_card_in_todo_starts_one_time() {
     assert!(first(&s).is_none());
     assert_eq!(s.board_runs().unwrap().len(), 1);
 
-    assert!(s.retry_run(&agent("claude"), run.id, false).is_err());
-    s.retry_run(&Actor::Human, run.id, false).unwrap();
-    assert!(s.retry_run(&Actor::Human, run.id, false).is_err());
+    assert!(s.retry_run(&agent("claude"), run.id, None).is_err());
+    s.retry_run(&Actor::Human, run.id, None).unwrap();
+    assert!(s.retry_run(&Actor::Human, run.id, None).is_err());
     let c = s.run_candidates("api").unwrap().remove(0);
     assert_eq!(c.resume, Some(run.id));
     assert_eq!(s.claim_run(&c, &config::Config::default()).unwrap().unwrap().id, run.id);
@@ -429,7 +429,7 @@ fn two_runs_that_hold_the_folder_do_not_wait_for_each_other() {
     let first = works(&mut s, &a);
     s.end_run(first.id, "exit 1").unwrap();
     let second = works(&mut s, &b);
-    s.retry_run(&Actor::Human, first.id, false).unwrap();
+    s.retry_run(&Actor::Human, first.id, None).unwrap();
     asks(&mut s, &b, &second);
     assert_eq!((why(&s, &a), why(&s, &b)), (None, None));
     claim_ref(&mut s, &a);
@@ -443,7 +443,7 @@ fn a_run_that_holds_the_folder_goes_before_an_older_run_of_its_plan() {
     let first = claim_ref(&mut s, &r[0]);
     s.end_run(first.id, "exit 1").unwrap();
     let second = works(&mut s, &r[1]);
-    s.retry_run(&Actor::Human, first.id, false).unwrap();
+    s.retry_run(&Actor::Human, first.id, None).unwrap();
     asks(&mut s, &r[1], &second);
     assert_eq!(why(&s, &r[1]), None);
     assert!(why(&s, &r[0]).is_some());
@@ -514,7 +514,7 @@ fn a_human_move_or_stop_cancels_the_run() {
     mv(&mut s, &Actor::Human, &r, Status::Done);
     s.settle_runs(|_| true).unwrap();
     assert_eq!(state(&s, &run), RunState::Cancelled);
-    assert!(s.retry_run(&Actor::Human, run.id, false).is_err());
+    assert!(s.retry_run(&Actor::Human, run.id, None).is_err());
 }
 
 #[test]
@@ -745,7 +745,7 @@ fn a_terminal_run_ends_and_starts_again_in_its_folder() {
     assert_eq!(ended.state, RunState::Failed);
     assert!(ended.reason.contains("exit 3"), "{}", ended.reason);
 
-    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    s.retry_run(&Actor::Human, run.id, None).unwrap();
     let (again, _) = d.tick(&mut s, &config).started.remove(0);
     assert_eq!((again.id, again.folder), (run.id, ended.folder));
     let script = std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
@@ -942,7 +942,7 @@ fn an_agent_continues_its_conversation() {
     assert!(s.run(run.id).unwrap().can_continue);
 
     // "Continue" keeps the conversation and sends the short prompt.
-    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    s.retry_run(&Actor::Human, run.id, None).unwrap();
     assert!(d.tick(&mut s, &config).errors.is_empty());
     assert!(script().contains(&format!("/no/claude --resume {} 'Continue your work on api#1", first.session)));
     assert!(!script().contains("do not have that conversation"));
@@ -950,7 +950,7 @@ fn an_agent_continues_its_conversation() {
     s.end_run(run.id, "stopped").unwrap();
 
     // The command of the user selects a conversation now, so Kartaro cannot continue this one.
-    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    s.retry_run(&Actor::Human, run.id, None).unwrap();
     let old = config.clone();
     config.agent_commands.get_mut("claude").unwrap().terminal = "/no/claude -c {prompt}".into();
     assert!(d.tick(&mut s, &config).started.is_empty());
@@ -958,7 +958,7 @@ fn an_agent_continues_its_conversation() {
     assert!(failed.state == RunState::Failed && failed.reason.contains("start over"), "{}", failed.reason);
 
     // "Start over" makes a new conversation. One without a file cannot continue.
-    s.retry_run(&Actor::Human, run.id, true).unwrap();
+    s.retry_run(&Actor::Human, run.id, Some(&old)).unwrap();
     assert!(d.tick(&mut s, &old).errors.is_empty());
     let second = s.last_session(owner).unwrap().unwrap();
     assert_ne!(second.session, first.session);
@@ -1003,7 +1003,7 @@ fn the_time_of_a_run_counts_one_time() {
     assert_eq!((found("cost:>=0"), found("cost:<5"), found("-cost:>1")), (0, 0, 1));
 
     // A second conversation of the same run adds to the use of the run. Its end is not known.
-    s.retry_run(&Actor::Human, run.id, true).unwrap();
+    s.retry_run(&Actor::Human, run.id, Some(&config)).unwrap();
     assert!(d.tick(&mut s, &config).errors.is_empty());
     let again = s.last_session(owner).unwrap().unwrap();
     session::finish(&mut s, &stores, &again, None).unwrap();
@@ -1113,7 +1113,7 @@ fn a_run_keeps_the_defaults_of_its_start() {
     assert_eq!(run.choice.text(), "opencode (a/b, high)");
     config.agent_defaults.insert("opencode".into(), defaults("", "c", ""));
     s.end_run(run.id, "x").unwrap();
-    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    s.retry_run(&Actor::Human, run.id, None).unwrap();
     let c = s.run_candidates("api").unwrap().remove(0);
     assert_eq!(s.claim_run(&c, &config).unwrap().unwrap().choice, run.choice);
 
@@ -1130,6 +1130,201 @@ fn a_run_keeps_the_defaults_of_its_start() {
     mv(&mut s, &Actor::Human, &task.reference, Status::Review);
     let c = s.run_candidates("api").unwrap().remove(0);
     assert_eq!(s.claim_run(&c, &config).unwrap().unwrap().choice.text(), "opencode (review)");
+}
+
+#[test]
+fn a_fresh_start_uses_the_present_model_and_effort_of_the_card() {
+    let (dir, mut s, mut config) = with_agent("over-model", "exit 3\n", false);
+    let work = Rule { enabled: true, choice: AgentChoice::of("claude"), ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { work, ..Default::default() }).unwrap();
+    let command = config::AgentCommands { terminal: "/no/claude {prompt}".into(), ..Default::default() };
+    config.agent_commands.insert("claude".into(), command);
+    config.agent_defaults.insert("claude".into(), config::AgentDefaults { acp: false, ..Default::default() });
+    let mut d = dispatcher(&dir, &nothing(), true);
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    let script = || std::fs::read_to_string(dir.join(format!("runs/run-{}.sh", run.id))).unwrap();
+    assert!(!script().contains("--model"), "{}", script());
+    s.end_run(run.id, "x").unwrap();
+
+    // The human selects another model and an effort on the card (P-149).
+    let own = AgentChoice { model: "opus".into(), effort: "high".into(), ..AgentChoice::of("claude") };
+    let up = TaskUpdate { agent: Some(Some(own.clone())), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", up).unwrap();
+    s.retry_run(&Actor::Human, run.id, Some(&config)).unwrap();
+    assert_eq!(s.run(run.id).unwrap().choice, own);
+    assert!(d.tick(&mut s, &config).errors.is_empty());
+    assert!(script().contains("--model opus") && script().contains("--effort high"), "{}", script());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_fresh_start_of_a_card_with_no_agent_uses_the_present_route_then_the_present_rule() {
+    let mut s = setup(all_on());
+    let task = add(&mut s, "a");
+    let route = Route { tag: "docs".into(), priority: None, choice: AgentChoice::of("pi") };
+    s.set_workflow(&Actor::Human, "api", Workflow { routes: vec![route], ..all_on() }).unwrap();
+    let defaults = |model: &str, effort: &str| config::AgentDefaults {
+        model: model.into(),
+        effort: effort.into(),
+        ..Default::default()
+    };
+    let mut config = config::Config { default_agent: "codex".into(), ..Default::default() };
+    // The card matches no route: the agent of the rule is empty, so the default agent works.
+    let c = s.run_candidates("api").unwrap().remove(0);
+    let run = s.claim_run(&c, &config).unwrap().unwrap();
+    assert_eq!(run.choice.text(), "codex");
+    s.end_run(run.id, "x").unwrap();
+
+    // The human adds the tag of the route to the card. The route comes before the rule.
+    let up = TaskUpdate { tags: Some(vec!["docs".into()]), ..Default::default() };
+    s.update_task(&Actor::Human, &task.reference, up).unwrap();
+    config.agent_defaults.insert("pi".into(), defaults("p/q", "low"));
+    s.retry_run(&Actor::Human, run.id, Some(&config)).unwrap();
+    let over = s.run(run.id).unwrap();
+    assert_eq!((over.state, over.choice.text()), (RunState::Queued, "pi (p/q, low)".into()));
+    let c = s.run_candidates("api").unwrap().remove(0);
+    s.claim_run(&c, &config).unwrap().unwrap();
+    s.end_run(run.id, "x").unwrap();
+
+    // The human removes the tag. The rule gives the agent, with the present defaults.
+    let up = TaskUpdate { tags: Some(vec![]), ..Default::default() };
+    s.update_task(&Actor::Human, &task.reference, up).unwrap();
+    config.agent_defaults.insert("codex".into(), defaults("c/m", "high"));
+    s.retry_run(&Actor::Human, run.id, Some(&config)).unwrap();
+    assert_eq!(s.run(run.id).unwrap().choice.text(), "codex (c/m, high)");
+}
+
+#[test]
+fn a_fresh_start_uses_the_new_cli_of_the_card_its_mode_and_no_old_owner() {
+    let dir = temp("over-cli");
+    let repo = dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "a@b.c"]);
+    git(&repo, &["config", "user.name", "a"]);
+    git(&repo, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
+    // claude works in a terminal. pi opens as a conversation (ACP), its default mode.
+    let work = Rule { enabled: true, choice: AgentChoice::of("claude"), ..Default::default() };
+    let wf = Workflow { work, concurrency: Concurrency::Worktree, ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    add(&mut s, "a");
+    let mut config = config::Config::default();
+    let command = config::AgentCommands { terminal: "/no/claude {prompt}".into(), ..Default::default() };
+    config.agent_commands.insert("claude".into(), command);
+    config.agent_defaults.insert("claude".into(), config::AgentDefaults { acp: false, ..Default::default() });
+    let mut d = dispatcher(&dir, &nothing(), true);
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    assert_eq!((run.choice.agent.as_str(), run.mode), ("claude", RunMode::Kartaro));
+    let (folder, branch) = (run.folder.clone(), run.branch.clone());
+    assert!(folder.is_some() && branch.is_some());
+    let owner = SessionOwner::Run(run.id);
+    assert!(s.last_session(owner).unwrap().is_some());
+    // claude is the owner of the card.
+    mv(&mut s, &agent("claude"), "api#1", Status::Doing);
+    assert_eq!(s.task("api#1").unwrap().owner.as_deref(), Some("claude"));
+    s.end_run(run.id, "x").unwrap();
+    // A usage limit for each CLI. "Start over" deletes only the limit of the new agent (P-56).
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    for agent in ["pi", "claude"] {
+        conn.execute("INSERT INTO agent_limits (agent, until) VALUES (?1, ?2)", (agent, now() + 3600)).unwrap();
+    }
+    drop(conn);
+
+    // The human selects pi on the card. The run gets pi and its mode.
+    let up = TaskUpdate { agent: Some(Some(AgentChoice::of("pi"))), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", up).unwrap();
+    s.retry_run(&Actor::Human, run.id, Some(&config)).unwrap();
+    let over = s.run(run.id).unwrap();
+    assert_eq!((over.state, over.choice.agent.as_str(), over.mode), (RunState::Queued, "pi", RunMode::Acp));
+    assert_eq!((s.agent_limit("pi").unwrap().is_some(), s.agent_limit("claude").unwrap().is_some()), (false, true));
+    // A new conversation. The card has no owner, so pi can take it. The folder and the branch stay.
+    assert!(s.last_session(owner).unwrap().is_none());
+    assert_eq!(s.task("api#1").unwrap().owner, None);
+    assert_eq!((over.folder, over.branch), (folder, branch));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_fresh_start_uses_the_present_preset_of_the_member() {
+    let mut s = setup(all_on());
+    let task = add(&mut s, "a");
+    let member = |model: &str| MemberDraft {
+        name: "Ana".into(),
+        use_for: "Backend".into(),
+        choice: AgentChoice { model: model.into(), ..AgentChoice::of("claude") },
+        ..Default::default()
+    };
+    let id = s.create_member(&Actor::Human, "api", member("sonnet")).unwrap();
+    let up =
+        TaskUpdate { agent: Some(Some(AgentChoice { member: Some(id), ..Default::default() })), ..Default::default() };
+    s.update_task(&Actor::Human, &task.reference, up).unwrap();
+    let config = config::Config::default();
+    let c = s.run_candidates("api").unwrap().remove(0);
+    let run = s.claim_run(&c, &config).unwrap().unwrap();
+    assert_eq!((run.choice.text(), run.choice.member), ("claude (sonnet)".into(), Some(id)));
+    s.end_run(run.id, "x").unwrap();
+
+    // The human changes the model of the member.
+    s.update_member(&Actor::Human, id, member("opus")).unwrap();
+    s.retry_run(&Actor::Human, run.id, Some(&config)).unwrap();
+    let over = s.run(run.id).unwrap();
+    assert_eq!(
+        (over.state, over.choice.text(), over.choice.member),
+        (RunState::Queued, "claude (opus)".into(), Some(id))
+    );
+}
+
+#[test]
+fn a_fresh_start_of_the_first_card_of_a_plan_calculates_its_agent_again() {
+    let mut k = Kept::new("plan-over", false);
+    // claude has a default model, so the first run saves it.
+    k.config.agent_defaults.get_mut("claude").unwrap().model = "sonnet".into();
+    mv(&mut k.s, &Actor::Human, "api#1", Status::Done);
+    let r = one_agent_plan(&mut k.s, &["a", "b"]);
+    let first = k.tick().unwrap();
+    assert_eq!((first.reference.as_str(), first.choice.text()), (r[0].as_str(), "claude (sonnet)".into()));
+    k.s.end_run(first.id, "x").unwrap();
+
+    // The default model of claude changes. The card has no agent: the fresh start gets the present default,
+    // not the old values of the first run.
+    k.config.agent_defaults.get_mut("claude").unwrap().model = "opus".into();
+    k.s.retry_run(&Actor::Human, first.id, Some(&k.config)).unwrap();
+    assert_eq!(k.s.run(first.id).unwrap().choice.text(), "claude (opus)");
+    k.tick().unwrap();
+    k.s.end_run(first.id, "x").unwrap();
+
+    // A later card of the plan follows the agent of the plan, with its present values.
+    mv(&mut k.s, &Actor::Human, &r[0], Status::Review);
+    let second = k.tick().unwrap();
+    assert_eq!((second.reference.as_str(), second.choice.text()), (r[1].as_str(), "claude (opus)".into()));
+    let _ = std::fs::remove_dir_all(&k.dir);
+}
+
+#[test]
+fn a_fresh_start_of_a_review_run_keeps_its_values() {
+    let mut s = setup(all_on());
+    let task = add(&mut s, "a");
+    let config = config::Config::default();
+    let reviewer = AgentChoice { profile: "strict".into(), ..AgentChoice::of("codex") };
+    let mut wf = all_on();
+    wf.review.choice = reviewer.clone();
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    mv(&mut s, &Actor::Human, &task.reference, Status::Review);
+    let c = s.run_candidates("api").unwrap().remove(0);
+    let run = s.claim_run(&c, &config).unwrap().unwrap();
+    assert_eq!((run.rule, run.choice.clone()), (RuleKind::Review, reviewer.clone()));
+    s.end_run(run.id, "x").unwrap();
+
+    // The human changes the reviewer. The run keeps its values.
+    let mut wf = all_on();
+    wf.review.choice = AgentChoice::of("pi");
+    s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    s.retry_run(&Actor::Human, run.id, Some(&config)).unwrap();
+    let over = s.run(run.id).unwrap();
+    assert_eq!((over.state, over.choice), (RunState::Queued, reviewer));
 }
 
 #[test]
@@ -1210,7 +1405,7 @@ fn a_budget_stops_the_new_runs() {
     spend(&dir, &a, now() - 5, 0.11, 100);
     // The run at work continues, and the human can start it again.
     s.end_run(run.id, "x").unwrap();
-    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    s.retry_run(&Actor::Human, run.id, None).unwrap();
     assert_eq!(first(&s).unwrap().2, None);
     s.cancel_run(&Actor::Human, run.id).unwrap();
     // A move by an agent is a new entry, but it does not start the count again.
@@ -1341,12 +1536,12 @@ fn the_changes_go_to_the_conversation_of_the_author() {
     // "Continue" and "Start over" work for the new run.
     k.s.end_run(second.id, "stopped").unwrap();
     assert!(k.s.run(second.id).unwrap().can_continue);
-    k.s.retry_run(&Actor::Human, second.id, false).unwrap();
+    k.s.retry_run(&Actor::Human, second.id, None).unwrap();
     k.tick().unwrap();
     assert!(k.script(&second).contains(&format!("--resume {} 'Continue", talk.session)));
     k.finish(&again, 150);
     k.s.end_run(second.id, "stopped").unwrap();
-    k.s.retry_run(&Actor::Human, second.id, true).unwrap();
+    k.s.retry_run(&Actor::Human, second.id, Some(&k.config)).unwrap();
     k.tick().unwrap();
     assert!(k.script(&second).contains("--session-id"));
     let _ = std::fs::remove_dir_all(&k.dir);
@@ -1519,7 +1714,7 @@ fn the_setup_runs_before_the_agent_in_a_new_worktree() {
     // "Try again" runs the setup again. After it passed, it does not run again.
     s.set_setup(&Actor::Human, "api", "echo \"$KARTARO_REPO\" >> ready.txt", 60).unwrap();
     for agents in 1..=2 {
-        s.retry_run(&Actor::Human, run.id, false).unwrap();
+        s.retry_run(&Actor::Human, run.id, None).unwrap();
         let run = start(&mut s, &mut d);
         assert!(run.reason.starts_with("the agent ended"), "{}", run.reason);
         assert_eq!((lines(&run, "ready.txt"), lines(&run, "agent.txt")), (1, agents));
@@ -1528,12 +1723,12 @@ fn the_setup_runs_before_the_agent_in_a_new_worktree() {
     assert_eq!(text.trim(), dir.to_string_lossy());
     // Another command runs in the same worktree.
     s.set_setup(&Actor::Human, "api", "echo b >> ready.txt", 60).unwrap();
-    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    s.retry_run(&Actor::Human, run.id, None).unwrap();
     assert_eq!(lines(&start(&mut s, &mut d), "ready.txt"), 2);
 
     // A stop of the run ends the setup, and the agent does not start.
     s.set_setup(&Actor::Human, "api", "touch began; sleep 60", 60).unwrap();
-    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    s.retry_run(&Actor::Human, run.id, None).unwrap();
     d.tick(&mut s, &config);
     let began = Path::new(run.folder.as_ref().unwrap()).join("began");
     let time = std::time::Instant::now();
@@ -2167,7 +2362,7 @@ fn a_card_waits_for_the_agent_of_its_plan() {
     mv(&mut s, &Actor::Human, &r[1], Status::Doing);
     let config = config::Config::default();
     s.send_to_agent(&Actor::Human, &r[1], RuleKind::Work, &config).unwrap();
-    s.retry_run(&Actor::Human, a.id, false).unwrap();
+    s.retry_run(&Actor::Human, a.id, None).unwrap();
     assert_eq!((why(&s, &r[0]), why(&s, &r[1])), (None, Some(busy.clone())));
     let again = claim_ref(&mut s, &r[0]);
     assert_eq!(again.id, a.id);
@@ -2194,7 +2389,7 @@ fn a_project_has_work_while_an_agent_works_or_can_start() {
     assert!(s.has_agent_work("api").unwrap());
     s.end_run(run.id, "exit 1").unwrap();
     assert!(s.working_projects().unwrap().is_empty() && !s.has_agent_work("api").unwrap());
-    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    s.retry_run(&Actor::Human, run.id, None).unwrap();
     assert!(s.has_agent_work("api").unwrap(), "the run is in the queue");
 }
 
@@ -2229,7 +2424,7 @@ fn a_stopped_run_keeps_its_slot_until_its_process_ends() {
     mv(&mut s, &Actor::Human, &other, Status::Todo);
     assert!(s.next_task("codex", project, "").unwrap().is_none());
     mv(&mut s, &Actor::Human, &r, Status::Todo);
-    s.retry_run(&Actor::Human, run.id, false).unwrap();
+    s.retry_run(&Actor::Human, run.id, None).unwrap();
     assert_eq!(blocked(&s, &other).as_deref(), Some("waits for a free slot"));
     s.settle_runs(|_| false).unwrap();
     assert_eq!(blocked(&s, &other), None);
@@ -2378,7 +2573,7 @@ fn a_failed_reviewer_stops_the_sequence_until_a_new_try() {
     assert_eq!(state(&s, &failed), RunState::Failed);
     assert_eq!(first(&s), None);
 
-    s.retry_run(&Actor::Human, failed.id, false).unwrap();
+    s.retry_run(&Actor::Human, failed.id, None).unwrap();
     let again = review(&mut s, r, Verdict::Approve);
     assert_eq!((again.id, again.reviewer, again.prompt.as_str()), (failed.id, 1, "Prompt of codex"));
     assert_eq!(review(&mut s, r, Verdict::Approve).reviewer, 2);
@@ -2571,7 +2766,7 @@ fn a_failed_reviewer_can_start_again_after_a_later_one_ended() {
     assert_eq!(shown(&s), [runs[2].id]);
     verdict(&mut s, &runs[2], Verdict::Approve);
     assert_eq!(shown(&s), [runs[0].id]);
-    s.retry_run(&Actor::Human, runs[0].id, false).unwrap();
+    s.retry_run(&Actor::Human, runs[0].id, None).unwrap();
     assert_eq!(claim(&mut s).id, runs[0].id);
     verdict(&mut s, &runs[0], Verdict::Approve);
     assert!(approval(&s, task.id).is_some());
