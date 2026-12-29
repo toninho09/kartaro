@@ -183,6 +183,7 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | M-42 | 2026-12-25 | Accepted | The agent in a sandbox uses only its project. |
 | M-43 | 2026-12-25 | Accepted | The sandbox hides the data folder. |
 | M-44 | 2026-12-26 | Accepted | A member of a team has one tool for its memory, `my_memory`. |
+| M-45 | 2026-12-29 | Accepted | Each code round has all the commits of the task. The MCP instructions say this. |
 | A-01 | 2026-12-19 | Accepted | One binary. No server process. |
 | A-02 | 2026-12-19 | Accepted | One global SQLite file in WAL mode. |
 | A-03 | 2026-12-19 | Accepted | All rules in `Service`. Each write records an event. |

@@ -283,3 +283,9 @@
 2026-12-26. Accepted.
 
 `my_memory` reads, adds, changes and deletes the notes of the member, with one optional argument for each change. One tool keeps the schema small (M-30). The server reads `KARTARO_MEMBER` at its start, as `KARTARO_TALK`, and has the tool only for a member that is not archived. So the tools of an agent with no member do not change, and an agent cannot select a member.
+
+## M-45 — Each code round has all the commits of the task
+
+2026-12-29. Accepted.
+
+The task dialog and the merge use the latest code round. An agent that sent only its new commits hid the commits of the earlier rounds. The MCP instructions and the `commits` argument now tell the agent to send all the commits of the task each time. `Service` does not check this: after a rebase or amend, the old SHAs are not a reliable reference.

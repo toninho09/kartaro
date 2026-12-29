@@ -307,7 +307,7 @@ impl FileArg {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeArg {
-    /// The SHAs of this task only. Use it when the branch has other work.
+    /// All the SHAs of this task, also those of earlier rounds, and no others. Use it when the branch has other work.
     #[schemars(length(min = 1))]
     pub commits: Option<Vec<String>>,
     /// A branch with only the work of this task after `base`.
