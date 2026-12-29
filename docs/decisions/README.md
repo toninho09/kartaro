@@ -2,7 +2,14 @@
 
 Each decision has an ID, a date, a status, a title and a group prefix. Each decision is its own file `docs/decisions/<ID>.md`.
 
-Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (waits for an answer).
+## Status
+
+- `Accepted`: the decision is made.
+- `Accepted (changes P-29, G-52)`: it also changes, replaces or completes these older decisions. A note can follow the IDs: `Accepted (changes P-29; only for these cards)`.
+- `Open`: it waits for an answer.
+- `Changed (...)`: only in a few old decisions, where the work was different from the first plan.
+
+Only the new decision records the link. `make decisions` calculates the other direction and shows `changed by` on the older decision. An older file can also have a `Changed by` line: do not add new ones.
 
 ## IDs
 
@@ -23,6 +30,8 @@ An old decision can miss the `Consequence` field, and a few miss the `Reason`. T
 
 ## List
 
-`make decisions` lists every decision with ID, date, status and title. The script fails with a clear message when a field is missing.
+`make decisions` lists every decision with ID, date, status and title. The script fails with a clear message when a field is missing, when the status has a different format, or when it names an ID with no file. `make docs-check` runs it.
+
+Before you follow a decision, run `make decisions | grep '^P-29'` and read the decisions after `changed by`. The current rule is in the owner doc (`docs/README.md`).
 
 Add a new decision as a new file. Never edit the file of another decision to record your decision. Two cards with decisions in different files merge with no conflict.

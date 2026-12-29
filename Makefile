@@ -105,7 +105,7 @@ docs-shots: ## Make the screenshots in docs/images and landingpage from sample d
 	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) $(X11) scripts/docs-shots.sh target/debug/kartaro docs/images $(ONLY)
 	@scripts/landing-images.sh
 
-decisions: ## List the new decisions in docs/decisions (one file for each)
+decisions: ## List the decisions with their status and the later decisions that change them
 	@scripts/decisions.sh
 
 landing-images: ## Copy the screenshots of docs/images that the landing page uses

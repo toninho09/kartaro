@@ -41,7 +41,7 @@ All the text that you read stays in your context. Find the place first, then rea
 - Do not read a full file of more than 300 lines. Find the line with `grep -n`, then read that range. This applies to `cat` and `sed` too.
 - Do not print many large files in one command.
 - In `docs/`, read only the file that the `//! Doc:` line names. With no code yet, run `grep -rn '<term>' docs/business-rules docs/gui`, then read only that section. Or read the index of the area.
-- In `docs/decisions/`, each decision is in its own file `<ID>.md`. Find the file with the ID and read only that file.
+- In `docs/decisions/`, each decision is in its own file `<ID>.md`. Run `make decisions | grep '^<ID>'` first: `changed by` names the later decisions, read them too. The current rule is in the owner doc; a decision gives only the reason.
 - For a diff, start with `git diff --stat`, then read one file at a time. A review still reads the full diff.
 - These limits are for text that you do not need. Read more when the change needs it.
 
@@ -72,7 +72,7 @@ The entry points. To find other code, use CodeGraph ("Context budget"). Each mod
 5. Do not decide a business rule yourself. If a task needs a rule that `docs/` does not give, ask the human.
 6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
 7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
-8. When you make a decision, add it to its own file `docs/decisions/<ID>.md` with the date, status, decision, reason and consequence. The ID uses the group prefix and the card number (for example `P-c141`); a second decision of the same group in the same card adds `-2` (for example `P-c141-2`). With no card, the ID uses the date (for example `P-d20261229`). Do not edit the file of another decision. Use `make decisions | grep <term>` to find a decision. When you add open work, update `docs/pending.md`. When you finish it, remove it from there.
+8. When you make a decision, add it to its own file `docs/decisions/<ID>.md` with the date, status, decision, reason and consequence. The ID uses the group prefix and the card number (for example `P-c141`); a second decision of the same group in the same card adds `-2` (for example `P-c141-2`). With no card, the ID uses the date (for example `P-d20261229`). When it changes older decisions, name them in its status: `Accepted (changes P-29, G-52)`. Do not edit the file of another decision. Use `make decisions | grep <term>` to find a decision. When you add open work, update `docs/pending.md`. When you finish it, remove it from there.
 9. When you change behaviour, update its owner doc in the same change (`docs/README.md`, "Which doc to change"). Do not copy the text to other docs. To edit the docs, wait until the code is ready, then: run `make docs-for`, find the sentence with `grep -n`, read only that section, and change only that sentence. When you add or move a doc, update its index and the `//! Doc:` lines. Keep a reference doc below 12 KB and a line below 500 bytes (`make docs-check`).
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.

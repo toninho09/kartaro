@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fails on a broken relative link or anchor in the docs, on a `//! Doc:` line with no file, on a module with
-# no `//! Doc:` line, and on a reference doc or a line of it that is larger than the limit (A-d20261229-2, A-d20261229-3, A-d20261229-4). It does not check the files of docs/decisions, because a
-# decision keeps its original text.
+# no `//! Doc:` line, and on a reference doc or a line of it that is larger than the limit (A-d20261229-2, A-d20261229-3, A-d20261229-4). In docs/decisions it checks
+# only the format (scripts/decisions.sh), because a decision keeps its original text.
 cd "$(dirname "$0")/.." || exit 1
 export LC_ALL=C
 limit=12288
@@ -55,6 +55,9 @@ out=$(
     /^```/ { code = !code }
     !code && !/^>/ && length($0) > limit { print FILENAME ":" FNR ": line larger than " limit " bytes, split it" }
   ' $reference
+
+  # The format of the decisions. A warning does not fail the check.
+  scripts/decisions.sh 2>&1 >/dev/null | grep -v ': missing Consequence$'
 )
 if [ -n "$out" ]; then
   echo "$out"

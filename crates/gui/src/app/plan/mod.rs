@@ -394,7 +394,7 @@ impl KartaroApp {
                         .into_any_element()
                 })
                 .collect();
-        // The change proposals of approved plans wait here too (P-c150).
+        // The change proposals of approved plans wait here too (G-c150).
         for p in &self.approved_plans {
             let Some(change) = self.plan_changes.get(&p.id) else { continue };
             if !self.in_view(&p.project) {

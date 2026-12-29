@@ -910,7 +910,7 @@ impl KartaroApp {
         }
 
         // The main window can change, so these loops look for it each time.
-        // Receive requests from the Unix socket, for example `open api#12` or `focus` (G-47).
+        // Receive requests from the Unix socket, for example `open api#12` or `focus` (M-12).
         let (order_tx, order_rx) = async_channel::unbounded::<crate::socket::Request>();
         crate::socket::listen(order_tx);
         cx.spawn(async move |_, cx| {

@@ -897,7 +897,7 @@ pub fn member_from_env() -> Option<i64> {
     std::env::var("KARTARO_MEMBER").ok()?.parse().ok()
 }
 
-/// Sends `focus` on the GUI socket `path` and reads the reply line (G-47).
+/// Sends `focus` on the GUI socket `path` and reads the reply line (M-12).
 /// `None` when the GUI is closed, the socket is absent or no card dialog is open.
 fn gui_focus_at(path: &std::path::Path) -> Option<String> {
     match gui_client::request(path, "focus") {

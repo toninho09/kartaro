@@ -374,15 +374,15 @@ pub struct KartaroApp {
     guide: guide::GuideState,
     /// The plans of the project of the board (P-38).
     project_plans: Vec<kartaro_core::PlanProgress>,
-    /// The approved plans of all the projects (P-c150). A reload reads them for the proposals.
+    /// The approved plans of all the projects (G-c150). A reload reads them for the proposals.
     approved_plans: Vec<kartaro_core::Plan>,
-    /// The pending change proposal of each approved plan, by plan ID (P-c150).
+    /// The pending change proposal of each approved plan, by plan ID (G-c150).
     plan_changes: std::collections::HashMap<i64, kartaro_core::PlanChange>,
-    /// The last change request of each approved plan, by plan ID (P-c150).
+    /// The last change request of each approved plan, by plan ID (G-c150).
     plan_change_requests: std::collections::HashMap<i64, kartaro_core::PlanChangeRequest>,
-    /// The comment of the last refused proposal of each approved plan, by plan ID (P-c150).
+    /// The comment of the last refused proposal of each approved plan, by plan ID (G-c150).
     plan_change_refusals: std::collections::HashMap<i64, String>,
-    /// The last approval error of each approved plan, by plan ID (P-c150).
+    /// The last approval error of each approved plan, by plan ID (G-c150).
     plan_change_errors: std::collections::HashMap<i64, String>,
     /// The plan whose branch updates from its base branch (P-152).
     plan_updating: Option<i64>,

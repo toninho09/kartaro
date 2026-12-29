@@ -20,7 +20,7 @@ pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
         .join("\n")
 }
 
-/// The reply of `focus` (G-47).
+/// The reply of `focus` (M-12).
 pub fn focus(reference: Option<&str>) -> String {
     match reference {
         Some(r) => format!("the human is looking at {r}"),
