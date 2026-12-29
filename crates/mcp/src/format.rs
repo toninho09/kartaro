@@ -145,7 +145,7 @@ pub const PLAN_CONTEXT: &str = "This is context: do only this task.";
 /// How an agent sends the code of a card whose branch has all the cards of its plan (P-73).
 pub const PLAN_BRANCH: &str = "It has the code of all the tasks: send code with the commits of this task.";
 /// How an agent sends the code of a card of a plan with a shared branch (P-149).
-pub const PLAN_BRANCH_SHARED: &str = "The card starts from it. After approval, the code of the card enters it. Send `code` with `branch` and this branch as `base`. Do not commit on it.";
+pub const PLAN_BRANCH_SHARED: &str = "The card starts from it. After approval, the code of the card enters it. Send `code` with the `branch` of the card. Do not commit on the plan branch.";
 /// What the final review card of a plan checks (P-154).
 pub const PLAN_REVIEW: &str = "The diff is the whole plan. Send the answer with `review_task`.";
 

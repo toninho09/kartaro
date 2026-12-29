@@ -277,7 +277,7 @@ pub struct UpdateArgs {
     /// The content of the attachments of an agent in a sandbox (M-41). Only the relay gives it.
     #[schemars(skip)]
     pub files: Option<Vec<FileArg>>,
-    /// The code for the review: `commits`, or `branch` with `base`, or `none: true`.
+    /// The code for the review: `commits`, or `branch`, or `none: true`.
     pub code: Option<CodeArg>,
     /// The comment IDs of the line notes that you solved.
     pub resolve_notes: Option<Vec<i64>>,
@@ -303,17 +303,17 @@ impl FileArg {
     }
 }
 
-/// The code of a task: give `commits`, or `branch` with `base`, or `none: true`.
+/// The code of a task: give `commits`, or `branch`, or `none: true`.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeArg {
     /// All the SHAs of this task, also those of earlier rounds, and no others. Use it when the branch has other work.
     #[schemars(length(min = 1))]
     pub commits: Option<Vec<String>>,
-    /// A branch with only the work of this task after `base`.
+    /// A branch with only the work of this task after its base.
     #[schemars(length(min = 1))]
     pub branch: Option<String>,
-    /// For example `main`.
+    /// The branch where the work started. Not necessary for the branch that Kartaro made for the task.
     #[schemars(length(min = 1))]
     pub base: Option<String>,
     /// The task has no code (docs, research).
@@ -321,16 +321,17 @@ pub struct CodeArg {
 }
 
 impl CodeArg {
-    /// The spec to read, or `None` for `none: true`. Exactly one form is allowed.
-    pub(super) fn spec(self) -> Result<Option<CodeSpec>, Error> {
+    /// The spec to read, or `None` for `none: true`. Exactly one form is allowed. The second value tells
+    /// the agent that Kartaro used a different base (P-155).
+    pub(super) fn spec(self, svc: &Service, id: &str) -> Result<(Option<CodeSpec>, Option<String>), Error> {
         let none = self.none == Some(true);
         match (self.commits, self.branch, none) {
-            (Some(commits), None, false) if self.base.is_none() => Ok(Some(CodeSpec::Commits(commits))),
-            (None, Some(branch), false) => match self.base {
-                Some(base) => Ok(Some(CodeSpec::Branch { branch, base })),
-                None => Err(Error::Invalid("code with a branch needs base, for example main".into())),
-            },
-            (None, None, true) if self.base.is_none() => Ok(None),
+            (Some(commits), None, false) if self.base.is_none() => Ok((Some(CodeSpec::Commits(commits)), None)),
+            (None, Some(branch), false) => {
+                let (spec, notice) = svc.branch_code(id, branch, self.base)?;
+                Ok((Some(spec), notice))
+            }
+            (None, None, true) if self.base.is_none() => Ok((None, None)),
             _ => Err(Error::Invalid("give code as commits, or branch and base, or none: true".into())),
         }
     }

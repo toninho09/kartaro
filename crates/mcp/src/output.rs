@@ -192,11 +192,23 @@ pub struct TasksOut {
 #[derive(Serialize, JsonSchema)]
 pub struct TaskReply {
     pub task: TaskOut,
+    /// What Kartaro changed in the call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub message: Option<String>,
 }
 
 impl TaskReply {
     pub fn reply(text: String, t: &Task) -> Reply<Self> {
-        Reply::new(text, TaskReply { task: t.into() })
+        Self::with_message(text, t, None)
+    }
+
+    /// The reply with one more line: what Kartaro changed in the call.
+    pub fn with_message(mut text: String, t: &Task, message: Option<String>) -> Reply<Self> {
+        if let Some(message) = &message {
+            text += &format!("\n{message}");
+        }
+        Reply::new(text, TaskReply { task: t.into(), message })
     }
 }
 
@@ -652,11 +664,22 @@ impl From<ReviewHistory> for ReviewHistoryOut {
     }
 }
 
+#[derive(Serialize, JsonSchema)]
+pub struct BranchOut {
+    pub name: String,
+    /// The branch where the work started.
+    pub base: String,
+}
+
 #[derive(Default, Serialize, JsonSchema)]
 pub struct DetailOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "TaskFull")]
     pub task: Option<TaskFull>,
+    /// The branch that Kartaro made for the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "BranchOut")]
+    pub branch: Option<BranchOut>,
     /// The memory of the project, with the first task of each project.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "MemoryOut")]

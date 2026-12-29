@@ -23,8 +23,8 @@ use kartaro_core::{
 };
 use kartaro_core::{gui_client, journal};
 use output::{
-    ChatOut, DecisionOut, DetailOut, FocusOut, MemoryOut, MyMemoryOut, NoteSent, PlanOut, PlanSent, PlanStarted,
-    ProjectOut, ProjectsOut, Reply, TaskDone, TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
+    BranchOut, ChatOut, DecisionOut, DetailOut, FocusOut, MemoryOut, MyMemoryOut, NoteSent, PlanOut, PlanSent,
+    PlanStarted, ProjectOut, ProjectsOut, Reply, TaskDone, TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
 };
 use rmcp::handler::server::common::schema_for_output;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -262,7 +262,11 @@ impl KartaroMcp {
     /// project (P-43).
     fn detail(&self, svc: &Service, reference: &str) -> Result<Reply<DetailOut>, Error> {
         let d = svc.task_detail(reference)?;
+        let branch = svc.card_branch(reference)?;
         let mut text = format::task_detail(&d);
+        if let Some((name, base)) = &branch {
+            text += &format!("\n\nbranch: {name} (base {base})");
+        }
         let mut memory = None;
         let mut seen = self.remembered.lock().unwrap_or_else(|p| p.into_inner());
         if !seen.contains(&d.task.project_id) {
@@ -278,7 +282,16 @@ impl KartaroMcp {
             text += &format!("\n\n{}", format::review_history(&d.task.project, history));
         }
         let review_history = history.map(Into::into);
-        Ok(Reply::new(text, DetailOut { task: Some(TaskFull::from(&d)), memory, review_history, message: None }))
+        Ok(Reply::new(
+            text,
+            DetailOut {
+                task: Some(TaskFull::from(&d)),
+                branch: branch.map(|(name, base)| BranchOut { name, base }),
+                memory,
+                review_history,
+                message: None,
+            },
+        ))
     }
 
     /// Waits for the human answer on a separate connection, so the wait does not block other tools.
@@ -568,10 +581,12 @@ impl KartaroMcp {
             check: None,
         };
         // The service lock does not wait for git: read the code before the lock.
-        let code = match args.code.map(CodeArg::spec).transpose().map_err(err)? {
+        let mut notice = None;
+        let code = match args.code.map(|code| self.with(|svc| code.spec(svc, &args.id))).transpose()? {
             None => None,
-            Some(None) => Some(CodeChange::None),
-            Some(Some(spec)) => {
+            Some((None, _)) => Some(CodeChange::None),
+            Some((Some(spec), other_base)) => {
+                notice = other_base;
                 let dir = self.cwd.clone();
                 let last = self.with(|svc| svc.last_round_range(&args.id))?;
                 let read = move || {
@@ -626,7 +641,7 @@ impl KartaroMcp {
         self.with(|svc| {
             // The change and the files go in one transaction. A bad change changes nothing.
             let task = svc.update_task_with_files(&actor, &args.id, up, &files)?;
-            Ok(TaskReply::reply(format::task_line(&task), &task))
+            Ok(TaskReply::with_message(format::task_line(&task), &task, notice))
         })
     }
 
@@ -836,7 +851,7 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
 }
 
 /// What the client tells the model about the server.
-const INSTRUCTIONS: &str = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or a branch with its base, or none: true when there is no code. Each new code replaces the one that the task shows: always send all the commits of the task, also those of earlier rounds (after a rebase or amend, their new SHAs), never only the new ones. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.";
+const INSTRUCTIONS: &str = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or the branch of the task, or none: true when there is no code. Each new code replaces the one that the task shows: always send all the commits of the task, also those of earlier rounds (after a rebase or amend, their new SHAs), never only the new ones. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.";
 const CHAT_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. When you need an answer from them to continue, call ask_in_chat, and do not end your turn with a question.";
 /// The agent gets `propose_plan` from the MCP server in its own settings.
 const NO_PROPOSE_PLAN: &str =

@@ -481,3 +481,4 @@ Status: **Accepted**, **Changed** (replaced by a later decision), **Open** (wait
 | P-150 | 2026-12-28 | Accepted | "Run agent" warns when the worktree can miss the code of a dependency, and starts. |
 | P-151 | 2026-12-28 | Accepted | "Start over" of an author run selects the agent, its options, its mode and its member again, as a new run. A review run keeps them. |
 | P-152 | 2026-12-28 | Accepted | A plan with many agents has one branch. Each card starts at the branch of the plan. |
+| P-155 | 2026-12-29 | Accepted | Kartaro gives the base of the branch of a card. It replaces another base from the agent and tells the agent. |

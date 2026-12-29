@@ -378,9 +378,9 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             out!("{}", kartaro_mcp::task_line(&t));
         }
         Cmd::Code { id, commits, branch, base } => {
-            let spec = match (branch, base) {
-                (Some(branch), Some(base)) => CodeSpec::Branch { branch, base },
-                _ => CodeSpec::Commits(commits),
+            let (spec, notice) = match branch {
+                Some(branch) => svc.branch_code(&id, branch, base)?,
+                None => (CodeSpec::Commits(commits), None),
             };
             let dir = std::env::current_dir()?;
             let mut snap = repo::snapshot(&dir, &spec)?;
@@ -388,6 +388,9 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             let up = TaskUpdate { code: Some(CodeChange::Round(snap)), ..Default::default() };
             let t = svc.update_task(&Actor::Human, &id, up)?;
             out!("{}", kartaro_mcp::task_line(&t));
+            if let Some(notice) = notice {
+                out!("{notice}");
+            }
         }
         Cmd::Comment { id, text } => {
             let body = if text == "-" {

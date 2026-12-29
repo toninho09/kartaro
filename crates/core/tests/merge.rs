@@ -1128,6 +1128,8 @@ fn a_shared_plan_waits_for_its_cards_its_agents_and_its_code() {
     assert_eq!(progress.branch.as_deref(), Some(plan_branch.as_str()));
     assert_eq!(progress.merge_blocked, e);
     assert_eq!(s.shared_plan_branch_of("api#1").unwrap().as_deref(), Some(plan_branch.as_str()));
+    // The base of the code of a card is the branch of the plan (P-155).
+    assert_eq!(s.code_base("api#1", &branch_of("api#1")).unwrap().as_deref(), Some(plan_branch.as_str()));
     // A round sent as commits has no branch. The worktree of the card gives the branch.
     s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
     let sha = merge::branch_commit(&repo_path, &branch_of("api#1")).unwrap();

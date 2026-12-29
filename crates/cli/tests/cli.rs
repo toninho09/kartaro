@@ -267,12 +267,21 @@ fn code_sends_a_round_from_the_current_repo() {
         .collect();
     assert_eq!(files.iter().filter(|f| f.ends_with(".png")).count(), 2, "{files:?}");
     // A branch needs a base.
-    assert!(home.error(&["code", "api#1", "--branch", "feat"]).contains("--base"));
+    assert!(home.error(&["code", "api#1", "--branch", "feat"]).contains("needs base"));
     // A list of commits has no base.
     assert!(home.error(&["code", "api#1", "--commits", &sha, "--base", "main"]).contains("--base"));
     // The repository of the current folder must have the commits.
     let err = home.run_in(Some(&home.dir), &["code", "api#1", "--commits", &sha]);
     assert!(text(&err.stderr).contains("not a git repository"), "{}", text(&err.stderr));
+    // The branch of the card needs no base. Another base gives a notice (P-155).
+    home.ok_in(&repo, &["project", "add", "web"]);
+    home.ok(&["add", "Fix logout", "-p", "web"]);
+    git(&["checkout", "-q", "-b", "kartaro/web-1"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "Third"]);
+    git(&["checkout", "-q", "feat"]);
+    assert_eq!(home.ok_in(&repo, &["code", "web#1", "--branch", "kartaro/web-1"]), "web#1 [todo] Fix logout");
+    let out = home.ok_in(&repo, &["code", "web#1", "--branch", "kartaro/web-1", "--base", "main"]);
+    assert!(out.contains("base: feat (not main)"), "{out}");
 }
 
 #[test]

@@ -929,6 +929,34 @@ async fn update_task_sends_code_for_review() {
     assert_eq!(round["file_count"], 1);
     assert_eq!(round["commit_count"], 1);
 
+    // Kartaro gives the base of the branch of a card. The base of the agent does not count (P-155).
+    git(&repo, &["checkout", "-q", "-b", "feat", "main"]);
+    std::fs::write(repo.join("other.txt"), "other\n").unwrap();
+    git(&repo, &["add", "other.txt"]);
+    git(&repo, &["commit", "-q", "-m", "Other work"]);
+    let task = svc.create_task(&Actor::Human, "api", NewTask { title: "Base".into(), ..Default::default() }).unwrap();
+    let id = task.reference.as_str();
+    let branch = format!("kartaro/api-{}", task.number);
+    let trees = db.parent().unwrap().join("trees");
+    let (folder, _) = kartaro_core::worktree::ensure(&repo, &trees, &format!("api-{}", task.number), "").unwrap();
+    std::fs::write(folder.join("own.txt"), "own\n").unwrap();
+    git(&folder, &["add", "own.txt"]);
+    git(&folder, &["commit", "-q", "-m", "Own work"]);
+    git(&repo, &["checkout", "-q", "main"]);
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": id})).await;
+    assert!(out.contains(&format!("\nbranch: {branch} (base feat)")), "{out}");
+    assert_eq!(data["branch"], json!({"name": branch, "base": "feat"}));
+    let code = json!({"branch": branch, "base": "main"});
+    let (e, out, data) = call_full(&client, "update_task", json!({"id": id, "code": code})).await;
+    assert!(!e && out.ends_with("\nbase: feat (not main)"), "{out}");
+    assert_eq!(data["message"], "base: feat (not main)");
+    let (e, out, data) = call_full(&client, "update_task", json!({"id": id, "code": {"branch": branch}})).await;
+    assert!(!e && !out.contains("base:") && data.get("message").is_none(), "{out}");
+    let (_, _, data) = call_full(&client, "get_task", json!({"id": id})).await;
+    for round in data["task"]["code"].as_array().unwrap() {
+        assert_eq!((&round["base"], &round["file_count"]), (&json!("feat"), &json!(1)), "{round}");
+    }
+
     // A line note on many lines shows each quoted line, then the body.
     let round_id = svc.task_detail("api#1").unwrap().rounds[0].id;
     let at = LineRef {
@@ -1228,7 +1256,7 @@ async fn propose_plan_sends_a_draft() {
     let (_, out, data) = call_full(&client, "get_task", json!({"id": shared_card.reference})).await;
     let branch = format!("kartaro/api-plan{}", shared.id);
     assert!(
-        out.contains(&format!("\nplan branch: {branch}. The card starts from it. After approval, the code of the card enters it. Send `code` with `branch` and this branch as `base`. Do not commit on it.")),
+        out.contains(&format!("\nplan branch: {branch}. The card starts from it. After approval, the code of the card enters it. Send `code` with the `branch` of the card. Do not commit on the plan branch.")),
         "{out}"
     );
     assert!(!out.contains("It has the code of all the tasks"), "{out}");
@@ -1237,8 +1265,8 @@ async fn propose_plan_sends_a_draft() {
     let message = data["task"]["plan"]["message"].as_str().unwrap();
     assert!(
         message.contains("The card starts from it")
-            && message.contains("Send `code` with `branch` and this branch as `base`")
-            && message.contains("Do not commit on it"),
+            && message.contains("Send `code` with the `branch` of the card")
+            && message.contains("Do not commit on the plan branch"),
         "{message}"
     );
     assert!(!message.contains("the commits of this task"), "{message}");

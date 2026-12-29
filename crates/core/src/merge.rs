@@ -326,7 +326,12 @@ pub(crate) fn apply(repo: &Path, p: &Prepared) -> Result<(), Error> {
 
 /// Deletes a merged branch, only when it is still at `commit` and no folder has it open.
 pub fn delete_branch(repo: &Path, branch: &str, commit: &str) -> bool {
-    open_in(repo, branch).is_none() && git(repo, &["update-ref", "-d", &local(branch), commit]).is_some()
+    let deleted = open_in(repo, branch).is_none() && git(repo, &["update-ref", "-d", &local(branch), commit]).is_some();
+    if deleted {
+        // `update-ref` keeps the config of the branch.
+        let _ = git(repo, &["config", "--local", "--unset-all", &crate::worktree::base_key(branch)]);
+    }
+    deleted
 }
 
 /// The comment for the agent when a branch has a conflict. `owner` is `this card` or `the plan`.

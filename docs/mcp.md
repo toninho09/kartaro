@@ -102,12 +102,14 @@ api#2 answered by human:
 `update_task` takes `code` in one of three forms (M-21):
 
 - `{"commits": ["a1b2c3d", ...]}`: only these commits, also when the branch has other work.
-- `{"branch": "feat/x", "base": "main"}`: the commits of `branch` after its merge base with `base`. `base` is required.
+- `{"branch": "feat/x", "base": "main"}`: the commits of `branch` after its merge base with `base`. For the branch that Kartaro made for the card (`kartaro/<key>-<number>`), `base` is not necessary: Kartaro knows it (P-155). If the agent sends another base, Kartaro uses its own base and the reply has the line `base: feat/y (not main)` (`message` in the structured content). For other branches, `base` is required.
 - `{"none": true}`: the task has no code (docs, research).
 
-For a card of a plan with a shared branch (P-149), send the branch of the card as `branch` and the plan branch as `base`. The round shows only the changes of the card.
+`next_task` and `get_task` show the branch of the card and its base when the branch exists: `branch: kartaro/api-12 (base feat/y)`, and `branch` in the structured content. A card of a plan with one agent does not show it.
 
-The MCP server runs `git` in its folder before it takes the service lock. A round saves a snapshot of the patch: at most 2 MB. Binary files, files with more than 5,000 changed lines and lock files keep only their counts. A round also saves a copy of each image of the commits, the new version only: 5 MB for one image, 20 MB for one round (M-22). Errors: `<dir> is not a git repository`, `unknown commit <sha>`, `<branch> has no commits after <base>`, `code with a branch needs base, for example main`, `give code as commits, or branch and base, or none: true`.
+For a card of a plan with a shared branch (P-149), send the branch of the card as `branch`. Its base is the plan branch. The round shows only the changes of the card.
+
+The MCP server runs `git` in its folder before it takes the service lock. A round saves a snapshot of the patch: at most 2 MB. Binary files, files with more than 5,000 changed lines and lock files keep only their counts. A round also saves a copy of each image of the commits, the new version only: 5 MB for one image, 20 MB for one round (M-22). Errors: `<dir> is not a git repository`, `unknown commit <sha>`, `<branch> has no commits after <base>`, `code with a branch needs base: the branch where the work started`, `give code as commits, or branch and base, or none: true`.
 
 In a project linked to a repo, a move to `review` without a new round gives `<id> needs code: send code with commits, or branch and base, or none: true`. Send `code` in the same call as `status: review`, or before it.
 

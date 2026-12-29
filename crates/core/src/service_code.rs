@@ -1,6 +1,8 @@
 //! The code rounds of the tasks and the line notes.
 
+use super::service_workflow::same_agent_plan;
 use super::*;
+use crate::{CodeSpec, merge, worktree};
 
 /// Resolves or opens a line note again (P-58). The caller checks the owner.
 pub(super) fn set_resolved(
@@ -189,6 +191,63 @@ impl Service {
             Ok(r.get::<_, Option<String>>(0)?.zip(r.get(1)?))
         });
         Ok(row.optional()?.flatten())
+    }
+
+    /// The base of `branch`, when it is the branch that Kartaro makes for the card (P-155). The first
+    /// that exists: the branch of the plan, the saved base, the base branch of the project, the open
+    /// branch of the repository. `None`: another branch, or no base exists.
+    pub fn code_base(&self, reference: &str, branch: &str) -> Result<Option<String>, Error> {
+        if branch != worktree::branch(&self.card_worktree(reference)?) {
+            return Ok(None);
+        }
+        let task = find_task(&self.conn, reference)?;
+        let Some(repo) = self.repo_path(&task.project)? else { return Ok(None) };
+        let bases = [
+            self.shared_plan(task.id)?.map(|plan| worktree::branch(&plan)),
+            worktree::saved_base(&repo, branch),
+            Some(self.workflow(&task.project)?.base_branch),
+            merge::current_branch(&repo),
+        ];
+        Ok(bases
+            .into_iter()
+            .flatten()
+            .find(|base| !base.is_empty() && base != branch && merge::branch_commit(&repo, base).is_some()))
+    }
+
+    /// The code to read for `branch`. The base of Kartaro replaces the base `sent` (P-155). The second
+    /// value tells the sender about a different base.
+    pub fn branch_code(
+        &self,
+        reference: &str,
+        branch: String,
+        sent: Option<String>,
+    ) -> Result<(CodeSpec, Option<String>), Error> {
+        let branch = branch.trim().to_string();
+        let sent = sent.map(|base| base.trim().to_string());
+        let known = self.code_base(reference, &branch)?;
+        let notice = match (&known, &sent) {
+            (Some(known), Some(sent)) if known != sent => Some(format!("base: {known} (not {sent})")),
+            _ => None,
+        };
+        let base = known
+            .or(sent)
+            .ok_or_else(|| Error::Invalid("code with a branch needs base: the branch where the work started".into()))?;
+        Ok((CodeSpec::Branch { branch, base }, notice))
+    }
+
+    /// The branch that Kartaro made for the card, and its base (P-155). `None`: no such branch, or the
+    /// branch has the work of a whole plan.
+    pub fn card_branch(&self, reference: &str) -> Result<Option<(String, String)>, Error> {
+        let task = find_task(&self.conn, reference)?;
+        if task.plan_review || same_agent_plan(&self.conn, task.id)?.is_some() {
+            return Ok(None);
+        }
+        let branch = worktree::branch(&self.card_worktree(reference)?);
+        let Some(repo) = self.repo_path(&task.project)? else { return Ok(None) };
+        if merge::branch_commit(&repo, &branch).is_none() {
+            return Ok(None);
+        }
+        Ok(self.code_base(reference, &branch)?.map(|base| (branch, base)))
     }
 
     /// Marks a line note as resolved, or opens it again (P-58). An agent resolves the notes of the

@@ -1480,6 +1480,56 @@ fn a_worktree_uses_the_branch_that_exists() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The base of the branch of a card comes from Kartaro (P-155).
+#[test]
+fn the_code_of_a_card_has_the_base_of_its_branch() {
+    let dir = temp("code-base");
+    let repo = repo_in(&dir);
+    let trees = dir.join("trees");
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    let card = add(&mut s, "a").reference;
+    let own = "kartaro/api-1";
+    // No folder of the repository.
+    assert_eq!(s.code_base(&card, own).unwrap(), None);
+    assert_eq!(s.card_branch(&card).unwrap(), None);
+    s.link_repo("api", &format!("path:{}", repo.display()), Some(&repo)).unwrap();
+    assert_eq!(s.card_branch(&card).unwrap(), None);
+
+    // The open branch is the base, also after the human opens another branch.
+    git(&repo, &["checkout", "-q", "-b", "feat"]);
+    worktree::ensure(&repo, &trees, "api-1", "").unwrap();
+    git(&repo, &["checkout", "-q", "main"]);
+    assert_eq!(s.code_base(&card, own).unwrap().as_deref(), Some("feat"));
+    assert_eq!(s.card_branch(&card).unwrap(), Some((own.into(), "feat".into())));
+    assert_eq!(s.code_base(&card, "feat").unwrap(), None);
+    assert!(s.branch_code(&card, "feat".into(), None).unwrap_err().to_string().contains("needs base"));
+    let (_, notice) = s.branch_code(&card, own.into(), Some("main".into())).unwrap();
+    assert_eq!(notice.as_deref(), Some("base: feat (not main)"));
+    assert_eq!(s.branch_code(&card, own.into(), Some("feat".into())).unwrap().1, None);
+
+    // The saved base is gone: the base branch of the project, then the open branch.
+    git(&repo, &["branch", "-q", "dev"]);
+    git(&repo, &["branch", "-q", "-D", "feat"]);
+    assert_eq!(s.code_base(&card, own).unwrap().as_deref(), Some("main"));
+    s.set_workflow(&Actor::Human, "api", Workflow { base_branch: "dev".into(), ..Default::default() }).unwrap();
+    assert_eq!(s.code_base(&card, own).unwrap().as_deref(), Some("dev"));
+
+    // A new branch with the same name has its own base. The deletion removes the saved base.
+    worktree::remove(&trees.join("api-1")).unwrap();
+    assert!(kartaro_core::merge::delete_branch(&repo, own, &head(&repo, own)));
+    let config = || std::fs::read_to_string(repo.join(".git/config")).unwrap().to_lowercase();
+    assert!(!config().contains("kartarobase"), "{}", config());
+    worktree::ensure(&repo, &trees, "api-1", "main").unwrap();
+    assert_eq!(s.code_base(&card, own).unwrap().as_deref(), Some("main"));
+
+    // A detached HEAD has no name to save.
+    git(&repo, &["checkout", "-q", "--detach"]);
+    worktree::ensure(&repo, &trees, "api-9", "").unwrap();
+    assert!(!config().contains("api-9"), "{}", config());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn the_end_of_an_old_process_does_not_change_a_new_start() {
     let mut s = setup(all_on());
