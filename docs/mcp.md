@@ -270,6 +270,12 @@ When the plan has a shared branch (P-152), the line `plan branch` gives the dest
 
 The final review card of a plan (P-154) has `plan_review: true`. Its text says that the diff is the whole plan. The answer uses `review_task`.
 
+`get_task` and `next_task` show a `finished dependencies:` block for direct `waits_on` cards in `done` or `archived` (P-c144). Reviewers see the same block. Open dependencies stay in `waits_on` as references only.
+
+Each result gives the reference, title, and last comment from the owner agent, if there is one. Review comments, questions and Kartaro comments do not count. The reply cuts a comment at 1 KiB and marks the cut. It lists up to 10 commits from the last code round, with short SHAs and subjects. It shows the number of commits it does not list.
+
+The structured content has `task.dependency_results`. Each result has `id`, `title`, optional `comment` and `comment_cut`, and `commits` when there are commits. Each commit has `sha` and `subject`. `commits_more` gives the number of commits not listed, when greater than zero.
+
 The task of a plan with one branch:
 
 ```
@@ -283,6 +289,13 @@ plan decisions: - Use Stripe PaymentIntents. We do not use Checkout Sessions, be
 - The idempotency key is the order ID.
 - Webhooks are the only source of the final status. The client polls only to show progress.
 blocks: checkout#11 (backlog)
+
+finished dependencies:
+- checkout#3 Add the intents table
+  Author comment: The table has a unique index on the idempotency key.
+  a12b345 Add the intents table
+- checkout#4 Add the intents endpoint
+  b23c456 Add the intents endpoint
 
 steps:
 - [x] Test the happy path

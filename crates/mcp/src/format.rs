@@ -1,9 +1,9 @@
 //! Compact text replies for agents.
 
 use kartaro_core::{
-    Answer, ChangesSince, CodeRound, Comment, CommentKind, Draft, MAX_CHANGES_BYTES, Member, MemberNote, Note, Plan,
-    PlanContext, ReviewHistory, Status, TalkAnswer, Task, TaskDetail, Workflow, age, lease_expired, memory_text, now,
-    size_text,
+    Answer, ChangesSince, CodeRound, Comment, CommentKind, DependencyResult, Draft, MAX_CHANGES_BYTES, Member,
+    MemberNote, Note, Plan, PlanContext, ReviewHistory, Status, TalkAnswer, Task, TaskDetail, Workflow, age,
+    lease_expired, memory_text, now, size_text,
 };
 use std::fmt::Write;
 
@@ -202,7 +202,7 @@ pub fn no_signal(d: &TaskDetail, now: i64) -> Option<(&str, i64)> {
 /// What an agent must know about a pull request (P-92).
 pub const REQUEST: &str = "The human pushes: do not push.";
 
-pub fn task_detail(d: &TaskDetail) -> String {
+pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String {
     let now = now();
     let mut s = task_line(&d.task);
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
@@ -264,6 +264,24 @@ pub fn task_detail(d: &TaskDetail) -> String {
     }
     if !d.task.description.trim().is_empty() {
         let _ = write!(s, "\n\n{}", d.task.description.trim());
+    }
+    if !dependencies.is_empty() {
+        s.push_str("\n\nfinished dependencies:");
+        for dep in dependencies {
+            let _ = write!(s, "\n- {} {}", dep.reference, dep.title);
+            if let Some(comment) = &dep.comment {
+                let _ = write!(s, "\n  Author comment: {comment}");
+                if dep.comment_cut {
+                    s.push_str("… (comment cut)");
+                }
+            }
+            for (sha, subject) in &dep.commits {
+                let _ = write!(s, "\n  {sha} {subject}");
+            }
+            if dep.commits_more > 0 {
+                let _ = write!(s, "\n  … {} more commits", dep.commits_more);
+            }
+        }
     }
     if !d.attachments.is_empty() {
         s.push_str("\n\nfiles:");
