@@ -139,13 +139,15 @@ impl KartaroApp {
         let waits = (!p.plan.archived && !p.finished()).then(|| self.plan_waits_menu(&p.plan, cx));
         let workflow = self.current_workflow.as_ref().filter(|(key, _)| key == &p.plan.project).map(|(_, wf)| wf);
         let can_edit_reviewers = workflow.is_some_and(|wf| wf.concurrency == Concurrency::Worktree)
+            && p.plan.shared_branch
             && !p.plan.same_agent
             && !p.plan.archived
             && !p.finished();
+        let review_card = p.review_card.as_ref().filter(|card| card.status != Status::Archived);
         let show_review = !p.plan.same_agent
             && (can_edit_reviewers
                 || p.plan.shared_branch
-                || p.review_card.is_some()
+                || review_card.is_some()
                 || p.review != PlanReviewState::NoReview);
         let review = show_review.then(|| {
             let waiting = matches!(p.review, PlanReviewState::ChangesRequested | PlanReviewState::Failed);
@@ -156,9 +158,7 @@ impl KartaroApp {
                     .text_color(color)
                     .child(review_text(p.review, p.review_card.as_ref().map(|t| t.status))),
             );
-            if p.review != PlanReviewState::NoReview
-                && let Some(card) = &p.review_card
-            {
+            if let Some(card) = review_card {
                 let reference = card.reference.clone();
                 let title = card.title.clone();
                 row = row.child(

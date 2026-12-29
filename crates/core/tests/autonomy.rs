@@ -867,6 +867,9 @@ fn the_plan_reviews_its_whole_code_before_the_merge() {
     let card = b.s.task("api#2").unwrap();
     assert_eq!(card.title, "Review the plan");
     assert!(card.plan_review && card.status == Status::Review);
+    assert_eq!(b.s.shared_plan_branch_of(&card.reference).unwrap(), None);
+    let err = b.s.queue_plan_card(&Actor::Human, &card.reference, "abc").unwrap_err().to_string();
+    assert!(err.contains("not a card of a plan with one branch"), "{err}");
     let run = {
         b.tick();
         let runs = b.s.active_runs().unwrap();

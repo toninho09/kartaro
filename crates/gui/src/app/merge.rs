@@ -111,6 +111,8 @@ pub(super) struct MergeForm {
     seq: u64,
     /// The state of the final review of the plan (P-154).
     plan_review: Option<PlanReviewState>,
+    /// `true` when the plan has a final review: one shared branch and many agents.
+    plan_final_review: bool,
 }
 
 /// A button with a menu. Each option has a label and a value.
@@ -204,6 +206,9 @@ impl KartaroApp {
     /// Returns `true` when the card is of such a plan and is in review with a branch.
     pub(super) fn queue_plan_card(&mut self, reference: &str, cx: &mut Context<Self>) -> bool {
         let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return false };
+        if task.plan_review {
+            return false;
+        }
         let plan = match self.svc.shared_plan_branch_of(reference) {
             Ok(Some(plan)) => plan,
             Ok(None) => return false,
@@ -273,9 +278,14 @@ impl KartaroApp {
         let checks = checks_of(&self.svc, of, &reference)
             .or_log("read.check_for_merge")
             .is_some_and(|(check, _)| check.is_some());
-        let plan_review = match of {
-            MergeOf::Plan(id) => self.svc.plan_review_state(id).or_log("read.plan_review_state"),
-            MergeOf::Card(_) => None,
+        let (plan_review, plan_final_review) = match of {
+            MergeOf::Plan(id) => {
+                let review = self.svc.plan_review_state(id).or_log("read.plan_review_state");
+                let final_review =
+                    self.svc.plan(id).or_log("read.plan").is_some_and(|plan| plan.shared_branch && !plan.same_agent);
+                (review, final_review)
+            }
+            MergeOf::Card(_) => (None, false),
         };
         let message = merge::message(&title, &reference);
         let message = cx.new(|cx| InputState::new(window, cx).default_value(message));
@@ -321,6 +331,7 @@ impl KartaroApp {
             busy: false,
             seq: 0,
             plan_review,
+            plan_final_review,
         });
         let work = cx.background_executor().spawn(async move {
             let (repo, card) = read;
@@ -609,13 +620,14 @@ impl KartaroApp {
         let mut ready = false;
         let mut conflict = false;
         let is_plan = matches!(form.target_of, MergeOf::Plan(_));
-        let review_warning = (is_plan && form.plan_review != Some(PlanReviewState::Approved)).then(|| {
-            line(
-                IconName::TriangleAlert.into(),
-                theme::question_color(),
-                "The final review of the plan is not approved. You can continue anyway.".into(),
-            )
-        });
+        let review_warning = (is_plan && form.plan_final_review && form.plan_review != Some(PlanReviewState::Approved))
+            .then(|| {
+                line(
+                    IconName::TriangleAlert.into(),
+                    theme::question_color(),
+                    "The final review of the plan is not approved. You can continue anyway.".into(),
+                )
+            });
         let next = match (is_plan, form.changes_rule) {
             (false, true) => "The card can go back to Todo, and the workflow starts the agent.",
             (false, false) => "The card can go back to Todo, but the stage \"Changes\" is off: no agent starts.",

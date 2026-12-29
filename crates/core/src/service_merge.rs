@@ -110,7 +110,7 @@ pub(super) fn plan_branch(conn: &Connection, plan_id: i64) -> Result<Option<Card
 /// The branch of the plan of a card whose plan shares one branch (P-152). `None`: not such a plan.
 pub(super) fn shared_plan_branch(conn: &Connection, task_id: i64) -> Result<Option<String>, Error> {
     let sql = "SELECT p.key || '-plan' || l.id FROM tasks t JOIN plans l ON l.id = t.plan_id \
-               JOIN projects p ON p.id = l.project_id WHERE t.id = ?1 AND l.shared_branch = 1";
+               JOIN projects p ON p.id = l.project_id WHERE t.id = ?1 AND l.shared_branch = 1 AND t.plan_review = 0";
     let name: Option<String> = conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()?;
     Ok(name.map(|name| crate::worktree::branch(&name)))
 }
