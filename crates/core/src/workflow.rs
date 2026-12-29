@@ -668,6 +668,9 @@ pub struct Run {
     pub reviewer: i64,
     /// The review round of the stay `entry` (P-123). More than 0: the human sent the card to the reviewers.
     pub round: i64,
+    /// The ID of the code round that the reviewer read last, 0 = none. A review run gets it with its
+    /// verdict (P-c141).
+    pub code_round: i64,
     /// The agent with the defaults of the start. A later change of the defaults does not change it.
     #[serde(flatten)]
     pub choice: AgentChoice,
@@ -859,6 +862,7 @@ mod tests {
             entry: 0,
             reviewer: 0,
             round: 0,
+            code_round: 0,
             choice: AgentChoice::default(),
             mode: RunMode::Kartaro,
             prompt: String::new(),

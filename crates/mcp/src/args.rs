@@ -131,6 +131,16 @@ pub struct IdArg {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct DetailArgs {
+    /// The task reference, for example `api#12`. The argument name is `id`.
+    #[serde(alias = "task")]
+    pub id: String,
+    /// Your run number.
+    pub run: Option<i64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct LogArgs {
     #[serde(alias = "task")]
     pub id: String,

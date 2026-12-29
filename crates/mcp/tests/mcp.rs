@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use kartaro_core::{
     Actor, AgentChoice, Answer, CardReviewers, CodeChange, CodeFile, CodeSnapshot, LineNote, LineRef, MemberDraft,
-    NewTask, Rule, Service, Side, Status, Step, TaskUpdate, Workflow,
+    NewTask, Rule, Service, Side, Status, Step, TaskUpdate, Verdict, Workflow,
 };
 use kartaro_mcp::{Chat, KartaroMcp};
 use rmcp::ServiceExt;
@@ -1211,6 +1211,103 @@ async fn review_points_save_severity_and_get_task_shows_state() {
     assert_eq!(
         (&note["on"]["severity"], &note["on"]["state"], &note["on"]["resolved_by"]),
         (&json!("major"), &json!("resolved"), &json!("claude"))
+    );
+}
+
+/// A code round with the changes `since` the round before it. `range` is the first and the last commit.
+fn round(since: Option<&str>, range: Option<(&str, &str)>) -> CodeChange {
+    CodeChange::Round(CodeSnapshot {
+        branch: Some("fix".into()),
+        base: Some("main".into()),
+        commits: Vec::new(),
+        files: Vec::new(),
+        patch: Some("diff --git a/a.rs b/a.rs\n".into()),
+        images: Vec::new(),
+        range: range.map(|(a, b)| (a.to_string(), b.to_string())),
+        since: since.map(Into::into),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_task_gives_the_changes_since_the_last_review() {
+    let db = temp_db("changes-since");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let (author, reviewer) = (Actor::Agent("claude".into()), Actor::Agent("reviewer".into()));
+    let task = svc.create_task(&Actor::Human, "api", NewTask { title: "Fix".into(), ..Default::default() }).unwrap();
+    let r = &task.reference;
+    svc.update_task(&author, r, TaskUpdate { status: Some(Status::Doing), ..Default::default() }).unwrap();
+    // The author sends a new code round to review. Returns the number of the review run.
+    let send = |svc: &mut Service, code: CodeChange| -> i64 {
+        svc.update_task(&author, r, TaskUpdate { status: Some(Status::Doing), ..Default::default() }).unwrap();
+        let up = TaskUpdate { status: Some(Status::Review), code: Some(code), ..Default::default() };
+        svc.update_task(&author, r, up).unwrap();
+        let candidate = svc.run_candidates("api").unwrap().remove(0);
+        svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap().id
+    };
+    // The reviewer gives the verdict and its process ends.
+    let verdict = |svc: &mut Service, run: i64| {
+        svc.review_task(&reviewer, r, Verdict::Changes, "wrong", Some(run), &[]).unwrap();
+        svc.end_run(run, "exit 0").unwrap();
+    };
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // The first review of the reviewer has no changes to show.
+    let run = send(&mut svc, round(None, Some(("f1", "t1"))));
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
+    assert!(!e && !out.contains("changes since"), "{out}");
+    assert!(data["changes_since"].is_null(), "{data}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#1", "run": run + 100})).await;
+    assert!(e && out.contains(&format!("the run {} is not a run of api#1", run + 100)), "{out}");
+    verdict(&mut svc, run);
+
+    // The second review of the same reviewer shows only the changes since round 1.
+    let run = send(&mut svc, round(Some("diff of round 2\n"), Some(("f1", "t2"))));
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("changes since round 1: round 2, 16 bytes\ndiff of round 2\n"), "{out}");
+    assert_eq!(
+        data["changes_since"],
+        json!({"base_round": 1, "last_round": 2, "text": "diff of round 2\n", "bytes": 16, "limit": 32768, "too_large": false})
+    );
+    // Without `run`, the reply has no changes.
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
+    assert!(!out.contains("changes since") && data["changes_since"].is_null(), "{out}");
+    verdict(&mut svc, run);
+
+    // The changes are over the limit: the reply names the command that reads them.
+    let big = "x".repeat(kartaro_core::MAX_CHANGES_BYTES + 1);
+    let run = send(&mut svc, round(Some(&big), Some(("t2", "t3"))));
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
+    assert!(!e, "{out}");
+    assert!(
+        out.contains(
+            "changes since round 2: 32769 bytes, over the limit of 32768 bytes. Read them with `git diff t2..t3`."
+        ),
+        "{out}"
+    );
+    assert_eq!(
+        data["changes_since"],
+        json!({"base_round": 2, "last_round": 3, "bytes": 32769, "limit": 32768, "too_large": true, "command": "git diff t2..t3"})
+    );
+    verdict(&mut svc, run);
+
+    // Kartaro does not know the changes: the review is complete.
+    let run = send(&mut svc, round(None, Some(("t3", "t4"))));
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("changes since round 3: round 4, not known. Do a complete review."), "{out}");
+    assert_eq!(
+        data["changes_since"],
+        json!({"base_round": 3, "last_round": 4, "bytes": 0, "limit": 32768, "too_large": false})
     );
 }
 

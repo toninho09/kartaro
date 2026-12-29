@@ -13,8 +13,9 @@ mod time;
 
 pub use activity::{ActivityItem, Event, TaskChange, WorkLogEntry};
 pub use code::{
-    CodeChange, CodeCommit, CodeFile, CodeImage, CodePatches, CodeRound, CodeSnapshot, CodeSpec, LineNote, LineRef,
-    MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES, MAX_NOTE_LINES, MAX_NOTES, ReviewPoint, Severity, Side,
+    ChangesSince, CodeChange, CodeCommit, CodeFile, CodeImage, CodePatches, CodeRound, CodeSnapshot, CodeSpec,
+    LineNote, LineRef, MAX_CHANGES_BYTES, MAX_CODE_IMAGE_BYTES, MAX_CODE_ROUND_IMAGE_BYTES, MAX_NOTE_LINES, MAX_NOTES,
+    ReviewPoint, Severity, Side,
 };
 pub use question::{
     Answer, MAX_HEADER_CHARS, MAX_OPTIONS, MAX_QUESTIONS, Question, QuestionOption, answer_of, answer_text,

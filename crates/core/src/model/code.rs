@@ -229,3 +229,26 @@ pub const MAX_CODE_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 
 /// The maximum size of all the images of one code round: 20 MB (M-22).
 pub const MAX_CODE_ROUND_IMAGE_BYTES: usize = 20 * 1024 * 1024;
+
+/// The maximum size of the changes since a code round that `get_task` shows to a reviewer: 32 KiB (P-c141).
+/// Over the limit, the reply names the command to read the changes.
+pub const MAX_CHANGES_BYTES: usize = 32 * 1024;
+
+/// The changes of the code rounds after the one that a reviewer read last (P-c141).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangesSince {
+    /// The number of the code round that the reviewer read last.
+    pub base_round: i64,
+    /// The number of the latest code round of the card.
+    pub last_round: i64,
+    /// The changes of the rounds after the base. `None` when Kartaro does not know all of them, or when
+    /// they are over `MAX_CHANGES_BYTES`.
+    pub text: Option<String>,
+    /// The size of the changes in bytes.
+    pub bytes: usize,
+    /// `true` when Kartaro knows the changes and they are over the limit.
+    pub too_large: bool,
+    /// The command that reads the changes, when the rounds have their commits. `from` is the last commit
+    /// of the base round and `to` the last commit of the latest round.
+    pub command: Option<String>,
+}

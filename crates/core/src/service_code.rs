@@ -2,7 +2,7 @@
 
 use super::service_workflow::same_agent_plan;
 use super::*;
-use crate::{CodeSpec, merge, worktree};
+use crate::{CodeSpec, RuleKind, merge, worktree};
 
 /// Resolves or opens a line note again (P-58). The caller checks the owner.
 pub(super) fn set_resolved(
@@ -194,6 +194,70 @@ impl Service {
             Ok(r.get::<_, Option<String>>(0)?.zip(r.get(1)?))
         });
         Ok(row.optional()?.flatten())
+    }
+
+    /// The changes of the code rounds after the one that the reviewer `reviewer` read last (P-c141). The base
+    /// is the code round of the last verdict of the reviewer. `None`: the card has no code round, or the
+    /// reviewer gave no verdict on one. The changes are `None` when Kartaro does not know the changes of a
+    /// round after the base, or when they are over `MAX_CHANGES_BYTES`.
+    pub fn changes_since(&self, task_id: i64, reviewer: i64) -> Result<Option<ChangesSince>, Error> {
+        let last: Option<(i64, i64, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT id, round, to_sha FROM code_rounds WHERE task_id = ?1 ORDER BY round DESC LIMIT 1",
+                [task_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((_, last_round, to)) = last else { return Ok(None) };
+        let base: Option<(i64, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT c.round, c.to_sha FROM runs r JOIN code_rounds c ON c.id = r.code_round \
+             WHERE r.task_id = ?1 AND r.reviewer = ?2 AND r.verdict IS NOT NULL ORDER BY r.id DESC LIMIT 1",
+                params![task_id, reviewer],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((base_round, from)) = base else { return Ok(None) };
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT since_patch FROM code_rounds WHERE task_id = ?1 AND round > ?2 ORDER BY round")?;
+        let patches = stmt
+            .query_map(params![task_id, base_round], |r| r.get::<_, Option<String>>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut change = ChangesSince { base_round, last_round, text: None, bytes: 0, too_large: false, command: None };
+        // One round with unknown changes makes all the changes unknown: the review is complete (P-c141).
+        if patches.iter().any(|p| p.is_none()) {
+            return Ok(Some(change));
+        }
+        let text: String = patches.into_iter().flatten().collect();
+        change.bytes = text.len();
+        if text.len() > MAX_CHANGES_BYTES {
+            change.too_large = true;
+            change.command = from.zip(to).map(|(from, to)| format!("git diff {from}..{to}"));
+        } else {
+            change.text = Some(text);
+        }
+        Ok(Some(change))
+    }
+
+    /// The changes since the code round that the reviewer of the run `run` read last (P-c141). The run must
+    /// be a review run of the card.
+    pub fn run_changes_since(&self, reference: &str, run: i64) -> Result<Option<ChangesSince>, Error> {
+        let task = find_task(&self.conn, reference)?;
+        let found: Option<(i64, String)> = self
+            .conn
+            .query_row("SELECT reviewer, rule FROM runs WHERE id = ?1 AND task_id = ?2", params![run, task.id], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .optional()?;
+        let wrong = |why: &str| Error::Invalid(format!("the run {run} {why}"));
+        let (reviewer, rule) = found.ok_or_else(|| wrong(&format!("is not a run of {reference}")))?;
+        if rule != RuleKind::Review.as_str() {
+            return Err(wrong("is not a review run"));
+        }
+        self.changes_since(task.id, reviewer)
     }
 
     /// The base of `branch`, when it is the branch that Kartaro makes for the card (P-155). The first
