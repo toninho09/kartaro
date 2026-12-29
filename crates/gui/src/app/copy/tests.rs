@@ -51,6 +51,7 @@ fn comment(author: &str, body: &str, created_at: i64) -> Comment {
         edited_at: None,
         note: None,
         resolved: None,
+        severity: None,
     }
 }
 

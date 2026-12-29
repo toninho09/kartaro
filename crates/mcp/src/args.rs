@@ -338,14 +338,59 @@ impl CodeArg {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SeverityArg {
+    Blocker,
+    Major,
+    Minor,
+}
+
+impl From<SeverityArg> for Severity {
+    fn from(s: SeverityArg) -> Self {
+        match s {
+            SeverityArg::Blocker => Severity::Blocker,
+            SeverityArg::Major => Severity::Major,
+            SeverityArg::Minor => Severity::Minor,
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PointArg {
+    #[schemars(length(min = 1))]
+    pub file: String,
+    #[schemars(range(min = 1))]
+    pub line: i64,
+    #[schemars(range(min = 1))]
+    pub end_line: Option<i64>,
+    pub severity: SeverityArg,
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
+    pub text: String,
+}
+
+impl From<PointArg> for ReviewPoint {
+    fn from(p: PointArg) -> Self {
+        ReviewPoint {
+            file: p.file,
+            line: u32::try_from(p.line).unwrap_or(0),
+            end_line: p.end_line.map(|v| u32::try_from(v).unwrap_or(0)),
+            severity: p.severity.into(),
+            text: p.text,
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewArgs {
     #[serde(alias = "task")]
     pub id: String,
     pub verdict: VerdictArg,
-    /// The result of the review. For each problem, give the file, the line and what to change.
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub comment: String,
+    #[schemars(length(max = MAX_NOTES))]
+    pub points: Option<Vec<PointArg>>,
     /// The number of your run, from your prompt. Necessary when the card has more than one reviewer at work.
     pub run: Option<i64>,
 }

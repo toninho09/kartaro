@@ -415,7 +415,7 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         }
     }
     for note in &up.notes {
-        insert_note(tx, task.id, actor, note, ts)?;
+        insert_note(tx, task.id, actor, note, None, ts)?;
     }
     if !up.notes.is_empty() {
         record(tx, "comment.added", task.project_id, Some(task.id))?;

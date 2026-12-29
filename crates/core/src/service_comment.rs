@@ -37,10 +37,15 @@ pub(super) fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
     let kind = CommentKind::parse(&r.get::<_, String>(3)?);
     let data: Option<String> = r.get(5)?;
     let data = data.as_deref().unwrap_or("[]");
-    let (questions, answers) = match kind {
-        CommentKind::Question => (serde_json::from_str(data).unwrap_or_default(), Vec::new()),
-        CommentKind::Answer => (Vec::new(), serde_json::from_str(data).unwrap_or_default()),
-        CommentKind::Note => (Vec::new(), Vec::new()),
+    let (questions, answers, severity) = match kind {
+        CommentKind::Question => (serde_json::from_str(data).unwrap_or_default(), Vec::new(), None),
+        CommentKind::Answer => (Vec::new(), serde_json::from_str(data).unwrap_or_default(), None),
+        CommentKind::Note => {
+            let severity = serde_json::from_str::<serde_json::Value>(data)
+                .ok()
+                .and_then(|v| v.get("severity").and_then(|s| s.as_str()).and_then(Severity::parse));
+            (Vec::new(), Vec::new(), severity)
+        }
     };
     Ok(Comment {
         id: r.get(0)?,
@@ -70,6 +75,7 @@ pub(super) fn comment_row(r: &Row) -> rusqlite::Result<Comment> {
             _ => None,
         },
         resolved: r.get::<_, Option<String>>(17)?.zip(r.get(18)?),
+        severity,
     })
 }
 

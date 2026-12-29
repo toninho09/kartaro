@@ -145,7 +145,7 @@ fn in_review(s: &mut Service, to: Option<CardReviewers>) -> Task {
 }
 
 fn verdict(s: &mut Service, r: &str, run: &Run, verdict: Verdict) {
-    s.review_task(&Actor::Agent("reviewer".into()), r, verdict, "text", Some(run.id)).unwrap();
+    s.review_task(&Actor::Agent("reviewer".into()), r, verdict, "text", Some(run.id), &[]).unwrap();
     s.end_run(run.id, "exit 0").unwrap();
 }
 

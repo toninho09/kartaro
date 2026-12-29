@@ -163,6 +163,27 @@ fn snapshot() -> CodeSnapshot {
     snap
 }
 
+/// A project with a review run at work and one card with a code round.
+fn review_setup() -> (Service, Task, Run) {
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    s.link_repo("api", "path:/nowhere", Some(Path::new("/"))).unwrap();
+    let rule = Rule { enabled: true, ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { review: rule, ..Default::default() }).unwrap();
+    let t = s.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
+    s.update_task(&agent(), &t.reference, TaskUpdate { status: Some(Status::Doing), ..Default::default() }).unwrap();
+    s.update_task(&agent(), &t.reference, to_review(Some(CodeChange::Round(snapshot())))).unwrap();
+    let candidate =
+        s.run_candidates("api").unwrap().into_iter().find(|c| c.rule == RuleKind::Review).expect("a review run");
+    let run = s.claim_run(&candidate, &config::Config::default()).unwrap().unwrap();
+    s.begin_run(run.id).unwrap();
+    (s, t, run)
+}
+
+fn point(file: &str, line: u32, end_line: Option<u32>, severity: Severity, text: &str) -> ReviewPoint {
+    ReviewPoint { file: file.into(), line, end_line, severity, text: text.into() }
+}
+
 #[test]
 fn agent_needs_code_to_move_to_review_in_a_linked_project() {
     let (mut s, t) = setup(true);
@@ -248,6 +269,61 @@ fn line_notes_save_as_comments_with_the_code_line() {
     let up = TaskUpdate { notes: vec![LineNote { at: long, body: "x".into() }], ..Default::default() };
     let err = s.update_task(&Actor::Human, &t.reference, up).unwrap_err().to_string();
     assert!(err.contains("at most 50 lines"), "{err}");
+}
+
+#[test]
+fn review_points_become_line_notes_in_both_verdicts() {
+    for verdict in [Verdict::Approve, Verdict::Changes] {
+        let (mut s, t, run) = review_setup();
+        let r = t.reference.as_str();
+        let points = [
+            point("lib.rs", 1, None, Severity::Major, "Rename it"),
+            point("missing.rs", 8, Some(9), Severity::Blocker, "Not in the diff"),
+        ];
+        s.review_task(&agent(), r, verdict, "Summary", Some(run.id), &points).unwrap();
+        let detail = s.task_detail(r).unwrap();
+        let notes: Vec<_> = detail.comment_list.iter().filter(|c| c.note.is_some()).collect();
+        assert_eq!(notes.len(), 1);
+        let note = notes[0];
+        assert_eq!(note.body, "Rename it");
+        assert_eq!(note.severity, Some(Severity::Major));
+        assert_eq!(note.note.as_ref().unwrap().code, "fn a() {}");
+        assert_eq!(note.note.as_ref().unwrap().path, "lib.rs");
+        assert!(note.open_note());
+        let review = detail.comment_list.iter().find(|c| c.body.starts_with("Review:")).unwrap();
+        assert!(review.body.contains("Summary"), "{}", review.body);
+        assert!(review.body.contains("missing.rs:8-9"), "{}", review.body);
+        assert!(review.body.contains("Not in the diff"), "{}", review.body);
+        // The author closes the note with resolve_notes (P-58).
+        let id = note.id;
+        if verdict == Verdict::Approve {
+            let up = TaskUpdate { resolve_notes: vec![id], ..Default::default() };
+            s.update_task(&agent(), r, up).unwrap();
+            let resolved = s.task_detail(r).unwrap().comment_list.into_iter().find(|c| c.id == id).unwrap();
+            assert_eq!(resolved.resolved.unwrap().0, "claude");
+            assert_eq!(resolved.severity, Some(Severity::Major));
+        }
+    }
+}
+
+#[test]
+fn review_points_check_the_limits() {
+    let (mut s, t, run) = review_setup();
+    let r = t.reference.as_str();
+    let many: Vec<ReviewPoint> =
+        (0..=MAX_NOTES).map(|i| point("lib.rs", 1, None, Severity::Minor, &format!("p{i}"))).collect();
+    let err = s.review_task(&agent(), r, Verdict::Approve, "ok", Some(run.id), &many).unwrap_err().to_string();
+    assert!(err.contains("too many line notes"), "{err}");
+    let long = [point("lib.rs", 1, Some(1 + MAX_NOTE_LINES as u32), Severity::Minor, "Long")];
+    let err = s.review_task(&agent(), r, Verdict::Approve, "ok", Some(run.id), &long).unwrap_err().to_string();
+    assert!(err.contains("at most 50 lines"), "{err}");
+    let bad = [point("", 1, None, Severity::Minor, "No file")];
+    let err = s.review_task(&agent(), r, Verdict::Approve, "ok", Some(run.id), &bad).unwrap_err().to_string();
+    assert!(err.contains("needs a file"), "{err}");
+    let bad = [point("lib.rs", 2, Some(1), Severity::Minor, "Backwards")];
+    let err = s.review_task(&agent(), r, Verdict::Approve, "ok", Some(run.id), &bad).unwrap_err().to_string();
+    assert!(err.contains("last line"), "{err}");
+    assert!(s.task_detail(r).unwrap().comment_list.is_empty());
 }
 
 /// A PNG of `size` bytes: the signature, then zeros. The snapshot does not decode the image.

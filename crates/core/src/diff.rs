@@ -22,6 +22,94 @@ pub fn chunks(patch: &str) -> Vec<(String, &str)> {
     out
 }
 
+/// A line reference for `file` from `start` to `end` in a patch, when all its lines are in the diff.
+/// It uses the new side, or the old side for a line that the change removed. `None` when the file or
+/// the lines are not in the diff.
+pub fn line_ref(
+    patch: &str,
+    round_id: i64,
+    round: i64,
+    file: &str,
+    start: u32,
+    end: u32,
+) -> Option<crate::model::LineRef> {
+    use crate::model::Side;
+    let chunk = chunks(patch).into_iter().find(|(p, _)| p == file).map(|(_, text)| text)?;
+    let lines = hunk_lines(chunk);
+    let collect = |side: Side| -> Option<String> {
+        let mut code = Vec::new();
+        for number in start..=end {
+            let text = lines.iter().find(|(s, n, _)| *s == side && *n == number).map(|(_, _, t)| *t)?;
+            code.push(text);
+        }
+        Some(code.join("\n"))
+    };
+    let (side, code) = match collect(Side::New) {
+        Some(code) => (Side::New, code),
+        None => (Side::Old, collect(Side::Old)?),
+    };
+    Some(crate::model::LineRef {
+        round_id,
+        round,
+        path: file.to_string(),
+        start,
+        start_side: side,
+        line: end,
+        side,
+        code,
+    })
+}
+
+/// The lines of the hunks of one file chunk, with the side and the line number.
+fn hunk_lines(chunk: &str) -> Vec<(crate::model::Side, u32, &str)> {
+    use crate::model::Side;
+    let mut out = Vec::new();
+    let mut in_hunk = false;
+    let mut old = 0u32;
+    let mut new = 0u32;
+    for line in chunk.lines() {
+        if line.starts_with("@@ ") {
+            if let Some((old_start, new_start)) = hunk_start(line) {
+                old = old_start;
+                new = new_start;
+                in_hunk = true;
+            }
+            continue;
+        }
+        if !in_hunk {
+            continue;
+        }
+        if line.starts_with("diff --git ") {
+            break;
+        }
+        if line.starts_with('\\') {
+            continue;
+        }
+        if let Some(text) = line.strip_prefix('+') {
+            out.push((Side::New, new, text));
+            new += 1;
+        } else if let Some(text) = line.strip_prefix('-') {
+            out.push((Side::Old, old, text));
+            old += 1;
+        } else if let Some(text) = line.strip_prefix(' ') {
+            out.push((Side::Old, old, text));
+            out.push((Side::New, new, text));
+            old += 1;
+            new += 1;
+        }
+    }
+    out
+}
+
+/// The first old and new line numbers of a hunk header: `@@ -1,2 +3,4 @@`.
+fn hunk_start(line: &str) -> Option<(u32, u32)> {
+    let rest = line.strip_prefix("@@ -")?;
+    let old = rest.split([',', ' ']).next()?.parse().ok()?;
+    let plus = rest.find(" +")?;
+    let new = rest[plus + 2..].split([',', ' ']).next()?.parse().ok()?;
+    Some((old, new))
+}
+
 /// The new path and the old path (when it is different) of one file chunk.
 fn chunk_paths(chunk: &str) -> (String, Option<String>) {
     let mut lines = chunk.lines();

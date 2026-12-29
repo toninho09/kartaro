@@ -535,6 +535,14 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
     let mut prompt = config::fill_project_instructions(text, &instructions, |part| {
         part.replace("{ref}", &run.reference).replace("{moves}", &moves)
     });
+    // A custom prompt gets the instruction of Kartaro as a separate part (P-c139).
+    if !resume
+        && let Some(instruction) = crate::prompts::custom_instruction(run.rule.prompt_kind())
+        && !prompt.contains(instruction)
+    {
+        prompt += "\n\n";
+        prompt += instruction;
+    }
     // A prompt with no `{moves}` must still have the number: reviewers can work at the same time.
     if moves.is_empty() && run.rule == crate::RuleKind::Review && svc.parallel_review(run.task_id)? {
         prompt += "\n\n";

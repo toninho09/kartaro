@@ -110,7 +110,7 @@ impl Bench {
 
     fn verdict(&mut self, r: &str, verdict: Verdict) {
         self.tick();
-        self.s.review_task(&Actor::Agent("codex".into()), r, verdict, "text", None).unwrap();
+        self.s.review_task(&Actor::Agent("codex".into()), r, verdict, "text", None, &[]).unwrap();
         self.s.settle_runs(|_| false).unwrap();
     }
 
@@ -530,7 +530,7 @@ fn parallel_approvals_approve_the_card_in_any_order() {
     assert_eq!(runs.len(), 2);
     for run in runs.iter().rev() {
         assert_eq!(b.status(&r), Status::Review);
-        b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Approve, "ok", Some(run.id)).unwrap();
+        b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Approve, "ok", Some(run.id), &[]).unwrap();
         b.s.settle_runs(|_| false).unwrap();
     }
     b.merge();
@@ -556,7 +556,7 @@ fn a_card_that_goes_back_to_the_author_is_not_stalled_by_a_failed_reviewer() {
     b.tick();
     let runs = b.s.active_runs().unwrap();
     b.s.end_run(runs[1].id, "exit 1").unwrap();
-    b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Changes, "fix", Some(runs[0].id)).unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Changes, "fix", Some(runs[0].id), &[]).unwrap();
     assert_eq!(b.status(&r), Status::Todo);
     assert!(b.s.stalled_cards().unwrap().is_empty());
 }
@@ -627,7 +627,7 @@ fn round_of_reviews(b: &mut Bench, r: &str, changes: Option<i64>) -> Vec<i64> {
         for run in runs {
             let verdict = if changes == Some(run.reviewer) { Verdict::Changes } else { Verdict::Approve };
             let agent = Actor::Agent("codex".into());
-            b.s.review_task(&agent, r, verdict, "text", Some(run.id)).unwrap();
+            b.s.review_task(&agent, r, verdict, "text", Some(run.id), &[]).unwrap();
             ran.push(run.reviewer);
         }
         b.s.settle_runs(|_| false).unwrap();
@@ -885,7 +885,7 @@ fn the_plan_reviews_its_whole_code_before_the_merge() {
         b.merge();
     }
     assert!(!b.repo.join("f").exists());
-    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "ok", Some(run.id)).unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "ok", Some(run.id), &[]).unwrap();
     b.s.settle_runs(|_| false).unwrap();
     assert_eq!(b.status("api#2"), Status::Done);
     assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::Approved);
@@ -957,7 +957,7 @@ fn a_plan_with_parallel_cards_runs_the_whole_git_flow() {
             .into_iter()
             .find(|r| r.reference == review_ref && r.rule == RuleKind::Review)
             .unwrap();
-    b.s.review_task(&Actor::Agent("codex".into()), &review_ref, Verdict::Changes, "fix the files", Some(run.id))
+    b.s.review_task(&Actor::Agent("codex".into()), &review_ref, Verdict::Changes, "fix the files", Some(run.id), &[])
         .unwrap();
     b.s.settle_runs(|_| false).unwrap();
     assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::ChangesRequested);
@@ -984,7 +984,7 @@ fn a_plan_with_parallel_cards_runs_the_whole_git_flow() {
     assert_ne!(next.id, run.id);
 
     // The reviewer approves the plan. The plan merge brings all code to the base.
-    b.s.review_task(&Actor::Agent("codex".into()), &review_ref, Verdict::Approve, "ok", Some(next.id)).unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), &review_ref, Verdict::Approve, "ok", Some(next.id), &[]).unwrap();
     b.s.settle_runs(|_| false).unwrap();
     assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::Approved);
     for _ in 0..4 {
@@ -1035,7 +1035,8 @@ fn a_plan_review_request_creates_a_correction_card_and_another_round() {
     b.merge();
     b.tick();
     let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
-    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "fix the file", Some(run.id)).unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "fix the file", Some(run.id), &[])
+        .unwrap();
     b.s.settle_runs(|_| false).unwrap();
     let first = b.s.run(run.id).unwrap();
     assert_ne!(first.state, kartaro_core::RunState::Cancelled);
@@ -1055,7 +1056,7 @@ fn a_plan_review_request_creates_a_correction_card_and_another_round() {
     b.tick();
     let second = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
     assert_ne!(second.id, run.id);
-    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "again", Some(second.id)).unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "again", Some(second.id), &[]).unwrap();
     b.s.settle_runs(|_| false).unwrap();
     // The round limit is reached: the plan waits for the human and makes no new correction card.
     assert_eq!(b.status("api#2"), Status::Review);
@@ -1170,7 +1171,9 @@ fn a_plan_change_stops_the_review_and_late_verdicts_fail() {
     assert_eq!(b.s.run(run.id).unwrap().state, kartaro_core::RunState::Cancelled);
     assert_eq!(b.s.task("api#2").unwrap().status, Status::Todo);
     assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::NoReview);
-    assert!(b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "late", Some(run.id)).is_err());
+    assert!(
+        b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "late", Some(run.id), &[]).is_err()
+    );
     assert_eq!(b.s.task("api#2").unwrap().status, Status::Todo);
 
     // The added card finishes: the review starts again and the stop spent no round.
@@ -1179,7 +1182,7 @@ fn a_plan_change_stops_the_review_and_late_verdicts_fail() {
     b.merge();
     b.tick();
     let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
-    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "fix", Some(run.id)).unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "fix", Some(run.id), &[]).unwrap();
     b.s.settle_runs(|_| false).unwrap();
     let fix =
         b.s.list_tasks(None, "", None)
@@ -1201,13 +1204,14 @@ fn a_plan_change_stops_the_review_and_late_verdicts_fail() {
     b.s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Todo), ..Default::default() }).unwrap();
     assert_eq!(b.s.run(run.id).unwrap().state, kartaro_core::RunState::Cancelled);
     assert_eq!(b.s.task("api#2").unwrap().status, Status::Todo);
-    assert!(b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "late", None).is_err());
+    assert!(b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "late", None, &[]).is_err());
 
     // The reopened card is done again: the review starts again and the stop spent no round.
     b.s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Done), ..Default::default() }).unwrap();
     b.tick();
     let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
-    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "reopened fix", Some(run.id)).unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "reopened fix", Some(run.id), &[])
+        .unwrap();
     b.s.settle_runs(|_| false).unwrap();
     let second =
         b.s.list_tasks(None, "", None)
@@ -1250,7 +1254,8 @@ fn a_reverted_card_stops_the_review_without_spending_a_round() {
     b.merge();
     b.tick();
     let run = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
-    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "reverted fix", Some(run.id)).unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Changes, "reverted fix", Some(run.id), &[])
+        .unwrap();
     b.s.settle_runs(|_| false).unwrap();
     let fix =
         b.s.list_tasks(None, "", None)
@@ -1320,7 +1325,7 @@ fn a_new_card_after_the_approval_starts_a_new_review() {
     b.merge();
     b.tick();
     let old = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
-    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "ok", Some(old.id)).unwrap();
+    b.s.review_task(&Actor::Agent("codex".into()), "api#2", Verdict::Approve, "ok", Some(old.id), &[]).unwrap();
     b.s.settle_runs(|_| false).unwrap();
     assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::Approved);
 

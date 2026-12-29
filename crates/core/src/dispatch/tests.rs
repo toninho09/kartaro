@@ -192,7 +192,7 @@ fn the_reserve_agent_continues_a_run_at_its_limit() {
     assert_eq!((c.rule, c.choice.agent.as_str()), (crate::RuleKind::Review, "codex"));
     assert!(c.from.is_none() && c.replaces.is_some());
     let review = start_next(&mut svc, &config, &dir, "s3");
-    svc.review_task(&codex, "api#1", crate::Verdict::Changes, "fix", None).unwrap();
+    svc.review_task(&codex, "api#1", crate::Verdict::Changes, "fix", None, &[]).unwrap();
     end_session(&mut svc, &review, "s3");
     svc.settle_runs(|_| false).unwrap();
     move_card(&mut svc, &Actor::Human, crate::Status::Todo);
@@ -286,6 +286,40 @@ fn the_reserve_agent_keeps_the_slot_and_the_budget() {
     svc.set_workflow(&Actor::Human, "api", crate::Workflow { card_tokens: 10, ..wf }).unwrap();
     let blocked = queue(&svc, "api", &config).unwrap().remove(0).blocked.unwrap();
     assert!(blocked.starts_with("card budget"), "{blocked}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn custom_review_and_changes_prompts_get_the_instruction_of_kartaro_once() {
+    use crate::prompts::PromptKind;
+    use crate::prompts::custom_instruction;
+    let (dir, mut svc, wf, config) = with_reserve("custom-instruction", Concurrency::Sequential);
+    svc.set_project_instructions(&Actor::Human, "api", "Keep it short.").unwrap();
+    let custom = "My own check of {ref}\n\n{project_instructions}";
+    let rule = crate::Rule { prompt: custom.into(), ..wf.review.clone() };
+    svc.set_workflow(&Actor::Human, "api", crate::Workflow { review: rule, ..wf }).unwrap();
+    add_card(&mut svc);
+    move_card(&mut svc, &Actor::Human, crate::Status::Review);
+    let c = queue(&svc, "api", &config).unwrap().remove(0);
+    assert_eq!(c.rule, crate::RuleKind::Review);
+    let run = svc.claim_run(&c, &config).unwrap().unwrap();
+    let prompt = run_prompt(&svc, &config, &run, &c, false).unwrap();
+    let instruction = custom_instruction(PromptKind::Review).unwrap();
+    assert!(prompt.starts_with("My own check of api#1\n\nInstructions of the project:\nKeep it short."), "{prompt}");
+    assert_eq!(prompt.matches(instruction).count(), 1, "{prompt}");
+    assert!(prompt.ends_with(&format!("\n\n{instruction}")), "{prompt}");
+
+    // The changes prompt gets its instruction too, unless the text has it already.
+    let changes = custom_instruction(PromptKind::Changes).unwrap();
+    let mut changes_run = run;
+    changes_run.rule = crate::RuleKind::Changes;
+    changes_run.prompt = "Handle {ref}".into();
+    let prompt = run_prompt(&svc, &config, &changes_run, &c, false).unwrap();
+    assert!(prompt.starts_with("Handle api#1"), "{prompt}");
+    assert_eq!(prompt.matches(changes).count(), 1, "{prompt}");
+    changes_run.prompt = format!("Handle {{ref}}\n\n{changes}");
+    let prompt = run_prompt(&svc, &config, &changes_run, &c, false).unwrap();
+    assert_eq!(prompt.matches(changes).count(), 1, "{prompt}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
