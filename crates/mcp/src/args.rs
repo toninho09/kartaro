@@ -396,7 +396,7 @@ impl FileArg {
 }
 
 /// The code of a task: give `commits`, or `branch`, or `none: true`.
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CodeArg {
     /// All the SHAs of this task, also those of earlier rounds, and no others. Use it when the branch has other work.
@@ -410,6 +410,70 @@ pub struct CodeArg {
     pub base: Option<String>,
     /// The task has no code (docs, research).
     pub none: Option<bool>,
+}
+
+/// The code of a task as an object. The text form reads the same fields (M-c159).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CodeArgFields {
+    commits: Option<Vec<String>>,
+    branch: Option<String>,
+    base: Option<String>,
+    none: Option<bool>,
+}
+
+impl From<CodeArgFields> for CodeArg {
+    fn from(fields: CodeArgFields) -> Self {
+        CodeArg { commits: fields.commits, branch: fields.branch, base: fields.base, none: fields.none }
+    }
+}
+
+impl<'de> Deserialize<'de> for CodeArg {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::{MapAccess, Visitor};
+        use std::fmt;
+
+        struct CodeArgVisitor;
+
+        impl<'de> Visitor<'de> for CodeArgVisitor {
+            type Value = CodeArg;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("the code of a task")
+            }
+
+            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let fields = CodeArgFields::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+                Ok(fields.into())
+            }
+
+            fn visit_str<E>(self, text: &str) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                serde_json::from_str::<CodeArgFields>(text).map(CodeArg::from).map_err(|e| {
+                    E::custom(format!(
+                        "code as text must be a JSON object, for example {{\"branch\": \"feat\", \"base\": \"main\"}}: {e}"
+                    ))
+                })
+            }
+
+            fn visit_string<E>(self, text: String) -> Result<Self::Value, E>
+            where
+                E: serde::de::Error,
+            {
+                self.visit_str(&text)
+            }
+        }
+
+        deserializer.deserialize_any(CodeArgVisitor)
+    }
 }
 
 impl CodeArg {
@@ -478,6 +542,8 @@ impl From<PointArg> for ReviewPoint {
 pub struct ReviewArgs {
     #[serde(alias = "task")]
     pub id: String,
+    // decisions (M-c159)
+    #[serde(alias = "decision")]
     pub verdict: VerdictArg,
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub comment: String,

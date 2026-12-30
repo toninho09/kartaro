@@ -902,6 +902,9 @@ async fn update_task_sends_code_for_review() {
     assert!(!e, "{out}");
     let line = format!("round 1 · commits {} · 1 commit · 1 file +1 −0", &sha[..7]);
     assert!(out.contains(&line), "{out}");
+    let text = format!("{{\"commits\": [\"{}\"]}}", &sha[..8]);
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "code": text})).await;
+    assert!(!e, "{out}");
 
     // A code round with the branch of a card and the plan branch as base shows only the card (P-149).
     let wf = Workflow { concurrency: kartaro_core::Concurrency::Worktree, ..svc.workflow("api").unwrap() };
@@ -1076,6 +1079,11 @@ async fn bad_arguments_give_short_errors() {
         let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "review", "code": code})).await;
         assert!(e && out.contains(text), "{code}: {out}");
     }
+    // Code as text must be the JSON object, with an example when it is not.
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "code": "branch: feat"})).await;
+    assert!(e && out.contains("for example") && out.contains("{\"branch\": \"feat\""), "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "code": "{\"unknown\": true}"})).await;
+    assert!(e && out.contains("unknown field"), "{out}");
 
     // `none` removes the priority.
     let (e, out) = call(&client, "update_task", json!({"id": "api#1", "priority": "none"})).await;
@@ -1145,6 +1153,37 @@ async fn review_task_needs_a_review_run() {
     // The project has no review rounds: the card stays in review.
     let (e, out) = call(&client, "review_task", args("changes")).await;
     assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_task_accepts_decision_as_alias() {
+    let db = temp_db("review-decision");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let new = NewTask { title: "Fix".into(), status: Some(Status::Review), ..Default::default() };
+    svc.create_task(&Actor::Human, "api", new).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+    let candidate = svc.run_candidates("api").unwrap().remove(0);
+    svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
+
+    let (e, out) =
+        call(&client, "review_task", json!({"id": "api#1", "decision": "changes", "comment": "a.rs:1 is wrong"})).await;
+    assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+    let (e, out) = call(
+        &client,
+        "review_task",
+        json!({"id": "api#1", "verdict": "changes", "decision": "changes", "comment": "a.rs:1 is wrong"}),
+    )
+    .await;
+    assert!(e && out.contains("duplicate field"), "{out}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
