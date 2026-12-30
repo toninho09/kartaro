@@ -1,4 +1,5 @@
 //! "While you were away" (P-68): the time with no use of the board, and what happened in it.
+//! Doc: docs/gui/layout/look.md
 
 use std::path::PathBuf;
 

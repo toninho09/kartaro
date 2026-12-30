@@ -1,5 +1,6 @@
 //! The default prompts of the agents. The user can change each one in `[prompts]` of
 //! `config.toml` (G-112).
+//! Doc: docs/architecture/config.md
 
 /// The instruction for the points of a review. Kartaro adds it to a custom prompt (P-c139).
 macro_rules! review_points {
@@ -93,6 +94,7 @@ impl PromptKind {
     }
 
     /// The text of Kartaro.
+    // decisions (M-26, M-31)
     pub fn builtin(self) -> &'static str {
         match self {
             Self::Task => {
@@ -202,6 +204,7 @@ impl PromptKind {
 }
 
 #[test]
+// decisions (M-33)
 fn review_prompt_names_review_task_and_the_moves() {
     let text = PromptKind::Review.builtin();
     assert!(text.contains("review_task"), "the review prompt names review_task");
@@ -217,6 +220,7 @@ fn card_prompts_show_the_call_of_get_task() {
 }
 
 #[test]
+// decisions (M-34)
 fn author_prompts_end_with_the_move_to_review() {
     for kind in [PromptKind::Task, PromptKind::Work, PromptKind::Changes, PromptKind::Continue] {
         let text = kind.builtin().strip_suffix("\n\n{project_instructions}").unwrap_or(kind.builtin());

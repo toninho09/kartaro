@@ -1,4 +1,5 @@
 //! The archive of a plan (P-82): the button, the confirmation and the two actions (G-150).
+//! Doc: docs/gui/agents/plan-progress.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div};

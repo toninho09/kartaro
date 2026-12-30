@@ -1,4 +1,5 @@
 //! The pages General, Appearance, Notifications and Terminals of Settings (G-94).
+//! Doc: docs/gui/settings/general.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, div};

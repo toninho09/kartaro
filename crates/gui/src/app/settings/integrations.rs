@@ -1,4 +1,5 @@
 //! The page "Integrations" (P-108, G-180): the external alerts and the git servers.
+//! Doc: docs/gui/settings/general.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Entity, Window, div};

@@ -1,4 +1,5 @@
 //! The final review of a shared-branch plan by agents (P-154).
+//! Doc: docs/business-rules/code/final-review.md
 
 use super::service_reviewers::{pin_reviewers, present_reviewers, set_task_reviewers};
 use super::service_team::active_team;

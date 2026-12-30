@@ -1,4 +1,5 @@
 //! The arguments of the tools.
+//! Doc: docs/mcp/tools.md
 
 use super::*;
 use kartaro_core::MAX_ATTACHMENT_BYTES;
@@ -63,6 +64,7 @@ impl From<VerdictArg> for Verdict {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
+// decisions (M-28)
 #[serde(deny_unknown_fields)]
 pub struct RememberArgs {
     /// One decision or rule. Say when it applies.
@@ -563,6 +565,7 @@ impl From<QuestionArg> for Question {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+// decisions (M-13)
 pub struct WaitArgs {
     #[serde(alias = "task")]
     pub id: String,

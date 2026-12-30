@@ -1,4 +1,5 @@
 //! User settings in `config.toml`, in the data directory (`db::home_dir()`).
+//! Doc: docs/architecture/config.md
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -26,6 +27,7 @@ pub use gui::{
 };
 pub use integrations::{Destination, IntegrationsConfig, NtfyConfig, SlackConfig, SlackMode, TelegramConfig};
 
+// decisions (A-06)
 const FILE: &str = "config.toml";
 
 /// The limits of `stop_grace_s`.

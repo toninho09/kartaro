@@ -1,4 +1,5 @@
 //! The reviewers of the step "Reviewer" on the Workflow page (P-122).
+//! Doc: docs/gui/settings/project.md
 
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -154,6 +155,7 @@ impl KartaroApp {
 
     /// The list of the reviewers, their order, and the name of the selected one. With one reviewer, only
     /// the button that adds one.
+    // decisions (G-192)
     pub(super) fn reviewers_block(&self, cx: &mut Context<Self>) -> AnyElement {
         let wf = &self.workflow_form.saved;
         let reviewers = wf.reviewers();

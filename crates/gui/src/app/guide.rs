@@ -1,5 +1,6 @@
 //! "Getting started" (G-155): the page that takes a new user to the first plan. The steps come from
 //! the data: the state of the agent CLIs, the linked folder of the project and its plans.
+//! Doc: docs/gui/layout/look.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, div};

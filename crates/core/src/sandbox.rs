@@ -4,6 +4,7 @@
 //! The check and setup commands of a project use the same policy (A-41).
 //!
 //! It is a barrier against a hostile agent, with the limits in `docs/architecture.md`, "Ways out of the sandbox".
+//! Doc: docs/architecture/sandbox.md
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -164,6 +165,7 @@ impl Policy {
 
 /// The policy of an agent of the CLI `agent` that works in `run_dir`. `writable` and `hidden` are added to
 /// the defaults. `allowed` removes default secrets, each one as `~/` and an entry of `SECRETS`. In a git repository, it makes the protected files of git that do not exist.
+// decisions (A-35, A-44)
 pub fn policy(
     run_dir: &Path,
     agent: &str,

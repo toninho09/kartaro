@@ -1,4 +1,5 @@
 //! Small elements that many views use.
+//! Doc: none
 
 use super::*;
 

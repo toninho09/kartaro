@@ -1,4 +1,5 @@
 //! The activity center: the bell in the header and the panel of agent activity (G-44).
+//! Doc: docs/gui/system/windows-notifications.md
 
 use gpui::prelude::*;
 use gpui::{ClickEvent, Context, div};

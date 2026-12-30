@@ -2,6 +2,8 @@
 //!
 //! The server talks stdio. It opens the same SQLite file as the GUI.
 //! Each reply has a compact text and the same data as structured content (M-29).
+//! Doc: docs/mcp/tools.md
+//! Doc: docs/mcp/flows.md
 
 mod format;
 mod output;
@@ -114,6 +116,7 @@ fn err(e: Error) -> String {
 
 /// The name of the client agent, from `clientInfo.name`. An empty name is `agent`.
 /// A name that is not valid gives an error (`Actor::agent`).
+// decisions (M-06)
 fn agent_name(peer: &Peer<RoleServer>) -> Result<String, String> {
     let name = peer.peer_info().map(|info| info.client_info.name.clone()).unwrap_or_default();
     let name = if name.trim().is_empty() { "agent".into() } else { name };
@@ -123,6 +126,7 @@ fn agent_name(peer: &Peer<RoleServer>) -> Result<String, String> {
 /// Replaces the `is:mine` and `owner:me` tokens with `owner:"<agent>"`.
 /// The replacement works on tokens, not on substrings: `xis:mine` does not change.
 /// The name is in double quotes, thus a name with spaces stays one token.
+// decisions (M-08)
 fn replace_mine(query: &str, agent: &str) -> String {
     let mut tokens = Vec::new();
     let mut cur = String::new();
@@ -331,6 +335,7 @@ impl KartaroMcp {
     }
 
     /// Waits until all the tasks changed status, or the limit. Uses a separate connection, like `wait`.
+    // decisions (M-11)
     async fn wait_tasks(&self, ids: Vec<String>, timeout_s: Option<u64>) -> ToolResult<WaitedOut> {
         if ids.is_empty() {
             return Err("give at least one task ID".into());
@@ -385,6 +390,7 @@ impl KartaroMcp {
         Ok(Reply::new(format::waited_tasks(&results), WaitedOut::new(&results)))
     }
 
+    // decisions (M-05)
     fn project(&self, svc: &Service, key: Option<&str>) -> Result<Project, Error> {
         match key.map(str::trim).filter(|k| !k.is_empty()) {
             Some(k) => svc.project(k),
@@ -459,6 +465,7 @@ impl KartaroMcp {
         description = "List tasks, one line each.",
         output_schema = schema_for_output::<TasksOut>()
     )]
+    // decisions (M-17)
     async fn list_tasks(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ListArgs>) -> ToolResult<TasksOut> {
         let agent = agent_name(&peer)?;
         self.with(|svc| {
@@ -489,6 +496,7 @@ impl KartaroMcp {
         description = "Get one task with description and comments. `id` is the task reference: {\"id\": \"api#12\"}. With `run`, a reviewer gets the changes since the code round that it read last.",
         output_schema = schema_for_output::<DetailOut>()
     )]
+    // decisions (M-10)
     async fn get_task(&self, Parameters(args): Parameters<DetailArgs>) -> ToolResult<DetailOut> {
         self.with(|svc| self.detail(svc, &args.id, args.run))
     }
@@ -515,6 +523,7 @@ impl KartaroMcp {
         description = "Read the decisions and rules that the human accepted. The first task of a project already shows them.",
         output_schema = schema_for_output::<MemoryOut>()
     )]
+    // decisions (M-27)
     async fn get_memory(&self, Parameters(args): Parameters<MemoryArgs>) -> ToolResult<MemoryOut> {
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
@@ -561,6 +570,7 @@ impl KartaroMcp {
         description = "Change a task and add a comment in one call. In a project linked to a repo, status review needs `code`. It can run the check command of the project first: on a failure the task does not move and you get the end of the output. Status todo gives the task back.",
         output_schema = schema_for_output::<TaskReply>()
     )]
+    // decisions (M-18)
     async fn update_task(
         &self,
         peer: Peer<RoleServer>,
@@ -667,6 +677,7 @@ impl KartaroMcp {
         description = "Give the verdict of your code review. Only when Kartaro started you as the reviewer. approve: the human decides next, or Kartaro merges the task if the project is automatic. changes: the task goes back to the author if the project permits it, else it stays in review with your comment.",
         output_schema = schema_for_output::<TaskReply>()
     )]
+    // decisions (M-23)
     async fn review_task(
         &self,
         peer: Peer<RoleServer>,
@@ -685,6 +696,7 @@ impl KartaroMcp {
         description = "Send the draft of a plan, or a new draft after a request for changes. It needs the plan number from your prompt or from start_plan. It creates no task: the human changes and approves the draft. A new call replaces the whole draft.",
         output_schema = schema_for_output::<PlanSent>()
     )]
+    // decisions (M-24)
     async fn propose_plan(
         &self,
         peer: Peer<RoleServer>,
@@ -740,6 +752,7 @@ impl KartaroMcp {
         description = "Read a plan with the changes and the comments of the human. Use it when the human asks for changes, or to see the whole plan of your task.",
         output_schema = schema_for_output::<PlanOut>()
     )]
+    // decisions (M-25)
     async fn get_plan(&self, Parameters(args): Parameters<GetPlanArgs>) -> ToolResult<PlanOut> {
         self.with(|svc| {
             let plan = svc.plan(args.plan)?;
@@ -775,6 +788,7 @@ impl KartaroMcp {
         description = "Ask the human 1 to 4 questions about a task that you own in doing. Blocks until the answer or timeout_s. After the answer, the task is back in doing. On a timeout, call wait_for_decision.",
         output_schema = schema_for_output::<DecisionOut>()
     )]
+    // decisions (M-07)
     async fn ask_human(
         &self,
         peer: Peer<RoleServer>,
@@ -895,7 +909,7 @@ pub fn member_from_env() -> Option<i64> {
     std::env::var("KARTARO_MEMBER").ok()?.parse().ok()
 }
 
-/// Sends `focus` on the GUI socket `path` and reads the reply line (G-47).
+/// Sends `focus` on the GUI socket `path` and reads the reply line (M-12).
 /// `None` when the GUI is closed, the socket is absent or no card dialog is open.
 fn gui_focus_at(path: &std::path::Path) -> Option<String> {
     match gui_client::request(path, "focus") {
@@ -905,6 +919,7 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
 }
 
 /// What the client tells the model about the server.
+// decisions (M-45)
 const INSTRUCTIONS: &str = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or the branch of the task, or none: true when there is no code. Each new code replaces the one that the task shows: always send all the commits of the task, also those of earlier rounds (after a rebase or amend, their new SHAs), never only the new ones. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. If the reply says `check pending`, end your work: Kartaro runs the check, and a failure sends the card back to todo. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.";
 const CHAT_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. When you need an answer from them to continue, call ask_in_chat, and do not end your turn with a question.";
 /// The agent gets `propose_plan` from the MCP server in its own settings.
@@ -914,6 +929,7 @@ const PLAN_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. W
 
 #[tool_handler(router = self.router())]
 impl rmcp::ServerHandler for KartaroMcp {
+    // decisions (M-36)
     fn get_info(&self) -> ServerConfig {
         let mut parts = Vec::new();
         if !matches!(&self.chat, Some(Talk { chat: Chat::Only(_), .. })) {
@@ -979,6 +995,7 @@ fn call_target(args: Option<&JsonObject>) -> (String, String) {
 }
 
 /// Runs the MCP server on stdin/stdout until the client closes it.
+// decisions (M-01)
 pub fn serve_stdio(db_path: PathBuf, chat: Option<Chat>, member: Option<i64>) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
     let server = KartaroMcp::new(db_path, cwd)?.with_chat(chat)?.with_member(member);

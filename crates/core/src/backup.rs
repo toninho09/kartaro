@@ -1,5 +1,6 @@
 //! The daily copies of the database, the copies from before an update (A-34) and the restore of a copy (A-22).
 //! The copies are in `backups/` next to the database. They do not contain `files/`.
+//! Doc: docs/architecture/runtime.md
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -86,6 +87,7 @@ fn remove_old(db_path: &Path, prefix: &str, keep: usize) -> Result<(), Error> {
 ///
 /// The open GUI and the MCP servers can stay open: SQLite writes the pages in one transaction.
 /// The restored database has one event with a new `seq`, so each reader reads everything again.
+// decisions (A-26)
 pub fn restore(db_path: &Path, name: &str) -> Result<Restored, Error> {
     if !list(db_path)?.iter().any(|n| n == name) {
         return Err(Error::NotFound(format!("backup '{name}' not found; run `kartaro restore` to list the backups")));

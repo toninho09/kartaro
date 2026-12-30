@@ -1,4 +1,5 @@
 //! SQLite connection setup and schema migrations.
+//! Doc: docs/data-model/general.md
 
 use rusqlite::{Connection, TransactionBehavior};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use crate::journal::OrLog;
 
 /// Each entry is one migration. The index + 1 is the `user_version` after it runs.
 /// Append new migrations. Do not edit old ones.
+// decisions (A-05, A-08)
 const MIGRATIONS: &[&str] = &[
     r#"
 CREATE TABLE projects (
@@ -937,6 +939,7 @@ pub fn gui_socket_path() -> PathBuf {
 
 /// Opens the database, sets the PRAGMAs and runs the migrations.
 /// Before the migrations of an update, it makes a copy of the database (A-34).
+// decisions (A-33)
 pub fn open(path: &Path) -> Result<Connection, Error> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| Error::Invalid(format!("cannot create {}: {e}", dir.display())))?;
@@ -970,6 +973,7 @@ pub fn open_in_memory() -> Result<Connection, Error> {
     Ok(conn)
 }
 
+// decisions (A-02)
 fn configure(conn: &Connection) -> Result<(), Error> {
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.execute_batch(

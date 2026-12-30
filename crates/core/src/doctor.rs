@@ -1,5 +1,6 @@
 //! The checks of `kartaro doctor` (A-25). They change nothing: no migration of the database and no
 //! rename of a bad `config.toml`.
+//! Doc: docs/cli/commands.md
 
 use std::path::Path;
 use std::process::Command;

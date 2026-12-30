@@ -3,6 +3,8 @@
 Status on 2026-12-21. Agent → GUI latency: met (G-18). The source is the v1 plan from the grill-me session.
 Each item has a state: **missing** (not built), **partial** (built in part), **changed** (built in a different way), or **not verified**.
 
+When you finish an item, remove it. The history is in git and in [decisions/](decisions/README.md).
+
 Items marked **Decision** need an answer from the project owner before work starts.
 
 ## Review follow-up
@@ -111,6 +113,4 @@ Open points of the first sandbox (A-35, A-37, A-39).
 | 43 | Git servers (P-90 to P-93) | Issues and requests on GitHub, GitHub Enterprise Server and GitLab. | Tested with GitLab CE 19.7 in a container (port, subgroup, issue, request, failed CI, second push, merge). On github.com only the reads are tested. **Not verified**: a request opened on GitHub, GitHub Enterprise Server, the paid functions of GitLab, macOS and Windows. | Open and merge a pull request in a test repository on GitHub. Repeat on a server of a company. |
 | 44 | Plan from a conversation (P-105) | The agent of a conversation starts a plan. | Core and MCP tests with an agent of the tests. Claude Code (2026-12-25): the draft, changes in an open and in an ended conversation, the approval, and a request without the word "Kartaro". A program did the steps of the human, not the board. | In the board: "Open plan", "Ask for changes", "Continue" after a failure, and "Discard". With Codex, Pi and Command Code: ask for a plan and for changes. |
 | 45 | External alerts (P-108, P-117) | An alert reaches Telegram, Slack (webhook and bot) and ntfy, and a command of the user works on Windows. | The core tests of each service use a local server. `crates/cli/tests/alerts.rs` sends to ntfy and to a command from `kartaro work` with no board. **Not verified**: real accounts of the three services, the clicks in Settings → Integrations, and Windows. | With real accounts, connect each row of Settings → Integrations, click "Send a test", and let an agent ask a question with the board closed. Also check a public and a private Slack channel, a Telegram group and an ntfy topic with a token. On Windows, connect one service and save your own command. |
-
-The finished work is in [pending-done.md](pending-done.md).
 | 40 | macOS app bundle and cask (T-28) | The app is in Launchpad, Spotlight and the Dock with the Kartaro icon. `brew upgrade --cask` replaces the app and removes the quarantine flag. | Tested on this Mac (2026-12-27): `brew reinstall --cask` puts `/Applications/Kartaro.app` and the link `kartaro`; `kartaro --version` runs after the `postflight_steps` block; `open -a Kartaro` opens the app by name; System Events shows the name `Kartaro` and the identifier. Launchpad, Spotlight and the Dock are not seen on screen. `brew reinstall --cask` 0.7.0 → 0.7.1 from the tap (2026-12-28) replaces the app and the block removes the flag. `brew upgrade --cask` is not run. | Open Launchpad and Spotlight, search `Kartaro`, look at the Dock. After the next release, run `brew upgrade --cask kartaro` and check `xattr -p com.apple.quarantine /Applications/Kartaro.app` (no attribute). |

@@ -1,4 +1,5 @@
 //! The attachments of the tasks and their files.
+//! Doc: docs/business-rules/tasks/details.md
 
 use super::*;
 
@@ -114,6 +115,7 @@ pub(crate) fn guess_mime(name: &str) -> String {
 }
 
 /// The attachments of the task, oldest first. `file` is the path in the `files/` directory.
+// decisions (A-19)
 pub(super) fn load_attachments(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<Attachment>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, file, name, mime, size, created_at FROM attachments WHERE task_id = ?1 ORDER BY id",

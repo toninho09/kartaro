@@ -1,5 +1,6 @@
 //! The menu above the message field (P-126), for the commands and for `@`. `gpui-component` has no completion for a `Textarea`, so the
 //! menu takes its keys before the field does.
+//! Doc: docs/gui/agents/conversations.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, ScrollHandle, Window, div};

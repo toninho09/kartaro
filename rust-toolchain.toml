@@ -1,4 +1,5 @@
 # GPUI 0.3 uses std APIs that are stable only from Rust 1.101 (str::trim_prefix, mem::DropGuard).
 [toolchain]
+# decisions (T-25, T-02)
 channel = "stable"
 components = ["rustfmt", "clippy"]

@@ -1,4 +1,5 @@
 //! The check that Kartaro runs after an author of the workflow moved its card to `review` (P-d20261229-2).
+//! Doc: docs/business-rules/code/review.md
 
 use super::*;
 use crate::check::CheckOutcome;

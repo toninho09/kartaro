@@ -1,4 +1,5 @@
 //! The reads of the board: the lists, the inbox and the activity.
+//! Doc: docs/business-rules/tasks/details.md
 
 use super::*;
 
@@ -294,6 +295,7 @@ impl Service {
     /// Lists tasks that match `query`. `project_id = None` means all projects.
     /// The order is board order (status, then position), or the `sort:` order of the query.
     /// `limit` is the maximum number of tasks.
+    // decisions (A-07)
     pub fn list_tasks(&self, project_id: Option<i64>, query: &str, limit: Option<usize>) -> Result<Vec<Task>, Error> {
         if limit == Some(0) {
             return Err(Error::Invalid("limit must be 1 or more".into()));

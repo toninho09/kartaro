@@ -1,4 +1,5 @@
 //! The start of the board: the state, the watcher and the screenshot.
+//! Doc: docs/gui/system/platforms.md
 
 use super::reviewer_picker::{ReviewerPicker, ReviewersPicked};
 use super::*;
@@ -909,7 +910,7 @@ impl KartaroApp {
         }
 
         // The main window can change, so these loops look for it each time.
-        // Receive requests from the Unix socket, for example `open api#12` or `focus` (G-47).
+        // Receive requests from the Unix socket, for example `open api#12` or `focus` (M-12).
         let (order_tx, order_rx) = async_channel::unbounded::<crate::socket::Request>();
         crate::socket::listen(order_tx);
         cx.spawn(async move |_, cx| {
@@ -980,6 +981,7 @@ impl KartaroApp {
 
 /// Waits for the changes of the database on its own thread (A-24), so an idle board does not wake the
 /// main thread. Each receiver gets one message for a change and for each `HEARTBEAT`.
+// decisions (G-18, G-05)
 pub(super) fn watch_database() -> (async_channel::Receiver<()>, async_channel::Receiver<()>) {
     let ((board, board_rx), (runs, runs_rx)) = (async_channel::bounded(1), async_channel::bounded(1));
     std::thread::spawn(move || {

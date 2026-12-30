@@ -1,4 +1,5 @@
 //! The agents of a card: start, continue, and the conversation of the last run.
+//! Doc: docs/gui/task-dialog/activity.md
 
 use super::*;
 

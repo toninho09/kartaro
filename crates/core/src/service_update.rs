@@ -1,9 +1,11 @@
 //! The changes of a task.
+//! Doc: docs/business-rules/tasks/details.md
 
 use super::*;
 
 impl Service {
     /// Changes a task and adds an optional comment in one transaction.
+    // decisions (M-20)
     pub fn update_task(&mut self, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
         self.update_task_with_files(actor, reference, up, &[])
     }
@@ -12,6 +14,7 @@ impl Service {
     /// as in `update_task`. The read of the tags and the write are in one transaction, so a
     /// change of the tags that starts at the same time is not lost. When the task has the tag
     /// already (or does not have it), the task does not change and no event is recorded.
+    // decisions (G-72)
     pub fn toggle_tag(&mut self, actor: &Actor, reference: &str, tag: &str, on: bool) -> Result<Task, Error> {
         let mut cleaned = clean_tags(&[tag.to_string()]);
         if cleaned.len() != 1 {
@@ -154,6 +157,7 @@ impl Service {
 }
 
 /// Checks the changes before a write.
+// decisions (P-20, P-21)
 fn check_update(up: &TaskUpdate) -> Result<(), Error> {
     if up.is_empty() {
         return Err(Error::Invalid("nothing to change".into()));
@@ -226,6 +230,7 @@ pub(super) fn needed_check(
 }
 
 /// The body of `update_task`, in the transaction `tx`. Does not commit.
+// decisions (A-14, P-49, M-d20261219, P-22)
 pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
     actor.check()?;
     let task = find_task(tx, reference)?;

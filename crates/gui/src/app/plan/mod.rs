@@ -2,6 +2,8 @@
 //! `goal` is the dialog of the goal. `page` is the page of a draft, with `stages` and `panel`.
 //! `list` is the tab "Plans" of a project, and `progress` the page of a plan with cards (P-38).
 //! `archive` is the archive of a plan. `waits` selects the plans that a plan waits for (P-85).
+//! Doc: docs/gui/agents/plan-draft.md
+//! Doc: docs/gui/agents/plan-progress.md
 
 mod archive;
 mod budget;
@@ -392,7 +394,7 @@ impl KartaroApp {
                         .into_any_element()
                 })
                 .collect();
-        // The change proposals of approved plans wait here too (P-c150).
+        // The change proposals of approved plans wait here too (G-c150).
         for p in &self.approved_plans {
             let Some(change) = self.plan_changes.get(&p.id) else { continue };
             if !self.in_view(&p.project) {

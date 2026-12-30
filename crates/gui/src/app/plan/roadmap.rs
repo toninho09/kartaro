@@ -1,4 +1,5 @@
 //! The chart "Timeline" of all the plans of a project (G-186).
+//! Doc: docs/gui/agents/plan-progress.md
 
 use std::rc::Rc;
 

@@ -1,4 +1,5 @@
 //! The limits and estimate of a plan (G-c147).
+//! Doc: docs/gui/agents/plan-draft.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};

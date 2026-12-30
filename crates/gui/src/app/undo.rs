@@ -1,4 +1,5 @@
 //! Undo for the changes of the human (G-24).
+//! Doc: docs/gui/input.md
 
 use gpui::{Context, Window};
 use kartaro_core::{Actor, Task, TaskUpdate};
@@ -59,6 +60,7 @@ impl KartaroApp {
 
     /// Reverts the last human change when the task did not change since. The changes of one batch
     /// operation revert together; an entry of a task that changed since does not run.
+    // decisions (G-d20261219)
     pub(super) fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(last) = self.undo_stack.pop_back() else {
             return self.error("Nothing to undo", cx);

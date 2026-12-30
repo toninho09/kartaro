@@ -1,4 +1,5 @@
 //! The Sidebar page of Settings (G-94): the saved filters (G-85) and the project groups (G-93).
+//! Doc: docs/gui/settings/general.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};

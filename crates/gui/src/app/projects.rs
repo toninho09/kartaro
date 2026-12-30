@@ -1,5 +1,6 @@
 //! The organization of many projects (G-93): pins, groups, the project search and the full delete
 //! of a project. The pins and the groups are in `config.toml` (`gui.pinned`, `[[gui.groups]]`).
+//! Doc: docs/gui/layout/views.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div};
@@ -75,6 +76,7 @@ impl KartaroApp {
     }
 
     /// Puts the project `key` in `section`. A move to a group or to PROJECTS also unpins it.
+    // decisions (G-21)
     pub(super) fn place_project(&mut self, key: &str, section: &Section, cx: &mut Context<Self>) {
         let gui = &mut self.config.gui;
         match section {

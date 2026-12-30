@@ -1,4 +1,5 @@
 //! The `[alerts]` section: the alerts that go out of the computer (P-108).
+//! Doc: docs/architecture/config.md
 
 use std::ops::RangeInclusive;
 use std::time::Duration;

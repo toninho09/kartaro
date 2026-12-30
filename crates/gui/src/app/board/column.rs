@@ -1,4 +1,5 @@
 //! The columns of the board: open, collapsed, hidden and archived.
+//! Doc: docs/gui/layout/board.md
 
 use super::*;
 
@@ -33,6 +34,7 @@ impl KartaroApp {
 
     /// A thin strip for Done and Archived: status icon, the name in a column of letters and a count.
     /// A click opens the column for this session; a drag over the strip widens it for the drop (G-50).
+    // decisions (G-53)
     fn render_collapsed_column(&self, status: Status, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let count = self.column_count(status);

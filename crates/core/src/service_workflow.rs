@@ -1,4 +1,6 @@
 //! The business rules of the workflow (P-32): which cards start an agent, and when a run ends.
+//! Doc: docs/business-rules/workflow/rules.md
+//! Doc: docs/business-rules/workflow/runs.md
 
 use super::service_reviewers::{Round, parse_choice, present_reviewers, round_choice, round_of};
 use super::*;
@@ -212,6 +214,7 @@ fn should_escalate(conn: &Connection, task: &Task, wf: &Workflow, kind: RuleKind
 /// `true` when the verdict `changes` in the round `present` (the entry and the number) sends the card back
 /// to `todo`: the rule is on and the card has review rounds left after the last move by the human. `runs`
 /// are all the runs of the card.
+// decisions (P-c142-4)
 pub(super) fn changes_return(
     conn: &Connection,
     wf: &Workflow,
@@ -403,6 +406,7 @@ fn blocked_counts(conn: &Connection) -> Result<HashMap<i64, usize>, Error> {
 /// The cards of the project that a rule can start, in start order: priority, then the number of blocked
 /// cards (more first), then review, changes and work, then the board order. Only with `config` they
 /// have the usage limits of the agents (P-56) and the reserve agent (P-95).
+// decisions (P-c137, P-c142-2)
 fn candidates(
     conn: &Connection,
     project: &Project,
@@ -719,6 +723,7 @@ fn clear_owner(tx: &Transaction, task: &Task, actor: &Actor) -> Result<(), Error
 /// select another CLI or another member on the card: then the run makes a new conversation (P-134).
 /// With `escalation`, the run continues only a conversation of the escalation agent (P-c142), and the
 /// agent of the card does not apply. The other runs continue no conversation of the escalation agent.
+// decisions (P-c142-3)
 fn kept_conversation(
     conn: &Connection,
     task: &Task,

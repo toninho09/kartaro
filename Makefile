@@ -11,12 +11,13 @@ KHOME ?= /tmp/kartaro-dev-$(notdir $(CURDIR))
 N ?= 5000
 
 CARGO_SHORT := --quiet --message-format short
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions
+.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions docs-check docs-for
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-check: fmt-check platform-check lint test ## Run all checks (format, platform code, clippy, tests). Run before you finish.
+# decisions (T-05)
+check: fmt-check platform-check docs-check lint test ## Run all checks (format, platform code, docs, clippy, tests). Run before you finish.
 	@echo "check: ok"
 
 fmt: ## Format the code
@@ -27,6 +28,15 @@ fmt-check: ## Fail if the code is not formatted (prints the file names)
 
 platform-check: ## Fail if code for one system is outside the `platform` folders
 	@scripts/platform-check.sh
+
+docs-check: ## Fail on a broken doc link, a missing or wrong `//! Doc:` line, or a large reference doc or line
+	@scripts/docs-check.sh
+
+# Option for `make docs-for`: compare with this commit or branch.
+BASE ?= HEAD
+
+docs-for: ## List the docs of the changed modules (BASE=main also includes the commits of the branch)
+	@scripts/docs-for.sh $(BASE)
 
 lint: ## Clippy, warnings are errors
 	@cargo clippy $(CARGO_SHORT) --workspace --all-targets -- -D warnings && echo "lint: ok"
@@ -51,6 +61,7 @@ test-cli: ## CLI tests only (builds the binary, thus the GUI)
 test-gui: ## GUI tests only
 	@scripts/test.sh -p kartaro-gui
 
+# decisions (T-12)
 coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails when a file is under 90%
 	@# Without llvm-tools, cargo-llvm-cov waits for an answer that `2>/dev/null` hides.
 	@rustup component list --installed | grep -q '^llvm-tools' || { echo "coverage: run 'rustup component add llvm-tools-preview'"; exit 1; }
@@ -96,7 +107,7 @@ docs-shots: ## Make the screenshots in docs/images and landingpage from sample d
 	@$(SHOT) && KARTARO_HOME=$$(mktemp -d) $(X11) scripts/docs-shots.sh target/debug/kartaro docs/images $(ONLY)
 	@scripts/landing-images.sh
 
-decisions: ## List the new decisions in docs/decisions (one file for each)
+decisions: ## List the decisions with their status and the later decisions that change them
 	@scripts/decisions.sh
 
 landing-images: ## Copy the screenshots of docs/images that the landing page uses

@@ -1,4 +1,5 @@
 //! The code rounds of the tasks and the line notes.
+//! Doc: docs/business-rules/code/review.md
 
 use super::service_workflow::same_agent_plan;
 use super::*;
@@ -322,6 +323,7 @@ impl Service {
 
     /// Marks a line note as resolved, or opens it again (P-58). An agent resolves the notes of the
     /// card that it owns. Only the human opens a note again.
+    // decisions (P-25)
     pub fn resolve_note(
         &mut self,
         actor: &Actor,

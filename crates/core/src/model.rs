@@ -1,4 +1,5 @@
 //! Domain types. These types do not know about SQL, MCP or GPUI.
+//! Doc: docs/data-model/general.md
 
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -26,6 +27,7 @@ pub use time::{age, civil_time, now, parse_date};
 /// The fixed columns of a board, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+// decisions (P-03)
 pub enum Status {
     Backlog,
     Todo,
@@ -144,6 +146,7 @@ impl Actor {
     /// Returns the agent with `name`, without the spaces at the ends. The name has 1 to
     /// `MAX_AGENT_NAME_BYTES` bytes of letters, digits, `.`, `_` or `-`. The case stays.
     /// `human` is not a valid name: it is the name of the human.
+    // decisions (M-15)
     pub fn agent(name: &str) -> Result<Actor, Error> {
         let name = name.trim();
         if name.is_empty() {
@@ -361,6 +364,7 @@ impl Task {
 
 /// One step of the checklist of a task.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+// decisions (A-15)
 pub struct Step {
     pub text: String,
     #[serde(default)]

@@ -1,6 +1,7 @@
 //! The macOS menu bar item and the Dock badge. The item shows one counter for each status that
 //! waits for the user (G-75). The Dock badge shows the total.
 //! A card that asks the user opens a small window under the item (`answer_window.rs`).
+//! Doc: docs/gui/system/platforms.md
 
 use gpui::{AnyWindowHandle, App, AsyncApp, Bounds, DisplayId, Global, Pixels, Size, WeakEntity, point, px};
 use objc2::rc::Retained;
@@ -451,6 +452,7 @@ const MODIFIER_CONTROL: u32 = 0x1000;
 
 /// Carbon event class `keyb` and event kind `kEventHotKeyPressed`.
 const K_EVENT_CLASS_KEYBOARD: u32 = 0x6B65_7962;
+// decisions (T-08)
 const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
 /// The signature of the one hotkey of Kartaro: `KRTQ`.
 const HOT_KEY_SIGNATURE: u32 = 0x4B52_5451;

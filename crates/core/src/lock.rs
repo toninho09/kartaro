@@ -1,4 +1,5 @@
 //! The lock files that tell the processes of Kartaro which work is in progress.
+//! Doc: docs/architecture/runtime.md
 
 use std::fs::{File, TryLockError};
 use std::ops::{Deref, DerefMut};

@@ -1,5 +1,6 @@
 //! The HTTP client of the core (P-117). It blocks: never call it on the thread of the interface.
 //! A URL can have a token, so no error has the URL, a header or a body.
+//! Doc: docs/architecture/runtime.md
 
 use std::sync::Arc;
 use std::time::Duration;

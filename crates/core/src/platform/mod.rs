@@ -13,6 +13,8 @@
 //! - Sandbox: `sandbox_ready`, `sandbox_exec`. Linux and macOS have one.
 //! - Desktop: `open_terminal`, `TERMINAL_APPS`, `OPTIONAL_PROGRAMS`.
 //! - `ChangeSignal`: the signal of a write in the data folder.
+//!
+//! Doc: docs/architecture/crates.md
 
 // Also in the tests of the other systems, because it only makes settings.
 #[cfg(any(target_os = "macos", all(test, unix)))]

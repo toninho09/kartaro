@@ -1,8 +1,10 @@
 //! The text that the task dialog copies: the reference and the task as Markdown (G-38).
+//! Doc: docs/gui/task-dialog/fields.md
 
 use kartaro_core::{Comment, CommentKind, TaskDetail, civil_time};
 
 /// The task as Markdown for a chat with an agent. Empty fields do not appear.
+// decisions (G-116)
 pub(super) fn task_markdown(d: &TaskDetail) -> String {
     let t = &d.task;
     let mut out = format!("# {}\n\n", t.title.trim());

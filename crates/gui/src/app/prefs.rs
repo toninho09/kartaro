@@ -1,4 +1,5 @@
 //! The changes of `config.toml`: zoom, theme, columns, menu bar and shortcuts.
+//! Doc: docs/gui/settings/general.md
 
 use gpui::{Context, Keystroke, Window};
 use kartaro_core::config::{self, MenuBarFormat, NotificationKind, TalkDetail, ThemeChoice};
@@ -93,6 +94,7 @@ impl KartaroApp {
     }
 
     /// Sets the statuses that wait for the user, saves the config and reloads the board.
+    // decisions (G-16)
     pub(super) fn set_waiting_statuses(&mut self, clicked: &[usize], cx: &mut Context<Self>) {
         self.config.gui.waiting_statuses = Status::ALL
             .into_iter()

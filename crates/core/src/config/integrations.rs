@@ -1,5 +1,6 @@
 //! The `[integrations]` section: the services that get the external alerts (P-116). Their secrets are
 //! not here: see `secrets.rs`.
+//! Doc: docs/architecture/config.md
 
 use serde::{Deserialize, Serialize};
 

@@ -1,6 +1,7 @@
 //! The tray icon of Linux (G-101) and Windows (G-127): the content, the commands and the windows of the app.
 //! It is the other side of `macos/menubar.rs` and gives the same functions. These systems have no Dock badge
 //! and no global shortcut in Kartaro. `tray_icon` of each system draws the icon and its menu.
+//! Doc: docs/gui/system/platforms.md
 
 use gpui::{AnyWindowHandle, App, Bounds, DisplayId, Global, Pixels, Size, WeakEntity};
 use kartaro_core::Status;
@@ -12,6 +13,7 @@ use crate::platform;
 use crate::platform::tray_icon::TrayIcon;
 
 /// The maximum number of cards in the menu.
+// decisions (G-19)
 pub(crate) const MAX_CARDS: usize = 20;
 /// The color of the dot on the icon when something waits for the user (RGBA).
 const DOT: [u8; 4] = [239, 68, 68, 255];

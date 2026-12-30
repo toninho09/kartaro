@@ -1,5 +1,6 @@
 //! The diagram of the page Workflow (G-105): the columns, and in Todo and Review the stages that start
 //! an agent. The diagram has a fixed size, so each part has a fixed place. `px` applies the zoom.
+//! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Hsla, div};
@@ -161,6 +162,7 @@ impl KartaroApp {
 
     /// The columns Todo → Doing → Review → Done, with each agent in the column that starts it, and
     /// the way back from Review to Todo. An accent arrow is a move that needs no human.
+    // decisions (G-106)
     pub(super) fn flow_diagram(&self, key: &str, cx: &mut Context<Self>) -> AnyElement {
         let wf = &self.workflow_form.saved;
         let accent = theme::hex(theme::ACCENT);

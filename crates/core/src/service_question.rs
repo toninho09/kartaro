@@ -1,9 +1,11 @@
 //! The questions of the agents to the human, and the answers.
+//! Doc: docs/business-rules/tasks/lifecycle.md
 
 use super::*;
 
 impl Service {
     /// The owner agent asks a question. The task moves to `awaiting_human`.
+    // decisions (M-16, P-04)
     pub fn ask_human(&mut self, agent: &str, reference: &str, questions: &[Question]) -> Result<Task, Error> {
         let actor = Actor::agent(agent)?;
         let agent = actor.name();
@@ -84,6 +86,7 @@ impl Service {
 
     /// Returns the last question and its human answer, if there is one.
     /// A task with no question comment gives `None`.
+    // decisions (M-14)
     pub fn decision(&self, reference: &str) -> Result<Option<(Comment, Comment)>, Error> {
         let task = self.task(reference)?;
         let comments = load_comments(&self.conn, task.id)?;
@@ -111,6 +114,7 @@ impl Service {
     /// card without an answer (`WaitEnd::Left`).
     /// A task with no question comment gives `WaitEnd::NoQuestion` at once (M-19).
     /// It sleeps until the database changes (A-24), so it costs almost nothing.
+    // decisions (M-03)
     pub fn wait_for_decision(&self, reference: &str, timeout: Option<std::time::Duration>) -> Result<WaitEnd, Error> {
         let end = timeout.map(|timeout| std::time::Instant::now() + timeout);
         let mut watch = self.watch();

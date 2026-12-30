@@ -1,4 +1,5 @@
 //! The attachments of a card: paste, drop, and the list.
+//! Doc: docs/gui/task-dialog/fields.md
 
 use super::*;
 

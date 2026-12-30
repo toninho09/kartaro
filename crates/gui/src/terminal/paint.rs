@@ -1,4 +1,5 @@
 //! The drawing of the grid and its colors.
+//! Doc: docs/gui/agents/workflow.md
 
 use super::*;
 

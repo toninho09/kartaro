@@ -1,4 +1,5 @@
 //! The projects: the list, the settings, the order and the repositories.
+//! Doc: docs/business-rules/projects/general.md
 
 use super::*;
 use crate::platform::{self, real_path, user_home};
@@ -6,6 +7,7 @@ use crate::sandbox::{self, Policy, SECRETS};
 use crate::workflow::{Autonomy, AutonomySetup};
 use std::path::Component;
 
+// decisions (P-11)
 pub(super) fn clean_project_key(key: &str) -> Result<String, Error> {
     let key = key.trim().to_lowercase();
     if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -214,6 +216,7 @@ impl Service {
     }
 
     /// Changes the name of a project. The key does not change.
+    // decisions (P-12)
     pub fn rename_project(&mut self, key: &str, name: &str) -> Result<(), Error> {
         let name = name.trim();
         if name.is_empty() {
@@ -228,6 +231,7 @@ impl Service {
     }
 
     /// Archives or unarchives a project. The tasks stay in the database.
+    // decisions (P-13)
     pub fn archive_project(&mut self, key: &str, archived: bool) -> Result<(), Error> {
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
@@ -315,6 +319,7 @@ impl Service {
     /// the project does not use it. All the starts of agents get the sandbox from here, at each start, so a
     /// change applies only to the next one. An error means: do not start the agent. `data` is the data
     /// folder of Kartaro, which the sandbox hides (M-43).
+    // decisions (A-39)
     pub fn sandbox_policy(&self, key: &str, run_dir: &Path, agent: &str, data: &Path) -> Result<Option<Policy>, Error> {
         self.project_sandbox(key)?.map(|sandbox| sandbox.policy(run_dir, agent, data, None)).transpose()
     }

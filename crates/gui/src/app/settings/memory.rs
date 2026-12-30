@@ -1,4 +1,5 @@
 //! The page Memory of a project (P-43).
+//! Doc: docs/gui/settings/project.md
 
 use gpui::{AnyElement, Context};
 use gpui_component::Icon;

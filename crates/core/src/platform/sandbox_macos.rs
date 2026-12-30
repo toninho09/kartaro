@@ -1,5 +1,6 @@
 //! The sandbox of macOS: `sandbox-exec` with the profile of `seatbelt.rs`. Apple marks `sandbox-exec` as
 //! deprecated (A-37).
+//! Doc: docs/architecture/sandbox.md
 
 use std::ffi::OsString;
 use std::io;

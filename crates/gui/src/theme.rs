@@ -1,4 +1,5 @@
 //! Kartaro Light and Kartaro Dark themes, status colors and icons.
+//! Doc: docs/gui/layout/look.md
 
 use std::borrow::Cow;
 use std::rc::Rc;
@@ -113,6 +114,7 @@ gpui_kit_assets::icon_assets!(
 );
 
 /// The assets of the app: the default icon bundle of gpui-component and `ExtraIcons`.
+// decisions (G-11)
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -182,6 +184,7 @@ pub fn set_zoom(percent: u16, code_font_size: f32, cx: &mut App) {
 }
 
 /// Applies a theme choice. `System` follows the appearance of the window.
+// decisions (G-09)
 pub fn apply(choice: ThemeChoice, window: Option<&mut Window>, cx: &mut App) {
     match choice {
         ThemeChoice::System => Theme::sync_system_appearance(window, cx),
@@ -220,6 +223,7 @@ fn text_color_of(base: Hsla, dark: bool) -> Hsla {
 }
 
 /// A fixed color for a name. The same name always gives the same color.
+// decisions (G-32)
 fn name_color(name: &str) -> Hsla {
     hex(NAME_COLORS[name_hash(name) % NAME_COLORS.len()])
 }

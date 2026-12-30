@@ -1,4 +1,5 @@
 //! What happened while the human was away (P-68).
+//! Doc: docs/business-rules/projects/services.md
 
 use super::service_queue::MERGE_FAILED;
 use super::*;

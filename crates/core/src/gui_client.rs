@@ -1,4 +1,5 @@
 //! Sends a request to the GUI that runs now. The CLI, the MCP server and a second GUI use it.
+//! Doc: docs/architecture/runtime.md
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;

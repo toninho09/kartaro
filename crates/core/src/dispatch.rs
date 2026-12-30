@@ -1,5 +1,7 @@
 //! Starts the agents of the workflow (P-32). The board and `kartaro work` call `tick`. The
 //! process of each run is `kartaro run-exec <id>` (`exec`): it holds a lock while the agent runs.
+//! Doc: docs/business-rules/workflow/runs.md
+//! Doc: docs/business-rules/workflow/rules.md
 
 use std::cell::Cell;
 use std::collections::HashMap;

@@ -1,4 +1,5 @@
 //! The pages Project, Columns and Archived projects of Settings (G-94).
+//! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, div};
@@ -17,6 +18,7 @@ use crate::theme;
 use crate::theme::px;
 
 impl KartaroApp {
+    // decisions (G-73)
     pub(super) fn render_project_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(p) = self.edited_project() else { return div().into_any_element() };
         let key = p.key.clone();

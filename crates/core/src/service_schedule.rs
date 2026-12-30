@@ -1,4 +1,5 @@
 //! The rules of the schedules (P-47): who changes them, when they start and when they skip a start.
+//! Doc: docs/business-rules/projects/general.md
 
 use jiff::tz::TimeZone;
 

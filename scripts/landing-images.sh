@@ -4,6 +4,7 @@
 # docs/images/<name>.png. To add a screenshot to the page, write it in index.html.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# decisions (T-24)
 command -v magick >/dev/null || { echo "landing-images: install ImageMagick to update landingpage/assets/img" >&2; exit 1; }
 names=$(grep -o 'assets/img/[a-z-]*\.webp' landingpage/index.html | sed 's#.*/##; s#\.webp$##' | sort -u)
 for name in $names; do

@@ -1,5 +1,6 @@
 //! Saved filters (G-85): one list in `[[gui.views]]`. Each filter is a view of all projects in the
 //! sidebar and an item of the bookmark menu next to the filter box.
+//! Doc: docs/gui/layout/views.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};
@@ -15,6 +16,7 @@ const VIEW_W: f32 = 440.;
 
 impl KartaroApp {
     /// The query of a view with a filter: My tasks or a saved filter. `None` for the other views.
+    // decisions (G-23)
     pub(super) fn cross_query(&self) -> Option<String> {
         match self.scope {
             Some(Scope::MyTasks) => self.config.gui.my_tasks_query(),

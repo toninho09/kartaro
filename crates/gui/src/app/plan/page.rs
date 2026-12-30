@@ -1,5 +1,6 @@
 //! The page of a plan (G-113). It takes the place of the board: the header, the notes, the stages,
 //! the panel and the footer. Each change of the user saves itself (P-36).
+//! Doc: docs/gui/agents/plan-draft.md
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -567,6 +568,7 @@ impl KartaroApp {
     }
 
     /// Creates the cards that are not left out and shows their progress (P-38).
+    // decisions (P-76)
     pub(super) fn approve_plan(&mut self, id: i64, budget: Limits, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.plan_page.as_ref().filter(|p| p.id == id) else { return };
         let (items, status) = (page.draft.selected(), page.status);

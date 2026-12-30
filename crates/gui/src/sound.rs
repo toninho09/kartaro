@@ -1,4 +1,5 @@
 //! Sounds: the comparison of two board states and the system sounds (G-42).
+//! Doc: docs/gui/system/platforms.md
 
 use std::collections::HashMap;
 

@@ -1,5 +1,6 @@
 //! The terminals in the Kartaro window (G-87). `alacritty_terminal` runs the PTY and keeps the
 //! grid. This module draws the grid and sends the keys, the text and the mouse to the PTY.
+//! Doc: docs/gui/agents/workflow.md
 
 use std::cell::Cell;
 use std::ops::Range;

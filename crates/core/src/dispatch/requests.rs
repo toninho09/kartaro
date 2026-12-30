@@ -1,5 +1,6 @@
 //! The look at the open pull requests and merge requests of a project (P-93). The process of
 //! `kartaro request-exec <key>` waits for the network, so that the board does not wait.
+//! Doc: docs/business-rules/code/requests.md
 
 use super::*;
 use crate::forge::{Client, ForgeSettings, RequestState};

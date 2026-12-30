@@ -10,6 +10,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+# decisions (A-23)
 jiff.workspace = true
 rustls.workspace = true
 ureq.workspace = true

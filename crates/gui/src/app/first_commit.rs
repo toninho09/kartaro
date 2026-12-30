@@ -1,5 +1,6 @@
 //! The git state of the folder in the "New project" dialog, and its first commit (G-173). The rules are
 //! in `kartaro_core::first_commit`.
+//! Doc: docs/gui/settings/dialogs.md
 
 use std::path::{Path, PathBuf};
 

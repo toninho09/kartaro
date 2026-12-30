@@ -1,4 +1,5 @@
 //! The "New card" dialog.
+//! Doc: docs/gui/task-dialog/other.md
 
 use kartaro_core::PlanItem;
 
@@ -61,6 +62,7 @@ impl KartaroApp {
     }
 
     /// The reviewers of the new card and their warnings. `None`: the workflow is not there.
+    // decisions (G-193)
     fn new_card_reviewers(&self, n: &NewCardForm, cx: &mut Context<Self>) -> Option<AnyElement> {
         let wf = n.workflow.as_ref()?;
         let choice = n.reviewers.as_ref();

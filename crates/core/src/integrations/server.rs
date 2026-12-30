@@ -1,4 +1,5 @@
 //! A local server for the tests of the services.
+//! Doc: none
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

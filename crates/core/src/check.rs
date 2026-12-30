@@ -1,4 +1,5 @@
 //! The check of a project (P-29): a shell command that an agent move to review must pass.
+//! Doc: docs/business-rules/code/review.md
 
 use std::ffi::OsStr;
 use std::io::Read;

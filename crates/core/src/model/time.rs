@@ -1,4 +1,5 @@
 //! Dates and ages.
+//! Doc: none
 
 /// Returns the unix time in seconds.
 pub fn now() -> i64 {

@@ -1,5 +1,6 @@
 //! The types of the workflow of a project (P-32): the rules that start agents when a card moves,
 //! and the runs that they start. The business rules are in `Service`.
+//! Doc: docs/business-rules/workflow/rules.md
 
 use std::ops::RangeInclusive;
 
@@ -260,6 +261,7 @@ pub const MAX_REVIEWERS: usize = 8;
 /// choice with two empty lists has no reviewer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+// decisions (G-184)
 pub struct CardReviewers {
     /// The `Reviewer::id` of the reviewers of the project. `None`: all of them, also the new ones.
     pub project: Option<Vec<i64>>,

@@ -1,5 +1,6 @@
 //! The memory of a project (P-43): the suggestions in "Waiting for me" and the page Memory of the
 //! settings.
+//! Doc: docs/gui/agents/views.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, SharedString, Window, div};

@@ -1,5 +1,6 @@
 //! The stages of a plan (G-113): one column for each stage. The cards of a stage do not wait for
 //! each other, so agents can work on them at the same time.
+//! Doc: docs/gui/agents/plan-draft.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, div};

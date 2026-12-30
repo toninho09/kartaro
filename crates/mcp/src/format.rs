@@ -1,4 +1,5 @@
 //! Compact text replies for agents.
+//! Doc: docs/mcp/replies.md
 
 use kartaro_core::{
     Answer, ChangesSince, CodeRound, Comment, CommentKind, DependencyResult, Draft, MAX_CHANGES_BYTES, Member,
@@ -19,7 +20,7 @@ pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
         .join("\n")
 }
 
-/// The reply of `focus` (G-47).
+/// The reply of `focus` (M-12).
 pub fn focus(reference: Option<&str>) -> String {
     match reference {
         Some(r) => format!("the human is looking at {r}"),
@@ -106,6 +107,7 @@ fn one_line(text: &str) -> String {
 
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
 /// Fields with default values are left out.
+// decisions (M-04)
 pub fn task_line(t: &Task) -> String {
     let mut s = format!("{} [{}]", t.reference, t.status);
     if let Some(p) = t.priority {

@@ -1,5 +1,6 @@
 //! Agent questions: the answer form for the open question (a view that the task dialog shows),
 //! and the read-only view of answered questions.
+//! Doc: docs/gui/task-dialog/activity.md
 
 use gpui::FontWeight;
 use gpui::prelude::*;

@@ -1,4 +1,5 @@
 //! One alert and the command of the user that sends it (P-108).
+//! Doc: docs/business-rules/projects/alerts.md
 
 use std::ffi::OsStr;
 use std::path::Path;

@@ -1,4 +1,6 @@
 //! The git server of a project and the import of its issues (P-90, P-91).
+//! Doc: docs/business-rules/projects/services.md
+//! Doc: docs/business-rules/code/requests.md
 
 use super::*;
 use crate::forge::{ForgeSettings, Issue};

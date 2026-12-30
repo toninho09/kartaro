@@ -1,15 +1,21 @@
 # Business rules
 
-All rules are in `crates/core/src/service.rs` and `service_*.rs`. The GUI and the MCP server do not check rules.
-An actor is `Actor::Human` or `Actor::Agent(name)`. The agent name is the MCP `clientInfo.name` (for example `claude-code`).
-`Actor::agent(name)` validates the name. It removes the spaces at the ends and keeps the case. The name has 1 to 64 bytes of
-letters, digits, `.`, `_` or `-`. `human` is the name of the human, in any case: an agent cannot use it.
-Each write of `Service` checks the name of the actor before the transaction. The MCP server checks the name of the client
+All rules are in `crates/core/src/service.rs` and `service_*.rs`.
+The GUI and the MCP server do not check rules.
+An actor is `Actor::Human` or `Actor::Agent(name)`.
+The agent name is the MCP `clientInfo.name` (for example `claude-code`).
+`Actor::agent(name)` validates the name.
+It removes the spaces at the ends and keeps the case.
+The name has 1 to 64 bytes of
+letters, digits, `.`, `_` or `-`.
+`human` is the name of the human, in any case: an agent cannot use it.
+Each write of `Service` checks the name of the actor before the transaction.
+The MCP server checks the name of the client
 before each tool that needs it.
 
 ## Files
 
-Read only the file of the area that you change.
+Each file of an area is an index: it names the topic files and their code. Read only the topic file that you need.
 
 | File | Sections |
 |---|---|

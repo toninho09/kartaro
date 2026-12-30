@@ -1,4 +1,5 @@
 //! The revert dialog of a card in done (P-77) and of a merged plan (P-94).
+//! Doc: docs/gui/task-dialog/other.md
 
 use std::path::{Path, PathBuf};
 
@@ -144,6 +145,7 @@ impl KartaroApp {
         }
     }
 
+    // decisions (G-147)
     pub(super) fn open_revert(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
         let card = match self.svc.can_revert(reference) {
@@ -164,6 +166,7 @@ impl KartaroApp {
     }
 
     /// "Revert plan…" of the page of a plan (P-94).
+    // decisions (G-166)
     pub(super) fn open_plan_revert(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let (plan, revert) = match self.svc.plan(id).and_then(|plan| Ok((plan, self.svc.can_revert_plan(id)?))) {
             Ok(found) => found,

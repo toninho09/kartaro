@@ -1,4 +1,5 @@
 //! The Prompts page of Settings: the default prompts (G-112) and the prompt of each agent (G-46).
+//! Doc: docs/gui/settings/agents.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Window, div};
@@ -114,6 +115,7 @@ impl KartaroApp {
     }
 
     /// Deletes the texts of the user: the default prompts and the prompts for one agent.
+    // decisions (G-194)
     fn restore_prompts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.config.prompts.clear();
         self.config.agent_prompts.clear();

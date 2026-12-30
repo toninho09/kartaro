@@ -1,5 +1,6 @@
 //! Each tool of the server of an agent in a sandbox stays in its project (M-42). A new tool fails the
 //! test until it has a line here.
+//! Doc: none
 
 use std::collections::BTreeSet;
 

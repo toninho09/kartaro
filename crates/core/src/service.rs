@@ -4,6 +4,9 @@
 //! - Each write is one transaction.
 //! - Each write records an event in the same transaction.
 //! - The business rules live here, not in the GUI, MCP or CLI.
+//!
+//! Doc: docs/business-rules/tasks/lifecycle.md
+//! Doc: docs/business-rules/tasks/details.md
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -135,6 +138,7 @@ pub use service_team_memory::{MemberNote, NoteAction, NoteChange};
 pub(crate) use service_workflow::limit_text;
 pub(crate) use service_workflow::{SHOWN_RUN_SQL, run_number_line};
 
+// decisions (A-03)
 pub struct Service {
     conn: Connection,
     /// The `files/` directory of the attachments.
@@ -154,6 +158,7 @@ impl Drop for Service {
 /// The states of a run that still has work (P-32).
 const ACTIVE_RUNS: &str = "('queued', 'starting', 'running', 'waiting')";
 
+// decisions (A-18)
 fn clean_tags(tags: &[String]) -> Vec<String> {
     let mut out: Vec<String> = tags
         .iter()
@@ -688,6 +693,7 @@ fn next_position(conn: &Connection, project_id: i64, status: Status) -> Result<f
     )?)
 }
 
+// decisions (P-05)
 fn check_agent_move(conn: &Connection, task: &Task, me: &str, to: Status) -> Result<(), Error> {
     if let Some(owner) = &task.owner
         && owner != me
@@ -819,6 +825,7 @@ impl Service {
         Ok(Service { conn, files, own_files: true })
     }
 
+    // decisions (P-06)
     pub fn create_task(&mut self, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {
         actor.check()?;
         check_new_task(&new)?;
@@ -835,6 +842,7 @@ impl Service {
     /// Order: priority (none = P2), then board position. Human-only and waiting
     /// tasks are skipped. A `query` limits the selection with the search syntax.
     /// The claim is atomic: two agents never get the same task.
+    // decisions (M-02, M-09)
     pub fn next_task(&mut self, agent: &str, project_id: i64, query: &str) -> Result<Option<Task>, Error> {
         let actor = Actor::agent(agent)?;
         let agent = actor.name();
@@ -911,6 +919,7 @@ impl Service {
         Ok(task)
     }
 
+    // decisions (P-10, P-96)
     pub fn delete_task(&mut self, actor: &Actor, reference: &str) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {

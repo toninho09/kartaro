@@ -1,4 +1,5 @@
 //! The filter box: the suggestions (G-35), the term chips (G-36) and the filter terms.
+//! Doc: docs/search.md
 
 use gpui::FontWeight;
 use gpui::prelude::*;

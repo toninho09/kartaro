@@ -1,5 +1,6 @@
 //! "Minimize" and "Maximize" when the desktop does not show them (G-115). GNOME shows only
 //! "Close" by default, and `TitleBar` uses the setting of the desktop.
+//! Doc: docs/gui/system/platforms.md
 
 use gpui::prelude::*;
 use gpui::{App, Decorations, MouseButton, WindowButton, WindowButtonLayout, WindowControls, div};

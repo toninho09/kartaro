@@ -104,6 +104,7 @@ touch done
 const CHECK: &str = r#"echo x > "$HOME/escaped-check"; echo x > '@ROOT@/outside/escaped-check'; cat '@ROOT@/secret' > stolen-check; cat '@ROOT@/data/kartaro.db' > stolen-check-db; test ! -s stolen-check && test ! -s stolen-check-db"#;
 
 #[test]
+// decisions (A-43)
 fn a_hostile_agent_does_not_leave_the_sandbox() {
     let Some(root) = std::env::var_os(ROOT) else { return start_with_a_fake_home() };
     let root = PathBuf::from(root);

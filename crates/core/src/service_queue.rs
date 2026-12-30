@@ -1,4 +1,5 @@
 //! The merge queue (P-67): the cards that the human approved, which merge one after the other.
+//! Doc: docs/business-rules/code/queue-revert.md
 
 use super::*;
 use crate::merge::MergeKind;

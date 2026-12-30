@@ -1,6 +1,7 @@
 //! The project switcher (G-159): the button at the top of the sidebar, and the panel with "All projects", the
 //! projects in their sections (G-93) and "New project". The panel is not a `Popover`, because the menus of the
 //! projects and the drag need it to stay open.
+//! Doc: docs/gui/layout/window.md
 
 use std::collections::HashMap;
 

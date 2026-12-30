@@ -1,5 +1,6 @@
 //! The git worktree of a card (P-33): a folder and a branch for each card, so that agents work at
 //! the same time in one repository.
+//! Doc: docs/business-rules/workflow/worktrees.md
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -61,6 +62,7 @@ pub(crate) fn base_commit(repo: &Path, base: &str) -> Option<String> {
 }
 
 /// The git folder that all the worktrees of a repository share.
+// decisions (A-32)
 pub(crate) fn git_dir(dir: &Path) -> Option<PathBuf> {
     let path = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
     std::fs::canonicalize(path.trim()).ok()

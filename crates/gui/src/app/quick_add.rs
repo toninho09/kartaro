@@ -1,5 +1,6 @@
 //! The small Quick add window: a title and a project. `Enter` puts the card in Backlog (G-28).
 //! The global shortcut opens it; it closes after the card is made, with Escape, or on a click outside.
+//! Doc: docs/gui/input.md
 
 use gpui::prelude::*;
 use gpui::{

@@ -7,6 +7,7 @@
 //! the other lines are MCP messages. The process
 //! outside never opens a path that the agent sends: the relay reads each attachment in the sandbox and
 //! sends its bytes.
+//! Doc: docs/architecture/sandbox.md
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;

@@ -1,6 +1,7 @@
 //! The parts of the GUI that depend on the operating system (A-27). The views use the constants and do
 //! not name a system. Each system gives the same names, so the compiler finds what a new system
 //! does not have. `kartaro_core::platform` has the processes, the shell and the files.
+//! Doc: docs/gui/system/platforms.md
 
 #[cfg(target_os = "linux")]
 mod linux;

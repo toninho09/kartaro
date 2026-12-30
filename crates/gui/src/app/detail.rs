@@ -1,4 +1,6 @@
 //! The task dialog and the "New card" dialog. Both use the same task fields.
+//! Doc: docs/gui/task-dialog/fields.md
+//! Doc: docs/gui/task-dialog/activity.md
 
 use gpui::FontWeight;
 use gpui::prelude::*;
@@ -668,6 +670,7 @@ impl KartaroApp {
 
     /// `true` when a field of the open dialog differs from the value it was loaded with.
     /// The text of a reply, of a line note, of a new step, of a comment in edit or of an answer form also counts.
+    // decisions (G-71)
     pub(super) fn has_unsaved_changes(&self, cx: &gpui::App) -> bool {
         let reply = !self.reply.read(cx).value().trim().is_empty();
         // The edit box keeps its text after a cancel, so only a comment in edit counts.

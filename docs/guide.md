@@ -1,3 +1,4 @@
+<!-- (P-27) -->
 # User guide
 
 This guide shows the main flows of Kartaro step by step. The reference docs give the details: [gui.md](gui.md), [mcp.md](mcp.md), [cli.md](cli.md), [search.md](search.md) and [business-rules.md](business-rules.md).
@@ -320,7 +321,7 @@ What an agent cannot do:
 
 ### Sandbox
 
-The sandbox runs the agents of a project with less access to your computer. It is off by default. It is a barrier between the agent and your computer, with the limits below. It works on Linux (with `bwrap`, package `bubblewrap`) and macOS. Windows has no sandbox. On macOS, Codex uses its own sandbox with the same rules ([differences](architecture.md#the-sandbox-of-codex)).
+The sandbox runs the agents of a project with less access to your computer. It is off by default. It is a barrier between the agent and your computer, with the limits below. It works on Linux (with `bwrap`, package `bubblewrap`) and macOS. Windows has no sandbox. On macOS, Codex uses its own sandbox with the same rules ([differences](architecture/sandbox.md#the-sandbox-of-codex)).
 
 With the sandbox on:
 
@@ -332,7 +333,7 @@ With the sandbox on:
 - An agent writes in the state folders of its CLI and in the caches. Some files there run later with no sandbox.
 - An agent can change or delete other local branches of the repository (see below).
 - The code of an agent that you run is not in the sandbox (see below).
-- Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture.md#ways-out-of-the-sandbox)).
+- Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture/sandbox-ways-out.md#ways-out-of-the-sandbox)).
 
 To turn it on, open "Project settings" → "Sandbox", or run `kartaro project sandbox <key> on`. A change applies to the next start of an agent. An agent that runs does not change. When the sandbox cannot start, the agent does not start. `kartaro doctor` shows why.
 
@@ -456,3 +457,4 @@ The board or `kartaro work` must run. When both are closed, nothing goes out.
 - [cli.md](cli.md): all the commands and the options.
 - [search.md](search.md): all the terms of the search syntax.
 - [business-rules.md](business-rules.md): each rule with its error text.
+

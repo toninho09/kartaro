@@ -1,4 +1,5 @@
 //! The notifications that compare the board with the last read (G-154). The first read sends none.
+//! Doc: docs/gui/system/windows-notifications.md
 
 use kartaro_core::alert::notice;
 use std::collections::{HashMap, HashSet};

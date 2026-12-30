@@ -1,4 +1,5 @@
 //! The names of the members of the teams (P-138).
+//! Doc: docs/gui/agents/views.md
 
 use std::collections::{HashMap, HashSet};
 

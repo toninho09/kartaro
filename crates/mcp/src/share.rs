@@ -1,6 +1,7 @@
 //! The sandbox hides the data folder (M-43). In each reply to the agent, the path of an attachment becomes
 //! the path of a copy that the agent can read. The paths are in the list of attachments and also in the
 //! texts: the GUI writes them in a description or an answer.
+//! Doc: docs/architecture/sandbox.md
 
 use std::path::{Path, PathBuf};
 

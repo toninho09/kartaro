@@ -1,4 +1,5 @@
 //! The command palette (cmd-k) and the commands it runs.
+//! Doc: docs/gui/input.md
 
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Context, Entity, FontWeight, ScrollHandle, SharedString, Subscription, Window, div};

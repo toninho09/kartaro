@@ -1,4 +1,5 @@
 //! The menus of a card: status, priority and the context menu.
+//! Doc: docs/gui/input.md
 
 use super::*;
 use kartaro_core::RuleKind;

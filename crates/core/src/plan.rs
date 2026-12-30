@@ -1,4 +1,5 @@
 //! The plan of an agent: a list of draft cards that the human approves (P-35).
+//! Doc: docs/business-rules/code/plan.md
 
 use serde::{Deserialize, Serialize};
 

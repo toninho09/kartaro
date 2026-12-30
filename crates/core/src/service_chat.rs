@@ -1,4 +1,5 @@
 //! The conversations of a project with no card (P-89). The row in `agent_sessions` is its own owner.
+//! Doc: docs/business-rules/workflow/chats.md
 
 use super::service_memory::memory_text;
 use super::service_plan::load_plans;
@@ -83,6 +84,7 @@ impl Service {
     }
 
     /// The conversations of the project `key`. The newest one is the first. A new start does not move a conversation.
+    // decisions (P-111)
     pub fn chats(&self, key: &str) -> Result<Vec<AgentSession>, Error> {
         let project = find_project(&self.conn, key)?;
         let tail = "WHERE s.project_id = ?1 AND s.kind = 'chat' AND s.closed = 0 ORDER BY s.created_at DESC, s.id DESC";

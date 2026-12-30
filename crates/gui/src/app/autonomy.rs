@@ -1,4 +1,5 @@
 //! The choice of the autonomy of a project (P-84, G-152): in "New project" and on the page Workflow.
+//! Doc: docs/business-rules/workflow/autonomy.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div};

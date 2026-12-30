@@ -1,4 +1,5 @@
 //! The events, the task history and the wait for a change.
+//! Doc: docs/business-rules/tasks/lifecycle.md
 
 use super::*;
 use crate::journal::{self, Level};
@@ -6,6 +7,7 @@ use crate::journal::{self, Level};
 /// Number of events to keep.
 const EVENT_RETENTION: i64 = 5_000;
 
+// decisions (P-08)
 pub(super) fn record(tx: &Transaction, kind: &str, project_id: i64, task_id: Option<i64>) -> Result<(), Error> {
     tx.execute(
         "INSERT INTO events (kind, project_id, task_id, created_at, project_key)
@@ -97,6 +99,7 @@ fn new_events(conn: &Connection, seq: i64) -> Result<Vec<(String, String, String
 
 impl Service {
     /// SQLite changes this value when another connection commits.
+    // decisions (A-04)
     pub fn data_version(&self) -> Result<i64, Error> {
         Ok(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
     }

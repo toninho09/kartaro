@@ -1,4 +1,5 @@
 //! The agent CLIs: their commands, prompts and defaults.
+//! Doc: docs/architecture/config.md
 
 use super::*;
 use crate::connect::ConnectState;
@@ -382,6 +383,7 @@ impl RunMode {
 }
 
 /// The agent CLIs of "Run agent": the binary and the name in the UI (G-86, G-89).
+// decisions (G-114)
 pub const RUN_AGENTS: [(&str, &str); 11] = [
     ("claude", "Claude Code"),
     ("codex", "Codex"),

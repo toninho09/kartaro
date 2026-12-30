@@ -1,4 +1,5 @@
 //! Small tool schemas (M-30). A client sends them to the model in each session.
+//! Doc: docs/mcp/tools.md
 
 use std::sync::{Arc, LazyLock};
 
@@ -16,6 +17,7 @@ const MAX_SHOWN_CHARS: u64 = 1000;
 pub static ROUTER: LazyLock<ToolRouter<KartaroMcp>> = LazyLock::new(|| small_tools(KartaroMcp::tool_router()));
 
 /// The tools of a conversation, with the tools of the board when `board` is `true` (M-40).
+// decisions (M-39)
 pub fn talk_router(board: bool, tools: TalkTools) -> ToolRouter<KartaroMcp> {
     let mut router = if board { KartaroMcp::tool_router() } else { ToolRouter::new() };
     if tools.questions {

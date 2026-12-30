@@ -1,5 +1,6 @@
 //! "To review": the cards in Review of all projects, in one list (G-135).
 //! A reload puts them in the Review column, so the cursor and the filter are the same as on the board.
+//! Doc: docs/gui/layout/views.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div};

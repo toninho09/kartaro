@@ -1,5 +1,6 @@
 //! Modal dialogs. The board stays open behind them, and only one dialog is open at a time. Only the
 //! question before a delete opens over another dialog (G-162).
+//! Doc: docs/gui/settings/dialogs.md
 
 use std::cell::Cell;
 use std::path::Path;
@@ -219,6 +220,7 @@ impl KartaroApp {
 
     /// Opens a dialog. It first closes the open dialog: a dialog never opens on top of another one.
     /// When the dialog closes (any way), `dialog_closed` clears the dialog state.
+    // decisions (G-13)
     pub(super) fn open_dialog(&mut self, spec: DialogSpec, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog_seq += 1;
         let seq = self.dialog_seq;
@@ -405,6 +407,7 @@ impl KartaroApp {
     }
 
     /// Closes the dialog through the "Discard changes?" guard.
+    // decisions (G-168)
     pub(super) fn try_close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog_cancel(window, cx) {
             window.close_dialog(cx);
@@ -412,6 +415,7 @@ impl KartaroApp {
     }
 
     /// Shows the "Discard changes?" layer for the action `pending`.
+    // decisions (G-170)
     pub(super) fn open_discard(&mut self, pending: PendingDiscard, window: &mut Window, cx: &mut Context<Self>) {
         self.discard = Some(pending);
         self.discard_focus.focus(window, cx);

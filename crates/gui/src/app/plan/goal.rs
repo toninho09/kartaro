@@ -1,4 +1,5 @@
 //! "Plan with agent…": the dialog that asks for the goal and the agent.
+//! Doc: docs/gui/agents/plan-draft.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, Window, div};
@@ -22,6 +23,7 @@ pub(in crate::app) struct GoalForm {
 
 impl KartaroApp {
     /// "Plan with agent…": asks for the goal and the agent.
+    // decisions (P-139)
     pub(in crate::app) fn open_plan_goal(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.run_agents().is_empty() {
             return self.error("Connect an agent CLI, or show one in Settings > Agents", cx);

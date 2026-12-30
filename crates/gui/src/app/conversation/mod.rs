@@ -1,6 +1,7 @@
 //! The conversations with the ACP agents (P-80). `kartaro run-exec` and `kartaro acp-exec` talk to the
 //! agent. This view reads their event file and writes the messages and the answers with `Service`.
 //! A conversation has an ID of the terminals, so the sidebar, the tabs and the menus show it in the same way.
+//! Doc: docs/gui/agents/conversations.md
 
 mod events;
 mod mentions;

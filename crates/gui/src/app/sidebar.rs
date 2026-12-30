@@ -1,5 +1,6 @@
 //! The sidebar (G-159): the project switcher, the pages and the views of the project, the terminals and the
 //! settings. "All projects" has the views of all the projects.
+//! Doc: docs/gui/layout/window.md
 
 use gpui::FontWeight;
 use gpui::prelude::*;
@@ -195,6 +196,7 @@ fn mark(icon: impl Into<Icon>, cx: &gpui::App) -> AnyElement {
 
 impl KartaroApp {
     /// One sidebar item for each saved filter, with its count and a context menu (G-85).
+    // decisions (G-175)
     fn render_view_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let muted = cx.theme().muted_foreground;
         let weak = cx.entity().downgrade();
