@@ -49,7 +49,7 @@ A push of a `v*` tag publishes the release. Do these steps for each version:
 
 ## Linux packages
 
-`scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo >.SRCINFO`, then commit and push the two files.
+`scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo > .SRCINFO`, then commit and push the two files.
 
 ## macOS app bundle and Homebrew cask
 

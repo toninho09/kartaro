@@ -9,9 +9,9 @@ The rules are in [workflow.md](../../business-rules/workflow/acp.md#conversation
 
 - A conversation has an item in TERMINALS and a tab in the task dialog, as a terminal has.
   On the page of a plan it takes the place of the terminal.
-  A conversation of a project is only on its page (G-160).
+  A conversation of a project is only on its page.
 - It shows your messages, the text of the agent, its work, its steps and its errors.
-  `[gui] talk_detail` in Settings → Appearance selects how the work shows (G-161):
+  `[gui] talk_detail` in Settings → Appearance selects how the work shows:
   - **Summary** (the default): the tools, the changed files and the thoughts between two messages are one line, for example `Read 5 files · Ran 2 commands · Changed 1 file`.
     A click opens the details below the line.
     The line has an icon while a tool works.
@@ -60,12 +60,12 @@ The rules are in [workflow.md](../../business-rules/workflow/acp.md#conversation
   With Claude, the line ends with the use of the limit of the plan, for example `5h: 79% · Week: 29%`.
   The tooltip has the local time when each window starts again.
   A window that started again after the last update does not show.
-  In a narrow window the line breaks (G-177).
+  In a narrow window the line breaks.
 - A conversation that waits for a permission, an answer or a message counts in "Waiting for me" and in the Dock badge, and sends one notification.
   After a card is complete, it does not wait for you.
 - When you answer the question of a card after the end of the turn, the agent does not get the answer.
   The conversation then shows "Your answer came late.
-  Send a message to continue", and the notification has the same text (G-169).
+  Send a message to continue", and the notification has the same text.
 - The agent does not stop when the board closes.
   The conversation shows again at the next start.
 - The view reads only the new bytes of the file, each 150 ms, while it shows.
@@ -73,7 +73,7 @@ The rules are in [workflow.md](../../business-rules/workflow/acp.md#conversation
   `talk-commands` also opens the menu of the commands, and `talk-files` the menu of the files.
   The sample data of `scripts/docs-shots.sh` has a conversation with commands.
 
-## Conversations of a project (G-160)
+## Conversations of a project
 
 `crates/gui/src/app/chats.rs`.
 The page "Conversations" is below "Plans" in the sidebar.
@@ -84,7 +84,7 @@ The rules are in [workflow.md](../../business-rules/workflow/chats.md#conversati
   A row has the state, the title, the agent and the age since the creation.
   The icon shows the state, with a tooltip: the green loader ("Working"), the bell ("Asks a question" or "Waits for your permission"), a green message ("Active") or a faint message ("Ended").
   The header of the conversation has the same icon.
-- **Unread** (G-175): a row with an answer that you did not see has a semibold title and a dot with the tooltip "New messages".
+- **Unread**: a row with an answer that you did not see has a semibold title and a dot with the tooltip "New messages".
   The item "Conversations" of the sidebar shows a dot when the project has one.
   The conversation becomes seen when it shows in an active window.
 - **New conversation**: the message, the agent, the model, the effort and the checkbox "Send the instructions and the memory of the project".
@@ -97,11 +97,11 @@ The rules are in [workflow.md](../../business-rules/workflow/chats.md#conversati
 - **Idle close**: after 1 hour with no work, the process of the agent closes and the conversation shows as ended.
   A message continues it.
   See [workflow.md](../../business-rules/workflow/chats.md#conversations-of-a-project-p-89) for the exceptions.
-- **Plan** (G-172): ask the agent for a plan.
+- **Plan**: ask the agent for a plan.
   A line below the header shows the number and the state of the open plan, with "Open plan".
   On the page of the plan, the tab "Agent" shows the conversation, and "Ask for changes" sends the request there.
   A failed plan has "Continue", but no "Start over".
-- **Pin** (G-176): "Pin" or "Unpin" is in the right click menu of the row, above "Delete…", also while the agent runs.
+- **Pin**: "Pin" or "Unpin" is in the right click menu of the row, above "Delete…", also while the agent runs.
   With a pin, the list has the section PINNED and then CONVERSATIONS.
   A pinned one shows only in PINNED.
   When all are pinned, the second label does not show.

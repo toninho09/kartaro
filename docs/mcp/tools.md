@@ -169,7 +169,7 @@ A line of the owner renews the lease.
 Arguments: `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit), `run?` (only for a reviewer: the number of its run)
 
 Reply: Blocks.
-The answers, `no answer after <n>s;...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`.
+The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`.
 See [Questions](flows.md#questions).
 
 For a question about a plan, the planner gives `plan` and not `id`. This applies to `wait_for_decision` too.

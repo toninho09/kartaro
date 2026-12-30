@@ -13,7 +13,7 @@ A project with no team looks as before.
 - With a member, the fields of the profile, the model and the effort are hidden.
   A short text shows the preset: the CLI, then the profile, the model and the effort.
 - The members are in memory and a reload reads them.
-  The render runs no SQL (G-67).
+  The render runs no SQL.
 - The warning "Ana can review their own work." shows below the reviewers when a member reviews (the stage is on) and is also the author of the stage "Author" or of a row of "Agents by card".
   The same warning shows below the agent of a card whose member reviews.
   It does not stop a save.
@@ -28,17 +28,17 @@ A project with no team looks as before.
 
 See [architecture.md](../../architecture/runtime.md#change-detection).
 The GUI waits for a change of the database (A-24) and reloads the projects, the menu bar item, the counts, the activity, and the open task.
-After a write, the GUI changes only the cards of the tasks in the events of the write, of the tasks that wait on them and of their parents (G-142), when the view is one project with no filter (G-66).
+After a write, the GUI changes only the cards of the tasks in the events of the write, of the tasks that wait on them and of their parents, when the view is one project with no filter.
 A filter, the views "My tasks" and "Waiting for me", an event of a project, a deleted task, a new parent, and a cursor that is too old read the full board.
 The result is the same.
 The full read costs more time.
 
-A render runs no SQL (G-67).
+A render runs no SQL.
 The reload reads the agent names for the "Copy prompt for" prompts.
 Settings reads its lists of projects when it opens and at each reload while it is open.
 The menu bar item changes only when its cards, its counters or its format change.
 
-## Agents view (G-110)
+## Agents view
 
 `crates/gui/src/app/agents.rs`.
 The view has no filter box and no columns.
@@ -47,16 +47,16 @@ An empty section does not show:
 | Section | Rows | Buttons |
 |---|---|---|
 | Needs attention | Runs that failed or wait for an answer; terminals that ask or rang the bell | "Continue", "Start over", "Try again", "Answer", "Terminal" |
-| Working | Active runs (a quiet run shows `no activity for 20m`), the terminals and the headless agents of "Run agent" (G-120), and the cards in Doing of other agents ("external", at most 50) | "Stop", "Log", "Terminal" |
+| Working | Active runs (a quiet run shows `no activity for 20m`), the terminals and the headless agents of "Run agent", and the cards in Doing of other agents ("external", at most 50) | "Stop", "Log", "Terminal" |
 | Queue | The cards that the workflow does not start yet, with the reason. The projects keep their order. In a project, the rows have the start order. The next card of a project has the label `next` | None |
 | Recent | The last 20 ended runs | "Log" |
 | Usage | For each agent CLI: the cards, how many came back from review, the time, the tokens and the cost | "7 days", "30 days" |
 
 A row has the card (a click opens it), the last output line, the rule, the agent and the time.
-The rule, the agent, the time and the buttons are in columns with a fixed width (G-133).
+The rule, the agent, the time and the buttons are in columns with a fixed width.
 A headless run reads the end of its log.
 A terminal reads its screen.
-An external agent shows the progress text of its card (G-109), or for how long it gave no signal.
+An external agent shows the progress text of its card, or for how long it gave no signal.
 The view reads the output each second on a background thread, only while it is open.
 "Stop" sends `SIGTERM` to the agent and its children, then `SIGKILL` after `stop_grace_s`.
 A run shows "finishing" when its card is complete and its process still works.
@@ -69,7 +69,7 @@ An external agent has no "Stop": Kartaro does not control its process.
 "Edit" opens the text in its row, and "Save" accepts it.
 An answered question in the task dialog has "Save to memory".
 
-## Costs of a project (G-123)
+## Costs of a project
 
 `crates/gui/src/app/costs.rs`.
 The page "Costs" is below "Schedules" in the sidebar.
@@ -82,7 +82,7 @@ The palette has "Costs of `<project>`", and `--open costs` shows the page in a s
 - **Total**: the cost, the time, the tokens and the number of conversations.
   There is one bar for each day, or for each month with "All".
   The tooltip of a bar has its cost.
-  Two lines show the highest cost and its half (G-133).
+  Two lines show the highest cost and its half.
 - **Lists**: by source (workflow, plans, "Run agent", conversations, schedules), by agent, by plan, and the 10 cards with the highest cost.
   A click opens the plan or the card.
 - **Many reviewers**: each reviewer that works on a card has its own row, and the counts of the agents count each one.
@@ -93,7 +93,7 @@ The palette has "Costs of `<project>`", and `--open costs` shows the page in a s
   The menu shows only the cards with one tag.
 - The list of the plans and the cards in a plan show their cost too.
 
-## Schedules of a project (G-118, G-119)
+## Schedules of a project
 
 `crates/gui/src/app/schedules/` has the views: `mod.rs` (the tab, the list and the rows of the view "Agents"), `form.rs` (the dialog) and `calendar.rs` (the month and the week).
 
@@ -109,13 +109,13 @@ The palette has "Costs of `<project>`", and `--open costs` shows the page in a s
   "Days" has a time field.
   The next 3 starts show below the time.
   An error shows above the buttons.
-  "Delete" asks first (G-162).
+  "Delete" asks first.
   A dialog with changes asks before it closes.
 - **View "Agents"**: the agents of the schedules are in "Working", "Queue" and "Needs attention", with "Log", "Stop" and "Run again".
   A failed agent stays in "Needs attention" until the next start of its schedule.
-- **Notification**: an agent of a schedule that fails, or that ends with no error (G-154).
+- **Notification**: an agent of a schedule that fails, or that ends with no error.
 - **Palette**: "Schedules of `<project>`" and "New schedule in `<project>`".
-- **Calendar (G-119)**: the control "List", "Month", "Week" above the tab.
+- **Calendar**: the control "List", "Month", "Week" above the tab.
   The tab opens with the list, and keeps the selected view until the app closes.
   The arrows and "Today" change the period.
   The week starts on Monday.

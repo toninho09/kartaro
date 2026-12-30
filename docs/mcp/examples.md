@@ -23,7 +23,7 @@ Send `code` with `branch` and this branch as `base`.
 Do not commit on it.
 The structured content has `branch`, `shared_branch: true` and the same text in `message`.
 
-The final review card of a plan  has `plan_review: true`.
+The final review card of a plan has `plan_review: true`.
 Its text says that the diff is the whole plan.
 The answer uses `review_task`.
 
@@ -52,7 +52,7 @@ The structured content has `task.dependency_results` with the fields of [replies
 The task of a plan with one branch:
 
 ```
-checkout#6 [doing] Write the integration tests of the intents endpoint  tags:payments,tests  owner:claude-code  waits_on:checkout#3,checkout#4 (ready)
+checkout#6 [doing] Write the integration tests of the intents endpoint tags:payments,tests owner:claude-code waits_on:checkout#3,checkout#4 (ready)
 created by human 2d ago
 in doing for 22m
 workflow: work by claude running
@@ -88,7 +88,7 @@ memory of checkout (decisions of the human; follow them):
 
 ```
 next_task { project: "checkout" }
-→ checkout#31 [doing] P1 Add a retry to the Stripe webhook sender  tags:infra,payments  owner:codex
+→ checkout#31 [doing] P1 Add a retry to the Stripe webhook sender tags:infra,payments owner:codex
   created by human 0s ago
   in doing for 0s
   changes:
@@ -105,7 +105,7 @@ log { id: "checkout#31", text: "Read the sender. The retry is in src/webhooks/se
 → logged checkout#31
 
 update_task { id: "checkout#31", comment: "Ring 0.17.12 fixes the advisory. I update Cargo.lock." }
-→ checkout#31 [doing] P1 Add a retry to the Stripe webhook sender  tags:infra,payments  owner:codex  comments:1
+→ checkout#31 [doing] P1 Add a retry to the Stripe webhook sender tags:infra,payments owner:codex comments:1
 
 ask_human { id: "checkout#31", timeout_s: 120, questions: [
     { header: "Backoff", question: "Which backoff do we use between the 3 retries?",
@@ -120,7 +120,7 @@ ask_human { id: "checkout#31", timeout_s: 120, questions: [
 → no answer after 120s; checkout#31 waits in awaiting_human; call wait_for_decision
 
 update_task { id: "checkout#31", status: "review", comment: "Done. `cargo test` passes.", code: { commits: ["93ba57c"] } }
-→ checkout#31 [review] P1 Add a retry to the Stripe webhook sender  tags:infra,payments  owner:codex  comments:2
+→ checkout#31 [review] P1 Add a retry to the Stripe webhook sender tags:infra,payments owner:codex comments:2
 
   (the check commands of the project fail:)
 → error: check failed
@@ -129,8 +129,8 @@ update_task { id: "checkout#31", status: "review", comment: "Done. `cargo test` 
   … the last 40 lines of the output of make test
 
 list_tasks { query: "status:review", project: "checkout" }
-→ checkout#13 [review] P1 Fix the race in the cart merge  tags:bug,cart  owner:claude-code  comments:5
-  checkout#14 [review] P1 Reject coupons below zero  tags:bug,cart  owner:codex  comments:3
+→ checkout#13 [review] P1 Fix the race in the cart merge tags:bug,cart owner:claude-code comments:5
+  checkout#14 [review] P1 Reject coupons below zero tags:bug,cart owner:codex comments:3
 ```
 
 The claim of `next_task` is atomic: two agents never get the same card.

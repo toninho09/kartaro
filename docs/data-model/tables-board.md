@@ -16,14 +16,14 @@ It also has the reviewers: `review_name`, `extra_reviewers`, `review_order` and 
 `archived` hides the project from the sidebar and the lists.
 `paused` stops new task claims by agents.
 `wip_limit` is the maximum cards in `doing`, 0 = no limit.
-`icon` is a name from `PROJECT_ICONS`; empty shows the first letter of the key (G-59).
-`color` is a value from `PROJECT_COLORS`; empty uses the color from the key (G-62).
+`icon` is a name from `PROJECT_ICONS`; empty shows the first letter of the key.
+`color` is a value from `PROJECT_COLORS`; empty uses the color from the key.
 The ordered check commands are in `project_checks` (migration 86).
 `check_mode` is `sequential` (the default) or `parallel` (migration 87).
 `check_on_failure` is `stop` (the default) or `run-all` (migration 88).
 `instructions` is the text of the project that the prompts of the agents get; empty = none, maximum 8 KiB (migration 46).
 `sandbox` is the JSON of the sandbox choice: `on`, `writable`, `hidden`, `allowed`, `blocked`; `{}` = off with no extra paths (migration 58, A-38).
-`workflow` also has the escalation agent: `escalation` (the agent, empty = off) and `escalation_rounds` (1 to 20, default 2; ).
+`workflow` also has the escalation agent: `escalation` (the agent, empty = off) and `escalation_rounds` (1 to 20, default 2).
 
 ### `project_checks`
 
@@ -52,7 +52,7 @@ UNIQUE (`project_id`, `number`).
 `status_at` is the time the task entered the current status.
 `steps` is JSON `[{text, done}]` (migration 7).
 `lease_at` is the time of the last signal from the owner agent (migration 9).
-`seen_at` is the time the human last opened the task; NULL = never opened (migration 12, G-43).
+`seen_at` is the time the human last opened the task; NULL = never opened (migration 12).
 `parent_id` is the parent of a subtask, `ON DELETE CASCADE` (migration 23).
 `plan_id` and `plan_item` are the plan of the card and its position from 1 (migration 29).
 `agent` and `model` are the choice of the human; `agent` NULL = the workflow decides, `model` empty = the default (migration 32).
@@ -75,7 +75,7 @@ Columns: `task_id`, `waits_on_id`
 
 `task_id` waits on `waits_on_id`.
 The tasks that wait on a task are its `blocks`.
-The Service calculates the list; the database does not store it (G-20).
+The Service calculates the list; the database does not store it.
 
 ### `issue_links`
 
@@ -101,8 +101,8 @@ For a line note, `{"severity":"blocker"}`, `"major"` or `"minor"` when a reviewe
 `edited_at` is NULL until the comment is edited.
 Migration 2 renamed `options` to `data` and converted old options.
 Migration 5 added `edited_at`.
-Migration 21 added `round_id`, `path`, `line`, `side` (`old`/`new`) and `code` (the quoted line) for line notes (G-80); they are NULL for other comments.
-Migration 22 added `start_line` and `start_side`, the first line of a note on many lines (G-82).
+Migration 21 added `round_id`, `path`, `line`, `side` (`old`/`new`) and `code` (the quoted line) for line notes; they are NULL for other comments.
+Migration 22 added `start_line` and `start_side`, the first line of a note on many lines.
 They are NULL for a note on one line; then `line` and `side` are also the first line.
 `line` is always the last line, and `code` holds all the quoted lines.
 Migration 41 added `resolved_at` and `resolved_by`; NULL = the note is open.

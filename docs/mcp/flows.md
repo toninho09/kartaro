@@ -42,7 +42,7 @@ api#2 answered by human:
 
 `update_task` takes `code` in one of three forms:
 
-- `{"commits": ["a1b2c3d",...]}`: only these commits, also when the branch has other work.
+- `{"commits": ["a1b2c3d", ...]}`: only these commits, also when the branch has other work.
 - `{"branch": "feat/x", "base": "main"}`: the commits of `branch` after its merge base with `base`.
   For the branch that Kartaro made for the card (`kartaro/<key>-<number>`), `base` is not necessary: Kartaro knows it.
   If the agent sends another base, Kartaro uses its own base and the reply has the line `base: feat/y (not main)` (`message` in the structured content).
@@ -99,13 +99,13 @@ comments:
   > let x = parse(input);
   Handle the error here.
 - #15 reviewer 1m ago on src/a.rs:41 (round 2, major, open):
-  > let input = read;
+  > let input = read();
   Check the error of the read.
 - #16 human 1m ago on src/a.rs:50-52 (round 2, resolved by claude-code):
   > for item in items {
   >     total += item.price;
   > }
-  Use iter.sum here.
+  Use iter().sum() here.
 ```
 
 A note on many lines (`50-52`) quotes all its code lines, at most 50.

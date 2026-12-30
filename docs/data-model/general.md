@@ -35,14 +35,14 @@ Migration 10 added the `work_log` table.
 
 Migration 11 added `projects.wip_limit` (0 = no limit).
 
-Migration 12 added `tasks.seen_at` (G-43).
+Migration 12 added `tasks.seen_at`.
 Migration 14 rejects invalid task statuses on insert and update.
 Migration 15 adds `events.human_move` so the GUI can skip notifications for human moves.
 Migration 16 adds `events.project_key`, so a `project.deleted` event keeps the project key.
-Migration 17 adds `projects.icon` (empty = the first letter, G-59).
-Migration 18 adds `projects.color` (empty = the color from the key, G-62).
+Migration 17 adds `projects.icon` (empty = the first letter).
+Migration 18 adds `projects.color` (empty = the color from the key).
 Migration 19 removes the directory from `attachments.file`: the row holds only the file name, so the data directory can move.
-Migration 20 adds the indexes `task_changes(created_at)` and `comments(created_at)` for the activity feed (G-44).
+Migration 20 adds the indexes `task_changes(created_at)` and `comments(created_at)` for the activity feed.
 Migration 46 adds `projects.instructions` (empty = no instructions).
 Migration 48 adds `merges.new_commit` (1 = the merge made a new commit) and `merges.revert_commit` (the commit of the revert, empty = not reverted).
 Migration 50 adds `plans.archived_at` (NULL = not archived).
@@ -131,7 +131,7 @@ It orders the tasks inside one column.
 Projects also have a `position`.
 A new project goes to the end (`MAX(position) + 1`).
 `reorder_project` sets the middle value between the visible neighbours, or `MAX(position) + 1` at the end.
-When no value is free between the neighbours, the visible projects get the positions 0, 1, 2,... first.
+When no value is free between the neighbours, the visible projects get the positions 0, 1, 2, ... first.
 Archived projects do not count in the order.
 
 ## Tags

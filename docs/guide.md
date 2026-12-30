@@ -115,7 +115,7 @@ Later, `kartaro project rename <key> <name>` changes the name (the key does not 
 
    ```sh
    claude mcp add --scope user kartaro -- "$(command -v kartaro)" mcp
-   codex  mcp add kartaro -- "$(command -v kartaro)" mcp
+   codex mcp add kartaro -- "$(command -v kartaro)" mcp
    agy mcp add kartaro -- "$(command -v kartaro)" mcp
    gemini mcp add --scope user kartaro "$(command -v kartaro)" mcp
    commandcode mcp add --scope user kartaro -- "$(command -v kartaro)" mcp

@@ -27,7 +27,7 @@ Migration 25 added this table, migration 32 `model`.
 Migration 40 added `resume_at`: when a queued run starts again after a usage limit.
 `auto_approve` = 1 while the approval of this review waits for the dispatcher.
 Migration 64 added `reviewer`, the ID of the reviewer of a review run (0 = the first one), and `round`, the review round in one `entry`; more than 0 = the human sent the card.
-Migration 59 added `sandbox` = 1 when the last start of the agent was in the sandbox (G-174).
+Migration 59 added `sandbox` = 1 when the last start of the agent was in the sandbox.
 Migration 78 added `code_round`, the ID of the code round that a review run read last; `review_task` sets it with the verdict, 0 = no verdict.
 Migration 79 added `escalation` = 1 when the escalation agent did the run.
 Migration 84 added `retried` = 1 when the run used its one automatic retry.
@@ -47,7 +47,7 @@ Columns: `id`, `project_id`, `kind`, `run_id` NULL, `plan_id` NULL, `task_id` NU
 `input` NULL, `output` NULL, `cache_read` NULL, `cache_write` NULL, `cost` NULL, `acp`, `turn`, `unread`, `pinned`
 
 The conversations of the agents.
-Each one has a run, a plan, a task ("Run agent",, migration 36) or a start of a schedule.
+Each one has a run, a plan, a task ("Run agent", migration 36) or a start of a schedule.
 This owner becomes NULL when it is deleted, so that the cost stays in the project (migration 39).
 `kind` is `run`, `plan`, `task`, `schedule` or `chat`.
 A `chat` is a conversation of a project and has no owner: `closed` = 1 when the human deleted it.

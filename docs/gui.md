@@ -12,7 +12,7 @@ Each file of an area is an index: it names the topic files and their code. Read 
 |---|---|
 | [gui/layout.md](gui/layout.md) | Layout, Themes, Swimlanes, Colors, Tooltips, Empty state, Getting started, Narrow window |
 | [gui/settings.md](gui/settings.md) | Dialogs, Settings, New project |
-| [gui/task-dialog.md](gui/task-dialog.md) | Task dialog, Code panel, New card dialog, Merge dialog (G-108), Pull request dialog (G-164), Revert dialog |
+| [gui/task-dialog.md](gui/task-dialog.md) | Task dialog, Code panel, New card dialog, Merge dialog, Pull request dialog, Revert dialog |
 | [gui/input.md](gui/input.md) | Mouse, Selection, Keyboard, Command palette, Drag and drop, Undo, Quick add |
-| [gui/agents.md](gui/agents.md) | Workflow, Terminals, Sync with agents, Agents view (G-110), Plan with an agent (G-113), Memory of a project, Costs of a project (G-123), Team of a project (G-d20261229-2), Schedules of a project (G-118, G-119) |
+| [gui/agents.md](gui/agents.md) | Workflow, Terminals, Sync with agents, Agents view, Plan with an agent, Memory of a project, Costs of a project, Team of a project, Schedules of a project |
 | [gui/system.md](gui/system.md) | Floating window, Activity, Notifications, Sounds and celebration, Linux, Windows, Menu bar and Dock, Orders from the CLI, Screenshots, Start time |

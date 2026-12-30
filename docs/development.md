@@ -14,7 +14,7 @@ Other topics:
   If your `stable` is older, run `rustup update stable`.
 - The GUI uses the `runtime_shaders` feature of `gpui_platform`. The Metal shaders compile when the app starts, so the build does not need Xcode.
   With Xcode installed (the `metal` tool), you can remove the feature. Then the start is faster.
-- macOS or Linux (G-95). The CI and the release build run on the two systems (T-14).
+- macOS or Linux. The CI and the release build run on the two systems (T-14).
 
 ## Build profiles (`Cargo.toml`)
 
@@ -42,15 +42,15 @@ Clippy uses its default rules and the rules of `[workspace.lints.clippy]` in `Ca
 
 | Rule | It finds |
 |---|---|
-| `unwrap_used` | `unwrap` outside the tests. Return the error, use `let … else`, or use `expect` with the reason why it cannot fail. |
+| `unwrap_used` | `unwrap()` outside the tests. Return the error, use `let … else`, or use `expect` with the reason why it cannot fail. |
 | `dbg_macro`, `todo` | Code that is not finished. |
-| `redundant_clone` | A `clone` that is not necessary. This rule can be wrong: then add `#[allow(clippy::redundant_clone, reason = "…")]` to the line. |
+| `redundant_clone` | A `clone()` that is not necessary. This rule can be wrong: then add `#[allow(clippy::redundant_clone, reason = "…")]` to the line. |
 
 A new crate needs `[lints] workspace = true`. A new test file with helper functions needs `#![allow(clippy::unwrap_used)]`.
 
 `make deny` checks the dependencies with `cargo-deny` (`cargo install cargo-deny --locked`) and `deny.toml`: known security problems, crates with no maintainer, licenses and sources. It is not a part of `make check`, because it needs the network and a new report can make it fail with no change in the code. Run it when you change a dependency. When a new license appears, ask the human before you add it to `deny.toml`.
 
-`make` with no target lists all targets (`test-core`, `test-mcp`, `test-cli`, `build`, `run`, `seed`, `perf`,...).
+`make` with no target lists all targets (`test-core`, `test-mcp`, `test-cli`, `build`, `run`, `seed`, `perf`, ...).
 `make test-cli` runs only the tests of the CLI (`-p kartaro`). It builds the binary, thus the GUI.
 The test targets run some test binaries at the same time (`scripts/test.sh`, T-30). `make test JOBS=1` runs them one after the other.
 

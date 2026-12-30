@@ -4,11 +4,11 @@ Index: [task-dialog.md](../task-dialog.md).
 
 ## New card dialog
 
-Open it with "+" on a column (that status), "New card" in the menu of the arrow beside "Plan with agent" in the header (G-157), `n`, or the palette (status `todo`).
+Open it with "+" on a column (that status), "New card" in the menu of the arrow beside "Plan with agent" in the header, `n`, or the palette (status `todo`).
 It needs a project board.
 
 - The same fields as the task dialog: title, description, Status, Priority, Human only, Tags, Waits on.
-- **Reviewers** (G-193): the picker of the task dialog, with "Project default" at the start.
+- **Reviewers**: the picker of the task dialog, with "Project default" at the start.
   The same warnings show.
   The author is the member that the workflow gives to a card with these tags and this priority.
   The card gets the choice in the transaction that creates it, so no agent starts with other reviewers.
@@ -23,7 +23,7 @@ It needs a project board.
 - "Create card" or `Enter` in a one-line field creates the card.
   The dialog closes and the board selects the new card.
 
-## Merge dialog (G-108)
+## Merge dialog
 
 `crates/gui/src/app/merge.rs`.
 "Approve" of a card with a branch is "Approve and merge…", in the task dialog and on the card.
@@ -33,7 +33,7 @@ It opens a dialog:
   For a plan, a warning shows when the final review is not approved.
   The human can continue anyway.
 - The type ("Merge commit" or "Squash"), the commit message, and "Delete the branch" (on).
-- "Add to queue"  approves the card and closes the dialog.
+- "Add to queue" approves the card and closes the dialog.
   The queue merges it after the cards before it.
 - "Approve without merge" only moves the card.
   A drag to Done does the same.
@@ -64,7 +64,7 @@ The base branch is in Settings of the project → Workflow → Limits, when "Wor
 - The task dialog shows the same text with "Remove from queue".
 - A notification tells when a card did not merge.
 
-## Pull request dialog (G-164)
+## Pull request dialog
 
 `crates/gui/src/app/request.rs`.
 In a project that merges on its git server, "Approve" of a card with a branch is "Approve and open PR…" (GitHub) or "Approve and open MR…" (GitLab).
@@ -90,7 +90,7 @@ After the request opens, it is "Push changes…".
 `crates/gui/src/app/revert.rs`.
 "Revert…" of a card in `done` opens a dialog.
 Edited fields of the task dialog ask "Discard changes?" first.
-The dialogs of the merge, the pull request and the revert ask the same before they close with a text that you changed (G-170).
+The dialogs of the merge, the pull request and the revert ask the same before they close with a text that you changed.
 For a card of a plan with a shared branch, the target is the plan branch.
 When the merge already has other cards of the plan, Service tells to revert the plan.
 "Revert plan…" shows on the progress page when the plan can revert.
@@ -114,7 +114,7 @@ While a folder has the branch of the card open, the dialog shows `the worktree o
 After success, the notice is `Reverted api#12 in main`.
 After an error, the card stays in `done` and the user can try again.
 
-"Revert plan…" on the page of a plan opens the same dialog (G-166).
+"Revert plan…" on the page of a plan opens the same dialog.
 The title is "Revert plan #14".
 It shows all the merge commits, the count of the cards that go to Backlog, and the cards and plans that wait on the plan.
 A warning shows the count of the archived cards, and tells when an archived plan comes back.

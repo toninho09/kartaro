@@ -2,7 +2,6 @@
   <img src="crates/gui/assets/icon.png" width="128" alt="Kartaro">
 </p>
 
-<!-- decisions -->
 <h1 align="center">Kartaro</h1>
 
 <p align="center"><strong>The command center for a team of AI agents.</strong></p>

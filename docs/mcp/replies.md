@@ -57,7 +57,7 @@ This section describes the text.
 Task line:
 
 ```
-api#12 [doing] P1 Fix login  tags:auth  owner:claude-code
+api#12 [doing] P1 Fix login tags:auth owner:claude-code
 ```
 
 Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(ready)`), `parent:api#3`, `subtasks:2/5` (finished/total), `comments:3`.
@@ -82,7 +82,7 @@ It is absent when the task has no steps.
 Each comment line starts with `#<comment id>`: `- #12 claude 3h ago: note text`.
 An edited comment shows `(edited)` after the age: `- #12 claude 3h ago (edited): note text`.
 A question or answer comment has `QUESTION` or `ANSWER` after the age.
-A question comment lists its questions with `[options:...]`.
+A question comment lists its questions with `[options: ...]`.
 An answer comment lists the value of each question, in the format of the reply of `ask_human`:
 
 ```
