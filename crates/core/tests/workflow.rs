@@ -579,6 +579,111 @@ fn a_question_keeps_the_run_and_the_answer_continues_it() {
 }
 
 #[test]
+fn a_worktree_that_waits_for_the_human_frees_its_slot() {
+    let mut s = setup(Workflow { concurrency: Concurrency::Worktree, max_parallel: 1, ..all_on() });
+    let a = add(&mut s, "a").reference;
+    let b = add(&mut s, "b").reference;
+    let run = claim_ref(&mut s, &a);
+    s.set_run_folder(run.id, Path::new("/"), Some("kartaro/api-1")).unwrap();
+    mv(&mut s, &agent("claude"), &a, Status::Doing);
+    let q = Question { header: String::new(), question: "Which?".into(), options: vec![], multi_select: false };
+    s.ask_human("claude", &a, &[q]).unwrap();
+    s.end_run(run.id, "exit 0").unwrap();
+    assert_eq!(state(&s, &run), RunState::Waiting);
+    assert_eq!(why(&s, &b), None);
+    let other = claim_ref(&mut s, &b);
+    assert_eq!(state(&s, &other), RunState::Running);
+}
+
+#[test]
+fn a_live_worktree_that_waits_for_the_human_frees_its_slot() {
+    let mut s = setup(Workflow { concurrency: Concurrency::Worktree, max_parallel: 1, ..all_on() });
+    let a = add(&mut s, "a").reference;
+    let b = add(&mut s, "b").reference;
+    let run = claim_ref(&mut s, &a);
+    s.set_run_folder(run.id, Path::new("/"), Some("kartaro/api-1")).unwrap();
+    mv(&mut s, &agent("claude"), &a, Status::Doing);
+    let q = Question { header: String::new(), question: "Which?".into(), options: vec![], multi_select: false };
+    s.ask_human("claude", &a, &[q]).unwrap();
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Running);
+    assert_eq!(why(&s, &b), None);
+    let other = claim_ref(&mut s, &b);
+    assert_eq!(state(&s, &other), RunState::Running);
+}
+
+#[test]
+fn the_shared_folder_keeps_the_slot_of_a_run_that_waits_for_the_human() {
+    let mut s = setup(all_on());
+    let a = add(&mut s, "a").reference;
+    let b = add(&mut s, "b").reference;
+    let run = works(&mut s, &a);
+    let q = Question { header: String::new(), question: "Which?".into(), options: vec![], multi_select: false };
+    s.ask_human("claude", &a, &[q]).unwrap();
+    s.end_run(run.id, "exit 0").unwrap();
+    assert_eq!(state(&s, &run), RunState::Waiting);
+    assert_eq!(why(&s, &b).as_deref(), Some("waits for a free slot"));
+}
+
+#[test]
+fn an_answer_with_no_free_slot_keeps_the_run_in_the_queue() {
+    let mut s = setup(Workflow { concurrency: Concurrency::Worktree, max_parallel: 1, ..all_on() });
+    let a = add(&mut s, "a").reference;
+    let b = add(&mut s, "b").reference;
+    let run = claim_ref(&mut s, &a);
+    s.set_run_folder(run.id, Path::new("/"), Some("kartaro/api-1")).unwrap();
+    mv(&mut s, &agent("claude"), &a, Status::Doing);
+    let q = Question { header: String::new(), question: "Which?".into(), options: vec![], multi_select: false };
+    s.ask_human("claude", &a, &[q]).unwrap();
+    s.end_run(run.id, "exit 0").unwrap();
+    assert_eq!(state(&s, &run), RunState::Waiting);
+    assert_eq!(why(&s, &b), None);
+    let other = claim_ref(&mut s, &b);
+    s.answer(&a, &[Answer { selected: vec![], other: Some("this".into()) }]).unwrap();
+    s.settle_runs(|id| id == other.id).unwrap();
+    assert_eq!(state(&s, &run), RunState::Queued);
+    assert_eq!(why(&s, &a).as_deref(), Some("waits for a free slot"));
+}
+
+#[test]
+fn an_answer_to_a_live_process_holds_the_slot() {
+    let mut s = setup(Workflow { concurrency: Concurrency::Worktree, max_parallel: 1, ..all_on() });
+    let a = add(&mut s, "a").reference;
+    let b = add(&mut s, "b").reference;
+    let run = claim_ref(&mut s, &a);
+    s.set_run_folder(run.id, Path::new("/"), Some("kartaro/api-1")).unwrap();
+    mv(&mut s, &agent("claude"), &a, Status::Doing);
+    let q = Question { header: String::new(), question: "Which?".into(), options: vec![], multi_select: false };
+    s.ask_human("claude", &a, &[q]).unwrap();
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(why(&s, &b), None);
+    s.answer(&a, &[Answer { selected: vec![], other: Some("this".into()) }]).unwrap();
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Running);
+    assert_eq!(why(&s, &b).as_deref(), Some("waits for a free slot"));
+    s.end_run(run.id, "exit 1").unwrap();
+    assert_eq!(why(&s, &b), None);
+}
+
+#[test]
+fn a_stopped_worktree_run_keeps_its_slot() {
+    let mut s = setup(Workflow { concurrency: Concurrency::Worktree, max_parallel: 1, ..all_on() });
+    let a = add(&mut s, "a").reference;
+    let b = add(&mut s, "b").reference;
+    let run = claim_ref(&mut s, &a);
+    s.set_run_folder(run.id, Path::new("/"), Some("kartaro/api-1")).unwrap();
+    mv(&mut s, &agent("claude"), &a, Status::Doing);
+    let q = Question { header: String::new(), question: "Which?".into(), options: vec![], multi_select: false };
+    s.ask_human("claude", &a, &[q]).unwrap();
+    s.settle_runs(|_| true).unwrap();
+    s.cancel_run(&Actor::Human, run.id).unwrap();
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+    assert_eq!(why(&s, &b).as_deref(), Some("waits for a free slot"));
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(why(&s, &b), None);
+}
+
+#[test]
 fn an_answered_run_keeps_the_shared_folder() {
     let mut s = setup(all_on());
     let r = add(&mut s, "a").reference;

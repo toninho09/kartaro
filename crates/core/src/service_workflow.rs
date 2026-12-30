@@ -362,12 +362,14 @@ pub(super) fn used_slots(conn: &Connection, project_id: i64) -> Result<i64, Erro
 }
 
 /// The runs that work or wait for the human. A stopped run has its slot until its process ends (P-97).
+/// In a worktree, a run that waits for the human does not have a slot (P-c157).
 /// The agents of the schedules use the same slots (P-47).
 fn busy_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
     Ok(conn.query_row(
         "SELECT (SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
          WHERE t.project_id = ?1 AND (r.state IN ('starting', 'running', 'waiting') \
-         OR r.stopping = 1)) \
+         OR r.stopping = 1) AND NOT (r.branch IS NOT NULL \
+         AND t.status = 'awaiting_human' AND r.stopping = 0)) \
          + (SELECT count(*) FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id \
          WHERE s.project_id = ?1 AND (r.state IN ('starting', 'running') OR r.stopping = 1))",
         [project_id],
