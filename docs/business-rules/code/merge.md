@@ -96,6 +96,12 @@ Each card keeps its own worktree and branch `kartaro/<key>-<number>`, which star
   `Service::approve_plan` sets `plans.shared_branch = 1` in the transaction of the approval, before it checks the dependencies for cycles.
   A plan with one agent, a plan in a project without worktrees, and a plan that was approved before this change keep `plans.shared_branch = 0` and use the old flow (P-73).
 
+- A plan in a project with worktrees can have a target branch (P-d20261230, `Service::set_plan_target`).
+  The target takes the place of the base branch for the whole plan: the start, the updates, the final review, the merge and the pull request.
+  Only the human selects it, and only before the approval. The names `kartaro/…` are not permitted.
+  The approval makes a target that does not exist, at the base branch of the project. When git cannot make it, the plan stays a draft.
+  In a project with no worktrees, the approval removes the target.
+  The merge of a plan with a target does not change the last target of the project.
 - The branch of the plan can take the code of the base branch (P-153).
   `Service::update_plan_branch` makes one merge commit of the base branch into the branch of the plan in the repository folder, with `merge::merge` (P-149).
   It does not run the check command.

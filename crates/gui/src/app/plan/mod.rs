@@ -16,6 +16,7 @@ mod panel;
 mod progress;
 mod roadmap;
 mod stages;
+mod target;
 mod timeline;
 mod waits;
 

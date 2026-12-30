@@ -125,7 +125,7 @@ pub(super) fn maybe_start_review(tx: &Transaction, plan: &Plan) -> Result<(), Er
     };
     let snapshot = crate::model::CodeSnapshot {
         branch: Some(branch.branch),
-        base: (!wf.base_branch.is_empty()).then(|| wf.base_branch.clone()),
+        base: Some(plan.base_branch(&wf).to_string()).filter(|base| !base.is_empty()),
         commits: Vec::new(),
         files: Vec::new(),
         patch: None,

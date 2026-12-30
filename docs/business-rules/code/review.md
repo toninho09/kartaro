@@ -8,7 +8,7 @@ Index: [code.md](../code.md).
   A round is an edit: the owner rule applies.
   The history line is `code round <n>`, in the event of the update (`task.updated`, or `task.moved` when the status changes in the same call).
 - Kartaro gives the base of the branch of a card, `kartaro/<key>-<number>` (P-155, `Service::code_base`).
-  It uses the first that exists: the branch of the plan with many agents, the base saved when Kartaro made the branch, the base branch of the project, the open branch of the repository, the base that the agent sent.
+  It uses the first that exists: the branch of the plan with many agents, the base saved when Kartaro made the branch, the target branch of the plan or the base branch of the project, the open branch of the repository, the base that the agent sent.
   A different base from the agent does not count, and the reply tells the agent.
   A merge into another target does not change the diff of a round.
 - In a project with at least one linked repo, an agent move to `review` needs a round sent after the last time the task left `review`.

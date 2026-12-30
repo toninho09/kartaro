@@ -137,14 +137,14 @@ pub(super) fn approve_cards(svc: &mut Service, key: &str) -> Result<(), Error> {
                 let commit = seen_commit(svc, key, &branch.branch, a.commit.clone())?;
                 MergeOrder { target, kind: MergeKind::Merge, message, delete_branch: true, branch_commit: commit }
             }
-            None => approved_order(svc, key, &branch.branch, a.commit.clone(), message)?,
+            None => approved_order(svc, key, svc.task(&a.reference)?.plan, &branch.branch, a.commit.clone(), message)?,
         };
         svc.queue_approval(&a, &order)?;
     }
     for p in svc.auto_plans(key)? {
         let title: String = p.goal.lines().next().unwrap_or_default().chars().take(PLAN_TITLE_CHARS).collect();
         let message = merge::message(&title, &format!("plan {}", p.plan_id));
-        let order = approved_order(svc, key, &p.branch, p.commit, message)?;
+        let order = approved_order(svc, key, Some(p.plan_id), &p.branch, p.commit, message)?;
         svc.queue_plan_merge(p.plan_id, &order)?;
     }
     Ok(())
@@ -153,16 +153,17 @@ pub(super) fn approve_cards(svc: &mut Service, key: &str) -> Result<(), Error> {
 /// The part of the goal of a plan in the commit message.
 const PLAN_TITLE_CHARS: usize = 72;
 
-/// The merge of an automatic approval: into the base branch, with the last type of the project. `commit` is
-/// the code that the reviewer read. Newer code does not merge.
+/// The merge of an automatic approval: into the base branch or the target of `plan`, with the last type of
+/// the project. `commit` is the code that the reviewer read. Newer code does not merge.
 fn approved_order(
     svc: &Service,
     key: &str,
+    plan: Option<i64>,
     branch: &str,
     commit: Option<String>,
     message: String,
 ) -> Result<MergeOrder, Error> {
-    let target = svc.automatic_target(key)?;
+    let target = svc.automatic_target(key, plan)?;
     let branch_commit = seen_commit(svc, key, branch, commit)?;
     Ok(MergeOrder { target, kind: svc.merge_prefs(key)?.kind, message, delete_branch: true, branch_commit })
 }

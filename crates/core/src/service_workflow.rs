@@ -1851,8 +1851,7 @@ impl Service {
                 if let Some(plan) = plan {
                     let branch = service_merge::plan_branch(&self.conn, plan.id)?.map(|b| b.branch);
                     let branch = branch.unwrap_or_else(|| "the branch of the plan".into());
-                    let base: &str =
-                        if wf.base_branch.is_empty() { "the base branch" } else { wf.base_branch.as_str() };
+                    let base = Some(plan.base_branch(&wf)).filter(|base| !base.is_empty()).unwrap_or("the base branch");
                     lines.push(format!(
                         "- The diff is the whole plan: the branch {branch} against {base}. Read the whole diff of the plan, not one card."
                     ));
