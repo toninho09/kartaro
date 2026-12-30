@@ -1,47 +1,59 @@
 # Decisions
 
-Each decision has an ID, a date, a status, a title and a group prefix. Each decision is its own file `docs/decisions/<ID>.md`.
+This folder has only the architecture decision records (ADRs). An ADR records a choice that affects several modules or is hard to revert. A local decision does not get a file: explain it in a code comment with the reason, at the place of the choice. Each ADR is its own file `docs/decisions/<ID>.md`.
 
-## Status
+The per-card decision system and the old field format are gone. The migration to this format is in `docs/decisions-migration.csv`; the script lists the old files that still wait for it.
 
-- `Accepted`: the decision is made.
-- `Accepted (changes P-29, G-52)`: it also changes, replaces or completes these older decisions. A note can follow the IDs: `Accepted (changes P-29; only for these cards)`.
-- `Open`: it waits for an answer.
-- `Changed (...)`: only in a few old decisions, where the work was different from the first plan.
+## When to create an ADR
 
-Only the new decision records the link. `make decisions` calculates the other direction and shows `changed by` on the older decision. An older file can also have a `Changed by` line: do not add new ones.
+Ask the human before you create an ADR. Create one only when the choice affects several modules, or is hard to revert. Before you change the architecture or a dependency, read the ADRs here. Do not go against an accepted ADR without asking.
 
 ## IDs
 
-An old decision keeps its numeric ID: for example `P-01`, `G-95`. A new decision uses the group prefix and the card number: for example `P-c141`. A second decision of the same group in the same card adds `-2`: for example `P-c141-2`. For work with no card, the ID uses the date: for example `P-d20261229`.
-
-The prefix gives the group:
+The ID is the group prefix and a number: `A-27`, `M-41`, `T-19`. A new ADR uses the next free number of its prefix. The prefix gives the group:
 
 | Prefix | Group |
 |---|---|
-| `P` | Product: what Kartaro does, the workflow, the plans and the reviews. |
-| `G` | GUI: the windows, the views, the controls and the texts. |
 | `A` | Architecture: the processes, the data, the sandbox and the docs. |
 | `M` | Agents and MCP: the tools, their replies and the integration with the agent CLIs. |
+| `P` | Product: what Kartaro does, the workflow, the plans and the reviews. |
 | `T` | Toolchain: the build, the packages, the tests and the performance. |
 
 ## File format
 
 ```markdown
-# P-c141 — Title of the decision
+# A-48: Title of the decision
 
-- **Date**: 2026-12-29 · **Status**: Accepted
-- **Decision**: The rule.
-- **Reason**: Why the human decided it.
-- **Consequence**: What changes.
+Status: proposed
+Date: 2026-12-30
+
+## Context
+
+The problem and its background.
+
+## Decision
+
+The rule that Kartaro follows.
+
+## Rejected alternatives
+
+The options that the decision did not take, and why.
+
+## Consequences
+
+What changes because of the decision.
 ```
 
-An old decision can miss the `Consequence` field, and a few miss the `Reason`. The script does not report them. In a new decision, a missing `Reason` is an error and a missing `Consequence` is a warning.
+Omit the `Rejected alternatives` or `Consequences` section when it has no source. A missing `Context` or `Decision` is an error.
+
+## Status
+
+- `proposed`: the decision waits for the review of the human.
+- `accepted`: the human made the decision.
+- `replaced by <ID>`: a later ADR replaces this one. Name the ID of the new ADR.
+
+Only the human changes a status from `proposed` to `accepted`. To change a decision, write a new ADR and mark the old one as `replaced by`. Never edit the file of another ADR to record your decision.
 
 ## List
 
-`make decisions` lists every decision with ID, date, status and title. The script fails with a clear message when a field is missing, when the status has a different format, or when it names an ID with no file. `make docs-check` runs it.
-
-Before you follow a decision, run `make decisions | grep '^P-29'` and read the decisions after `changed by`. The current rule is in the owner doc (`docs/README.md`).
-
-Add a new decision as a new file. Never edit the file of another decision to record your decision. Two cards with decisions in different files merge with no conflict.
+`make decisions` lists every ADR with ID, date, status and title. The script fails on a format error: a missing title, status, date, `Context` or `Decision` section, a status outside the vocabulary, or a `replaced by` that names an ID with no file. `make docs-check` runs it. The old per-card files that still exist during the migration appear as pending and do not fail the check.

@@ -1,7 +1,8 @@
 #!/bin/sh
 # Fails on a broken relative link or anchor in the docs, on a `//! Doc:` line with no file, on a module with
-# no `//! Doc:` line, and on a reference doc or a line of it that is larger than the limit (A-d20261229-2, A-d20261229-3, A-d20261229-4). In docs/decisions it checks
-# only the format (scripts/decisions.sh), because a decision keeps its original text.
+# no `//! Doc:` line, and on a reference doc or a line of it that is larger than the limit
+# (A-d20261229-2, A-d20261229-3, A-d20261229-4). In docs/decisions it checks only the format
+# of the ADRs (scripts/decisions.sh); the old files that wait for the migration do not fail.
 cd "$(dirname "$0")/.." || exit 1
 export LC_ALL=C
 limit=12288
@@ -56,8 +57,8 @@ out=$(
     !code && !/^>/ && length($0) > limit { print FILENAME ":" FNR ": line larger than " limit " bytes, split it" }
   ' $reference
 
-  # The format of the decisions. A warning does not fail the check.
-  scripts/decisions.sh 2>&1 >/dev/null | grep -v ': missing Consequence$'
+  # The format of the ADRs. Old files that wait for the migration appear as pending, not as errors.
+  scripts/decisions.sh 2>&1 >/dev/null
 )
 if [ -n "$out" ]; then
   echo "$out"
