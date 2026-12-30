@@ -16,7 +16,7 @@ use crate::journal::{self, OrLog};
 use crate::lock::{self, LockFile};
 use crate::merge::{self, MergeCheck, MergeKind, Merged};
 use crate::repo::run as git;
-use crate::{CardBranch, CheckCommand, Error, ProjectSandbox, worktree};
+use crate::{CardBranch, CheckCommand, CheckItem, CheckList, Error, ProjectSandbox, worktree};
 
 /// How many times a target that moves during the check starts the check again.
 const TRIES: usize = 3;
@@ -34,8 +34,8 @@ pub struct Request {
     pub target: String,
     pub kind: MergeKind,
     pub message: String,
-    /// The check command and its time limit. `None` = no check.
-    pub check: Option<CheckCommand>,
+    /// The ordered check commands. `None` = no check.
+    pub check: Option<CheckList>,
     /// The setup command (P-64). It runs only in a temporary folder.
     pub setup: Option<CheckCommand>,
     /// The sandbox of the project, for the check and the setup (A-41).
@@ -70,8 +70,8 @@ pub fn run(r: &Request, stop: &dyn Fn() -> bool, allowed: impl Fn() -> Result<()
                 Some(_) if r.force => MergeCheck::Failed,
                 // The target has nothing new, so the merge has the code that passed.
                 Some(_) if p.same_code && r.passed.as_ref() == Some(&p.merged.branch_commit) => MergeCheck::Passed,
-                Some((command, limit)) => {
-                    match lock.check(r, &p.merged.commit, command, *limit, stop, &|| allowed().is_ok())? {
+                Some(commands) => {
+                    match lock.check(r, &p.merged.commit, commands, stop, &|| allowed().is_ok())? {
                         None => {
                             // The human stopped the check. Between the two runs (P-c156), work that is not valid
                             // anymore stops it too: a card still in the queue gets the reason, so the merge does
@@ -100,19 +100,19 @@ pub fn run(r: &Request, stop: &dyn Fn() -> bool, allowed: impl Fn() -> Result<()
 /// the server (P-92). `None`: the human stopped the check.
 pub fn only_check(r: &Request, stop: &dyn Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
     let passed = || CheckOutcome { name: "check", passed: true, exit: Some(0), ..Default::default() };
-    let Some((command, limit)) = &r.check else { return Ok(Some(passed())) };
+    let Some(commands) = &r.check else { return Ok(Some(passed())) };
     let mut lock = Lock::take(&r.home, &r.reference)?;
     let p = merge::prepare(&r.repo, &r.card.branch, &r.target, r.kind, &r.message)?;
     if p.done() || r.force || (p.same_code && r.passed.as_ref() == Some(&p.merged.branch_commit)) {
         return Ok(Some(passed()));
     }
-    lock.check(r, &p.merged.commit, command, *limit, stop, &|| !stop())
+    lock.check(r, &p.merged.commit, commands, stop, &|| !stop())
 }
 
 /// Runs the check of the project on `commit`, the code of a card in review, and changes no branch
 /// (P-d20261229-2). A merge of the card stops this check. `None`: the check stopped, or a merge works.
 pub fn check_commit(r: &Request, commit: &str, stop: &dyn Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
-    let Some((command, limit)) = &r.check else { return Ok(None) };
+    let Some(commands) = &r.check else { return Ok(None) };
     let mut lock = match Lock::take(&r.home, &r.reference) {
         Ok(lock) => lock,
         Err(_) if working(&r.home, &r.reference) => return Ok(None),
@@ -121,7 +121,7 @@ pub fn check_commit(r: &Request, commit: &str, stop: &dyn Fn() -> bool) -> Resul
     let marker = marker_path(&r.home, &r.reference);
     std::fs::write(&marker, "").map_err(|e| Error::Invalid(format!("cannot start the check: {e}")))?;
     let stop = || !marker.exists() || stop();
-    let result = lock.check(r, commit, command, *limit, &stop, &|| !stop());
+    let result = lock.check(r, commit, commands, &stop, &|| !stop());
     let _ = std::fs::remove_file(&marker);
     result
 }
@@ -227,20 +227,19 @@ impl Lock {
         self.file.sync_all().map_err(io)
     }
 
-    /// Runs the check command on `commit`. When the time limit stops it and `r.again` is set, `valid`
-    /// decides if the check runs one more time on the same commit (P-c156): the human can move the card,
-    /// or the work can change, between the two runs. `None` when the human stopped it or `valid` gave
-    /// `false`.
+    /// Runs the check list on `commit`. When the time limit stops a command and `r.again` is set,
+    /// `valid` decides if the check runs one more time on the same commit (P-c156): the human can move
+    /// the card, or the work can change, between the two runs. `None` when the human stopped it or
+    /// `valid` gave `false`.
     fn check(
         &mut self,
         r: &Request,
         commit: &str,
-        command: &str,
-        limit: Duration,
+        commands: &[CheckItem],
         stop: &dyn Fn() -> bool,
         valid: &dyn Fn() -> bool,
     ) -> Result<Option<CheckOutcome>, Error> {
-        let first = self.once(r, commit, command, limit, stop)?;
+        let first = self.once(r, commit, commands, stop)?;
         if !r.again || !first.as_ref().is_some_and(|o| o.timed_out) {
             return Ok(first);
         }
@@ -249,18 +248,17 @@ impl Lock {
         }
         let summary = first.as_ref().map(CheckOutcome::summary).unwrap_or_default();
         journal::info("check.again", &self.name, format!("{summary}; the check runs again"));
-        let Some(mut second) = self.once(r, commit, command, limit, stop)? else { return Ok(None) };
+        let Some(mut second) = self.once(r, commit, commands, stop)? else { return Ok(None) };
         second.timed_out_again = second.timed_out;
         Ok(Some(second))
     }
 
-    /// Runs the check command on `commit` one time. `None` when the human stopped it.
+    /// Runs the check list on `commit` one time. `None` when the human stopped it.
     fn once(
         &mut self,
         r: &Request,
         commit: &str,
-        command: &str,
-        limit: Duration,
+        commands: &[CheckItem],
         stop: &dyn Fn() -> bool,
     ) -> Result<Option<CheckOutcome>, Error> {
         let own = usable(&r.card).map(Path::to_path_buf);
@@ -290,7 +288,7 @@ impl Lock {
                 }
             }
             let sandbox = r.sandbox.as_ref().map(|s| s.policy(&dir, "", &r.home, None)).transpose()?;
-            Ok(check::run_with(&dir, command, &[], sandbox.as_ref(), limit, stop))
+            Ok(check::run_commands(&dir, commands, sandbox.as_ref(), stop))
         });
         let restored = restore(&r.repo, &dir, branch, commit);
         if restored.is_ok() {

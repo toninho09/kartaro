@@ -70,6 +70,11 @@ pub(super) fn load_runs(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Ru
     Ok(stmt.query_map([id], run_from_row)?.collect::<Result<_, _>>()?)
 }
 
+/// The check commands of a project, in order, as code text for a prompt.
+fn check_commands_text(project: &Project) -> String {
+    project.checks.iter().map(|c| format!("`{}`", c.command)).collect::<Vec<_>>().join(", ")
+}
+
 fn find_run(conn: &Connection, id: i64) -> Result<Run, Error> {
     load_runs(conn, "WHERE r.id = ?1", id)?.pop().ok_or_else(|| Error::NotFound(format!("no run {id}")))
 }
@@ -1893,13 +1898,13 @@ impl Service {
                 [run.task_id],
                 |r| r.get(0),
             )?;
-            if !project.check_command.is_empty()
+            let commands = check_commands_text(&project);
+            if !project.checks.is_empty()
                 && let Some(secs) = secs
             {
                 lines.push(format!(
-                    "- The check `{}` passed on the latest code round ({secs} s). Do not run that command again. \
-                     Run only a specific test that helps you to confirm a defect.",
-                    project.check_command
+                    "- The check {commands} passed on the latest code round ({secs} s). Do not run that command again. \
+                     Run only a specific test that helps you to confirm a defect."
                 ));
             }
             lines.push("- Only review_task moves the card. Do not change its status with update_task.".into());
@@ -1921,17 +1926,15 @@ impl Service {
         }
         lines.push("- doing: when you start.".into());
         let mut review = "- review: when the work is done.".to_string();
-        if !project.check_command.is_empty() {
+        if !project.checks.is_empty() {
+            let commands = check_commands_text(&project);
+            let (what, failed) = if project.checks.len() == 1 { ("check", "it") } else { ("checks", "one") };
             review += &if service_check::runs_later(&self.conn, run.task_id)? {
                 format!(
-                    " End your work after the move. Kartaro then runs the check `{}`. If it fails, the card goes back to todo.",
-                    project.check_command
+                    " End your work after the move. Kartaro then runs the {what} {commands}. If {failed} fails, the card goes back to todo."
                 )
             } else {
-                format!(
-                    " Kartaro first runs the check `{}`. If it fails, the card does not move.",
-                    project.check_command
-                )
+                format!(" Kartaro first runs the {what} {commands}. If {failed} fails, the card does not move.")
             };
         }
         let task = load_task(&self.conn, run.task_id)?;

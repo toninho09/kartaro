@@ -1306,7 +1306,8 @@ fn a_card_that_shares_its_folder_or_branch_has_its_check_before_the_move() {
         let mut s = plan_project_with(&dir, &repo, &items(&["a", "b"]), same_agent, false);
         let wf = Workflow { concurrency, ..s.workflow("api").unwrap() };
         s.set_workflow(&Actor::Human, "api", wf).unwrap();
-        s.set_check(&Actor::Human, "api", "true", 60).unwrap();
+        s.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 60 }])
+            .unwrap();
         let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
         let run = d.tick(&mut s, &config::Config::default()).started.remove(0).0;
         commit_file(&run, "a.txt", "a");
@@ -1857,13 +1858,18 @@ fn the_moves_of_a_run_follow_the_settings() {
     let text = s.run_moves(&work).unwrap();
     assert!(text.contains("Then an agent reviews") && text.contains("Kartaro refuses them"), "{text}");
     assert!(!text.contains("runs the check"), "{text}");
-    s.set_check(&Actor::Human, "api", "make check", 30).unwrap();
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("make check").to_string(), timeout_s: 30 }],
+    )
+    .unwrap();
     s.set_agents_can_finish("api", true).unwrap();
     set(&mut s, &|wf| wf.review.enabled = false);
     let text = s.run_moves(&work).unwrap();
     assert!(text.contains("the check `make check`") && text.contains("Then the human reviews"), "{text}");
     assert!(text.contains("the project permits them"), "{text}");
-    s.set_check(&Actor::Human, "api", "", 30).unwrap();
+    s.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: ("").to_string(), timeout_s: 30 }]).unwrap();
     s.set_agents_can_finish("api", false).unwrap();
     set(&mut s, &|wf| wf.review.enabled = true);
 
@@ -1924,7 +1930,12 @@ fn the_moves_of_the_reviewer_name_the_passed_check() {
 
     // The check passed on the latest code round: the moves give its command and its time.
     back(&mut s);
-    s.set_check(&Actor::Human, "api", "make check", 30).unwrap();
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("make check").to_string(), timeout_s: 30 }],
+    )
+    .unwrap();
     mv(&mut s, &author, &r, Status::Doing);
     send(&mut s, Some(42));
     let review = claim(&mut s);

@@ -110,7 +110,7 @@ fn migration_22_keeps_line_notes_on_one_line() {
 
 #[test]
 fn migration_23_keeps_projects_and_tasks() {
-    let mut conn = Connection::open_in_memory().unwrap();
+    let conn = Connection::open_in_memory().unwrap();
     conn.execute_batch(&MIGRATIONS[..22].join("\n")).unwrap();
     conn.pragma_update(None, "user_version", 22).unwrap();
     conn.execute_batch(
@@ -120,7 +120,8 @@ fn migration_23_keeps_projects_and_tasks() {
              VALUES (1, 1, 'old', 'todo', 1, 'human', 0, 0);",
     )
     .unwrap();
-    migrate(&mut conn, |_| ()).unwrap();
+    // Only migration 23, because a later migration removes these columns.
+    conn.execute_batch(MIGRATIONS[22]).unwrap();
     let (command, timeout): (String, i64) = conn
         .query_row("SELECT check_command, check_timeout_s FROM projects", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap();
@@ -408,4 +409,35 @@ fn a_card_from_before_the_reviewers_follows_the_project() {
     conn.execute_batch(&MIGRATIONS[last..].join("\n")).unwrap();
     let saved: Option<String> = conn.query_row("SELECT reviewers FROM tasks", [], |r| r.get(0)).unwrap();
     assert_eq!(saved, None);
+}
+
+#[test]
+fn migration_86_moves_the_check_command_to_the_list() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let last = MIGRATIONS.len();
+    conn.execute_batch(&MIGRATIONS[..last - 1].join("\n")).unwrap();
+    conn.pragma_update(None, "user_version", (last - 1) as i64).unwrap();
+    conn.execute_batch(
+        "INSERT INTO projects (id, key, name, position, check_command, check_timeout_s)
+         VALUES (1, 'with', 'With', 0, 'make check', 60),
+                (2, 'without', 'Without', 1, '', 300);",
+    )
+    .unwrap();
+    migrate(&mut conn, |_| ()).unwrap();
+    let checks: Vec<(i64, i64, String, i64)> = conn
+        .prepare("SELECT project_id, position, command, timeout_s FROM project_checks ORDER BY project_id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(checks, [(1, 0, "make check".into(), 60)]);
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('projects')")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(!columns.iter().any(|c| c == "check_command" || c == "check_timeout_s"), "{columns:?}");
 }

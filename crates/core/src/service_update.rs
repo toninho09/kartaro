@@ -189,8 +189,8 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
 /// The check of an agent move to `review`.
 pub(super) enum NeededCheck {
     No,
-    /// The update needs a passed check before it writes (P-29): the command and the time limit.
-    Now(String, Duration),
+    /// The update needs a passed check before it writes (P-c160): the ordered commands.
+    Now(CheckList),
     /// Kartaro runs the check after the move (P-d20261229-2).
     Later,
 }
@@ -216,17 +216,14 @@ pub(super) fn needed_check(
             task.reference
         )));
     }
-    let (command, timeout): (String, i64) =
-        conn.query_row("SELECT check_command, check_timeout_s FROM projects WHERE id = ?1", [task.project_id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-    if command.is_empty() {
+    let commands = project_checks(conn, task.project_id)?;
+    if commands.is_empty() {
         return Ok(NeededCheck::No);
     }
     if service_check::runs_later(conn, task.id)? {
         return Ok(NeededCheck::Later);
     }
-    Ok(NeededCheck::Now(command, Duration::from_secs(timeout.max(1) as u64)))
+    Ok(NeededCheck::Now(commands))
 }
 
 /// The body of `update_task`, in the transaction `tx`. Does not commit.

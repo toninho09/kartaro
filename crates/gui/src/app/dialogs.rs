@@ -786,8 +786,9 @@ impl KartaroApp {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
         if let Some(p) = self.edited_project() {
-            let (limit, command, timeout) =
-                (p.wip_limit.to_string(), p.check_command.clone(), p.check_timeout_s.to_string());
+            let first = p.checks.first();
+            let (limit, command) = (p.wip_limit.to_string(), first.map(|c| c.command.clone()).unwrap_or_default());
+            let timeout = first.map(|c| c.timeout_s).unwrap_or(300).to_string();
             let (setup, setup_timeout) = (p.setup_command.clone(), p.setup_timeout_s.to_string());
             let instructions = p.instructions.clone();
             self.instructions_input.update(cx, |s, cx| s.set_value(instructions, window, cx));

@@ -178,6 +178,17 @@ impl Actor {
     }
 }
 
+/// One check command of a project and its time limit (P-c160).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckItem {
+    pub command: String,
+    /// The time limit, in seconds.
+    pub timeout_s: i64,
+}
+
+/// The ordered check commands of a project.
+pub type CheckList = Vec<CheckItem>;
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Project {
     pub id: i64,
@@ -199,11 +210,9 @@ pub struct Project {
     /// The color of the project from `PROJECT_COLORS`. Empty = the color from the key (G-62).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub color: String,
-    /// The command that an agent move to review must pass (P-29). Empty = no check.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub check_command: String,
-    /// The time limit of the check, in seconds (P-29).
-    pub check_timeout_s: i64,
+    /// The ordered check commands that an agent move to review must pass (P-c160).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: CheckList,
     /// The command that prepares each new worktree (P-64). Empty = no setup.
     pub setup_command: String,
     /// The time limit of the setup command, in seconds.

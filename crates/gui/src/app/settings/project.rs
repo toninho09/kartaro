@@ -9,7 +9,7 @@ use gpui_component::input::{Input, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
-use kartaro_core::{Actor, Status};
+use kartaro_core::{Actor, CheckItem, Status};
 
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::KartaroApp;
@@ -387,13 +387,18 @@ impl KartaroApp {
         page([settings_group(Icon::new(gpui_kit_assets::IconName::Archive), "Archived projects", rows(items, cx), cx)])
     }
 
-    /// Saves the check command of the project and its time limit (P-29).
+    /// Saves the first check command of the project and its time limit (P-c160). It keeps the
+    /// other commands until the Settings list shows all of them.
     fn save_check(&mut self, key: &str, cx: &mut Context<Self>) {
         let command = self.check_command_input.read(cx).value().trim().to_string();
         let Ok(timeout) = self.check_timeout_input.read(cx).value().trim().parse::<i64>() else {
             return self.error("the check time limit must be 1 to 3600 seconds", cx);
         };
-        if self.write(cx, |svc| svc.set_check(&Actor::Human, key, &command, timeout)) {
+        let mut commands = vec![CheckItem { command, timeout_s: timeout }];
+        if let Ok(p) = self.svc.project(key) {
+            commands.extend(p.checks.into_iter().skip(1));
+        }
+        if self.write(cx, |svc| svc.set_check(&Actor::Human, key, &commands)) {
             self.notice("Saved the check command", cx);
         }
     }

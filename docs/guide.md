@@ -252,7 +252,7 @@ In a project with a linked repository, an agent can move a card to `Review` only
 
 With "Agents can finish" on, an agent can also move a card to `Done` or `Archived` without your review.
 
-Set a check command to stop code that fails your checks: `kartaro project check <key> "make check"`, or Settings → Project → "Check command". At an agent move to `Review`, `kartaro mcp` runs the command in the folder of the agent. When it fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When it passes, the card shows a check icon next to `+a −r`. The same command also runs on the merged code when you approve a card with a branch. If it fails, the target branch does not change.
+Set a check list to stop code that fails your checks: `kartaro project check <key> "make fmt" "make test"`, or Settings → Project → "Check command" for the first command. At an agent move to `Review`, `kartaro mcp` runs the commands in order in the folder of the agent, and each command has its own time limit. When one fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When all pass, the card shows a check icon next to `+a −r`. The same commands also run on the merged code when you approve a card with a branch. If one fails, the target branch does not change.
 
 ### Start the agents from the board
 
@@ -262,7 +262,7 @@ A workflow starts an agent when a card moves. You write the cards and approve th
    Select how the agents work. You select it too when you create the project:
    - **Off**: no agent starts by itself.
    - **Assisted**: agents write and review the code, and you approve each card.
-   - **Automatic**: agents write, review, approve and merge. Kartaro pushes only when you open or update a pull request. Set a check command and a budget first. A card that cannot continue stops and notifies you.
+   - **Automatic**: agents write, review, approve and merge. Kartaro pushes only when you open or update a pull request. Set a check list and a budget first. A card that cannot continue stops and notifies you.
 
    The next steps are for your own setup.
 2. The diagram shows each agent in the column that starts it. Click "Author", select the agent and where it runs, then turn on its switch. If cards are ready, Kartaro shows how many agents start and asks you first.

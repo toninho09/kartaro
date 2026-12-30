@@ -499,7 +499,12 @@ fn the_check_runs_before_the_push() {
     let mut b = Bench::new("check", |_| {});
     let main = git(&b.repo, &["rev-parse", "main"]);
     let mut check = |command: &str, force: bool, stop: bool| {
-        b.s.set_check(&Actor::Human, "api", command, 20).unwrap();
+        b.s.set_check(
+            &Actor::Human,
+            "api",
+            &[kartaro_core::CheckItem { command: (command).to_string(), timeout_s: 20 }],
+        )
+        .unwrap();
         let (check, _) = b.s.check_for_request(b.card()).unwrap();
         let r = merge_check::Request {
             home: b.dir.clone(),

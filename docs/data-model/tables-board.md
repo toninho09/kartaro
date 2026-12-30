@@ -7,7 +7,7 @@ Index: [data-model.md](../data-model.md).
 ### `projects`
 
 Columns: `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number`, `archived`, `paused`, `wip_limit`,
-`icon`, `color`, `check_command`, `check_timeout_s`, `setup_command`, `setup_timeout_s`, `instructions`, `workflow`,
+`icon`, `color`, `setup_command`, `setup_timeout_s`, `instructions`, `workflow`,
 `forge`, `sandbox`
 
 `workflow` is the JSON of the rules and limits, `{}` = all off (P-32, migration 25).
@@ -18,10 +18,19 @@ It also has the reviewers: `review_name`, `extra_reviewers`, `review_order` and 
 `wip_limit` is the maximum cards in `doing`, 0 = no limit (P-17).
 `icon` is a name from `PROJECT_ICONS`; empty shows the first letter of the key (G-59).
 `color` is a value from `PROJECT_COLORS`; empty uses the color from the key (G-62).
-`check_command` is the check of an agent move to `review`, empty = no check; `check_timeout_s` is its time limit, default 300 (migration 23, P-29).
+The ordered check commands are in `project_checks` (migration 86, P-c160).
 `instructions` is the text of the project that the prompts of the agents get; empty = none, maximum 8 KiB (migration 46, P-69).
 `sandbox` is the JSON of the sandbox choice: `on`, `writable`, `hidden`, `allowed`, `blocked`; `{}` = off with no extra paths (migration 58, A-38).
 `workflow` also has the escalation agent: `escalation` (the agent, empty = off) and `escalation_rounds` (1 to 20, default 2; P-c142).
+
+### `project_checks`
+
+Columns: `project_id`, `position`, `command`, `timeout_s`
+
+Each row is one check command of a project.
+`position` gives the order, and `timeout_s` gives its time limit in seconds.
+The table has no rows when the project has no check.
+The table replaces `projects.check_command` and `projects.check_timeout_s` (migration 86, P-c160).
 
 ### `project_repos`
 

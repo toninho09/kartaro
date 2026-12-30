@@ -17,7 +17,7 @@ Index: [settings.md](../settings.md).
     - the "Agents can finish" switch.
     - the "WIP limit for Doing" number with "Save" (0 = no limit, P-17).
     - the "Setup command" field with its time limit in seconds (P-64).
-    - the "Check command" field with the time limit in seconds and "Save" (empty command = no check, P-29).
+    - the "Check command" field with the time limit in seconds and "Save" (empty command = no check, P-c160). The field shows and saves the first check command and keeps the other commands.
     - the "Instructions" text with "Save" (P-69): it goes in the prompts at `{project_instructions}`; empty = no instructions, maximum 8 KiB.
     An error keeps the typed text in the field.
   - **Repositories**: the linked repositories and "Link repository folder…".
