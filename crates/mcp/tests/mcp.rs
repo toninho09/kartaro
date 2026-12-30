@@ -1033,11 +1033,14 @@ async fn subtasks_and_the_check() {
     assert!(!e, "{out}");
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
     assert!(e, "{out}");
-    assert!(out.starts_with("error: check failed (exit 1, "), "{out}");
+    assert!(out.starts_with("error: check failed\n✗ echo broken; exit 1: failed (exit 1, "), "{out}");
     assert!(out.ends_with("broken"), "{out}");
     assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
     let logs = svc.task_detail("api#2").unwrap().logs;
-    assert!(logs.last().unwrap().body.starts_with("check failed"), "{logs:?}");
+    assert!(logs.last().unwrap().body.starts_with("check failed\n✗ echo broken; exit 1: failed (exit 1, "), "{logs:?}");
+    assert_eq!(logs.last().unwrap().body, out.strip_prefix("error: ").unwrap());
+    let (e, out) = call(&client, "get_task", json!({"id": "api#2"})).await;
+    assert!(!e && out.contains("✗ echo broken; exit 1: failed (exit 1, ") && out.contains("broken"), "{out}");
 
     // The check list stops at the second command, and the card stays in doing.
     svc.set_check(
@@ -1049,18 +1052,27 @@ async fn subtasks_and_the_check() {
         ],
     )
     .unwrap();
+    let before = svc.task_detail("api#2").unwrap().logs.len();
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
     assert!(e, "{out}");
-    assert!(out.starts_with("error: check failed (exit 1, "), "{out}");
+    assert!(out.starts_with("error: check failed\n✓ true: passed ("), "{out}");
+    assert!(out.contains("\n✗ echo second; exit 1: failed (exit 1, "), "{out}");
     assert!(out.ends_with("second"), "{out}");
     assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
+    assert_eq!(svc.task_detail("api#2").unwrap().logs.len(), before + 1);
 
-    // A check that passes moves the card.
+    // A check that passes moves the card and adds one entry.
     svc.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 30 }])
         .unwrap();
+    let before = svc.task_detail("api#2").unwrap().logs.len();
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
     assert!(!e, "{out}");
     assert_eq!(svc.task("api#2").unwrap().status, Status::Review);
+    let logs = svc.task_detail("api#2").unwrap().logs;
+    assert_eq!(logs.len(), before + 1);
+    assert!(logs.last().unwrap().body.starts_with("check passed\n✓ true: passed ("), "{logs:?}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#2"})).await;
+    assert!(!e && out.contains("✓ true: passed ("), "{out}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

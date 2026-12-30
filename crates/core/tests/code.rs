@@ -543,7 +543,11 @@ fn agent_move_to_review_needs_a_passed_check() {
     let outcome = check::run(&dir, "echo boom; exit 3", std::time::Duration::from_secs(10));
     s.record_check_failure(&agent(), &t.reference, &outcome).unwrap();
     let log = s.task_detail(&t.reference).unwrap().logs;
-    assert!(log.last().unwrap().body.starts_with("check failed (exit 3, "), "{}", log.last().unwrap().body);
+    assert!(
+        log.last().unwrap().body.starts_with("check failed\n✗ echo boom; exit 3: failed (exit 3, "),
+        "{}",
+        log.last().unwrap().body
+    );
     assert!(log.last().unwrap().body.ends_with("boom"));
 
     // A pass is saved on the round.

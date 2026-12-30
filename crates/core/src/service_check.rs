@@ -105,9 +105,12 @@ pub(super) fn stopped_checks(conn: &Connection, project_id: i64) -> Result<Vec<(
     Ok(found)
 }
 
-/// The report of a failed check for the work log. It keeps the end of a long output: the errors are
-/// usually there.
+/// The report of a check or setup for the work log. The setup text does not change.
+/// A check text keeps the end of a long output: the errors are usually there.
 pub(super) fn failure_log(outcome: &CheckOutcome) -> String {
+    if outcome.name != "setup" {
+        return crate::check::log_text(outcome, MAX_TEXT_BYTES);
+    }
     let text = outcome.report();
     if text.len() <= MAX_TEXT_BYTES {
         return text;
@@ -198,11 +201,14 @@ impl Service {
             Ok(outcome) if outcome.passed => {
                 set("", "", Some(outcome.secs))?;
                 record_change(&tx, check.task_id, "check", "", &outcome.summary(), actor, now())?;
+                insert_log(&tx, check.task_id, (actor.kind(), actor.name()), &failure_log(&outcome), now())?;
                 "check.passed"
             }
             // No exit code and no time limit: the command did not start, or a signal stopped it.
             Ok(outcome) if outcome.exit.is_none() && !outcome.timed_out => {
-                error(&outcome.report())?;
+                let summary = outcome.summary();
+                set(RoundCheck::ERROR, service_forge::start(&summary, MAX_NOTE_BYTES), None)?;
+                insert_log(&tx, check.task_id, (actor.kind(), actor.name()), &failure_log(&outcome), now())?;
                 "check.error"
             }
             Ok(outcome) => {

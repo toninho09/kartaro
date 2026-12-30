@@ -75,13 +75,15 @@ When the project has a check list (`kartaro project check`), a move to `review` 
 The server runs each command as `sh -c <command>` in its folder, without the service lock, in order, up to its time limit, and stops at the first command that fails.
 
 - Fail: the card does not move.
-  The work log gets one line, and the reply is `error: check failed (exit 2, 30 s):` and the last 40 lines of the output (or `error: check timed out after <n> s`).
+  The work log gets one entry, and the reply is `error: ` and the same text: `check failed`, one line for each command (`✓`, `✗` or `–`), and the last 40 lines of the output of the command that did not pass.
   Fix the code, then move again.
 - Pass: the move continues.
+  The work log gets one entry with `check passed` and one line for each command.
   The round line of `get_task` ends with `· check passed (<n> s)`.
 
 For an agent of the workflow with its own branch, the move does not wait for the check (P-d20261229-2).
 The reply has the message `check pending; Kartaro runs it now. End your work: a failure sends the card back to todo.` The round line of `get_task` ends with `· check pending`, `· check failed (exit 2, 30 s)` or `· cannot run the check: <reason>`.
+The work log gets one entry from `kartaro` with the check text for a pass, a failure and a command that could not run.
 The structured round has the same text in `check`.
 
 `get_task` shows the rounds and the line notes of the human and of the reviewers.

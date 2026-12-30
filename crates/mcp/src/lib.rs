@@ -645,9 +645,9 @@ impl KartaroMcp {
             })
             .await
             .map_err(|e| format!("error: {e}"))??;
+            self.with(|svc| svc.record_check_failure(&actor, &args.id, &outcome))?;
             if !outcome.passed {
-                self.with(|svc| svc.record_check_failure(&actor, &args.id, &outcome))?;
-                return Err(format!("error: {}", outcome.report()));
+                return Err(format!("error: {}", check::log_text(&outcome, MAX_TEXT_BYTES)));
             }
             up.check = Some(outcome.secs);
         }

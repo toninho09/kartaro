@@ -75,10 +75,18 @@ Index: [code.md](../code.md).
     - The setup cannot write in the repository of `KARTARO_REPO`, except in its git folder.
       An extra folder that has the repository, or is in it, does not change this.
     - When the sandbox cannot start, the command does not run, and the check or the merge fails with the reason.
+- The text of a check run starts with `check passed` or `check failed`, then has one line for each command (P-c161):
+  - `✓ <command>: passed (<n> s)`
+  - `✗ <command>: failed (exit <code>, <n> s)`, `✗ <command>: timed out after <n> s`, or `✗ <command>: cannot run`
+  - `– <command>: not run`
+  A command with many lines shows its first line, shortened to one line.
+  A failure also has the last 40 lines of the output of the command that did not pass.
+  The text has at most 16 KiB. A longer output loses its start. The command lines stay.
 - Fail (exit code not 0, or the time limit): the card does not move.
-  The work log gets one line from the agent: `check failed (exit <code>, <n> s)` or `check timed out after <n> s`, and the last 40 lines of the output.
+  The work log gets one entry from the agent with this text.
   The reply to the agent is `error: ` and the same text.
 - Pass: the update continues.
+  The work log gets one entry from the agent with this text.
   The latest code round of the task keeps the run time (`check_secs`).
   `get_task` shows `check passed (<n> s)` on the round line.
   The card in Review shows a check mark next to the line counts.
@@ -102,14 +110,16 @@ Index: [code.md](../code.md).
   Each run has the full time limit.
   Only the result of the second run counts: one pass, or one failure for the count below.
   When the time limit stops also the second run, the output ends with a line that says that the check passed the time limit two times.
-- Pass: the round keeps the run time, and the reviewers can start.
+- Pass: the round keeps the run time, the work log gets one entry from `kartaro` with the check text, and the reviewers can start.
   A merge of the same code does not run the check again.
-- Fail: the card goes to `todo` with the end of the output in a comment and in the work log.
+- Fail: the card goes to `todo` with the check text in a comment and one entry from `kartaro` in the work log.
   The rule `changes` starts the author.
   This return is not a request for changes.
 - After 3 failed checks in sequence, the card stays in `todo`: `check failed 3 times; move the card to start again`.
   A passed check or a move by the human starts the count again.
 - When Kartaro cannot run the check (the sandbox does not start, the setup fails, the command does not start or a signal ends it), the card stays in `review` with `cannot run the check: <reason>`.
+  A command that does not start or a signal ends it adds one entry from `kartaro` with the check text.
+  When Kartaro cannot start the check at all, the entry keeps its current text.
   This is not a failure.
   A new code round, a new check command or a move by the human ends this state.
 - The human can approve, merge or move the card during the check.
