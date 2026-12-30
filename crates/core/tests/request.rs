@@ -1,4 +1,4 @@
-//! The pull requests and the merge requests (P-92, P-93): a bare repository is the server, and a script is
+//! The pull requests and the merge requests: a bare repository is the server, and a script is
 //! `glab`.
 #![cfg(unix)]
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
@@ -650,7 +650,7 @@ fn a_merge_into_a_branch_that_is_only_on_the_server() {
 }
 
 /// The cards of a plan with many agents merge in the local repository into the branch of the plan.
-/// Only the plan opens a request (P-152).
+/// Only the plan opens a request.
 #[test]
 fn a_card_of_a_plan_with_many_agents_merges_into_the_plan_branch() {
     let mut b = Bench::new("plan-shared", |s| s.on_problem = OnProblem::Agent);

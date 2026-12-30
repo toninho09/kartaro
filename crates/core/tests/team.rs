@@ -1,4 +1,4 @@
-//! The rules of the team of a project (P-130).
+//! The rules of the team of a project.
 
 #![allow(clippy::unwrap_used)]
 

@@ -10,7 +10,7 @@ use crate::check::{PIPE_GRACE, PipeReader};
 use crate::platform::{self, quote};
 
 /// The path of this program for a config file or a new process. An error when its file went away: another
-/// `kartaro` of the PATH can be an old version that cannot open the database (P-107).
+/// `kartaro` of the PATH can be an old version that cannot open the database.
 pub fn kartaro_exe() -> Result<PathBuf, crate::Error> {
     let gone = |path: &Path, e: std::io::Error| {
         crate::Error::Invalid(format!("cannot find the program {}: {e}; start Kartaro again", path.display()))
@@ -57,7 +57,7 @@ pub struct ConnectTarget {
     /// The name in the UI, for example `Claude Code`.
     pub name: &'static str,
     /// The arguments after the binary that register the server. Empty for OpenCode,
-    /// Cursor CLI and Junie: Kartaro writes their config files (G-89, P-46, P-86).
+    /// Cursor CLI and Junie: Kartaro writes their config files.
     pub args: Vec<String>,
     /// The command to copy and run in a terminal. For OpenCode, Cursor CLI and Junie, the
     /// JSON entry to paste.
@@ -67,7 +67,7 @@ pub struct ConnectTarget {
 }
 
 /// The agent CLIs with MCP. `exe` is the path of the `kartaro` binary. Pi needs a version
-/// with `pi mcp` (G-99).
+/// with `pi mcp`.
 pub fn targets(exe: &str) -> Vec<ConnectTarget> {
     let specs: [(&'static str, &'static str, &'static str, &[&str]); 8] = [
         ("claude", "Claude Code", ".claude.json", &["mcp", "add", "--scope", "user", "kartaro", "--", exe, "mcp"]),
@@ -115,7 +115,7 @@ fn server_entry(bin: &str, exe: &str) -> (&'static str, serde_json::Value) {
 
 /// Registers the Kartaro server in `target`. `bin` is the path of the CLI and `path` the PATH
 /// for it. A CLI with arguments runs them. For OpenCode, Cursor CLI and Junie, Kartaro adds
-/// the server to the config file and keeps the other keys (G-89, P-46, P-86). The error is one short line.
+/// the server to the config file and keeps the other keys. The error is one short line.
 pub fn register(target: &ConnectTarget, bin: &Path, exe: &str, path: &str) -> Result<(), String> {
     if target.args.is_empty() {
         let file = config_file(target).ok_or("the config file is not known (no HOME)")?;
@@ -132,7 +132,7 @@ pub fn register(target: &ConnectTarget, bin: &Path, exe: &str, path: &str) -> Re
     }
 }
 
-/// Installs the ACP adapter of `bin` with the command of `acp::install_hint` (P-81). When npm cannot write in
+/// Installs the ACP adapter of `bin` with the command of `acp::install_hint`. When npm cannot write in
 /// its global folder, it installs in `~/.local`, if the PATH has `~/.local/bin`. It never uses `sudo`.
 pub fn install_adapter(bin: &str, path: &str) -> Result<(), String> {
     let hint = crate::acp::install_hint(bin).ok_or_else(|| format!("{bin} needs no ACP adapter"))?;

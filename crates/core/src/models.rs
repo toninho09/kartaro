@@ -1,4 +1,4 @@
-//! The models and the agent profiles that the agent CLIs know (P-44). Kartaro asks the CLI. The format
+//! The models and the agent profiles that the agent CLIs know. Kartaro asks the CLI. The format
 //! of an answer can change with a new version of the CLI: then the list is empty and the user writes the name.
 //! Doc: docs/gui/settings/agents.md
 
@@ -97,7 +97,7 @@ fn unique(mut names: Vec<String>) -> Vec<String> {
     names
 }
 
-/// All the names of Cursor CLI, with the effort (P-147). `models` gives the short names.
+/// All the names of Cursor CLI, with the effort. `models` gives the short names.
 pub(crate) fn cursor_names() -> Result<Vec<String>, Error> {
     ask("cursor-agent", &["models"], &platform::root_dir()).map(|text| cursor_models(&text))
 }
@@ -139,7 +139,7 @@ pub struct Efforts {
     pub exact: bool,
 }
 
-/// The efforts of `model` (P-148). An empty model is the one that the CLI selects. This can start the CLI,
+/// The efforts of `model`. An empty model is the one that the CLI selects. This can start the CLI,
 /// but it sends no prompt to a model.
 pub fn efforts(bin: &str, model: &str) -> Efforts {
     match model_efforts(bin, model) {

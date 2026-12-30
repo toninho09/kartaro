@@ -1,10 +1,10 @@
-//! The process of an ACP conversation (P-80): the start of its files, the agent and the end.
+//! The process of an ACP conversation: the start of its files, the agent and the end.
 //! Doc: docs/business-rules/workflow/acp.md
 
 use super::*;
 use crate::acp::{self, Asks, End, Job, Limits, Talk};
 
-/// The process of a conversation of a project closes after this time with no work (P-114).
+/// The process of a conversation of a project closes after this time with no work.
 const CHAT_IDLE: Duration = Duration::from_secs(60 * 60);
 
 /// The variable of `claude-agent-acp` for the text of the thinking.
@@ -48,7 +48,7 @@ pub(super) fn prepare(
     let s = svc.last_session(owner)?.ok_or_else(|| Error::NotFound("no conversation".into()))?;
     svc.mark_acp(s.id)?;
     // A refused start, for example by the sandbox, must not leave an open conversation.
-    // Only a new conversation gets the context of the member (P-133).
+    // Only a new conversation gets the context of the member.
     let context = if new { svc.member_context(s.member)? } else { String::new() };
     if let Err(e) = write_files(svc, home, exe, config, &s, choice, [&context, ""], prompt) {
         cancel_start(svc, &s, e)?;
@@ -201,7 +201,7 @@ pub(super) fn resume_chat_for(
     spawn_talk(svc, home, exe, &s)
 }
 
-/// Starts the process of the conversation `s`. When the process fails, the conversation shows its error (P-107).
+/// Starts the process of the conversation `s`. When the process fails, the conversation shows its error.
 fn spawn_talk(svc: &mut Service, home: &Path, exe: &Path, s: &AgentSession) -> Result<(), Error> {
     let args = ["acp-exec".to_string(), s.id.to_string()];
     let log = runs_dir(home).join(format!("{}.log", stem_of(s)));
@@ -230,7 +230,7 @@ fn cancel_start(svc: &mut Service, s: &AgentSession, e: Error) -> Result<(), Err
     Err(e)
 }
 
-/// Starts a conversation of the project `project` with no card (P-89). The agent gets only `message`. With
+/// Starts a conversation of the project `project` with no card. The agent gets only `message`. With
 /// `context`, it also gets the instructions and the memory of the project.
 #[allow(clippy::too_many_arguments)]
 pub fn start_chat(

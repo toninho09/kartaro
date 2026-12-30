@@ -10,7 +10,7 @@ use crate::session::AgentSession;
 use std::fs::TryLockError;
 use std::time::SystemTime;
 
-/// The work time of an agent (P-57). The time while the card waits for the human does not count.
+/// The work time of an agent. The time while the card waits for the human does not count.
 pub(super) struct WorkTimer {
     limit: Duration,
     worked: Cell<Duration>,
@@ -69,7 +69,7 @@ pub(super) fn exec_run(svc: &mut Service, home: &Path, id: i64, limit: Duration)
     let run = svc.run(id)?;
     let log = run.headless().then(|| log_path(home, id));
     // A new start of the run can come before this process sees the stop. The run of a headless agent
-    // ends before its process only when the human or a move of the card stops it (P-51).
+    // ends before its process only when the human or a move of the card stops it.
     let stopped = |svc: &Service| match svc.run(id) {
         Ok(r) => !r.state.active() || r.state == RunState::Queued || r.started_at != run.started_at,
         Err(e) => deleted(&e),
@@ -141,7 +141,7 @@ fn deleted(e: &Error) -> bool {
     matches!(e, Error::NotFound(_))
 }
 
-/// The agent of a run in an ACP conversation (P-80). A finished run gives its slot free, as in a terminal,
+/// The agent of a run in an ACP conversation. A finished run gives its slot free, as in a terminal,
 /// and the conversation closes a short time later.
 fn exec_talk_run(svc: &mut Service, home: &Path, run: &Run, timer: &WorkTimer) -> Result<(), Error> {
     let id = run.id;
@@ -196,7 +196,7 @@ pub fn exec_session_setup(svc: &mut Service, home: &Path, id: i64) -> Result<(),
     set_up_session(svc, home, &s, false).map_err(Error::Invalid)
 }
 
-/// Runs the setup in the worktree of a "Run agent" (P-149). A failure goes to the work log of the card.
+/// Runs the setup in the worktree of a "Run agent". A failure goes to the work log of the card.
 pub(super) fn set_up_session(svc: &mut Service, home: &Path, s: &AgentSession, background: bool) -> Result<(), String> {
     let (SessionOwner::Task(task), Some(_)) = (s.owner, &s.branch) else { return Ok(()) };
     let reference = svc.task_by_id(task).map_err(|e| e.to_string())?.ok_or("the card does not exist")?.reference;
@@ -206,7 +206,7 @@ pub(super) fn set_up_session(svc: &mut Service, home: &Path, s: &AgentSession, b
     save_setup(svc, &reference, setup)
 }
 
-/// Runs the setup command of the project in the worktree `folder` (P-64).
+/// Runs the setup command of the project in the worktree `folder`.
 fn set_up(
     svc: &Service,
     home: &Path,
@@ -238,7 +238,7 @@ fn set_up(
 }
 
 /// Runs `worktree::set_up` in one process at a time for each worktree: the reviewers of a card can start
-/// together (P-124). The next process then finds that the command passed. `None`: `stop` ended the wait or
+/// together. The next process then finds that the command passed. `None`: `stop` ended the wait or
 /// the command.
 pub(super) fn one_setup(
     home: &Path,
@@ -361,7 +361,7 @@ pub fn stop_grace(home: &Path) -> Duration {
     config::read(home).or_log("config.load").unwrap_or_default().stop_grace()
 }
 
-/// Asks the process group of an agent to end, and kills it after `grace` (P-50). The shell of the
+/// Asks the process group of an agent to end, and kills it after `grace`. The shell of the
 /// script can end before the agent, so this waits for the group.
 pub(super) fn stop(mut child: Child, grace: Duration) -> std::io::Result<ExitStatus> {
     let (group, end) = (child.id(), Instant::now() + grace);
@@ -381,7 +381,7 @@ pub(super) fn stop(mut child: Child, grace: Duration) -> std::io::Result<ExitSta
     child.wait()
 }
 
-/// The config with the installed agents, for the choice of the reserve agent (P-95).
+/// The config with the installed agents, for the choice of the reserve agent.
 fn installed_config(home: &Path) -> Config {
     let mut config = config::read(home).or_log("config.load").unwrap_or_default();
     config.find_agents(platform::login_shell_path());
@@ -452,7 +452,7 @@ fn schedule_stopped(svc: &Service, id: i64) -> bool {
     }
 }
 
-/// The agent of a schedule in an ACP conversation (P-80). It ends with its first turn.
+/// The agent of a schedule in an ACP conversation. It ends with its first turn.
 fn exec_talk_schedule(svc: &mut Service, home: &Path, run: &ScheduleRun, timer: &WorkTimer) -> Result<(), Error> {
     let id = run.id;
     journal::info("agent.start", &run.project, format!("{} (schedule run {id})", run.choice.text()));

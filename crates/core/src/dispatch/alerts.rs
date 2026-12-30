@@ -1,4 +1,4 @@
-//! The process that sends the alerts: `kartaro alert-exec` (P-110). A command can take 30 s, so the sends
+//! The process that sends the alerts: `kartaro alert-exec`. A command can take 30 s, so the sends
 //! do not run in a step of the dispatcher.
 //! Doc: docs/business-rules/projects/alerts.md
 

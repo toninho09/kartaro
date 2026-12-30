@@ -121,15 +121,15 @@ CREATE INDEX task_changes_task ON task_changes(task_id, id);
     r#"
 ALTER TABLE tasks ADD COLUMN steps TEXT NOT NULL DEFAULT '[]';
 "#,
-    // 8: a paused project gives no new task to the agents (P-14).
+    // 8: a paused project gives no new task to the agents.
     r#"
 ALTER TABLE projects ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 9: the time of the last signal from the owner agent (P-15).
+    // 9: the time of the last signal from the owner agent.
     r#"
 ALTER TABLE tasks ADD COLUMN lease_at INTEGER;
 "#,
-    // 10: the work log of a task: short lines, append-only (P-16).
+    // 10: the work log of a task: short lines, append-only.
     r#"
 CREATE TABLE work_log (
     id          INTEGER PRIMARY KEY,
@@ -141,15 +141,15 @@ CREATE TABLE work_log (
 );
 CREATE INDEX work_log_task ON work_log(task_id, id);
 "#,
-    // 11: the WIP limit for doing of a project. 0 = no limit (P-17).
+    // 11: the WIP limit for doing of a project. 0 = no limit.
     r#"
 ALTER TABLE projects ADD COLUMN wip_limit INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 12: the time the human last opened the task. NULL = never opened (G-43).
+    // 12: the time the human last opened the task. NULL = never opened.
     r#"
 ALTER TABLE tasks ADD COLUMN seen_at INTEGER;
 "#,
-    // 13: the files attached to a task (P-19).
+    // 13: the files attached to a task.
     r#"
 CREATE TABLE attachments (
     id         INTEGER PRIMARY KEY,
@@ -176,9 +176,9 @@ BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
     "ALTER TABLE events ADD COLUMN human_move INTEGER NOT NULL DEFAULT 0;",
     // 16: The project key at event time, so a deleted project keeps its key.
     "ALTER TABLE events ADD COLUMN project_key TEXT;",
-    // 17: the icon of a project. Empty = the first letter (G-59).
+    // 17: the icon of a project. Empty = the first letter.
     "ALTER TABLE projects ADD COLUMN icon TEXT NOT NULL DEFAULT '';",
-    // 18: the color of a project. Empty = the color from the key (G-62).
+    // 18: the color of a project. Empty = the color from the key.
     "ALTER TABLE projects ADD COLUMN color TEXT NOT NULL DEFAULT '';",
     // 19: `attachments.file` holds only the file name. The path is `files/` next to the database.
     // The recursive CTE gives the position of the last `/` of each old absolute path.
@@ -193,12 +193,12 @@ UPDATE attachments
 SET file = substr(file, (SELECT max(i) FROM slashes WHERE slashes.id = attachments.id) + 1)
 WHERE file LIKE '%/%';
 "#,
-    // 20: the activity feed orders by time (G-44).
+    // 20: the activity feed orders by time.
     r#"
 CREATE INDEX IF NOT EXISTS task_changes_created_at ON task_changes(created_at);
 CREATE INDEX IF NOT EXISTS comments_created_at ON comments(created_at);
 "#,
-    // 21: code rounds and line notes (M-21).
+    // 21: code rounds and line notes.
     r#"
 CREATE TABLE code_rounds (
     id          INTEGER PRIMARY KEY,
@@ -236,7 +236,7 @@ ALTER TABLE comments ADD COLUMN code TEXT;
 ALTER TABLE comments ADD COLUMN start_line INTEGER;
 ALTER TABLE comments ADD COLUMN start_side TEXT;
 "#,
-    // 23: the folder of a linked repo (A-21), the check of a project (P-29) and subtasks (P-30).
+    // 23: the folder of a linked repo (A-21), the check of a project and subtasks.
     r#"
 ALTER TABLE project_repos ADD COLUMN path TEXT;
 ALTER TABLE projects ADD COLUMN check_command TEXT NOT NULL DEFAULT '';
@@ -245,7 +245,7 @@ ALTER TABLE code_rounds ADD COLUMN check_secs INTEGER;
 ALTER TABLE tasks ADD COLUMN parent_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE;
 CREATE INDEX tasks_parent ON tasks(parent_id);
 "#,
-    // 24: the status `closed` is now `archived` (P-31).
+    // 24: the status `closed` is now `archived`.
     r#"
 DROP TRIGGER tasks_status_insert;
 DROP TRIGGER tasks_status_update;
@@ -259,7 +259,7 @@ CREATE TRIGGER tasks_status_update BEFORE UPDATE OF status ON tasks
 WHEN NEW.status NOT IN ('backlog', 'todo', 'doing', 'awaiting_human', 'review', 'done', 'archived')
 BEGIN SELECT RAISE(ABORT, 'invalid task status'); END;
 "#,
-    // 25: the workflow of a project and the runs that it starts (P-32).
+    // 25: the workflow of a project and the runs that it starts.
     r#"
 ALTER TABLE projects ADD COLUMN workflow TEXT NOT NULL DEFAULT '{}';
 CREATE TABLE runs (
@@ -282,7 +282,7 @@ CREATE TABLE runs (
 CREATE INDEX runs_task ON runs(task_id, id);
 CREATE UNIQUE INDEX runs_active ON runs(task_id) WHERE state IN ('queued', 'starting', 'running', 'waiting');
 "#,
-    // 26: the merge of the branch of a card (P-34).
+    // 26: the merge of the branch of a card.
     r#"
 ALTER TABLE projects ADD COLUMN merge_prefs TEXT NOT NULL DEFAULT '{}';
 CREATE TABLE merges (
@@ -298,7 +298,7 @@ CREATE TABLE merges (
 );
 CREATE INDEX merges_task ON merges(task_id, id);
 "#,
-    // 27: the plans of the agents (P-35).
+    // 27: the plans of the agents.
     r#"
 CREATE TABLE plans (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -313,20 +313,20 @@ CREATE TABLE plans (
     updated_at INTEGER NOT NULL
 );
 "#,
-    // 28: the draft with the changes of the human, and the request to the agent (P-36).
+    // 28: the draft with the changes of the human, and the request to the agent.
     r#"
 ALTER TABLE plans ADD COLUMN edits TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN asked TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN previous TEXT NOT NULL DEFAULT '[]';
 "#,
-    // 29: the decisions of a plan, and the plan of each card (P-37). `plan_item` is the position from 1.
+    // 29: the decisions of a plan, and the plan of each card. `plan_item` is the position from 1.
     r#"
 ALTER TABLE plans ADD COLUMN summary TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN plan_id INTEGER REFERENCES plans(id) ON DELETE SET NULL;
 ALTER TABLE tasks ADD COLUMN plan_item INTEGER;
 CREATE INDEX idx_tasks_plan ON tasks(plan_id) WHERE plan_id IS NOT NULL;
 "#,
-    // 30: the conversations of the agents (P-39). `session` is empty when Kartaro does not know the ID.
+    // 30: the conversations of the agents. `session` is empty when Kartaro does not know the ID.
     r#"
 CREATE TABLE agent_sessions (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -344,7 +344,7 @@ CREATE TABLE agent_sessions (
 CREATE INDEX agent_sessions_run ON agent_sessions(run_id) WHERE run_id IS NOT NULL;
 CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT NULL;
 "#,
-    // 31: the time, the tokens and the cost of a conversation (P-40). NULL: not known.
+    // 31: the time, the tokens and the cost of a conversation. NULL: not known.
     r#"
 ALTER TABLE agent_sessions ADD COLUMN work_secs INTEGER;
 ALTER TABLE agent_sessions ADD COLUMN input INTEGER;
@@ -353,17 +353,17 @@ ALTER TABLE agent_sessions ADD COLUMN cache_read INTEGER;
 ALTER TABLE agent_sessions ADD COLUMN cache_write INTEGER;
 ALTER TABLE agent_sessions ADD COLUMN cost REAL;
 "#,
-    // 32: the agent of one card and the model of a run (P-41). NULL and '': the workflow or the CLI decides.
+    // 32: the agent of one card and the model of a run. NULL and '': the workflow or the CLI decides.
     r#"
 ALTER TABLE tasks ADD COLUMN agent TEXT;
 ALTER TABLE tasks ADD COLUMN model TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN model TEXT NOT NULL DEFAULT '';
 "#,
-    // 33: the check of a merge (P-42): '', 'passed' or 'failed' (the human merged all the same).
+    // 33: the check of a merge: '', 'passed' or 'failed' (the human merged all the same).
     r#"
 ALTER TABLE merges ADD COLUMN check_result TEXT NOT NULL DEFAULT '';
 "#,
-    // 34: the memory of a project (P-43). `pending` = 1: the human did not accept the note yet.
+    // 34: the memory of a project. `pending` = 1: the human did not accept the note yet.
     r#"
 CREATE TABLE project_notes (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -375,7 +375,7 @@ CREATE TABLE project_notes (
 );
 CREATE INDEX project_notes_project ON project_notes(project_id);
 "#,
-    // 35: the effort and the agent profile of a card, a run and a plan (P-44). '': the default.
+    // 35: the effort and the agent profile of a card, a run and a plan. '': the default.
     r#"
 ALTER TABLE tasks ADD COLUMN effort TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN profile TEXT NOT NULL DEFAULT '';
@@ -385,7 +385,7 @@ ALTER TABLE plans ADD COLUMN model TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN effort TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN profile TEXT NOT NULL DEFAULT '';
 "#,
-    // 36: a conversation of "Run agent" belongs to a task (P-45). SQLite cannot change a CHECK, so the table is new.
+    // 36: a conversation of "Run agent" belongs to a task. SQLite cannot change a CHECK, so the table is new.
     r#"
 CREATE TABLE agent_sessions_new (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -417,7 +417,7 @@ CREATE INDEX agent_sessions_run ON agent_sessions(run_id) WHERE run_id IS NOT NU
 CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT NULL;
 CREATE INDEX agent_sessions_task ON agent_sessions(task_id) WHERE task_id IS NOT NULL;
 "#,
-    // 37: the schedules of a project and their starts (P-47). `action` and `timing` are JSON.
+    // 37: the schedules of a project and their starts. `action` and `timing` are JSON.
     r#"
 CREATE TABLE schedules (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -454,14 +454,14 @@ CREATE TABLE schedule_runs (
 CREATE INDEX schedule_runs_schedule ON schedule_runs(schedule_id);
 CREATE INDEX schedule_runs_task ON schedule_runs(task_id) WHERE task_id IS NOT NULL;
 "#,
-    // 38: an interval has a start (P-48). The next start does not change.
+    // 38: an interval has a start. The next start does not change.
     r#"
 UPDATE schedules
 SET timing = json_object('every', json_object('hours', json_extract(timing, '$.every'),
                                               'start', coalesce(next_at, created_at)))
 WHERE json_type(timing, '$.every') = 'integer';
 "#,
-    // 39: a conversation belongs to a project (P-52), so its cost stays when the card, the plan or the
+    // 39: a conversation belongs to a project, so its cost stays when the card, the plan or the
     // start of a schedule goes away. SQLite cannot change a CHECK, so the table is new.
     r#"
 CREATE TABLE agent_sessions_new (
@@ -503,7 +503,7 @@ CREATE INDEX agent_sessions_plan ON agent_sessions(plan_id) WHERE plan_id IS NOT
 CREATE INDEX agent_sessions_task ON agent_sessions(task_id) WHERE task_id IS NOT NULL;
 CREATE INDEX agent_sessions_schedule ON agent_sessions(schedule_run_id) WHERE schedule_run_id IS NOT NULL;
 "#,
-    // 40: the wait for the usage limit of an agent CLI (P-56). `resume_at` is on a queued run that
+    // 40: the wait for the usage limit of an agent CLI. `resume_at` is on a queued run that
     // Kartaro starts again by itself.
     r#"
 ALTER TABLE runs ADD COLUMN resume_at INTEGER;
@@ -512,7 +512,7 @@ CREATE TABLE agent_limits (
     until INTEGER NOT NULL
 );
 "#,
-    // 41: the changes of a code round since the round before it, and the state of a line note (P-58).
+    // 41: the changes of a code round since the round before it, and the state of a line note.
     r#"
 ALTER TABLE code_rounds ADD COLUMN from_sha TEXT;
 ALTER TABLE code_rounds ADD COLUMN to_sha TEXT;
@@ -520,21 +520,21 @@ ALTER TABLE code_rounds ADD COLUMN since_patch TEXT;
 ALTER TABLE comments ADD COLUMN resolved_at INTEGER;
 ALTER TABLE comments ADD COLUMN resolved_by TEXT;
 "#,
-    // 42: the time limit has a default (P-62). A workflow that was saved without a limit keeps no limit.
+    // 42: the time limit has a default. A workflow that was saved without a limit keeps no limit.
     r#"
 UPDATE projects SET workflow = json_set(workflow, '$.max_minutes', 0)
 WHERE workflow <> '{}' AND CASE WHEN json_valid(workflow) THEN json_extract(workflow, '$.max_minutes') IS NULL END;
 "#,
-    // 43: the command that prepares a new worktree (P-64).
+    // 43: the command that prepares a new worktree.
     r#"
 ALTER TABLE projects ADD COLUMN setup_command TEXT NOT NULL DEFAULT '';
 ALTER TABLE projects ADD COLUMN setup_timeout_s INTEGER NOT NULL DEFAULT 600;
 "#,
-    // 44: a suggestion that the human discarded stays, so that no agent suggests it again (P-65).
+    // 44: a suggestion that the human discarded stays, so that no agent suggests it again.
     r#"
 ALTER TABLE project_notes ADD COLUMN discarded_at INTEGER;
 "#,
-    // 45: the merge queue (P-67). `entry` is the status change that brought the card to `review`.
+    // 45: the merge queue. `entry` is the status change that brought the card to `review`.
     r#"
 CREATE TABLE merge_queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -551,20 +551,20 @@ CREATE TABLE merge_queue (
 );
 ALTER TABLE merges ADD COLUMN queued INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 46: the instructions of the project (P-69). Empty = no instructions.
+    // 46: the instructions of the project. Empty = no instructions.
     r#"
 ALTER TABLE projects ADD COLUMN instructions TEXT NOT NULL DEFAULT '';
 "#,
-    // 47: the cards of the plan stay with one agent (P-72).
+    // 47: the cards of the plan stay with one agent.
     r#"
 ALTER TABLE plans ADD COLUMN same_agent INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 48: the revert of a merge (P-77).
+    // 48: the revert of a merge.
     r#"
 ALTER TABLE merges ADD COLUMN new_commit INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE merges ADD COLUMN revert_commit TEXT NOT NULL DEFAULT '';
 "#,
-    // 49: the ACP conversations (P-80). `turn` is `working` or `idle`, and empty with no ACP process.
+    // 49: the ACP conversations. `turn` is `working` or `idle`, and empty with no ACP process.
     // An `acp_requests` row is a message, a cancel or a close of the human, or a permission of the agent.
     r#"
 ALTER TABLE schedule_runs ADD COLUMN mode TEXT NOT NULL DEFAULT '';
@@ -581,11 +581,11 @@ CREATE TABLE acp_requests (
 );
 CREATE INDEX acp_requests_open ON acp_requests(session_id) WHERE state <> 'done';
 "#,
-    // 50: the archive of a plan (P-82). NULL = not archived.
+    // 50: the archive of a plan. NULL = not archived.
     r#"
 ALTER TABLE plans ADD COLUMN archived_at INTEGER;
 "#,
-    // 51: the automatic approval (P-84). `runs.auto_approve` = the approval of this review waits for its
+    // 51: the automatic approval. `runs.auto_approve` = the approval of this review waits for its
     // merge. `merge_queue.approved_by` is the reviewer agent, and empty for the human.
     // `plans.auto_merge` = the plan merges when its cards are finished.
     r#"
@@ -604,7 +604,7 @@ CREATE TABLE plan_merges (
     created_at INTEGER NOT NULL
 );
 "#,
-    // 52: the plans that a plan waits for (P-85).
+    // 52: the plans that a plan waits for.
     r#"
 CREATE TABLE plan_deps (
     plan_id     INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
@@ -613,11 +613,11 @@ CREATE TABLE plan_deps (
 );
 CREATE INDEX plan_deps_waits_on ON plan_deps(waits_on_id);
 "#,
-    // 53: the conversations of a project with no card (P-89). The row of `kind = 'chat'` has no owner.
+    // 53: the conversations of a project with no card. The row of `kind = 'chat'` has no owner.
     r#"
 ALTER TABLE agent_sessions ADD COLUMN title TEXT NOT NULL DEFAULT '';
 "#,
-    // 54: the git server of a project (P-90), the issues of the cards (P-91) and the pull requests (P-92).
+    // 54: the git server of a project, the issues of the cards and the pull requests.
     // A row of `requests` has a card or a plan. `problems` has the open problems, and `handled` the ones
     // that an agent got. `synced` = the local target has the merge.
     r#"
@@ -663,14 +663,14 @@ CREATE INDEX requests_task ON requests(task_id, id);
 CREATE INDEX requests_plan ON requests(plan_id, id);
 ALTER TABLE merges ADD COLUMN on_server INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 55: a stopped run keeps its slot until its process ends (P-97).
+    // 55: a stopped run keeps its slot until its process ends.
     r#"
 ALTER TABLE runs ADD COLUMN stopping INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX runs_stopping ON runs(task_id) WHERE stopping = 1;
 "#,
-    // 56: a stopped agent of a schedule keeps its slot until its process ends (P-101).
+    // 56: a stopped agent of a schedule keeps its slot until its process ends.
     "ALTER TABLE schedule_runs ADD COLUMN stopping INTEGER NOT NULL DEFAULT 0;",
-    // 57: the conversation of a project that started the plan (P-105). NULL: the human started it.
+    // 57: the conversation of a project that started the plan. NULL: the human started it.
     // `chat_news` = 1: the agent of the conversation does not know the decision of the human yet.
     r#"
 ALTER TABLE plans ADD COLUMN chat_id INTEGER REFERENCES agent_sessions(id) ON DELETE SET NULL;
@@ -681,7 +681,7 @@ CREATE INDEX plans_chat ON plans(chat_id) WHERE chat_id IS NOT NULL;
     "ALTER TABLE projects ADD COLUMN sandbox TEXT NOT NULL DEFAULT '{}';",
     // 59: whether the agent of a run started in the sandbox.
     "ALTER TABLE runs ADD COLUMN sandbox INTEGER NOT NULL DEFAULT 0;",
-    // 60: the queue of the alerts that go out of the computer (P-109). `mark` is what `still valid` reads:
+    // 60: the queue of the alerts that go out of the computer. `mark` is what `still valid` reads:
     // the status change of a card, a run or the time of a restart. `alert_cursor` is the last event read.
     r#"
 CREATE TABLE alerts (
@@ -703,11 +703,11 @@ CREATE TABLE alert_cursor (
     seq INTEGER NOT NULL
 );
 "#,
-    // The answer of a conversation of a project that the human did not see (P-112).
+    // The answer of a conversation of a project that the human did not see.
     "ALTER TABLE agent_sessions ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;",
-    // The human keeps a conversation of a project at the top of the list (P-113).
+    // The human keeps a conversation of a project at the top of the list.
     "ALTER TABLE agent_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;",
-    // 63: each destination of an alert has its own delivery (P-118). The pending alerts go to the command,
+    // 63: each destination of an alert has its own delivery. The pending alerts go to the command,
     // which was the only destination. `alerts` then has only the event.
     r#"
 CREATE TABLE alert_deliveries (
@@ -727,17 +727,17 @@ ALTER TABLE alerts DROP COLUMN attempts;
 ALTER TABLE alerts DROP COLUMN next_try_at;
 ALTER TABLE alerts DROP COLUMN state;
 "#,
-    // 64: the reviewer of a review run and its round in one stay in `review` (P-123).
+    // 64: the reviewer of a review run and its round in one stay in `review`.
     r#"
 ALTER TABLE runs ADD COLUMN reviewer INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN round INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 65: the reviewers of a card can work at the same time (P-124).
+    // 65: the reviewers of a card can work at the same time.
     r#"
 DROP INDEX runs_active;
 CREATE UNIQUE INDEX runs_active ON runs(task_id, reviewer) WHERE state IN ('queued', 'starting', 'running', 'waiting');
 "#,
-    // 66: the members of the team of a project (P-130).
+    // 66: the members of the team of a project.
     r#"
 CREATE TABLE team_members (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -755,7 +755,7 @@ CREATE TABLE team_members (
 );
 CREATE INDEX team_members_project ON team_members(project_id);
 "#,
-    // 67: the memory of each member and its history (P-131). `note_id` has no reference, because the
+    // 67: the memory of each member and its history. `note_id` has no reference, because the
     // history stays when a note goes away.
     r#"
 CREATE TABLE member_notes (
@@ -779,24 +779,24 @@ CREATE TABLE member_note_changes (
 );
 CREATE INDEX member_note_changes_member ON member_note_changes(member_id);
 "#,
-    // 68: a choice of an agent can be a member of the team (P-132).
+    // 68: a choice of an agent can be a member of the team.
     r#"
 ALTER TABLE tasks ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
 ALTER TABLE runs ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
 ALTER TABLE schedule_runs ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
 "#,
-    // 69: the member of a conversation (P-133).
+    // 69: the member of a conversation.
     r#"
 ALTER TABLE agent_sessions ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
 "#,
-    // 70: the suggestion of members in a plan and the member that plans (P-135).
+    // 70: the suggestion of members in a plan and the member that plans.
     r#"
 ALTER TABLE plans ADD COLUMN member_id INTEGER REFERENCES team_members(id) ON DELETE SET NULL;
 "#,
-    // The reviewers that the human chose for a card, as JSON. NULL: the card follows the project (P-142).
+    // The reviewers that the human chose for a card, as JSON. NULL: the card follows the project.
     "ALTER TABLE tasks ADD COLUMN reviewers TEXT;",
     // The choice of the reviewers that the present review round uses. A card gets it when it goes to
-    // `review` (P-143).
+    // `review`.
     r#"
 ALTER TABLE tasks ADD COLUMN round_reviewers TEXT;
 UPDATE tasks SET round_reviewers = reviewers;
@@ -804,9 +804,9 @@ CREATE TRIGGER tasks_round_reviewers AFTER UPDATE OF status ON tasks
 WHEN NEW.status = 'review' AND OLD.status <> 'review'
 BEGIN UPDATE tasks SET round_reviewers = reviewers WHERE id = NEW.id; END;
 "#,
-    // The reserve agent of a member, as JSON. NULL: the member has none (P-145).
+    // The reserve agent of a member, as JSON. NULL: the member has none.
     "ALTER TABLE team_members ADD COLUMN reserve TEXT;",
-    // The branch of the worktree of a "Run agent" (P-149). The view has the worktrees of the cards, from
+    // The branch of the worktree of a "Run agent". The view has the worktrees of the cards, from
     // the runs and from "Run agent".
     r#"
 ALTER TABLE agent_sessions ADD COLUMN branch TEXT;
@@ -815,35 +815,35 @@ SELECT task_id, branch, folder, created_at, id AS run_id FROM runs WHERE branch 
 UNION ALL
 SELECT task_id, branch, folder, created_at, NULL FROM agent_sessions WHERE branch IS NOT NULL AND task_id IS NOT NULL;
 "#,
-    // 75: the cards of a plan with many agents share one branch, the branch of the plan (P-152).
+    // 75: the cards of a plan with many agents share one branch, the branch of the plan.
     r#"
 ALTER TABLE plans ADD COLUMN shared_branch INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 76: the conflict of an update of the branch of the plan from the base branch (P-152).
+    // 76: the conflict of an update of the branch of the plan from the base branch.
     r#"
 ALTER TABLE plans ADD COLUMN conflict_base TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN conflict_branch TEXT NOT NULL DEFAULT '';
 ALTER TABLE plans ADD COLUMN conflict_files TEXT NOT NULL DEFAULT '';
 "#,
-    // 77: the reviewers of the final review of a plan and the mark of its review card (P-154).
+    // 77: the reviewers of the final review of a plan and the mark of its review card.
     r#"
 ALTER TABLE plans ADD COLUMN reviewers TEXT;
 ALTER TABLE tasks ADD COLUMN plan_review INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 78: the code round that a reviewer read last, for the changes since that round (P-c141).
+    // 78: the code round that a reviewer read last, for the changes since that round.
     r#"
 ALTER TABLE runs ADD COLUMN code_round INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 79: the run is of the escalation agent (P-c142).
+    // 79: the run is of the escalation agent.
     r#"
 ALTER TABLE runs ADD COLUMN escalation INTEGER NOT NULL DEFAULT 0;
 "#,
-    // 80: optional budgets for each plan (P-c145).
+    // 80: optional budgets for each plan.
     r#"
 ALTER TABLE plans ADD COLUMN cost_limit_cents INTEGER CHECK (cost_limit_cents > 0);
 ALTER TABLE plans ADD COLUMN token_limit INTEGER CHECK (token_limit > 0);
 "#,
-    // 81: changes to approved plans (P-c148).
+    // 81: changes to approved plans.
     r#"
 CREATE TABLE plan_changes (
     plan_id INTEGER PRIMARY KEY REFERENCES plans(id) ON DELETE CASCADE,
@@ -877,7 +877,7 @@ BEGIN
     UPDATE plan_change_cards SET stale = 1 WHERE task_id = NEW.task_id;
 END;
 "#,
-    // 82: requests for changes to approved plans (P-c149).
+    // 82: requests for changes to approved plans.
     r#"
 CREATE TABLE plan_change_requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -904,11 +904,11 @@ CREATE INDEX plan_change_requests_message ON plan_change_requests(message_id) WH
     // A passed check is in `check_secs`.
     "ALTER TABLE code_rounds ADD COLUMN check_state TEXT NOT NULL DEFAULT '';
      ALTER TABLE code_rounds ADD COLUMN check_note TEXT NOT NULL DEFAULT '';",
-    // 84: one automatic retry of a failed headless workflow run (kartaro#158, P-c158).
+    // 84: one automatic retry of a failed headless workflow run (kartaro#158).
     "ALTER TABLE runs ADD COLUMN retried INTEGER NOT NULL DEFAULT 0;",
-    // 85: the branch that takes the place of the base branch for a plan (P-d20261230). Empty: the base branch.
+    // 85: the branch that takes the place of the base branch for a plan. Empty: the base branch.
     "ALTER TABLE plans ADD COLUMN target_branch TEXT NOT NULL DEFAULT '';",
-    // 86: the ordered check commands of a project (P-c160).
+    // 86: the ordered check commands of a project.
     r#"
 CREATE TABLE project_checks (
     project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -922,11 +922,11 @@ SELECT id, 0, check_command, check_timeout_s FROM projects WHERE check_command <
 ALTER TABLE projects DROP COLUMN check_command;
 ALTER TABLE projects DROP COLUMN check_timeout_s;
 "#,
-    // 87: the mode of the check list of a project (P-c165).
+    // 87: the mode of the check list of a project.
     "ALTER TABLE projects ADD COLUMN check_mode TEXT NOT NULL DEFAULT 'sequential';",
-    // 88: the option for a failed check command of a project (P-c166).
+    // 88: the option for a failed check command of a project.
     "ALTER TABLE projects ADD COLUMN check_on_failure TEXT NOT NULL DEFAULT 'stop';",
-    // 89: a card whose agent reverts a plan or a card with a conflict (P-d20261230-3).
+    // 89: a card whose agent reverts a plan or a card with a conflict.
     r#"
 CREATE TABLE revert_cards (
     task_id   INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
@@ -937,13 +937,12 @@ CREATE TABLE revert_cards (
     reason    TEXT NOT NULL
 );
 "#,
-    // 90: the end of the wait of an agent for an answer, and the agent that returned a card to `todo`
-    // (P-d20261230-4, P-d20261230-5).
+    // 90: the end of the wait of an agent for an answer, and the agent that returned a card to `todo`.
     "ALTER TABLE tasks ADD COLUMN waiting_until INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE tasks ADD COLUMN returned_by TEXT NOT NULL DEFAULT '';
      CREATE TRIGGER comments_returned_by AFTER INSERT ON comments WHEN NEW.author_kind = 'human'
      BEGIN UPDATE tasks SET returned_by = '' WHERE id = NEW.task_id; END;",
-    // 91: the review of the draft of a plan by an agent, and the questions of the planner (P-d20261230-11).
+    // 91: the review of the draft of a plan by an agent, and the questions of the planner.
     r#"
 ALTER TABLE plans ADD COLUMN draft_review TEXT NOT NULL DEFAULT '';
 ALTER TABLE agent_sessions ADD COLUMN draft_review INTEGER NOT NULL DEFAULT 0;

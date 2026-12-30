@@ -1,4 +1,4 @@
-//! The `[alerts]` section: the alerts that go out of the computer (P-108).
+//! The `[alerts]` section: the alerts that go out of the computer.
 //! Doc: docs/architecture/config.md
 
 use std::ops::RangeInclusive;

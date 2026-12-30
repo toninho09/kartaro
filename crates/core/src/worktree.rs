@@ -1,4 +1,4 @@
-//! The git worktree of a card (P-33): a folder and a branch for each card, so that agents work at
+//! The git worktree of a card: a folder and a branch for each card, so that agents work at
 //! the same time in one repository.
 //! Doc: docs/business-rules/workflow/worktrees.md
 
@@ -25,12 +25,12 @@ fn base_ref(base: &str) -> String {
     if base.is_empty() { "HEAD".into() } else { format!("refs/heads/{base}") }
 }
 
-/// The git config key that has the base of `branch` (P-155). It follows the branch in a rename.
+/// The git config key that has the base of `branch`. It follows the branch in a rename.
 pub(crate) fn base_key(branch: &str) -> String {
     format!("branch.{branch}.kartaroBase")
 }
 
-/// Saves the name of the base of a new branch (P-155). An empty `base` is the open branch of the
+/// Saves the name of the base of a new branch. An empty `base` is the open branch of the
 /// repository. An error does not stop the start: `Service::code_base` has other sources.
 fn save_base(repo: &Path, branch: &str, base: &str) {
     let name = if base.is_empty() { current_branch(repo) } else { Some(base.to_string()) };
@@ -42,7 +42,7 @@ fn save_base(repo: &Path, branch: &str, base: &str) {
     };
 }
 
-/// The base that Kartaro saved when it made `branch` (P-155).
+/// The base that Kartaro saved when it made `branch`.
 pub(crate) fn saved_base(repo: &Path, branch: &str) -> Option<String> {
     git(repo, &["config", "--local", "--get", &base_key(branch)]).map(|s| s.trim().to_string())
 }
@@ -69,7 +69,7 @@ pub(crate) fn git_dir(dir: &Path) -> Option<PathBuf> {
 }
 
 /// An error when `name` has old work that no run of the project made, for example of a deleted project with
-/// the same key (P-100). A new card must not start on it.
+/// the same key. A new card must not start on it.
 pub(crate) fn check_unused(repo: &Path, root: &Path, name: &str, base: &str) -> Result<(), Error> {
     let (branch, folder) = (branch(name), root.join(name));
     if folder.join(".git").exists() && has_changes(&folder) {
@@ -117,7 +117,7 @@ pub fn ensure(repo: &Path, root: &Path, name: &str, base: &str) -> Result<(PathB
     Ok((folder, branch))
 }
 
-/// An error when `target` cannot be the target branch of a plan (P-d20261230). It can be a new branch.
+/// An error when `target` cannot be the target branch of a plan. It can be a new branch.
 pub(crate) fn check_target(repo: &Path, target: &str) -> Result<(), Error> {
     if target.starts_with("kartaro/") {
         return Err(Error::Invalid("the branches kartaro/… are for the cards and the plans".into()));
@@ -128,7 +128,7 @@ pub(crate) fn check_target(repo: &Path, target: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Makes the target branch of a plan at `base` when it does not exist (P-d20261230).
+/// Makes the target branch of a plan at `base` when it does not exist.
 pub(crate) fn ensure_target(repo: &Path, target: &str, base: &str) -> Result<(), Error> {
     if has_branch(repo, target) {
         return Ok(());
@@ -141,7 +141,7 @@ pub(crate) fn ensure_target(repo: &Path, target: &str, base: &str) -> Result<(),
 }
 
 /// Returns the branch `branch(name)`. A new branch starts at `base`. The branch of a plan has no
-/// worktree (P-152).
+/// worktree.
 pub(crate) fn ensure_branch(repo: &Path, name: &str, base: &str) -> Result<String, Error> {
     let branch = branch(name);
     if !has_branch(repo, &branch) {
@@ -155,7 +155,7 @@ pub(crate) fn ensure_branch(repo: &Path, name: &str, base: &str) -> Result<Strin
 /// the worktree.
 const SETUP_MARK: &str = "kartaro-setup";
 
-/// Runs the setup command in the worktree (P-64). It does not run again when the same command passed
+/// Runs the setup command in the worktree. It does not run again when the same command passed
 /// there. `None`: `stop` ended the command.
 pub(crate) fn set_up(
     repo: &Path,
@@ -194,14 +194,14 @@ pub fn unmerged(repo: &Path, name: &str, merge: Option<&CardMerge>, base: &str) 
         Some(m) if is_ancestor(repo, &m.commit, &base) => None,
         // The commit left its target: the user changed the history, so the merge tells nothing.
         Some(m) if is_ancestor(repo, &m.commit, &format!("refs/heads/{}", m.target)) => Some(m.target.clone()),
-        // The server merged it, and the local branch does not have it yet (P-93).
+        // The server merged it, and the local branch does not have it yet.
         Some(m) if m.on_server => Some(format!("{} from the server", m.target)),
         _ => tip.map(|_| branch),
     }
 }
 
 /// A lock keeps `git worktree prune` away from the git data of the worktree. A sandbox does not show the
-/// folders of the other worktrees, so a `prune` of its agent would remove them (M-43). An error means that
+/// folders of the other worktrees, so a `prune` of its agent would remove them. An error means that
 /// the worktree has a lock already.
 fn lock(repo: &Path, folder: &Path) {
     let _ = run(repo, &["worktree", "lock", &folder.to_string_lossy()]);

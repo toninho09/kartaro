@@ -1,4 +1,4 @@
-//! The rules of the schedules (P-47).
+//! The rules of the schedules.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
@@ -204,7 +204,7 @@ fn a_running_agent_skips_the_start() {
     assert_eq!(s.schedule_runs(id).unwrap()[0].reason, "the last agent still works");
     s.cancel_schedule_run(&HUMAN, run.id).unwrap();
     assert!(s.cancel_schedule_run(&HUMAN, run.id).is_err());
-    // The agent keeps its slot until its process ends (P-101).
+    // The agent keeps its slot until its process ends.
     fire(&mut s, id, 0);
     assert_eq!(s.schedule_runs(id).unwrap()[0].reason, "the last agent still works");
     assert_eq!(s.schedule_blocked("api").unwrap().as_deref(), Some("waits for a free slot"));
@@ -406,7 +406,7 @@ fn the_end_of_the_process_is_the_result() {
         assert_eq!(s.open_schedule_runs().unwrap().len(), usize::from(state == ScheduleState::Failed));
         assert!(dispatch::exec_schedule(&mut s, &dir, run.id).is_err(), "a run starts one time");
         assert!(s.unfinished_sessions().unwrap().is_empty(), "{name}");
-        // The cost stays after the end of the schedule (P-52).
+        // The cost stays after the end of the schedule.
         s.delete_schedule(&HUMAN, id).unwrap();
         let costs = s.project_costs("api", None, &local_zone()).unwrap();
         assert_eq!((costs.total.sessions, costs.kinds[0].0), (1, CostKind::Schedule), "{name}");

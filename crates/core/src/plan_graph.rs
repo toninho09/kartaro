@@ -1,4 +1,4 @@
-//! The dependency graph of a plan: columns, lines and chains (P-153).
+//! The dependency graph of a plan: columns, lines and chains.
 //! Doc: docs/gui/agents/plan-progress.md
 
 use std::collections::HashMap;

@@ -1,4 +1,4 @@
-//! The schedules of a project (P-47): the types, and the times when a schedule starts.
+//! The schedules of a project: the types, and the times when a schedule starts.
 //! `service_schedule.rs` has the rules.
 //! Doc: docs/business-rules/projects/general.md
 
@@ -294,7 +294,7 @@ pub enum ScheduleAction {
     Agent {
         choice: AgentChoice,
         prompt: String,
-        /// `None`: a conversation when it is the default of the agent, else headless (P-80).
+        /// `None`: a conversation when it is the default of the agent, else headless.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<RunMode>,
     },

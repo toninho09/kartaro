@@ -1,4 +1,4 @@
-//! The client of the Agent Client Protocol (P-80): JSON-RPC on the standard input and output of an
+//! The client of the Agent Client Protocol: JSON-RPC on the standard input and output of an
 //! agent, one JSON value for each line. The messages stay `serde_json` values, because the agents
 //! send fields and updates that the schema does not have.
 //! Doc: docs/business-rules/workflow/acp.md
@@ -48,7 +48,6 @@ pub(crate) fn write_failure(events: &Path, output: &str) -> std::io::Result<()> 
 }
 
 /// Tells the conversation that the setup of its worktree starts (`on`) or ends.
-// decisions (P-115)
 pub(crate) fn write_setup(events: &Path, on: bool) -> std::io::Result<()> {
     let line = format!("{}\n", json!({"kind": "worktree_setup", "on": on, "at": crate::now()}));
     platform::open_log(events)?.write_all(line.as_bytes())
@@ -63,14 +62,14 @@ const ASK_HINT: &str = "To ask the human a question in this conversation, use on
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Job {
     pub prompt: String,
-    /// The text before the first prompt (P-89). The view of the conversation shows it apart. Empty = none.
+    /// The text before the first prompt. The view of the conversation shows it apart. Empty = none.
     #[serde(default)]
     pub context: String,
-    /// The context of the member (P-133). It goes with the first turn, also when that is a command. Empty = none.
+    /// The context of the member. It goes with the first turn, also when that is a command. Empty = none.
     #[serde(default)]
     pub member_context: String,
     pub choice: AgentChoice,
-    /// Kartaro permits each request one time (P-79).
+    /// Kartaro permits each request one time.
     pub skip: bool,
     /// The agent must use its own sandbox with the rules of Kartaro (A-45).
     #[serde(default)]
@@ -107,7 +106,7 @@ pub(crate) struct Limits<'a> {
     pub fail: bool,
     /// The time that a finished conversation stays open.
     pub grace: Duration,
-    /// A conversation of a project (P-114): after `grace` with no work, `close_idle_chat` decides, not
+    /// A conversation of a project: after `grace` with no work, `close_idle_chat` decides, not
     /// `finished`. An agent that cannot continue stays open.
     pub idle_chat: bool,
 }
@@ -208,7 +207,7 @@ impl<'a> Talk<'a> {
         let client = json!({"name": "kartaro", "title": "Kartaro", "version": env!("CARGO_PKG_VERSION")});
         self.asks = Asks::of(&choice.agent);
         let mut able = if self.asks == Asks::Form { json!({"elicitation": {"form": {}}}) } else { json!({}) };
-        // Cursor has one value for each model with each effort. This flag gives the names of the models and a separate effort (P-46, P-146).
+        // Cursor has one value for each model with each effort. This flag gives the names of the models and a separate effort.
         if choice.agent == "cursor-agent" {
             able["_meta"] = json!({"parameterizedModelPicker": true});
         }
@@ -260,7 +259,7 @@ impl<'a> Talk<'a> {
         // The answer of `session/set_config_option` has all the options with their current values.
         let mut options = opened["configOptions"].as_array().cloned().unwrap_or_default();
         let mut chosen = vec![("model", choice.model.clone()), ("effort", choice.effort.clone())];
-        // The CLI also takes names such as `gemini-helium-high`. ACP has the model and the effort apart (P-148).
+        // The CLI also takes names such as `gemini-helium-high`. ACP has the model and the effort apart.
         if choice.agent == "agy" {
             let (model, effort) = crate::cursor::split_effort(&choice.model);
             let effort = if choice.effort.is_empty() { effort } else { &choice.effort };
@@ -269,7 +268,7 @@ impl<'a> Talk<'a> {
         if choice.agent == "cursor-agent" && !choice.model.is_empty() {
             let name = Name::parse(&choice.model);
             let effort = Some(choice.effort.clone()).filter(|e| !e.is_empty()).unwrap_or(name.effort);
-            // The CLI lists the automatic model as `auto`, but its ACP option has the value `default` (P-147).
+            // The CLI lists the automatic model as `auto`, but its ACP option has the value `default`.
             let model = if name.model == "auto" { "default".into() } else { name.model };
             chosen = vec![("model", model), ("effort", effort), ("fast", name.fast.to_string())];
             chosen.extend(name.thinking.map(|on| ("thinking", on.to_string())));
@@ -411,7 +410,6 @@ impl<'a> Talk<'a> {
     }
 
     /// The message starts with `/` and the name of a command that the agent has.
-    // decisions (P-125)
     fn is_command(&self, text: &str) -> bool {
         let name = text.strip_prefix('/').and_then(|t| t.split(char::is_whitespace).next());
         name.is_some_and(|name| self.commands.iter().any(|c| c == name))
@@ -725,7 +723,7 @@ fn error_text(error: &Value) -> String {
 fn option_at(options: &[Value], name: &str) -> Option<usize> {
     options.iter().position(|o| match name {
         "model" => o["category"] == "model",
-        // Cursor CLI also gives the on/off option `thinking` this category (P-147).
+        // Cursor CLI also gives the on/off option `thinking` this category.
         "effort" => o["category"] == "thought_level" && o["id"] != "thinking",
         _ => o["id"] == name,
     })
