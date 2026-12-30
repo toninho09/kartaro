@@ -116,6 +116,8 @@ An ID, for example `api#12`, finds that card.
 - Release the card (move to `todo`, clear the owner).
 - Toggle human-only.
 - Set or clear the priority.
+
+The palette does not show a command that changes nothing: the current status, the current priority, or "Release" for a card with no owner.
 - Switch project (opens the project switcher), and Go to All projects, which opens "Overview" (G-159, G-d20261229-3).
 - Go to a project, to "Waiting for me", to "To review", to "My tasks" or to "Agents".
 - Open view `<name>` and Apply filter `<name>` for each saved filter (G-85).

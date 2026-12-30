@@ -1,6 +1,7 @@
 //! The tab "Costs" of a project (P-52, G-123): the use of all its agents.
 //! Doc: docs/gui/agents/views.md
 
+use super::widgets::{PARTIAL_COST, cost_label};
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, relative};
 use gpui_component::button::{Button, ButtonVariants};
@@ -181,7 +182,8 @@ impl KartaroApp {
                 div()
                     .text_2xl()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(costs.total.cost_text().unwrap_or_else(|| "Cost not reported".into())),
+                    .children(cost_label("total-cost", costs.total.cost_text()))
+                    .when(costs.total.cost.is_none(), |d| d.child("Cost not reported")),
             )
             .child(div().text_sm().text_color(muted).child(facts(&costs.total)))
             .when(costs.total.cost.is_some(), |d| d.child(self.cost_chart(cx)));
@@ -263,7 +265,12 @@ impl KartaroApp {
                         v_flex()
                             .flex_1()
                             .min_w_0()
-                            .child(div().text_sm().truncate().child(format!("{} · {model}", q.agent)))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .truncate()
+                                    .child(format!("{} · {model}", theme::agent_display(&q.agent))),
+                            )
                             .child(div().text_xs().text_color(muted).truncate().child(q.text())),
                     )
                     .child(
@@ -386,7 +393,11 @@ impl KartaroApp {
             .flex_none()
             .text_xs()
             .text_color(cx.theme().muted_foreground)
-            .tooltip(tooltip_text(format!("Agents: {}", spent.text()?)))
+            .tooltip(tooltip_text({
+                let partial = spent.cost_text()?.ends_with('+');
+                let note = if partial { format!(" · {PARTIAL_COST}") } else { String::new() };
+                format!("Agents: {}{note}", spent.text()?)
+            }))
             .child(spent.cost_text()?);
         Some(cost.into_any_element())
     }
@@ -438,10 +449,10 @@ pub(super) fn cost_row(label: String, spent: &Spent, cx: &gpui::App) -> gpui::Di
             v_flex()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_sm().truncate().child(label))
+                .child(div().text_sm().truncate().child(label.clone()))
                 .child(div().text_xs().text_color(cx.theme().muted_foreground).truncate().child(facts(spent))),
         )
-        .child(div().flex_none().text_sm().children(spent.cost_text()))
+        .child(div().flex_none().text_sm().children(cost_label(format!("cost-row-{label}"), spent.cost_text())))
 }
 
 pub(super) fn clickable(row: gpui::Stateful<gpui::Div>, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {

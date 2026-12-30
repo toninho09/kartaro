@@ -156,7 +156,8 @@ impl KartaroApp {
 fn member_menu_label(selected: &[String], narrow: bool) -> String {
     let max = if narrow { 10 } else { 20 };
     match selected {
-        [] => "Member".to_string(),
+        [] if narrow => "Member".to_string(),
+        [] => "Filter by member".to_string(),
         [name] if name.chars().count() > max => format!("{}…", name.chars().take(max - 1).collect::<String>()),
         [name] => name.clone(),
         names => format!("{} members", names.len()),
@@ -170,7 +171,8 @@ mod tests {
     #[test]
     fn the_button_names_the_selection() {
         let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        assert_eq!(member_menu_label(&[], false), "Member");
+        assert_eq!(member_menu_label(&[], false), "Filter by member");
+        assert_eq!(member_menu_label(&[], true), "Member");
         assert_eq!(member_menu_label(&names(&["Ana Maria"]), false), "Ana Maria");
         assert_eq!(member_menu_label(&names(&["Ana", "Bo"]), false), "2 members");
         assert_eq!(member_menu_label(&names(&["Maximiliano Silva"]), true), "Maximilia…");

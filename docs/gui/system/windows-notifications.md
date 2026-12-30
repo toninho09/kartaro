@@ -41,7 +41,7 @@ On Wayland the desktop selects the position.
 ## Activity
 
 The bell in the header, to the right of `⌘K`, opens the activity panel (G-44).
-It shows the unread count.
+It shows the count of the unread items of cards in `awaiting_human` or `review` (G-d20261230-4).
 The items are the recent agent activity of the open project, or of all projects in "All projects" (G-159): changes from `task_changes` with `actor_kind = 'agent'` and comments with `author_kind = 'agent'`.
 Changes of the user do not show.
 The panel shows the last 100 items, newest first, for example `pi moved api#12 Todo→Doing`, `codex commented on api#7` or `pi asks you on api#9`.

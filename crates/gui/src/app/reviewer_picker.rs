@@ -79,7 +79,7 @@ pub(super) fn summary(wf: &Workflow, team: &[Member], choice: Option<&CardReview
         None => {
             let list = wf.card_reviewers(None, team);
             let names = list.iter().map(|r| r.label()).collect::<Vec<_>>().join(", ");
-            let names = if names.is_empty() { "No review".into() } else { names };
+            let names = if names.is_empty() { "No review".into() } else { format!("Uses: {names}") };
             ("Project default".into(), Some(names))
         }
     }
@@ -310,7 +310,7 @@ mod tests {
         assert_eq!(checked(&project), Vec::<i64>::new());
         assert_eq!(
             summary(&workflow(true), &team, None),
-            ("Project default".into(), Some("Reviewer, Security".into()))
+            ("Project default".into(), Some("Uses: Reviewer, Security".into()))
         );
         assert_eq!(summary(&workflow(false), &team, None).1, Some("No review".into()));
     }

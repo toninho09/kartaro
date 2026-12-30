@@ -747,7 +747,7 @@ impl KartaroApp {
             .child(
                 Button::new(ElementId::NamedInteger(format!("terminal-close-{place}").into(), id))
                     .label("Close")
-                    .ghost()
+                    .outline()
                     .small()
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| this.close_terminal(id, window, cx))),
             )

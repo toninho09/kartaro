@@ -35,7 +35,7 @@ Index: [agents.md](../agents.md).
   A row has the number and the first line of the goal.
   Its bar has one color and goes from the first start of its cards to the milestone of the plan, or to "Now" while a phase is open, else to the end of the last phase.
   A diamond shows the milestone.
-  The arrow of a row shows or hides its cards, the newest first as in the chart of one plan but with no groups by stage (G-188), with the rows of the chart of one plan.
+  The arrow of a row shows or hides its cards, in the order of the draft with no groups by stage (G-d20261230-3), with the rows of the chart of one plan.
   All the plans are closed at the start.
   A click on a plan opens its progress page, and `Esc` there comes back to the chart.
   A click on a card opens the card.
@@ -80,9 +80,7 @@ Index: [agents.md](../agents.md).
   "Stages" is the default each time a plan opens.
   The top and "Needs you" do not change.
 - **Timeline** (`timeline.rs`, P-129): one row for each card, in groups by stage.
-  The newest is at the top (G-188): the last stage is first, its title is above its cards, and in a stage the latest first start is first.
-  The cards that did not start are above the others of their stage.
-  Cards with the same start, and cards with no start, have the reverse order of the draft.
+  Stage 1 is at the top, its title is above its cards, and in a stage the cards have the order of the draft (G-d20261230-3).
   A deleted card has no row.
   The axis has the local time, and its step (minutes, hours, days, weeks or more) comes from the period.
   The scale of the chart is in "Scale" below.

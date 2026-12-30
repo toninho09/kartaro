@@ -70,14 +70,14 @@ The plan is in the count of "Waiting for me" until you create the cards or disca
 - **Create**: "Create in" selects Todo or Backlog.
   "Same agent for all the cards" (P-72) starts with the value of the workflow.
   A note shows when the workflow can start agents for the cards of stage 1.
-  "Final review" (P-154) is near "Create cards".
+  "Final review" (P-154) is in the tab "Plan" of the panel.
   It uses the [picker of the task dialog](../task-dialog.md) and starts with the project default.
   The field does not show for a plan with one agent or in a project with no worktrees.
   The choice is saved to the plan at once.
   The approval closes all terminals of the plan and removes them from the sidebar.
   The use of the planner then enters the cost of the plan (P-76).
-- **Budget** (G-c147): the fields "Cost limit ($)" and "Token limit" are optional and are near "Create cards".
-  The bar goes to a second line when the window is narrow. A value that is not valid shows an error and creates no cards.
+- **Budget** (G-c147): the fields "Cost limit ($)" and "Token limit" are optional and are in the tab "Plan" of the panel.
+  A value that is not valid shows an error and creates no cards.
   Enter dollars or tokens, for example `0.25` or `250k`.
   On the page of the approved plan, compare known use with each limit.
   Select "Change budget" to change the limits.
@@ -85,16 +85,16 @@ The plan is in the count of "Waiting for me" until you create the cards or disca
   At either limit, no new automatic run starts.
   Runs at work continue.
   Waiting cards show the reason.
-- **Change** (`change.rs`, G-c150): the progress page of an approved plan has a section "Change".
+- **Change** (`change.rs`, G-c150): the progress page of an approved plan has a section "Change the plan".
   "Ask for changes…" opens a dialog for the request text.
   While the agent writes the proposal, the section shows that the agent prepares the change and your text.
   If the agent stops without a proposal, the section shows the error and "Try again" sends the same request.
   A pending proposal shows its author and reason, then the new cards, the removed cards and the changed cards.
   A changed card shows its reference and title, then a difference with only the changed lines.
-  A long proposal scrolls above its two buttons, which stay in view (G-d20261229).
+  A long proposal scrolls above its two buttons, which stay in view (G-d20261229). It has a scrollbar and a shade at the bottom while there is more.
   "Approve all changes" and "Refuse…" open dialogs for a comment.
   The approval starts with the text "Approved.".
-  If the approval does not pass, for example when a card already started, the section keeps the card reference and the reason from Service.
+  If the approval does not pass, for example when a card already started, the section keeps the card reference and the reason from Service, with no toast. When a changed or removed card already has work, "Approve all changes" is disabled and a line tells why.
   After a refusal, the section shows your comment, and the next request sends it with your text.
   The section does not show for an archived plan.
   A card that a pending proposal changes or removes waits: its tooltip on the board and its line on the progress page say "Waits for approval of a change to plan #N" with the reason.

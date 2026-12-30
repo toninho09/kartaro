@@ -126,14 +126,14 @@ pub(crate) fn owner_chip(owner: &str, id: impl Into<gpui::ElementId>, cx: &gpui:
                 .text_color(muted)
                 .min_w_0()
                 .truncate()
-                .child(owner.to_string()),
+                .child(theme::agent_display(owner)),
         )
         .into_any_element()
 }
 
 /// Only the mark of an owner, for the cards. The tooltip has the name.
 pub(crate) fn owner_mark(owner: &str, id: impl Into<gpui::ElementId>, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
-    let tooltip = if owner == HUMAN { "Human".to_string() } else { format!("Agent: {owner}") };
+    let tooltip = if owner == HUMAN { "Human".to_string() } else { format!("Agent: {}", theme::agent_display(owner)) };
     h_flex()
         .id(id)
         .flex_none()
@@ -142,6 +142,17 @@ pub(crate) fn owner_mark(owner: &str, id: impl Into<gpui::ElementId>, cx: &gpui:
         .items_center()
         .tooltip(tooltip_text(tooltip))
         .child(avatar(owner, 16., cx))
+}
+
+/// The note of a cost with `+`.
+pub(crate) const PARTIAL_COST: &str = "Some conversations do not report the cost.";
+
+/// A cost. A cost with `+` has a tooltip with the meaning of the mark. `None`: no known cost.
+pub(crate) fn cost_label(id: impl Into<SharedString>, cost: Option<String>) -> Option<gpui::Stateful<gpui::Div>> {
+    let cost = cost?;
+    let partial = cost.ends_with('+');
+    let label = div().id(id.into()).child(cost);
+    Some(if partial { label.tooltip(tooltip_text(PARTIAL_COST)) } else { label })
 }
 
 /// The gpui-component tooltip builder for a plain text (G-42).

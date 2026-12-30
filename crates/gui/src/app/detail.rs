@@ -226,8 +226,11 @@ impl KartaroApp {
         // The GUI only reads the work log; agents and the CLI write it (G-81).
         for entry in &d.logs {
             let author = if entry.author_kind == HUMAN { HUMAN } else { entry.author.as_str() };
-            let tooltip =
-                if entry.author_kind == HUMAN { "Human".to_string() } else { format!("Agent: {}", entry.author) };
+            let tooltip = if entry.author_kind == HUMAN {
+                "Human".to_string()
+            } else {
+                format!("Agent: {}", theme::agent_display(&entry.author))
+            };
             let mark =
                 div().id(("log-avatar", entry.id as u64)).tooltip(tooltip_text(tooltip)).child(avatar(author, 24., cx));
             let muted = cx.theme().muted_foreground;
@@ -347,7 +350,7 @@ impl KartaroApp {
                 .tooltip(tooltip_text(if c.author_kind == HUMAN {
                     "Human".to_string()
                 } else {
-                    format!("Agent: {}", c.author)
+                    format!("Agent: {}", theme::agent_display(&c.author))
                 }))
                 .child(mark);
             entries.push((c.created_at, 2, mark.into_any_element(), body.into_any_element(), Some(group)));
@@ -382,7 +385,8 @@ impl KartaroApp {
         let body = v_flex()
             .gap_4()
             .pb_2()
-            // The agent waits for this answer, so it is the first thing in the dialog (G-121).
+            .child(self.title_field())
+            // The agent waits for this answer, so it comes directly after the title (G-121).
             .children(self.answer_form.clone().map(|form| {
                 let color = theme::question_color();
                 div()
@@ -801,7 +805,20 @@ impl KartaroApp {
 
     // ----------------------------------------------------------------- shared
 
-    /// The large title field and the description with Edit/Preview.
+    /// The large title field.
+    fn title_field(&self) -> impl IntoElement + use<> {
+        div()
+            // A `Textarea` keeps its inner padding. This margin aligns the title with the other rows.
+            // The padding does not change with the zoom, thus the margin uses `gpui::px`.
+            .mx(gpui::px(-12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            // The default line has the height of the text, so the font of Windows loses the end of a "g".
+            .child(
+                Textarea::new(&self.title_input).appearance(false).large().text_xl().line_height(gpui::relative(1.4)),
+            )
+    }
+
+    /// The description with Edit/Preview.
     fn task_text(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let preview = self.desc_preview;
         let desc = self.description.read(cx).value().to_string();
@@ -830,21 +847,6 @@ impl KartaroApp {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_attachments(paths, PasteTarget::Description, window, cx);
             }))
-            .child(
-                div()
-                    // A `Textarea` keeps its inner padding. This margin aligns the title with the other rows.
-                    // The padding does not change with the zoom, thus the margin uses `gpui::px`.
-                    .mx(gpui::px(-12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    // The default line has the height of the text, so the font of Windows loses the end of a "g".
-                    .child(
-                        Textarea::new(&self.title_input)
-                            .appearance(false)
-                            .large()
-                            .text_xl()
-                            .line_height(gpui::relative(1.4)),
-                    ),
-            )
             .child(
                 h_flex().child(
                     h_flex()

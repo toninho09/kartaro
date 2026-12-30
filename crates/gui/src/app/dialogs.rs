@@ -109,6 +109,7 @@ const HELP: &[HelpSection] = &[
             HelpRow { keys: &["secondary-/", "?"], desc: "Keyboard shortcuts" },
             HelpRow { keys: &["secondary-=", "secondary--"], desc: "Zoom in and out" },
             HelpRow { keys: &["secondary-0"], desc: "Normal size" },
+            HelpRow { keys: &["secondary-1", "secondary-9"], desc: "Open the project 1 to 9" },
             HelpRow { keys: &["secondary-q"], desc: "Quit" },
         ],
     },

@@ -44,7 +44,7 @@ The chip on a card of the board is not a link.
   It has the name, "when to use", the fields of the agent (P-44), the same fields for "Reserve agent" ("None: use the one of the project" by default) and the guideline.
   A line tells that changes apply to the next new conversations.
 - An error of the core shows in the form, and the text stays.
-- "Archive" first shows the uses of the member (cards, workflow rules, "Agents by card", reviewers, schedules).
+- "Archive" first shows the uses of the member (cards, workflow rules, "Agents by card", reviewers, schedules) and the cards where an agent of the member runs now. That agent continues until its end (G-d20261230-5).
   With a card in the list, it also says that a card with the member as reviewer ignores the member until the restore (P-142).
 
 ## Memory (`team/memory.rs`, P-137)

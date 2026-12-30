@@ -13,8 +13,8 @@ Index: [layout.md](../layout.md).
   The color uses all cards in `doing` of the project, not only the visible cards after the filter.
 - **Columns**: the 7 statuses, minimum 235 px wide (G-134).
   A column with no cards after the filter shows only its header (icon, name, count, `+`).
-  The header sets the width, at least 120 px, so the name shows in full (G-34, G-79); during a drag, an empty column expands to 235 px while a card is over it.
-  Done and Archived are collapsed to a 48 px strip in all projects and views: a status icon, the name in a vertical stack of letters and the count (the filtered count with a filter; for Archived, all archived cards of the view) in a small pill at the bottom (G-50).
+  An empty column other than Todo is 96 px wide and has no collapse button (G-d20261230-7); during a drag, it expands to 235 px while a card is over it.
+  Done and Archived are collapsed to a 48 px strip in all projects and views: a status icon and the count, with the name in the tooltip, (the filtered count with a filter; for Archived, all archived cards of the view) in a small pill at the bottom (G-50).
   The strip has a soft background and a border in the status color.
   A click opens the column at the normal width; the "Collapse column" button in its header closes it again.
   Backlog has the same button and the same strip (G-134): `[gui] backlog_collapsed` in `config.toml` keeps the choice for all the boards, and Backlog is open at the start.
@@ -30,18 +30,18 @@ Index: [layout.md](../layout.md).
   During a drag, the strip expands to 235 px while a card is over it, and it receives the drop.
   The board scrolls to the side.
   When the columns do not fit in the window, a scroll bar stays visible at the bottom, and the board scrolls to the column of the selected card (G-122).
-  Each column is a `uniform_list` (virtual list, row height 92 px, and 116 px in Doing).
+  Each column is a `uniform_list` (virtual list, row height 112 px, plus the progress line in Doing).
   Only visible cards render.
   With a grouping, a column shows lanes in a virtual list of lane headers and cards: only the rows in view render (see [Swimlanes](look.md#swimlanes)).
   The project board shows the visible columns in the order of `[gui.columns]` for the project (default: all 7 in the default order).
-  A hidden column shows as a thin strip with the status icon, the count and the name in a vertical stack of letters; a click shows the column again and saves `config.toml` (G-30).
+  A hidden column shows as a thin strip with the status icon and the count, with the name in the tooltip; a click shows the column again and saves `config.toml` (G-30).
   A column hidden in `config.toml` stays hidden.
   The "My tasks" view shows all 7 columns.
   The "Waiting for me" feed has no columns (G-64).
   Hidden columns are skipped by the left/right cursor keys.
 - **Card**: a raised surface with a soft shadow; the hover adds a larger shadow (G-78).
   - Line 1: the ID (mono font), the cost of its agents when it is known (P-52; the tooltip has the time and the tokens) and the priority bars (P0 is a red square with `!`).
-  - Line 2: the title (without the backticks of Markdown, G-133).
+  - Line 2: the title (without the backticks of Markdown, G-133), at most two lines; the tooltip shows a title that is cut.
   - Line 3:
     - the plan of a card of a plan:
       - the plan icon and `#21`.
@@ -49,7 +49,7 @@ Index: [layout.md](../layout.md).
       - it does not shrink, and on a full card the parent and the tags are cut first.
       - a click opens the progress page of the plan, G-179.
       - for the card of the final review of a plan (P-154), the line shows `Review #21` and the tooltip is `Final review of Plan #21: <first line of the goal>`.
-    - the tags (each tag has a fixed color from its name, never red, which is the color of P0, G-122; at most two, or one when the card has a plan, code, steps or subtasks, then `+N` with the other tags in its tooltip, G-133).
+    - the tags (each tag has a fixed color from its name, never red, which is the color of P0, G-122; at most two, or one when the card has a plan, code, steps or subtasks, then `+N` with the other tags in its tooltip, G-133; a tag does not shrink, so long tags also go into `+N`).
     - the steps count (for example `2/5` with a checklist icon, only when the task has steps).
     - the subtasks count (for example `1/3` with a tree icon, only for a parent, P-30).
     - the parent of a subtask (for example `api#1` with an arrow icon).

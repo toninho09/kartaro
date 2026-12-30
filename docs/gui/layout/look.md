@@ -19,7 +19,7 @@ Index: [layout.md](../layout.md).
 
 ## Swimlanes
 
-The "Group" menu of the header groups the cards of each column into lanes (G-29):
+The "Group by" menu of the header groups the cards of each column into lanes (G-29):
 
 - **None** (default): no lanes.
 - **Priority**: P0, P1, P2, P3, No priority.
@@ -77,7 +77,7 @@ With no projects and the guide closed, the board shows "No projects yet" with "O
 "Open a repository…" opens the New project dialog and the folder dialog.
 The folder gives the name and the key (G-141).
 
-A project with no cards shows "Plan with agent…" in the Todo column (G-111).
+A project with no cards shows the button "Plan" (tooltip "Plan with agent…") in the Todo column (G-111). In a wide window, the pause button of the header shows "Pause" or "Paused".
 
 With a filter that matches no card, the board shows "No card matches the filter" and a "Clear filter" button in the center.
 "Clear filter" empties the search box (G-36).
@@ -114,7 +114,7 @@ The steps come from the data, not from the clicks:
 
 ## Narrow window
 
-When the window is less than 1200 px wide at 100% zoom, the header shows less: "Plan with agent" has only its icon and its arrow, the group button has a short text and the `Ctrl+K` button is hidden.
+When the window is less than 1200 px wide at 100% zoom, the header shows less: "Plan with agent" shows as "Plan" with its icon and its arrow, the group button has a short text and the `Ctrl+K` button is hidden.
 The controls of the header never cover the window buttons.
 The task dialog shows the task and the code in two tabs (G-136).
 

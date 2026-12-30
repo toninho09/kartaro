@@ -111,6 +111,11 @@ impl KartaroApp {
         page([
             settings_group(Icon::new(Lucide::Wallet), "Budget", rows(budget, cx), cx),
             settings_group(Icon::new(Lucide::Clock), "Time", rows(time, cx), cx),
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child("Kartaro saves a field when you leave it.")
+                .into_any_element(),
         ])
     }
 
@@ -139,7 +144,14 @@ impl KartaroApp {
         let text = self.workflow_form.limits[limit as usize].read(cx).value().to_string();
         let saved = *limit.field(&mut self.workflow_form.saved.clone());
         let done = match limit.parse(&text) {
-            Ok(value) => value == saved || self.change_workflow(|wf| *limit.field(wf) = value, cx),
+            Ok(value) => {
+                let changed = value != saved;
+                let done = !changed || self.change_workflow(|wf| *limit.field(wf) = value, cx);
+                if done && changed {
+                    self.notice("Saved", cx);
+                }
+                done
+            }
             Err(hint) => {
                 self.error(hint, cx);
                 false

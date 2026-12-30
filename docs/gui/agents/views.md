@@ -73,6 +73,7 @@ An answered question in the task dialog has "Save to memory".
 
 `crates/gui/src/app/costs.rs`.
 The page "Costs" is below "Schedules" in the sidebar.
+The UI shows an agent by its name, for example "Claude Code"; a cost with `+` has the tooltip "Some conversations do not report the cost.".
 `Esc` goes back to the board.
 The palette has "Costs of `<project>`", and `--open costs` shows the page in a screenshot.
 

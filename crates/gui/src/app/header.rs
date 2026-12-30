@@ -248,7 +248,7 @@ impl KartaroApp {
                             let weak = cx.entity().downgrade();
                             let plan = Button::new("plan-with-agent")
                                 .icon(IconName::Bot)
-                                .when(!self.narrow, |b| b.label("Plan with agent"))
+                                .label(if self.narrow { "Plan" } else { "Plan with agent" })
                                 .tooltip("Plan with agent")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.run_cmd(super::palette::Cmd::Plan, window, cx)
@@ -281,6 +281,7 @@ impl KartaroApp {
                 let paused = p.paused;
                 Button::new("pause-agents")
                     .icon(if paused { IconName::Play } else { IconName::Pause })
+                    .when(!self.narrow, |b| b.label(if paused { "Paused" } else { "Pause" }))
                     .ghost()
                     .small()
                     .tooltip(if paused { "Resume agents" } else { "Pause agents" })

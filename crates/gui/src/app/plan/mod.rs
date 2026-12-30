@@ -35,7 +35,8 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
 use kartaro_core::{
-    AcpRequestKind, Actor, Plan, PlanChange, PlanChangeState, PlanState, SessionOwner, connect, db, dispatch, run,
+    AcpRequestKind, Actor, Plan, PlanChange, PlanChangeOp, PlanChangeState, PlanState, SessionOwner, connect, db,
+    dispatch, run,
 };
 
 use super::KartaroApp;
@@ -292,6 +293,7 @@ impl KartaroApp {
         self.plan_changes.clear();
         self.plan_change_requests.clear();
         self.plan_change_refusals.clear();
+        self.plan_change_blocked.clear();
         let mut pending: Vec<(Plan, PlanChange)> = Vec::new();
         for plan in &self.approved_plans {
             match self.svc.plan_change(plan.id) {
@@ -312,9 +314,24 @@ impl KartaroApp {
                 let title = notice::plan_change_title(&plan.project, plan.id);
                 self.notify_if(NotificationKind::PlanChange, title, change.reason.clone());
             }
+            if self.blocks_approval(&change) {
+                self.plan_change_blocked.insert(plan.id);
+            }
             self.plan_changes.insert(plan.id, change);
         }
         self.plan_change_errors.retain(|id, _| self.plan_changes.contains_key(id));
+    }
+
+    /// True when the proposal changes or removes a card that a person or an agent started.
+    fn blocks_approval(&self, change: &PlanChange) -> bool {
+        let targets = self.svc.plan_change_targets(change.plan).or_log("read.plan_change_targets").unwrap_or_default();
+        change.operations.iter().any(|op| {
+            let reference = match op {
+                PlanChangeOp::Change { reference, .. } | PlanChangeOp::Remove { reference } => reference,
+                PlanChangeOp::Create { .. } => return false,
+            };
+            targets.iter().any(|t| &t.reference == reference && !t.can_change)
+        })
     }
 
     pub(in crate::app) fn load_plan_timelines(&mut self) {

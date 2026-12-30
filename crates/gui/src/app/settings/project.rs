@@ -196,12 +196,21 @@ impl KartaroApp {
 
         let ring = cx.theme().foreground;
         let colors = h_flex().gap_1p5().children(
-            std::iter::once(("From key", ""))
+            std::iter::once(("Color from the key", ""))
                 .chain(crate::app::switcher::COLOR_NAMES.into_iter().zip(kartaro_core::PROJECT_COLORS))
                 .enumerate()
                 .map(|(i, (label, color))| {
                     let picked = p.color == color;
                     let key = key.clone();
+                    if color.is_empty() {
+                        return Button::new("project-color-auto")
+                            .label("Auto")
+                            .small()
+                            .map(|b| if picked { b.primary() } else { b.outline() })
+                            .tooltip(label)
+                            .on_click(cx.listener(move |this, _, _, cx| this.save_project_color(&key, color, cx)))
+                            .into_any_element();
+                    }
                     div()
                         .id(("project-color", i))
                         .size(px(22.))
@@ -210,14 +219,9 @@ impl KartaroApp {
                         .bg(theme::project_color_of(&p.key, color))
                         .border_2()
                         .border_color(if picked { ring } else { gpui::transparent_black() })
-                        .when(color.is_empty(), |d| {
-                            d.flex()
-                                .items_center()
-                                .justify_center()
-                                .child(Icon::new(IconName::Asterisk).xsmall().text_color(gpui::white()))
-                        })
                         .tooltip(move |window, cx| gpui_component::tooltip::Tooltip::new(label).build(window, cx))
                         .on_click(cx.listener(move |this, _, _, cx| this.save_project_color(&key, color, cx)))
+                        .into_any_element()
                 }),
         );
         let look = rows([v_flex().child(name).into_any_element(), icon, setting_row("Color", None, colors, cx)], cx);
@@ -668,13 +672,17 @@ impl KartaroApp {
             Ok(v) if v >= 0 => v,
             _ => return self.error("WIP limit must be a number of 0 or more", cx),
         };
-        self.write(cx, |svc| svc.set_wip_limit(&Actor::Human, key, value));
+        if self.write(cx, |svc| svc.set_wip_limit(&Actor::Human, key, value)) {
+            self.notice("Saved", cx);
+        }
     }
 
     pub(in crate::app) fn save_project_name(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
         let name = self.project_name_input.read(cx).value().trim().to_string();
-        self.write(cx, |svc| svc.rename_project(&key, &name));
+        if self.write(cx, |svc| svc.rename_project(&key, &name)) {
+            self.notice("Saved", cx);
+        }
     }
 
     /// Saves the icon of the project. An empty name gives the first letter (G-59).

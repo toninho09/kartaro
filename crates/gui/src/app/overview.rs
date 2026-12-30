@@ -646,7 +646,7 @@ fn compact_row(row: Row, cx: &mut Context<KartaroApp>) -> AnyElement {
     let (muted, primary) = (theme.muted_foreground, theme.primary);
     let detail_color = if row.danger { theme::text_color(theme.danger, cx) } else { muted };
     let name = if row.title.is_empty() { row.label.clone() } else { plain_title(&row.title) };
-    let agent = row.member.map_or(row.agent, |m| m.name);
+    let agent = row.member.map_or_else(|| row.agent.clone(), |m| m.name);
     let mut title = div()
         .id(SharedString::from(format!("{}-title", row.id)))
         .flex_1()
@@ -696,7 +696,7 @@ fn compact_row(row: Row, cx: &mut Context<KartaroApp>) -> AnyElement {
                                 div()
                                     .id(SharedString::from(format!("{}-agent", row.id)))
                                     .flex_none()
-                                    .tooltip(tooltip_text(agent.clone()))
+                                    .tooltip(tooltip_text(theme::agent_display(&agent)))
                                     .child(avatar(&agent, 16., cx)),
                             )
                         })

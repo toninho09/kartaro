@@ -59,6 +59,7 @@ impl KartaroApp {
         let value = self.group_by.label();
         let label = match (self.narrow, self.group_by) {
             (true, GroupBy::None) => "Group".to_string(),
+            (false, GroupBy::None) => "Group by".to_string(),
             (true, _) => value.to_string(),
             _ => format!("Group: {value}"),
         };

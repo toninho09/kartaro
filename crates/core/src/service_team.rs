@@ -192,6 +192,8 @@ pub struct MemberUses {
     /// The cards that are not `done` or `archived` and have the member as agent or reviewer, for example
     /// `api#3`.
     pub cards: Vec<String>,
+    /// The cards where an agent of the member runs now.
+    pub running: Vec<String>,
     /// The rules of the workflow. The rule `review` is the first reviewer.
     pub rules: Vec<RuleKind>,
     /// The places in `Workflow::routes`.
@@ -350,6 +352,12 @@ impl Service {
                    OR EXISTS (SELECT 1 FROM json_each(t.reviewers, '$.members') WHERE value = ?1)) \
                    AND t.status NOT IN ('done', 'archived') ORDER BY t.number";
         let mut uses = MemberUses { cards: column(&self.conn, sql, id)?, ..Default::default() };
+        let sql = format!(
+            "SELECT DISTINCT p.key || '#' || t.number FROM runs r JOIN tasks t ON t.id = r.task_id \
+             JOIN projects p ON p.id = t.project_id WHERE r.member_id = ?1 AND r.state IN {ACTIVE_RUNS} \
+             ORDER BY t.number"
+        );
+        uses.running = column(&self.conn, &sql, id)?;
         workflow_uses(&load_workflow(&self.conn, project)?, id, &mut uses);
         uses.schedules = member_schedules(&self.conn, project, id)?.into_iter().map(|(i, name, _)| (i, name)).collect();
         Ok(uses)

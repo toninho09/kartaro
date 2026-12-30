@@ -226,7 +226,11 @@ fn affected_cards(conn: &Connection, plan: i64, ops: &[PlanChangeOp]) -> Result<
                 return Err(Error::Invalid(format!("more than one operation on {}", task.reference)));
             }
             if !card_can_change(conn, &task)? {
-                return Err(Error::Invalid(format!("{} is not an unstarted card in backlog or todo", task.reference)));
+                return Err(Error::Invalid(format!(
+                    "{} is {}. An agent or a person started it, so this change cannot apply.",
+                    task.reference,
+                    task.status.label()
+                )));
             }
             Ok(Some(task))
         })

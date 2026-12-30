@@ -28,13 +28,14 @@ Index: [layout.md](../layout.md).
   When the deleted project was open, the view goes to the first project.
 - **Waiting for me**: a feed of the open questions of the agents in all projects (G-64).
   Only the cards in `awaiting_human` with a question that has no answer are in the feed.
+  The order is: terminals that rang the bell, questions, plans, notes of the memory (G-d20261230-2).
   The newest question is first.
-  Each item shows the reference, the project, the agent, the age of the question, the title of the card, the description of the card (Markdown) and the answer form, the same form as the task dialog ([Answer form](../task-dialog/fields.md#task-dialog)).
+  Each item shows the reference, the project, the agent, the age of the question, the title of the card, the description of the card (Markdown; a long one is collapsed, with "Show more" and "Show less") and the answer form, the same form as the task dialog ([Answer form](../task-dialog/fields.md#task-dialog)).
   **Send answer** writes the answer and the item leaves the feed.
   A click on the title opens the task dialog.
   The search box filters the feed by the card (title, tags, status and the other card fields, not the text of the question).
   The feed is a centered column, at most 760 px wide (G-78).
-  The feed has no columns, no "Group" menu and no "New card" button.
+  The feed has no columns, no "Group by" menu and no "New card" button.
   When no question is open, the feed shows "All clear" and "No question waits for you." under a green check.
 
 ![Waiting for me feed](../../images/waiting-light.png)

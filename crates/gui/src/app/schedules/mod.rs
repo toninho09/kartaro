@@ -282,7 +282,9 @@ impl KartaroApp {
                 format!("Agent: {}", self.agent_name(&choice.agent, choice.member))
             }
             ScheduleAction::Agent { choice, .. } if choice.agent.is_empty() => "Agent: the default agent".into(),
-            ScheduleAction::Agent { choice, .. } => format!("Agent: {}", choice.text()),
+            ScheduleAction::Agent { choice, .. } => {
+                format!("Agent: {}", choice.text().replacen(&choice.agent, &self.agent_label(&choice.agent), 1))
+            }
         };
         let next = match s.next_at {
             Some(at) if !matches!(s.draft.timing, Timing::Once(_)) => format!(" · next {}", local_text(at, &tz)),

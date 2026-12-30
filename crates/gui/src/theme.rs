@@ -252,6 +252,13 @@ const AGENT_MARKS: [(&str, &str, u32); 11] = [
     ("pi", "PI", VIOLET),
 ];
 
+/// The name of an agent for a person: `claude-code` shows as `Claude Code`. An unknown name stays.
+pub fn agent_display(name: &str) -> SharedString {
+    let bin = if name == "claude-code" { "claude" } else { name };
+    let found = kartaro_core::config::RUN_AGENTS.iter().find(|(b, _)| *b == bin);
+    found.map_or_else(|| name.to_string().into(), |(_, label)| (*label).into())
+}
+
 /// The two letters and the color of an agent. An unknown agent has the first two letters of its
 /// name and a fixed color from its name.
 pub fn agent_mark(name: &str) -> (SharedString, Hsla) {

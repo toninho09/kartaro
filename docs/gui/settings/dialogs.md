@@ -40,6 +40,7 @@ The dialog lists the open issues of the git server, page by page, with the filte
 A click on an issue shows its text.
 An issue that has a card shows the ID of the card.
 "Import" makes the cards in Backlog (P-91).
+When the read fails, the dialog shows a short text with the repository path, and the tooltip has the error of the server.
 
 ### New project
 

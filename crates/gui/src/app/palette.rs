@@ -192,6 +192,25 @@ const ROW_H: f32 = 34.;
 /// The largest number of cards that the palette shows.
 const PALETTE_CARDS: usize = 8;
 
+/// The commands of the selected card. A command that changes nothing does not show.
+fn card_commands(status: Status, owned: bool, priority: Option<u8>) -> Vec<(String, Cmd)> {
+    let mut card: Vec<(String, Cmd)> = Status::ALL
+        .into_iter()
+        .filter(|s| *s != status)
+        .map(|s| (format!("Move to {}", s.label()), Cmd::Move(s)))
+        .collect();
+    if owned {
+        card.push(("Release task (back to Todo)".into(), Cmd::Release));
+    }
+    card.push(("Toggle human-only".into(), Cmd::ToggleHuman));
+    for p in (0..4u8).map(Some).chain([None]).filter(|p| *p != priority) {
+        let name = p.map_or_else(|| "none".to_string(), |p| format!("P{p}"));
+        card.push((format!("Priority {name}"), Cmd::Priority(p)));
+    }
+    card.push(("Open in floating window".into(), Cmd::Floating));
+    card
+}
+
 impl KartaroApp {
     pub(crate) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
         let again = cmd.clone();
@@ -335,17 +354,8 @@ impl KartaroApp {
         let mut card: Vec<(String, Cmd)> = Vec::new();
         let (mut go, mut create) = (Vec::new(), Vec::new());
         let (mut project, mut app) = (Vec::new(), Vec::new());
-        if self.selected().is_some() {
-            for s in Status::ALL {
-                card.push((format!("Move to {}", s.label()), Cmd::Move(s)));
-            }
-            card.push(("Release task (back to Todo)".into(), Cmd::Release));
-            card.push(("Toggle human-only".into(), Cmd::ToggleHuman));
-            for p in 0..4u8 {
-                card.push((format!("Priority P{p}"), Cmd::Priority(Some(p))));
-            }
-            card.push(("Priority none".into(), Cmd::Priority(None)));
-            card.push(("Open in floating window".into(), Cmd::Floating));
+        if let Some(task) = self.selected() {
+            card.extend(card_commands(task.status, task.owner.is_some(), task.priority));
         }
         if self.selected().is_some_and(super::detail::can_run) {
             for (bin, name) in self.config.run_agents() {
@@ -595,5 +605,18 @@ impl KartaroApp {
                     )
                     .child(list),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_command_that_changes_nothing_does_not_show() {
+        let labels: Vec<String> =
+            super::card_commands(kartaro_core::Status::Todo, false, Some(1)).into_iter().map(|c| c.0).collect();
+        for hidden in ["Move to Todo", "Release task (back to Todo)", "Priority P1"] {
+            assert!(!labels.iter().any(|l| l == hidden), "{hidden}");
+        }
+        assert!(labels.iter().any(|l| l == "Priority none"));
     }
 }

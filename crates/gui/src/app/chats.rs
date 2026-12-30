@@ -274,7 +274,7 @@ impl KartaroApp {
             .label("New conversation")
             .small()
             .w_full()
-            .map(|b| if new { b.outline() } else { b.primary() })
+            .map(|b| if new { b.primary() } else { b.outline() })
             .on_click(cx.listener(|this, _, window, cx| this.show_chats(None, window, cx)));
         let empty = rows.is_empty();
         let list = v_flex()

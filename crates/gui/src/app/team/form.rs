@@ -102,8 +102,14 @@ fn uses_text(uses: &MemberUses, routes: &[String]) -> String {
         .map(|(label, items)| format!("{label}: {}.", names(items)))
         .collect();
     let notes = "Its notes and its history stay, and you can restore it.";
-    if lines.is_empty() {
+    let running = match uses.running.as_slice() {
+        [] => String::new(),
+        cards => format!("An agent of this member runs now on {}. It continues until its end.\n", names(cards)),
+    };
+    if lines.is_empty() && running.is_empty() {
         format!("Nothing uses this member. {notes}")
+    } else if lines.is_empty() {
+        format!("{running}{notes}")
     } else {
         // The list of the cards also has the cards where the member is only a reviewer.
         let reviews = if uses.cards.is_empty() {
@@ -111,7 +117,7 @@ fn uses_text(uses: &MemberUses, routes: &[String]) -> String {
         } else {
             "A card that has the member as reviewer ignores the member until you restore it.\n"
         };
-        format!("These uses go back to the default agent:\n{}\n{reviews}{notes}", lines.join("\n"))
+        format!("{running}These uses go back to the default agent:\n{}\n{reviews}{notes}", lines.join("\n"))
     }
 }
 
@@ -203,7 +209,7 @@ impl KartaroApp {
         let form = &self.team.form;
         let save = Button::new("member-save").label(if new { "Create" } else { "Save" }).primary().small();
         let save = save.on_click(cx.listener(|this, _, _, cx| this.save_member(cx)));
-        let cancel = Button::new("member-cancel").label("Cancel").ghost().small();
+        let cancel = Button::new("member-cancel").label("Cancel").outline().small();
         let cancel = cancel.on_click(cx.listener(|this, _, _, cx| {
             this.team.form.editing = None;
             cx.notify();
@@ -242,7 +248,7 @@ impl KartaroApp {
             ))
             .child(hint("Changes apply to the next new conversations.", cx))
             .children(error)
-            .child(h_flex().py_2().gap_2().child(save).child(cancel));
+            .child(h_flex().py_2().gap_2().justify_end().child(cancel).child(save));
         let title = if new { "New member" } else { "Edit member" };
         settings_group(Icon::new(Lucide::Users), title, fields, cx)
     }

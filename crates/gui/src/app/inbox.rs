@@ -5,6 +5,7 @@
 use gpui::FontWeight;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, SharedString, Window, div, linear_color_stop, linear_gradient};
+use gpui_component::button::Button;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable};
 use gpui_component::{h_flex, v_flex};
 use kartaro_core::{InboxItem, Status, age, now};
@@ -14,6 +15,14 @@ use super::question::AnswerForm;
 use super::{KartaroApp, owner_chip, tooltip_text};
 use crate::theme;
 use crate::theme::px;
+
+/// The height of a collapsed description.
+const COLLAPSED_H: f32 = 96.;
+
+/// `true` when a description does not fit in the collapsed height.
+fn is_long(description: &str) -> bool {
+    description.trim().lines().count() > 4 || description.chars().count() > 320
+}
 
 impl KartaroApp {
     /// Makes the forms agree with the items of the feed. A new question makes a new form. An
@@ -85,8 +94,8 @@ impl KartaroApp {
                     .py_1()
                     .overflow_y_scroll()
                     .children(bells)
-                    .children(plans)
                     .children(self.inbox.iter().map(|item| self.render_inbox_item(item, cx)))
+                    .children(plans)
                     .children(notes),
             )
             .into_any_element()
@@ -107,13 +116,37 @@ impl KartaroApp {
         let id = format!("inbox-{}", question.id);
         let the_age = age(question.created_at, now());
         // The description is Markdown, the same view as the task dialog.
+        // A long description starts collapsed, so the question and its answer stay in view.
+        let long = is_long(&task.description);
+        let question_id = question.id;
+        let expanded = self.inbox_expanded.contains(&question_id);
         let description = (!task.description.trim().is_empty()).then(|| {
-            div().w_full().text_sm().child(rich_text(
-                format!("{id}-description"),
-                &task.description,
-                cx.weak_entity(),
-                cx,
-            ))
+            let text = rich_text(format!("{id}-description"), &task.description, cx.weak_entity(), cx);
+            v_flex()
+                .w_full()
+                .gap_1()
+                .items_start()
+                .child(
+                    div()
+                        .w_full()
+                        .text_sm()
+                        .when(long && !expanded, |d| d.max_h(px(COLLAPSED_H)).overflow_hidden())
+                        .child(text),
+                )
+                .when(long, |d| {
+                    d.child(
+                        Button::new(("show-more", question_id as u64))
+                            .label(if expanded { "Show less" } else { "Show more" })
+                            .outline()
+                            .xsmall()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.inbox_expanded.remove(&question_id) {
+                                    this.inbox_expanded.insert(question_id);
+                                }
+                                cx.notify();
+                            })),
+                    )
+                })
         });
         let header = h_flex()
             .flex_none()

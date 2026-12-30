@@ -18,6 +18,7 @@ use kartaro_core::{
 };
 
 use super::terminals::TerminalState;
+use super::widgets::cost_label;
 use super::workflow::run_icon;
 use super::{KartaroApp, Scope, count_pill, owner_chip, tooltip_text};
 use crate::theme;
@@ -114,7 +115,7 @@ pub(super) fn usage_rows(usage: &[AgentUsage], cx: &gpui::App) -> Vec<AnyElement
             .py_2()
             .child(div().flex_none().w(px(120.)).child(owner_chip(&u.agent, ("usage-agent", i), cx)))
             .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(facts.join(" · "))).child(tokens))
-            .child(div().flex_none().text_sm().children(u.spent.cost_text()))
+            .child(div().flex_none().text_sm().children(cost_label(format!("usage-cost-{i}"), u.spent.cost_text())))
             .into_any_element()
     };
     usage.iter().enumerate().map(row).collect()

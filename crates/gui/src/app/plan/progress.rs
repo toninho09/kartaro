@@ -12,7 +12,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
 use kartaro_core::plan_graph::PlanGraph;
-use kartaro_core::timeline::{milestone, newest_first};
+use kartaro_core::timeline::milestone;
 use kartaro_core::{Actor, Concurrency, PlanProgress, PlanReviewState, PlanState, Service, Status, Task, age, db, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
@@ -507,9 +507,9 @@ impl KartaroApp {
     fn render_plan_timeline(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
         let numbers = stages(&p.plan.agent_draft().items);
         let mut rows = Vec::new();
-        for stage in (1..=numbers.iter().copied().max().unwrap_or(0)).rev() {
+        for stage in 1..=numbers.iter().copied().max().unwrap_or(0) {
             // A deleted card has no row.
-            let mut cards: Vec<&Task> =
+            let cards: Vec<&Task> =
                 (0..numbers.len()).filter(|i| numbers[*i] == stage).filter_map(|i| p.cards[i].as_ref()).collect();
             if cards.is_empty() {
                 continue;
@@ -528,7 +528,6 @@ impl KartaroApp {
                 color: None,
                 toggle: None,
             });
-            newest_first(&mut cards, &self.plan_timelines, |t| t.id);
             rows.extend(cards.into_iter().map(|t| self.card_row(t, cx)));
         }
         let now = now();
@@ -581,31 +580,30 @@ impl KartaroApp {
             };
             let (before, after) = graph.chain(index);
             let details = self.card_details(t);
-            let note =
-                if let Some(why) = details.need {
-                    h_flex().child(badge(why, theme::question_color(), cx)).into_any_element()
-                } else if details.blocked.is_some() {
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .line_clamp(1)
-                        .text_ellipsis()
-                        .child(note_text(&details, t, started))
-                        .into_any_element()
-                } else {
-                    let status = div().min_w_0().truncate().child(status_age(t, started));
-                    h_flex()
-                        .gap_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_xs()
-                        .text_color(muted)
-                        .children(details.agent.as_ref().map(|agent| {
-                            h_flex().flex_none().gap_1().child(avatar(agent, 14., cx)).child(agent.clone())
-                        }))
-                        .child(status)
-                        .into_any_element()
-                };
+            let note = if let Some(why) = details.need {
+                h_flex().child(badge(why, theme::question_color(), cx)).into_any_element()
+            } else if details.blocked.is_some() {
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .line_clamp(1)
+                    .text_ellipsis()
+                    .child(note_text(&details, t, started))
+                    .into_any_element()
+            } else {
+                let status = div().min_w_0().truncate().child(status_age(t, started));
+                h_flex()
+                    .gap_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_xs()
+                    .text_color(muted)
+                    .children(details.agent.as_ref().map(|agent| {
+                        h_flex().flex_none().gap_1().child(avatar(agent, 14., cx)).child(theme::agent_display(agent))
+                    }))
+                    .child(status)
+                    .into_any_element()
+            };
             let reference = t.reference.clone();
             let click: GraphClick = Rc::new(cx.listener(move |this, _, window, cx| {
                 let _ = this.open_reference(&reference, window, cx);

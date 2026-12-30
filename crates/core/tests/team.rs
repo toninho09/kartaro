@@ -445,6 +445,16 @@ fn a_saved_choice_refuses_a_member_that_the_project_cannot_use() {
 }
 
 #[test]
+fn the_uses_of_a_member_have_the_cards_with_an_agent_at_work() {
+    let mut s = board(|_| ());
+    let ana = coder(&mut s, "api", "Ana", "m1");
+    let reference = card(&mut s, &[], Some(ana));
+    assert!(s.member_uses(ana).unwrap().running.is_empty());
+    claim(&mut s, &reference);
+    assert_eq!(s.member_uses(ana).unwrap().running, [reference]);
+}
+
+#[test]
 fn an_archive_removes_all_the_uses_of_the_member() {
     let mut s = board(|_| ());
     let ana = coder(&mut s, "api", "Ana", "m1");
@@ -471,6 +481,7 @@ fn an_archive_removes_all_the_uses_of_the_member() {
         uses,
         MemberUses {
             cards: vec![open.clone()],
+            running: vec![],
             rules: vec![RuleKind::Work],
             routes: vec![1],
             reviewers: vec!["Two".into()],

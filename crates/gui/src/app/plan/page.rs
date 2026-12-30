@@ -10,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FocusHandle, FontWeight, Hsla, ScrollHandle, Subscription, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::journal::OrLog;
@@ -27,7 +27,7 @@ use super::super::board::pill;
 use super::super::{
     Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, priority_bars, section_label, split_list,
 };
-use super::budget::{BUDGET_LABELS, BudgetFields, Limits, budget_fields, estimate_text, read_budget};
+use super::budget::{BudgetFields, Limits, budget_fields, estimate_text, read_budget};
 use super::graph::{Click as GraphClick, GraphLine, GraphNode};
 use super::list::plan_number;
 use super::{PlansView, cards};
@@ -91,7 +91,7 @@ pub(in crate::app) struct PlanPage {
     pub(super) summary: Entity<TextareaState>,
     card_subs: Vec<Subscription>,
     /// The limits of the plan, for "Create cards" (G-c147).
-    budget: BudgetFields,
+    pub(super) budget: BudgetFields,
     _plan_subs: [Subscription; 2],
     status: Status,
     /// The workflow of the project, for the reviewers of the cards. The renders run no SQL (G-67).
@@ -99,9 +99,9 @@ pub(in crate::app) struct PlanPage {
     /// `true` when the workflow starts an agent for a card in Todo.
     starts_agents: bool,
     /// One agent does all the cards (P-72).
-    same_agent: bool,
+    pub(super) same_agent: bool,
     /// Each card has a worktree, so a plan with one agent has one branch (P-73).
-    worktrees: bool,
+    pub(super) worktrees: bool,
     /// The revision whose summary of changes the user closed.
     seen: i64,
     pub(super) focus: FocusHandle,
@@ -879,7 +879,7 @@ impl KartaroApp {
             .child(
                 Button::new("plan-page-discard")
                     .label("Discard")
-                    .ghost()
+                    .outline()
                     .small()
                     .on_click(cx.listener(move |this, _, window, cx| this.ask_discard_plan(id, window, cx))),
             );
@@ -972,7 +972,7 @@ impl KartaroApp {
             let changed = changes.iter().filter(|c| matches!(c, Change::Changed(_))).count();
             let text = format!("New draft: {new} new · {changed} changed · {} removed", removed.len());
             let revision = plan.revision;
-            let ok = Button::new("plan-seen").label("Got it").ghost().xsmall().on_click(cx.listener(
+            let ok = Button::new("plan-seen").label("Got it").outline().xsmall().on_click(cx.listener(
                 move |this, _, _, cx| {
                     if let Some(page) = &mut this.plan_page {
                         page.seen = revision;
@@ -1054,27 +1054,11 @@ impl KartaroApp {
                 }),
             ),
         );
-        let show_final = !page.same_agent && page.worktrees;
-        let final_review = show_final.then(|| {
-            v_flex()
-                .flex_none()
-                .gap_1()
-                .child(section_label("Final review", cx))
-                .child(self.render_plan_final_reviewers(&plan.project, &page.workflow, plan.reviewers.as_ref(), cx))
-                .into_any_element()
-        });
         let ask = match comments {
             _ if stopped && !news => "Ask again".to_string(),
             0 => "Ask for changes".to_string(),
             _ => format!("Ask for changes ({comments})"),
         };
-        let budget =
-            h_flex().flex_none().gap_2().children(page.budget.iter().zip(BUDGET_LABELS).map(|(field, label)| {
-                v_flex()
-                    .gap_1()
-                    .child(section_label(label, cx))
-                    .child(div().w(px(100.)).child(Input::new(field).small()))
-            }));
         // The fields wrap. The hint and the buttons stay together in the last row.
         let fields = h_flex()
             .flex_wrap()
@@ -1084,9 +1068,7 @@ impl KartaroApp {
             .child(h_flex().flex_none().gap_2().child(section_label("Create in", cx)).child(targets))
             .child(same_agent)
             .children(page.worktrees.then(|| self.plan_target_menu(plan, &page.workflow.base_branch, cx)))
-            .child(self.plan_waits_menu(plan, cx))
-            .child(budget)
-            .children(final_review);
+            .child(self.plan_waits_menu(plan, cx));
         let actions = h_flex()
             .gap_2()
             .child(

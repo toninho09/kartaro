@@ -391,6 +391,10 @@ pub struct KartaroApp {
     plan_change_refusals: std::collections::HashMap<i64, String>,
     /// The last approval error of each approved plan, by plan ID (G-c150).
     plan_change_errors: std::collections::HashMap<i64, String>,
+    /// The plans whose pending proposal touches a card that cannot change.
+    plan_change_blocked: std::collections::HashSet<i64>,
+    /// The scroll of the difference of a proposal.
+    plan_diff_scroll: gpui::ScrollHandle,
     /// The plan whose branch updates from its base branch (P-152).
     plan_updating: Option<i64>,
     /// The phases of the cards of the plans, by card ID. Only the tab "Plans" reads them.
@@ -474,6 +478,8 @@ pub struct KartaroApp {
     inbox: Vec<InboxItem>,
     /// One answer form for each item of the feed.
     inbox_forms: Vec<Entity<AnswerForm>>,
+    /// The questions of "Waiting for me" that show the full description of their card.
+    inbox_expanded: HashSet<i64>,
     /// One counter for each status of `[gui] waiting_statuses`, in board order. The menu bar
     /// shows them (G-75).
     waiting_counts: Vec<(Status, usize)>,

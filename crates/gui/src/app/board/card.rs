@@ -4,7 +4,7 @@
 use super::*;
 
 /// The height of one card row, with the gap below the card. `uniform_list` needs a fixed height.
-const CARD_H: f32 = 92.;
+const CARD_H: f32 = 112.;
 
 /// The height of the progress line of a card in Doing (G-109).
 const PROGRESS_H: f32 = 24.;
@@ -16,6 +16,33 @@ pub(super) const CARD_INSET: f32 = 3.;
 
 /// The number of tags a card shows.
 const CARD_TAGS: usize = 2;
+
+/// The characters of tag text that fit on the last line of a card. A card with more marks has less space.
+const TAG_CHARS: usize = 22;
+const TAG_CHARS_CROWDED: usize = 12;
+/// A crowded card with the name of a member has less space.
+const TAG_CHARS_MEMBER: usize = 6;
+
+/// The height of the two lines of the title.
+const TITLE_H: f32 = 40.;
+
+/// The number of tags that a card shows in full. The other tags go into `+N`.
+fn shown_tags(tags: &[String], crowded: bool, member: bool) -> usize {
+    let (max, mut chars) = match (crowded, member) {
+        (true, true) => (1, TAG_CHARS_MEMBER),
+        (true, false) => (1, TAG_CHARS_CROWDED),
+        (false, _) => (CARD_TAGS, TAG_CHARS),
+    };
+    tags.iter()
+        .take(max)
+        .take_while(|t| {
+            let len = t.chars().count();
+            let fits = len <= chars;
+            chars = chars.saturating_sub(len);
+            fits
+        })
+        .count()
+}
 
 /// The height of a card row in the column of `status`. All the rows of a column have the same height.
 pub(super) fn card_height(status: Status) -> f32 {
@@ -178,7 +205,7 @@ pub(super) fn card(
         || t.code_stat.is_some()
         || t.children.1 > 0
         || (t.status != Status::Doing && !t.steps.is_empty());
-    let (shown, more) = t.tags.split_at(t.tags.len().min(if crowded { 1 } else { CARD_TAGS }));
+    let (shown, more) = t.tags.split_at(shown_tags(&t.tags, crowded, member.is_some()));
     for tag in shown {
         meta = meta.child(tag_chip(&actions_group, tag, cx));
     }
@@ -324,7 +351,7 @@ pub(super) fn card(
             )
     });
 
-    // The title shows a tooltip with the full text only when the line is cut (G-41).
+    // The title shows a tooltip with the full text only when two lines cut it (G-41).
     let title_truncated = Rc::new(Cell::new(false));
     let title_text: SharedString = crate::app::widgets::plain_title(&t.title).into();
     let title_tooltip = title_text.clone();
@@ -335,13 +362,23 @@ pub(super) fn card(
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .when(blocked, |d| d.text_color(muted))
-        .truncate()
+        .h(px(TITLE_H))
+        .line_height(px(TITLE_H / 2.))
+        .line_clamp(2)
+        .text_ellipsis()
         .on_prepaint(move |bounds, window, _| {
             let style = window.text_style();
             let run = style.to_run(title_measure.len());
             let font_size = style.font_size.to_pixels(window.rem_size());
-            let layout = window.text_system().layout_line(title_measure.clone(), font_size, &[run], None);
-            title_cell.set(layout.width > bounds.size.width);
+            let lines = window.text_system().shape_text(
+                title_measure.clone(),
+                font_size,
+                &[run],
+                Some(bounds.size.width),
+                None,
+            );
+            let lines = lines.map_or(0, |l| l.iter().map(|l| l.wrap_boundaries().len() + 1).sum());
+            title_cell.set(lines > 2);
         })
         .tooltip(move |window, cx| {
             if title_truncated.get() {
@@ -587,9 +624,6 @@ fn tag_chip(base: &SharedString, tag: &str, cx: &mut Context<KartaroApp>) -> gpu
     let id = SharedString::from(format!("tag-filter-{base}-{tag}"));
     pill(tag.to_string().into(), color, cx)
         .id(id)
-        // A long tag gets shorter and shows "…".
-        .flex_shrink(1.)
-        .min_w(px(28.))
         .cursor_pointer()
         .hover(move |d| d.bg(color.opacity(0.26)))
         .tooltip(tooltip_text(format!("Filter by tag:{tag}")))

@@ -4,12 +4,11 @@
 use super::*;
 
 impl KartaroApp {
-    /// A thin strip for a hidden column: status icon, count and the name in a column of letters.
+    /// A thin strip for a hidden column: status icon and count. The tooltip has the name.
     /// A click shows the column again and saves `config.toml`.
     pub(super) fn render_hidden_column(&self, status: Status, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let count = self.columns[status.index()].len();
-        let letters: Vec<String> = status.label().chars().filter(|c| *c != ' ').map(|c| c.to_string()).collect();
         v_flex()
             .id(("hidden-column", status.index()))
             .flex_none()
@@ -25,14 +24,9 @@ impl KartaroApp {
             .on_click(cx.listener(move |this, _, _, cx| this.show_column(status, cx)))
             .child(theme::status_icon(status, cx).xsmall())
             .child(count_pill(count, theme.muted_foreground, cx))
-            .child(
-                v_flex().items_center().children(
-                    letters.into_iter().map(|ch| div().text_xs().text_color(theme.muted_foreground).child(ch)),
-                ),
-            )
     }
 
-    /// A thin strip for Done and Archived: status icon, the name in a column of letters and a count.
+    /// A thin strip for Done and Archived: status icon and a count. The tooltip has the name.
     /// A click opens the column for this session; a drag over the strip widens it for the drop (G-50).
     // decisions (G-53)
     fn render_collapsed_column(&self, status: Status, cx: &mut Context<Self>) -> AnyElement {
@@ -43,7 +37,6 @@ impl KartaroApp {
             Status::Archived => theme.muted_foreground,
             _ => theme::status_color(status, cx),
         };
-        let letters: Vec<String> = status.label().chars().filter(|c| *c != ' ').map(|c| c.to_string()).collect();
         let strip =
             v_flex()
                 .id(("collapsed-column", status.index()))
@@ -51,7 +44,7 @@ impl KartaroApp {
                 .w(px(COLLAPSED_COLUMN_W))
                 .h_full()
                 .items_center()
-                .justify_between()
+                .gap_2()
                 .py_3()
                 .rounded(theme.radius_lg)
                 .border_1()
@@ -71,14 +64,6 @@ impl KartaroApp {
                     this.set_collapsed(status, false, cx);
                 }))
                 .child(theme::status_icon(status, cx).small().text_color(color))
-                .child(v_flex().items_center().gap_0p5().children(letters.into_iter().map(|ch| {
-                    div()
-                        .text_xs()
-                        .line_height(px(14.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.muted_foreground)
-                        .child(ch)
-                })))
                 .child(count_pill(count, color, cx));
         if status == Status::Backlog {
             return strip.into_any_element();
@@ -190,7 +175,7 @@ impl KartaroApp {
                 )
                 .child(count_pill(self.column_count(status), count_color, cx))
                 .child(div().flex_1())
-                .when(collapsible, |d| {
+                .when(collapsible && !empty, |d| {
                     d.child(
                         Button::new(("collapse", col))
                             .icon(IconName::ChevronLeft)
@@ -259,7 +244,8 @@ impl KartaroApp {
             .when(status == Status::Todo && can_add && self.filter_total == 0, |d| {
                 d.child(
                     Button::new("plan-first")
-                        .label("Plan with agent…")
+                        .label("Plan")
+                        .tooltip("Plan with agent…")
                         .icon(IconName::Bot)
                         .outline()
                         .small()
@@ -293,7 +279,7 @@ impl KartaroApp {
 
 /// A column with no cards shows only its header, at least this wide (G-34). The header sets the
 /// width, so the name shows in full (G-79).
-const EMPTY_COLUMN_W: f32 = 120.;
+const EMPTY_COLUMN_W: f32 = 96.;
 
 /// The width of the collapsed Done and Archived columns (G-50).
 const COLLAPSED_COLUMN_W: f32 = 48.;

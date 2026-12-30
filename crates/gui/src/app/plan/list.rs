@@ -1,6 +1,7 @@
 //! The tab "Plans" of a project (P-38): the drafts, the plans in progress and the finished plans.
 //! Doc: docs/gui/agents/plan-progress.md
 
+use crate::app::widgets::cost_label;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Hsla, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
@@ -325,7 +326,10 @@ impl KartaroApp {
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(goal))
                     .children(p.plan.held_by().map(|plans| badge(format!("Waits for {plans}"), muted, cx)))
                     .children(mark.map(|(text, color)| badge(text, color, cx)))
-                    .children(p.spent.cost_text().map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
+                    .children(
+                        cost_label(format!("plan-cost-{}", p.plan.id), p.spent.cost_text())
+                            .map(|c| c.flex_none().text_xs().text_color(muted)),
+                    )
                     .child(
                         div()
                             .flex_none()

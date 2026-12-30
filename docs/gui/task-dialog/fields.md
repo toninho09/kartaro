@@ -77,7 +77,7 @@ Open it with `Enter` or a click on a card.
   It always shows, also when all the steps of the workflow are off.
   A button opens a menu that stays open while you check the boxes: "Project default", then the reviewers of the project, then the active members of the team.
   The button shows "Project default", the names, or "No reviewer".
-  Under the button, "Project default" has the names that review now, or "No review".
+  Under the button, "Project default" has "Uses:" and the names that review now, or "No review".
   "No reviewer" tells that the card waits for you in Review.
   - With no choice, the reviewers of the project are checked when the step "Reviewer" is on.
     When the step is off, they are not checked.

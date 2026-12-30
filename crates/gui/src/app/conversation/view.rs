@@ -480,7 +480,7 @@ impl KartaroApp {
                         (false, true) => "Delete…",
                         (false, false) => "Close",
                     })
-                    .ghost()
+                    .outline()
                     .small()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if delete { this.ask_delete_chat(session, window, cx) } else { this.close_talk(id, window, cx) }

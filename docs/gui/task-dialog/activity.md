@@ -19,7 +19,7 @@ Index: [task-dialog.md](../task-dialog.md).
 - **Conversation** (P-45): the last conversation of "Run agent", with the agent, the state and the age.
   While the agent runs in Kartaro, "Show terminal" goes to its terminal: a closed task dialog does not stop the agent.
   After the end, "Continue" opens the conversation again in a terminal tab of the dialog, and you write the next message.
-- **Question** (G-121): when an agent waits for an answer, the answer form is the first thing in the dialog, above the title field.
+- **Question** (G-121): when an agent waits for an answer, the answer form is directly below the title (G-d20261230-6).
   Activity shows the open question as "Answer it at the top".
 - The actions are at the bottom, under the reply box, and do not scroll (G-121): "Save" on the left, "Comment" on the right.
 - A card in `done` that can be reverted has "Revert…" after "Comment" (P-77).

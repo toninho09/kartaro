@@ -21,14 +21,19 @@ pub(super) enum ActivityFilter {
     NeedsAction,
 }
 
+/// `true` for an item of a card that waits for the human.
+fn needs_action(a: &ActivityItem) -> bool {
+    matches!(a.status, Status::AwaitingHuman | Status::Review)
+}
+
 impl KartaroApp {
-    /// The number of activity items newer than the last bell opening (G-44). An open panel shows
+    /// The number of items that wait for the human, newer than the last bell opening (G-44). An open panel shows
     /// all the items, so they are read.
     pub(super) fn unread_activity(&self) -> usize {
         if self.activity_open {
             return 0;
         }
-        self.activity.iter().filter(|a| self.is_new_activity(a)).count()
+        self.activity.iter().filter(|a| needs_action(a) && self.is_new_activity(a)).count()
     }
 
     /// `true` when the user did not open the bell of the project after this item (G-159).
@@ -74,7 +79,7 @@ impl KartaroApp {
             .iter()
             .filter(|a| match filter {
                 ActivityFilter::All => true,
-                ActivityFilter::NeedsAction => matches!(a.status, Status::AwaitingHuman | Status::Review),
+                ActivityFilter::NeedsAction => needs_action(a),
             })
             .collect();
         let all_active = filter == ActivityFilter::All;
@@ -102,7 +107,15 @@ impl KartaroApp {
                     // The author avatar, the status of the task and the line (G-78).
                     .child(avatar(&item.author, 22., cx))
                     .child(theme::status_icon(item.status, cx).xsmall())
-                    .child(div().flex_1().min_w_0().truncate().child(item.text()))
+                    .child(
+                        div().flex_1().min_w_0().truncate().child(
+                            kartaro_core::ActivityItem {
+                                author: theme::agent_display(&item.author).to_string(),
+                                ..item.clone()
+                            }
+                            .text(),
+                        ),
+                    )
                     // The age has its own place, so a long line does not cut it.
                     .child(
                         div()

@@ -82,7 +82,7 @@ impl KartaroApp {
                 cx.notify();
             })))
         } else {
-            let archive = Button::new("member-archive").label("Archive").ghost().small();
+            let archive = Button::new("member-archive").label("Archive").outline().small();
             let edit = Button::new("member-edit").label("Edit").outline().small();
             h_flex()
                 .gap_1()

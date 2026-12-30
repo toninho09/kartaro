@@ -20,7 +20,7 @@ impl KartaroApp {
         let started = opts.started;
         let bench_scroll = opts.bench_scroll;
         let bench_poll = opts.bench_poll;
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter cards… (for example tag:ux)"));
         let archive_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search archived cards…"));
         let plan_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search plans…").clean_on_escape());
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
@@ -377,6 +377,8 @@ impl KartaroApp {
             plan_change_requests: Default::default(),
             plan_change_refusals: Default::default(),
             plan_change_errors: Default::default(),
+            plan_change_blocked: Default::default(),
+            plan_diff_scroll: Default::default(),
             plan_updating: None,
             plan_timelines: Default::default(),
             plans_view: None,
@@ -422,6 +424,7 @@ impl KartaroApp {
             answer_form: None,
             inbox: Vec::new(),
             inbox_forms: Vec::new(),
+            inbox_expanded: Default::default(),
             waiting_counts: Vec::new(),
             palette: None,
             project_form: None,

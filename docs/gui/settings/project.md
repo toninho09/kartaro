@@ -10,7 +10,7 @@ Index: [settings.md](../settings.md).
   "New group…" adds a group.
   A dialog that this page opens goes back to Settings when you save.
 - **Project** (this page and the pages Budget, Git server, Sandbox, Memory, Workflow and Columns are in "Project settings" in the sidebar, not in "Settings", G-159):
-  - **Look**: the Name field with "Save" (changes the name only; the key does not change), the Icon picker ("Letter" plus 12 icons; a click saves the icon in `projects.icon`, G-59) and the color swatches ("From key" plus 8 colors, G-62).
+  - **Look**: the Name field with "Save" (changes the name only; the key does not change), the Icon picker ("Letter" plus 12 icons; a click saves the icon in `projects.icon`, G-59) and the color swatches ("Auto", the color from the key, plus 8 colors, G-62).
   - **Sidebar**: "Place in the project switcher": Pinned, No group or a group (G-93).
   - **Agents**:
     - the "Pause agents" switch (P-14: `next_task` gives no task of the project).
@@ -31,7 +31,7 @@ Index: [settings.md](../settings.md).
     An error keeps the typed text in the field.
   - **Repositories**: the linked repositories and "Link repository folder…".
   - **Archive and delete**: "Archive" (the project leaves the project switcher and the lists; the tasks stay) and "Delete project…", which opens the delete dialog of G-93 (type the key to confirm; the tasks go away too).
-- **Budget** (project settings, G-124, `settings/budget.rs`): the cost and the tokens of a card and of a day (P-55), and the time of an agent (P-57).
+- **Budget** (project settings, G-124, `settings/budget.rs`): the cost and the tokens of a card and of a day (P-55), and the time of an agent (P-57). Kartaro saves a field when you leave it; a toast says "Saved". The Name, the WIP limit and the Git server fields also show it.
   Type a value, then press `Enter` or leave the field: dollars with cents (`0.25` or `0,25`), tokens (`250k`, `1.5M`) and minutes.
   An empty field is no limit.
 - **Git server** (project settings, G-163, `settings/server.rs`): the kind (GitHub or GitLab), the host and the path of the repository, with "Save and test the connection".

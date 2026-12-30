@@ -14,6 +14,7 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::Status;
 use kartaro_core::config::RunMode;
 
+use super::board::pill;
 use super::detail::{RunTarget, mode_label};
 use super::navigation::Place;
 use super::palette::Cmd;
@@ -123,10 +124,11 @@ impl KartaroApp {
             .child(mark)
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
             .children((others > 0).then(|| {
-                div()
-                    .id("others-waiting")
-                    .tooltip(tooltip_text("Waiting for you in the other projects"))
-                    .child(count_pill(others, theme::question_color(), cx))
+                div().id("others-waiting").tooltip(tooltip_text("Waiting for you in the other projects")).child(pill(
+                    format!("+{others} other").into(),
+                    theme::question_color(),
+                    cx,
+                ))
             }))
             .child(Icon::new(IconName::ChevronsUpDown).xsmall().text_color(theme.muted_foreground))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_switcher(window, cx)))
