@@ -933,7 +933,7 @@ impl Service {
         Ok(task)
     }
 
-        // Only humans delete a task. The delete also stops the agent of the card.
+    // Only humans delete a task. The delete also stops the agent of the card.
     pub fn delete_task(&mut self, actor: &Actor, reference: &str) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
