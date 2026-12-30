@@ -1,4 +1,4 @@
-//! The page Budget of the project settings (P-55, P-57, G-124).
+//! The page Budget of the project settings.
 //! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
@@ -12,7 +12,7 @@ use super::{SettingsPage, hint, page, rows, settings_group};
 use crate::app::KartaroApp;
 use crate::theme::px;
 
-/// A limit that the user types (P-55, P-57). An empty field is no limit.
+/// A limit that the user types. An empty field is no limit.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Limit {
     CardCost,

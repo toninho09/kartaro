@@ -1,4 +1,4 @@
-//! The archive of a plan (P-82): the button, the confirmation and the two actions (G-150).
+//! The archive of a plan: the button, the confirmation and the two actions.
 //! Doc: docs/gui/agents/plan-progress.md
 
 use gpui::prelude::*;

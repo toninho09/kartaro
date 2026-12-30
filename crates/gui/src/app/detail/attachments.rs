@@ -4,7 +4,7 @@
 use super::*;
 
 impl KartaroApp {
-    /// Adds the files of `paths` as attachments and inserts their Markdown reference (P-19).
+    /// Adds the files of `paths` as attachments and inserts their Markdown reference.
     pub(super) fn drop_attachments(
         &mut self,
         paths: &ExternalPaths,
@@ -22,7 +22,7 @@ impl KartaroApp {
         }
     }
 
-    /// Adds the image or files of a clipboard item as attachments and inserts their Markdown (P-19).
+    /// Adds the image or files of a clipboard item as attachments and inserts their Markdown.
     pub(super) fn paste_attachment(
         &mut self,
         item: &ClipboardItem,
@@ -87,7 +87,7 @@ impl KartaroApp {
         });
     }
 
-    /// The list of attached files with thumbnails and delete buttons (P-19).
+    /// The list of attached files with thumbnails and delete buttons.
     pub(super) fn attachments_section(&self, attachments: &[Attachment], cx: &mut Context<Self>) -> AnyElement {
         if attachments.is_empty() {
             return div().into_any_element();
@@ -188,7 +188,7 @@ impl KartaroApp {
     }
 }
 
-/// The text field that receives the Markdown of a new attachment (P-19).
+/// The text field that receives the Markdown of a new attachment.
 #[derive(Clone, Copy)]
 pub(in crate::app) enum PasteTarget {
     Description,
@@ -204,7 +204,7 @@ pub(super) fn has_file_payload(item: &ClipboardItem) -> bool {
     })
 }
 
-/// The file types that "Open" gives to the app of the system (G-196). An agent can attach a file, so
+/// The file types that "Open" gives to the app of the system. An agent can attach a file, so
 /// a type that can start a program is not here.
 const OPEN_TYPES: [&str; 37] = [
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "avif", "ico", "tif", "tiff", "pdf", "txt", "md", "log", "csv",

@@ -1,5 +1,5 @@
-//! The terminals of the Kartaro window (G-87): start, show, rename and close a terminal, the
-//! sidebar items with the state of each terminal (G-88), the header and the confirmation at quit.
+//! The terminals of the Kartaro window: start, show, rename and close a terminal, the
+//! sidebar items with the state of each terminal, the header and the confirmation at quit.
 //! Doc: docs/gui/agents/workflow.md
 
 use std::path::Path;
@@ -35,10 +35,10 @@ use crate::theme::px;
 
 /// The width of the terminal dialogs.
 const DIALOG_W: f32 = 400.;
-/// The longest wait for the processes of a plan terminal that the app closes (P-40).
+/// The longest wait for the processes of a plan terminal that the app closes.
 const PLAN_STOP_LIMIT: Duration = Duration::from_secs(10);
 
-/// The tab of the right panel of the task dialog (G-90): the code or a terminal of the task.
+/// The tab of the right panel of the task dialog: the code or a terminal of the task.
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum DetailTab {
     #[default]
@@ -55,7 +55,7 @@ pub(super) enum TerminalConfirm {
     Close(u64),
 }
 
-/// A new ID for a terminal or a conversation. A terminal can go to another window (G-158), so all the
+/// A new ID for a terminal or a conversation. A terminal can go to another window, so all the
 /// windows use one counter.
 pub(super) fn next_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -78,7 +78,7 @@ impl KartaroApp {
         let repo = home.as_ref().and_then(|key| self.svc.repo_path(key).or_log("read.repo_path").flatten());
         let cwd = repo.unwrap_or_else(|| platform::user_home().unwrap_or_else(platform::root_dir));
         let (folder, folder_home) = (cwd.clone(), home.clone());
-        // The main window has the terminals (G-158).
+        // The main window has the terminals.
         if self.in_main(cx, move |app, window, cx| app.new_terminal_in(&folder, folder_home, window, cx)) {
             return;
         }
@@ -96,7 +96,7 @@ impl KartaroApp {
     }
 
     /// Starts `program` (the login shell when `None`) in a new terminal. Returns its ID.
-    /// `agent` is the project key and the task reference of a "Run agent" (G-91). The caller
+    /// `agent` is the project key and the task reference of a "Run agent". The caller
     /// shows the terminal.
     pub(super) fn start_terminal(
         &mut self,
@@ -129,7 +129,7 @@ impl KartaroApp {
         Some(id)
     }
 
-    /// A change of state updates the sidebar, "Waiting for me" and the Dock badge (G-88).
+    /// A change of state updates the sidebar, "Waiting for me" and the Dock badge.
     /// The subscription ends with the session or with the window.
     pub(super) fn watch_terminal(&self, session: &Entity<TerminalSession>, cx: &mut Context<Self>) {
         cx.subscribe(session, |this, _, _: &TerminalEvent, cx| {
@@ -140,7 +140,7 @@ impl KartaroApp {
         .detach();
     }
 
-    /// Reads the status of the tasks of the terminals of "Run agent" (G-88). `reload_counts`
+    /// Reads the status of the tasks of the terminals of "Run agent". `reload_counts`
     /// calls it, so the render reads no SQL.
     pub(super) fn reload_terminal_tasks(&mut self, cx: &gpui::App) {
         let now = kartaro_core::now();
@@ -154,7 +154,7 @@ impl KartaroApp {
         }
     }
 
-    /// The state of a terminal for the sidebar, the header and "Waiting for me" (G-88).
+    /// The state of a terminal for the sidebar, the header and "Waiting for me".
     pub(super) fn terminal_state(&self, s: &TerminalSession, cx: &gpui::App) -> TerminalState {
         let task = s.reference.as_ref().and_then(|r| self.terminal_tasks.get(r));
         if let Some(code) = s.exit_code {
@@ -171,7 +171,7 @@ impl KartaroApp {
     }
 
     /// The terminals that rang the bell: their ID and name. A terminal whose task asks a
-    /// question is not in the list: "Waiting for me" and the badge count the question (G-88).
+    /// question is not in the list: "Waiting for me" and the badge count the question.
     /// The terminals of all the projects that need the human: the ID, the name and the project key.
     pub(crate) fn bell_terminals(&self, cx: &gpui::App) -> Vec<Bell> {
         self.terminals
@@ -197,12 +197,12 @@ impl KartaroApp {
         bells
     }
 
-    /// `true` when the sidebar and "Waiting for me" list a terminal of the project `home` (G-159).
+    /// `true` when the sidebar and "Waiting for me" list a terminal of the project `home`.
     fn lists_terminal(&self, home: Option<&str>) -> bool {
         self.project().is_none_or(|p| Some(p.key.as_str()) == home)
     }
 
-    /// Goes to the project of the terminal `id`, when the window shows a different project (G-159).
+    /// Goes to the project of the terminal `id`, when the window shows a different project.
     fn show_home(&mut self, id: u64, cx: &mut Context<Self>) {
         let home = match (self.terminal(id, cx), self.talk(id, cx)) {
             (Some(session), _) => session.read(cx).home.clone(),
@@ -228,7 +228,7 @@ impl KartaroApp {
             return self.show_talk(&talk, window, cx);
         }
         let Some(session) = self.terminal(id, cx) else { return };
-        // The terminal of an open plan shows on the page of the plan (G-113).
+        // The terminal of an open plan shows on the page of the plan.
         if let Some(plan) = session.read(cx).plan.filter(|id| self.plans.iter().any(|p| p.id == *id)) {
             return self.open_plan(plan, PlanTab::Agent, window, cx);
         }
@@ -259,7 +259,7 @@ impl KartaroApp {
         self.terminal_open.or(self.plan_terminal(cx)).or(self.chat_talk(cx))
     }
 
-    /// Sets `visible` of each terminal: the main area or the task dialog shows it (G-88, G-90).
+    /// Sets `visible` of each terminal: the main area or the task dialog shows it.
     pub(super) fn sync_terminal_visible(&mut self, cx: &mut Context<Self>) {
         let (main, dialog) = (self.main_terminal(cx), self.dialog_terminal(cx));
         self.sync_talks_visible(main, dialog, cx);
@@ -272,18 +272,18 @@ impl KartaroApp {
         self.see_chat(cx);
     }
 
-    /// The terminals of the task in the task dialog (G-90).
+    /// The terminals of the task in the task dialog.
     fn task_terminals(&self, cx: &gpui::App) -> Vec<Entity<TerminalSession>> {
         let Some(reference) = self.detail.as_ref().map(|d| d.task.reference.clone()) else { return Vec::new() };
         self.terminals.iter().filter(|t| t.read(cx).reference.as_deref() == Some(reference.as_str())).cloned().collect()
     }
 
-    /// `true` when the task in the task dialog has a terminal (G-90).
+    /// `true` when the task in the task dialog has a terminal.
     pub(super) fn task_has_terminals(&self, cx: &gpui::App) -> bool {
         !self.task_terminals(cx).is_empty() || !self.task_talks(cx).is_empty()
     }
 
-    /// The tab that the right panel of the task dialog shows (G-90): the chosen tab when it
+    /// The tab that the right panel of the task dialog shows: the chosen tab when it
     /// still exists, else the code, else the first terminal of the task.
     fn current_detail_tab(&self, cx: &gpui::App) -> Option<DetailTab> {
         let terminals = self.task_terminals(cx).into_iter().map(|t| t.read(cx).id);
@@ -310,7 +310,7 @@ impl KartaroApp {
         }
     }
 
-    /// Shows the terminal `id` in the right panel of the task dialog and gives it the focus (G-90).
+    /// Shows the terminal `id` in the right panel of the task dialog and gives it the focus.
     pub(super) fn show_detail_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.detail_tab = DetailTab::Terminal(id);
         self.code_hidden = false;
@@ -323,7 +323,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Shows a tab of the right panel of the task dialog (G-90).
+    /// Shows a tab of the right panel of the task dialog.
     fn select_detail_tab(&mut self, tab: DetailTab, window: &mut Window, cx: &mut Context<Self>) {
         match tab {
             DetailTab::Terminal(id) => self.show_detail_terminal(id, window, cx),
@@ -364,7 +364,7 @@ impl KartaroApp {
         }
     }
 
-    /// Closes the terminal of an open conversation, so that a new run can continue it (P-61).
+    /// Closes the terminal of an open conversation, so that a new run can continue it.
     pub(super) fn close_conversation(&mut self, s: &AgentSession, cx: &mut Context<Self>) {
         let found = self.terminals.iter().map(|t| t.read(cx)).find(|t| match s.owner {
             SessionOwner::Run(run) => t.run == Some(run),
@@ -375,7 +375,7 @@ impl KartaroApp {
         }
     }
 
-    /// Closes the terminals of the workflow runs that are done (G-140). A terminal that shows,
+    /// Closes the terminals of the workflow runs that are done. A terminal that shows,
     /// works or waits for an answer stays. The bell does not keep it: some CLIs ring at each end of a turn.
     pub(super) fn close_finished_terminals(&mut self, cx: &mut Context<Self>) {
         if !self.config.gui.close_finished_terminals {
@@ -400,7 +400,7 @@ impl KartaroApp {
         let session = self.terminals.remove(pos);
         let (ended, conversation, plan, pid) = session.update(cx, |s, _| (s.shutdown(), s.conversation, s.plan, s.pid));
         // A plan terminal that still runs saves its use only after the end of all its processes
-        // (P-40). A terminal whose process ended by itself reads the use now, as before.
+        // A terminal whose process ended by itself reads the use now, as before.
         if let Some(id) = conversation {
             // The closed script cannot save the end. The dispatcher tries again after an error.
             std::thread::spawn(move || {
@@ -425,7 +425,7 @@ impl KartaroApp {
     }
 
     /// Waits in the background for the end of the processes of the terminal of the plan `id`,
-    /// then marks the plan as stopped. The GUI thread never waits (P-40).
+    /// then marks the plan as stopped. The GUI thread never waits.
     fn wait_plan_end(&mut self, id: i64, ended: JoinHandle<()>, pid: Option<u32>, cx: &mut Context<Self>) {
         plan_wait_starts(&mut self.plan_finishing, id);
         let (tx, done) = async_channel::bounded::<()>(1);
@@ -449,7 +449,7 @@ impl KartaroApp {
         .detach();
     }
 
-    /// `true` when a terminal runs (G-87) or a text is not saved (G-171).
+    /// `true` when a terminal runs or a text is not saved.
     pub(super) fn asks_before_quit(&self, cx: &gpui::App) -> bool {
         self.running_terminals(cx) > 0 || self.any_unsaved_text(cx)
     }
@@ -561,7 +561,7 @@ impl KartaroApp {
     }
 
     /// The sidebar items of the terminals: the state icon, the name, a dot for unseen output,
-    /// the status of the task of a "Run agent", and a tooltip with the state (G-88).
+    /// the status of the task of a "Run agent", and a tooltip with the state.
     pub(super) fn render_terminal_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let muted = cx.theme().muted_foreground;
         let weak = cx.entity().downgrade();
@@ -585,8 +585,8 @@ impl KartaroApp {
                     theme::status_icon(*status, cx).xsmall()
                 }
             });
-            // The terminal shows the mark of its project (G-91).
-            // In a project, all the terminals are of that project (G-159).
+            // The terminal shows the mark of its project.
+            // In a project, all the terminals are of that project.
             let own = s.home.as_ref().filter(|_| self.current.is_none());
             let project = own.and_then(|k| self.projects.iter().find(|p| &p.key == k));
             let project_mark = project.map(|p| {
@@ -619,7 +619,7 @@ impl KartaroApp {
         }
         for talk in &self.talks {
             let t = talk.read(cx);
-            // The conversations with no card are on their own page (G-160).
+            // The conversations with no card are on their own page.
             if t.chat() || !self.lists_terminal(t.project.as_deref()) {
                 continue;
             }
@@ -657,7 +657,7 @@ impl KartaroApp {
         parts.join(" · ")
     }
 
-    /// The items of "Waiting for me" for the terminals that rang the bell (G-88).
+    /// The items of "Waiting for me" for the terminals that rang the bell.
     pub(super) fn render_bell_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
         let (muted, border, card) = (theme.muted_foreground, theme.border, theme.background);
@@ -704,7 +704,7 @@ impl KartaroApp {
             (self.terminal_header(&session, "main", cx), session.into_any_element())
         };
         let header = super::title_bar(header).pl(px(14.)).pr(px(10.));
-        // The task dialog draws this terminal now: a view draws in one place only (G-90).
+        // The task dialog draws this terminal now: a view draws in one place only.
         let body = if self.dialog_terminal(cx) == Some(id) {
             div()
                 .size_full()
@@ -772,7 +772,7 @@ impl KartaroApp {
         Some((self.terminal_header(&session, "dialog", cx), session.into_any_element()))
     }
 
-    /// The right panel of the task dialog (G-90): the tabs (the code and each terminal of the
+    /// The right panel of the task dialog: the tabs (the code and each terminal of the
     /// task, and `+` to run an agent in Kartaro), then the code or the terminal.
     pub(super) fn render_detail_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(d) = self.detail.clone() else { return div().into_any_element() };
@@ -858,7 +858,7 @@ impl KartaroApp {
     }
 }
 
-/// The state of a terminal (G-88), from the most to the least important.
+/// The state of a terminal, from the most to the least important.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TerminalState {
     /// The process ended with this exit code.
@@ -877,7 +877,7 @@ pub(super) enum TerminalState {
 /// rate costs much more. The loader has 8 lines.
 const STEPS: usize = 8;
 
-/// The animated icon of a state (G-88): a green loader that turns while the terminal works, a
+/// The animated icon of a state: a green loader that turns while the terminal works, a
 /// bell in the question color that pulses when the terminal needs the human, and a still
 /// terminal icon when it is idle or ended. `id` must be unique in the window.
 pub(super) fn state_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gpui::App) -> AnyElement {
@@ -911,13 +911,12 @@ pub(super) fn state_icon(state: TerminalState, id: impl Into<ElementId>, cx: &gp
     }
 }
 
-/// Adds one mark of a wait for the plan `id`. Each wait of a plan has its own mark (P-40).
+/// Adds one mark of a wait for the plan `id`. Each wait of a plan has its own mark.
 fn plan_wait_starts(mark: &mut Vec<i64>, id: i64) {
     mark.push(id);
 }
 
 /// Removes one mark of the plan `id`. A wait of the same plan that still runs keeps its mark
-/// (P-40).
 fn plan_wait_ends(mark: &mut Vec<i64>, id: i64) {
     if let Some(pos) = mark.iter().position(|plan| *plan == id) {
         mark.swap_remove(pos);

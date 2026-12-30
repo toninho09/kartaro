@@ -150,7 +150,7 @@ impl KartaroApp {
             .when(agents && !empty, |d| d.child(self.render_agents(cx)))
             .children(columns);
         // The bar shows only when the columns do not fit. It stays visible, so the user sees that
-        // there are more columns (G-122).
+        // there are more columns.
         h_flex().relative().flex_1().h_full().min_w_0().child(board).when(has_columns, |d| {
             d.child(
                 div()
@@ -161,9 +161,9 @@ impl KartaroApp {
         })
     }
 
-    /// The visible and the hidden columns of the current view, in the order of the board (G-30).
+    /// The visible and the hidden columns of the current view, in the order of the board.
     /// "My tasks" and the saved filters use all 7 columns in the default order. The "Waiting for me"
-    /// view is a feed and has no columns (G-64).
+    /// view is a feed and has no columns.
     pub(super) fn board_columns(&self) -> (Vec<Status>, Vec<Status>) {
         if self.scope == Some(Scope::Review) {
             return (vec![Status::Review], Vec::new());
@@ -176,7 +176,7 @@ impl KartaroApp {
         (visible, hidden)
     }
 
-    /// The board with no projects, when the guide is closed (G-155).
+    /// The board with no projects, when the guide is closed.
     fn render_empty(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let buttons = self.project_buttons(cx);
         v_flex()
@@ -196,7 +196,7 @@ impl KartaroApp {
             )
     }
 
-    /// The empty state when the filter matches no card (G-36).
+    /// The empty state when the filter matches no card.
     fn render_no_matches(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         v_flex()
@@ -262,7 +262,7 @@ impl KartaroApp {
             unread: self.unread.contains(&t.id),
             run: self.run_mark(t.id, cx),
             next: self.next_cards.contains(&t.id).then(|| match self.run_waiting.get(&t.id) {
-                // decisions (G-144)
+                  // The tooltip tells the human which card the agents get next, and why the card waits.
                 Some(reason) => format!("Next card for the agents: {reason}"),
                 None => "Next card for the agents".to_string(),
             }),
@@ -311,7 +311,7 @@ impl KartaroApp {
     }
 }
 
-/// An empty view for a tooltip that shows nothing, for a card title that is not cut (G-41).
+/// An empty view for a tooltip that shows nothing, for a card title that is not cut.
 struct EmptyTooltip;
 
 impl Render for EmptyTooltip {

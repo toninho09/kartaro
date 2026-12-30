@@ -49,7 +49,7 @@ use text::{muted, quoted_line};
 /// The smallest and the largest width of the task side of the split task dialog.
 const TASK_MIN_W: f32 = 360.;
 const TASK_MAX_W: f32 = 900.;
-/// The part of the split task dialog that the task gets first (G-136). The code needs the most space.
+/// The part of the split task dialog that the task gets first. The code needs the most space.
 const TASK_PART: f32 = 0.35;
 /// The smallest width of the code and terminal side of the split task dialog.
 const PANEL_MIN_W: f32 = 360.;
@@ -103,7 +103,7 @@ impl KartaroApp {
             .gap_2()
             .text_sm()
             // The dialog draws its close button in the top right corner. This
-            // padding keeps the "More" button clear of it (G-55).
+            // padding keeps the "More" button clear of it.
             .pr(px(28.))
             .child(status_pill(status, cx))
             .child(div().font_weight(FontWeight::MEDIUM).font_family(mono).child(reference))
@@ -114,13 +114,13 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// Copies the text `text` to the clipboard and shows the "Copied" toast (G-38, G-68).
+    /// Copies the text `text` to the clipboard and shows the "Copied" toast.
     fn copy_text(&mut self, text: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
         self.notice("Copied", cx);
     }
 
-    /// Copies the task `reference` as Markdown (G-38).
+    /// Copies the task `reference` as Markdown.
     fn copy_markdown_of(&mut self, reference: &str, cx: &mut Context<Self>) {
         match self.svc.task_detail(reference) {
             Ok(d) => {
@@ -196,7 +196,7 @@ impl KartaroApp {
             let link = plan_link(plan, t.project_id, t.plan_review, cx);
             properties = properties.child(property(Lucide::ListOrdered, "Plan", link, cx));
         }
-        // One level of subtasks (P-30): a task with subtasks has no parent, and a subtask has no subtasks.
+        // One level of subtasks: a task with subtasks has no parent, and a subtask has no subtasks.
         if t.children.1 == 0 {
             properties = properties.child(property(Lucide::CornerDownRight, "Parent", self.parent_field(t, cx), cx));
         }
@@ -208,8 +208,8 @@ impl KartaroApp {
             properties = properties.child(property(Lucide::Hash, "Blocks", links, cx));
         }
 
-        // The activity is a timeline: one avatar for each entry, on a line (G-78).
-        // The activity is one timeline, oldest first: the changes, the log lines and the comments (G-84).
+        // The activity is a timeline: one avatar for each entry, on a line.
+        // The activity is one timeline, oldest first: the changes, the log lines and the comments.
         // The second key keeps the order change, log line, comment for the entries with the same time.
         let mut entries: Vec<(i64, u8, AnyElement, AnyElement, Option<SharedString>)> = Vec::new();
         let now = now();
@@ -223,7 +223,7 @@ impl KartaroApp {
             let line = div().pt(px(3.)).text_sm().child(change.line(now));
             entries.push((change.created_at, 0, mark.into_any_element(), line.into_any_element(), None));
         }
-        // The GUI only reads the work log; agents and the CLI write it (G-81).
+        // The GUI only reads the work log; agents and the CLI write it.
         for entry in &d.logs {
             let author = if entry.author_kind == HUMAN { HUMAN } else { entry.author.as_str() };
             let tooltip = if entry.author_kind == HUMAN {
@@ -368,7 +368,7 @@ impl KartaroApp {
                     .child(
                         v_flex()
                             .flex_none()
-                            // The mark of the human is narrower than the mark of an agent (G-130).
+                            // The mark of the human is narrower than the mark of an agent.
                             .w(px(32.))
                             .items_center()
                             .child(mark)
@@ -386,7 +386,7 @@ impl KartaroApp {
             .gap_4()
             .pb_2()
             .child(self.title_field())
-            // The agent waits for this answer, so it comes directly after the title (G-121).
+            // The agent waits for this answer, so it comes directly after the title.
             .children(self.answer_form.clone().map(|form| {
                 let color = theme::question_color();
                 div()
@@ -426,10 +426,10 @@ impl KartaroApp {
             return root.child(body).into_any_element();
         }
         // The split task dialog: the task on the left, the code and the terminals on the right
-        // (G-80, G-90). Each side scrolls alone. The user drags the divider to change the width
+        //. Each side scrolls alone. The user drags the divider to change the width
         // of the two sides, in the limits of `TASK_MIN_W` and `PANEL_MIN_W`.
         let code = self.render_detail_panel(window, cx);
-        // A small window has no space for two sides, so it shows one of them (G-136).
+        // A small window has no space for two sides, so it shows one of them.
         if self.narrow {
             let show_code = self.detail_code_tab;
             let panel = if self.code.is_some() { "Code" } else { "Terminal" };
@@ -462,7 +462,7 @@ impl KartaroApp {
                 .into_any_element();
         }
         let task_w = (self.dialog_width(self.code_seq, TASK_W, window, cx) * TASK_PART).max(TASK_MIN_W);
-        // `min_h_0` and `overflow_hidden` keep both sides as tall as the dialog (G-90).
+        // `min_h_0` and `overflow_hidden` keep both sides as tall as the dialog.
         root.size_full()
             .min_h_0()
             .overflow_hidden()
@@ -482,7 +482,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// The reply box and the actions of the task, under the dialog body. They do not scroll (G-121).
+    /// The reply box and the actions of the task, under the dialog body. They do not scroll.
     pub(super) fn render_detail_footer(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if self.discard.is_some() {
             return div().into_any_element();
@@ -494,14 +494,14 @@ impl KartaroApp {
         let mut actions = h_flex()
             .w_full()
             .gap_2()
-            // "Save" is only for the text fields, so it shows only with a change to save (G-136).
+            // "Save" is only for the text fields, so it shows only with a change to save.
             .when(self.fields_edited(cx), |d| {
                 d.child(
                     Button::new("save")
                         .icon(IconName::Check)
                         .label("Save")
                         .small()
-                        // In review, "Approve" is the one main action (G-121).
+                        // In review, "Approve" is the one main action.
                         .map(|b| if review { b.outline() } else { b.primary() })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.save_detail(cx);
@@ -527,7 +527,7 @@ impl KartaroApp {
                     .on_click(cx.listener(move |this, _, window, cx| this.revert_card(&reference, window, cx))),
             );
         }
-        // The check runs again with no agent (P-d20261230-7).
+        // The check runs again with no agent.
         if matches!(
             (t.status, &t.check),
             (Status::Review, Some(RoundCheck::Error(_))) | (Status::Todo, Some(RoundCheck::Failed(_)))
@@ -540,7 +540,7 @@ impl KartaroApp {
             ));
         }
         if review {
-            // The human can approve before the end of the check (P-d20261229-2).
+            // The human can approve before the end of the check.
             actions = actions.children(t.check.as_ref().map(|c| super::code::check_state(c, cx)));
             let approve_ref = t.reference.clone();
             let changes_ref = t.reference.clone();
@@ -590,7 +590,7 @@ impl KartaroApp {
     }
 
     /// The properties. Next to the code of a card in Review, one line shows the main
-    /// values, because the text of the task is more important there (G-136).
+    /// values, because the text of the task is more important there.
     fn properties_section(&self, t: &Task, properties: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         if t.status != Status::Review || !self.panel_visible(cx) {
             return v_flex().gap_2().child(section_label("Properties", cx)).child(properties).into_any_element();
@@ -620,7 +620,7 @@ impl KartaroApp {
         v_flex().gap_2().child(header).child(content).into_any_element()
     }
 
-    /// `shift-a` and `shift-r` in the dialog of a card in Review (G-136). `true`: the key had an action.
+    /// `shift-a` and `shift-r` in the dialog of a card in Review. `true`: the key had an action.
     fn on_review_key(&mut self, key: &str, window: &mut gpui::Window, cx: &mut Context<Self>) -> bool {
         let task = self.detail.as_ref().map(|d| &d.task).filter(|t| t.status == Status::Review);
         let Some(reference) = task.map(|t| t.reference.clone()) else { return false };
@@ -688,7 +688,7 @@ impl KartaroApp {
 
     /// `true` when a field of the open dialog differs from the value it was loaded with.
     /// The text of a reply, of a line note, of a new step, of a comment in edit or of an answer form also counts.
-    // decisions (G-71)
+    // A log line or a comment in edit costs the same work as a description.
     pub(super) fn has_unsaved_changes(&self, cx: &gpui::App) -> bool {
         let reply = !self.reply.read(cx).value().trim().is_empty();
         // The edit box keeps its text after a cancel, so only a comment in edit counts.
@@ -755,14 +755,14 @@ impl KartaroApp {
         }
     }
 
-    /// The agent of the workflow for this card, and its options (P-41, P-44).
+    /// The agent of the workflow for this card, and its options.
     fn agent_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
         let choice = t.agent.clone().unwrap_or_default();
         self.card_picker.update(cx, |p, cx| p.sync(&choice, None, Some(&t.project), cx));
         self.card_picker.clone().into_any_element()
     }
 
-    /// The reviewers of this card and the warnings of the core (P-142).
+    /// The reviewers of this card and the warnings of the core.
     fn reviewers_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
         let Some((wf, now)) = &self.detail_reviewers else { return muted("Cannot read the reviewers.", cx) };
         self.reviewer_picker.update(cx, |p, _| p.sync(&t.project, wf, t.reviewers.as_ref()));

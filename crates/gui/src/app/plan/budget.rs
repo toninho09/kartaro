@@ -1,4 +1,4 @@
-//! The limits and estimate of a plan (G-c147).
+//! The limits and estimate of a plan.
 //! Doc: docs/gui/agents/plan-draft.md
 
 use gpui::prelude::*;
