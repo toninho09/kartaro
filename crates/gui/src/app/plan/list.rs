@@ -58,6 +58,7 @@ impl KartaroApp {
         self.leave_schedules();
         self.leave_costs();
         self.leave_chats();
+        self.leave_team();
         self.plans_view = Some(PlansView { project, open, mode: PlansMode::Stages, details: false });
         self.load_plan_timelines();
         self.plan_zoom.go_to_end();
@@ -94,6 +95,12 @@ impl KartaroApp {
             window.close_dialog(cx);
         }
         self.clear_dialog_state();
+        let again = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.open_plan_of_card(id, project_id, window, cx)
+        };
+        if self.ask_leave_team(again, window, cx) {
+            return;
+        }
         if self.current != Some(project_id) {
             self.remember_page(cx);
         }

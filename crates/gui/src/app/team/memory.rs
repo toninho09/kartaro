@@ -1,24 +1,23 @@
-//! The memory of one member on the page Team (P-137): the notes, their edit and the history.
-//! Doc: docs/gui/settings/project.md
+//! The memory of one member (P-137): the notes, their edit and the history.
+//! Doc: docs/gui/agents/team.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, ClipboardItem, Context, Entity, SharedString, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Textarea, TextareaState};
-use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
-use gpui_kit_assets::IconName as Lucide;
+use gpui_component::{ActiveTheme, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::journal::OrLog;
-use kartaro_core::{Actor, MAX_MEMORY_BYTES, MemberNote, NoteAction, NoteChange, age, now};
+use kartaro_core::{Actor, MAX_MEMORY_BYTES, Member, MemberNote, NoteAction, NoteChange, age, now};
 
-use super::{hint, page, rows, settings_group};
+use super::member::section;
 use crate::app::KartaroApp;
+use crate::app::costs::group;
+use crate::app::settings::{hint, rows};
 
 pub(super) struct MemberMemory {
-    /// The ID of the member whose memory is open.
-    pub(super) member: Option<i64>,
     notes: Vec<MemberNote>,
     history: Vec<NoteChange>,
-    show_history: bool,
+    pub(super) show_history: bool,
     /// The text of a new note.
     new: Entity<TextareaState>,
     /// The note in edit mode and its text at the start of the edit.
@@ -29,7 +28,6 @@ pub(super) struct MemberMemory {
 impl MemberMemory {
     pub(super) fn new(window: &mut Window, cx: &mut Context<KartaroApp>) -> Self {
         Self {
-            member: None,
             notes: Vec::new(),
             history: Vec::new(),
             show_history: false,
@@ -46,7 +44,21 @@ impl MemberMemory {
 
     /// `true` when a new note or a note in edit mode is not saved.
     pub(super) fn has_changes(&self, cx: &gpui::App) -> bool {
-        self.member.is_some() && (self.edit_has_changes(cx) || !self.new.read(cx).value().trim().is_empty())
+        self.edit_has_changes(cx) || !self.new.read(cx).value().trim().is_empty()
+    }
+
+    pub(super) fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
+    pub(super) fn stop_edit(&mut self) {
+        self.editing = None;
+    }
+
+    /// Removes the texts that are not saved.
+    pub(super) fn clear(&mut self, window: &mut Window, cx: &mut Context<KartaroApp>) {
+        self.editing = None;
+        self.new.update(cx, |s, cx| s.set_value("", window, cx));
     }
 }
 
@@ -58,39 +70,28 @@ fn who(author: &str) -> &str {
 impl KartaroApp {
     /// Reads the notes and the history of the open member. The fields keep the text of the human.
     pub(super) fn reload_member_memory(&mut self) {
-        let Some(id) = self.team_form.memory.member else { return };
-        self.team_form.memory.notes = self.svc.member_notes(id).or_log("read.member_notes").unwrap_or_default();
-        self.team_form.memory.history =
+        let Some(id) = self.team.member else { return };
+        self.team.memory.notes = self.svc.member_notes(id).or_log("read.member_notes").unwrap_or_default();
+        self.team.memory.history =
             self.svc.member_note_history(id).or_log("read.member_note_history").unwrap_or_default();
-    }
-
-    /// Opens the memory of the member `id`.
-    pub(in crate::app) fn open_member_memory(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let memory = &mut self.team_form.memory;
-        memory.member = Some(id);
-        memory.editing = None;
-        memory.show_history = false;
-        memory.new.update(cx, |s, cx| s.set_value("", window, cx));
-        self.reload_member_memory();
-        cx.notify();
     }
 
     /// Opens the list "History" of the open memory, for a screenshot.
     pub(in crate::app) fn show_member_history(&mut self) {
-        self.team_form.memory.show_history = true;
+        self.team.memory.show_history = true;
     }
 
     fn save_member_note(&mut self, member: i64, cx: &mut Context<Self>) {
-        let Some((id, _)) = self.team_form.memory.editing else { return };
-        let text = self.team_form.memory.text.read(cx).value().to_string();
+        let Some((id, _)) = self.team.memory.editing else { return };
+        let text = self.team.memory.text.read(cx).value().to_string();
         // The member can delete the note during the edit. Then the text becomes a new note.
-        let gone = !self.team_form.memory.notes.iter().any(|n| n.id == id);
+        let gone = !self.team.memory.notes.iter().any(|n| n.id == id);
         let saved = self.write(cx, |svc| match gone {
             true => svc.add_member_note(&Actor::Human, member, &text).map(drop),
             false => svc.update_member_note(&Actor::Human, member, id, &text),
         });
         if saved {
-            self.team_form.memory.editing = None;
+            self.team.memory.editing = None;
             self.reload_member_memory();
             cx.notify();
         }
@@ -99,14 +100,14 @@ impl KartaroApp {
     /// Opens the note `id` in the text field. It asks before it discards a text that is not saved.
     fn edit_member_note(&mut self, id: i64, body: String, window: &mut Window, cx: &mut Context<Self>) {
         let open = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-            this.team_form.memory.editing = Some((id, body.clone()));
-            this.team_form.memory.text.update(cx, |s, cx| {
+            this.team.memory.editing = Some((id, body.clone()));
+            this.team.memory.text.update(cx, |s, cx| {
                 s.set_value(body.clone(), window, cx);
                 s.focus(window, cx);
             });
             cx.notify();
         };
-        if self.team_form.memory.edit_has_changes(cx) {
+        if self.team.memory.edit_has_changes(cx) {
             let effect = "The change that you did not save is lost.";
             self.ask_delete("Discard the text?", effect, "Discard", open, window, cx);
         } else {
@@ -121,11 +122,11 @@ impl KartaroApp {
         let save = save.on_click(cx.listener(move |this, _, _, cx| this.save_member_note(member, cx)));
         let cancel = Button::new("member-note-cancel").label("Cancel").ghost().small();
         let cancel = cancel.on_click(cx.listener(|this, _, _, cx| {
-            this.team_form.memory.editing = None;
+            this.team.memory.editing = None;
             cx.notify();
         }));
         // The member can change the note during the edit. "Save" replaces that text.
-        let memory = &self.team_form.memory;
+        let memory = &self.team.memory;
         let changed = memory
             .editing
             .as_ref()
@@ -135,7 +136,7 @@ impl KartaroApp {
             .gap_2()
             .when(changed, |d| d.child(hint("The note changed during your edit. \"Save\" replaces the new text.", cx)))
             .when(gone, |d| d.child(hint("The member deleted this note during your edit.", cx)))
-            .child(Textarea::new(&self.team_form.memory.text))
+            .child(Textarea::new(&self.team.memory.text))
             .child(h_flex().gap_2().child(save).child(cancel))
             .into_any_element()
     }
@@ -205,24 +206,10 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    pub(super) fn render_member_memory(&self, member: i64, cx: &mut Context<Self>) -> AnyElement {
-        let memory = &self.team_form.memory;
-        let found = self.team_form.find(member);
-        let name = found.map(|m| m.name.clone()).unwrap_or_default();
-        let writable = found.is_some_and(|m| m.archived_at.is_none());
-        let back = Button::new("member-memory-back").label("Team").icon(IconName::ArrowLeft).ghost().small();
-        let back = back.on_click(cx.listener(|this, _, window, cx| {
-            let leave = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
-                this.team_form.memory.member = None;
-                cx.notify();
-            };
-            if this.team_form.memory.has_changes(cx) {
-                let effect = "The note that you did not save is lost.";
-                this.ask_delete("Discard the text?", effect, "Discard", leave, window, cx);
-            } else {
-                leave(this, window, cx);
-            }
-        }));
+    pub(super) fn render_member_memory(&self, m: &Member, cx: &mut Context<Self>) -> AnyElement {
+        let memory = &self.team.memory;
+        let member = m.id;
+        let writable = m.archived_at.is_none();
         let bytes: usize = memory.notes.iter().map(|n| n.body.len()).sum();
         let used = format!("{:.1} of {} KiB in use.", bytes as f64 / 1024., MAX_MEMORY_BYTES / 1024);
         let text = if writable {
@@ -250,9 +237,9 @@ impl KartaroApp {
         if writable {
             let add = Button::new("member-note-add").label("Add").primary().small();
             let add = add.on_click(cx.listener(move |this, _, window, cx| {
-                let text = this.team_form.memory.new.read(cx).value().to_string();
+                let text = this.team.memory.new.read(cx).value().to_string();
                 if this.write(cx, |svc| svc.add_member_note(&Actor::Human, member, &text).map(drop)) {
-                    this.team_form.memory.new.update(cx, |s, cx| s.set_value("", window, cx));
+                    this.team.memory.new.update(cx, |s, cx| s.set_value("", window, cx));
                     this.reload_member_memory();
                     cx.notify();
                 }
@@ -260,11 +247,10 @@ impl KartaroApp {
             let field = v_flex().py_2().gap_2().child(Textarea::new(&memory.new)).child(h_flex().child(add));
             items.push(field.into_any_element());
         }
-        let title = format!("Memory of {name}");
-        let mut groups = vec![
-            h_flex().child(back).into_any_element(),
-            settings_group(Icon::new(Lucide::BookOpen), title, rows(items, cx), cx),
-        ];
+        let boxed = |items: Vec<AnyElement>, cx: &gpui::App| {
+            group(vec![div().px_3().py_1().child(rows(items, cx)).into_any_element()], cx)
+        };
+        let mut groups = vec![section("Memory", boxed(items, cx))];
         if !memory.history.is_empty() {
             let open = memory.show_history;
             let toggle = Button::new("member-history")
@@ -273,15 +259,15 @@ impl KartaroApp {
                 .ghost()
                 .small()
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.team_form.memory.show_history = !this.team_form.memory.show_history;
+                    this.team.memory.show_history = !this.team.memory.show_history;
                     cx.notify();
                 }));
             let mut history = vec![h_flex().py_1().child(toggle).into_any_element()];
             if open {
                 history.extend(memory.history.iter().enumerate().map(|(i, c)| self.note_change_row(i, c, cx)));
             }
-            groups.push(rows(history, cx));
+            groups.push(boxed(history, cx));
         }
-        page(groups)
+        v_flex().flex_none().gap_2().children(groups).into_any_element()
     }
 }

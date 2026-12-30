@@ -2,6 +2,7 @@
 //! Doc: docs/gui/task-dialog/activity.md
 
 use super::*;
+use crate::app::workflow::member_text;
 
 /// The text of a start, with the warning after it.
 fn with_warning(text: String, warning: Option<String>) -> String {
@@ -363,11 +364,12 @@ impl KartaroApp {
             ("ended", Some(Button::new("agent-continue").label("Continue").tooltip(tip).on_click(go)))
         };
         let text = format!("{state} · started {} ago", age(s.created_at, now()));
+        let agent = self.agent_name(&s.agent, s.member);
         let row = h_flex()
             .gap_2()
             .text_sm()
             .child(Icon::new(Lucide::Bot).small().text_color(cx.theme().muted_foreground))
-            .child(self.agent_name(&s.agent, s.member))
+            .child(member_text("conversation-member", agent.clone(), &agent, s.member, cx))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(text))
             .child(div().flex_1())
             .children(button.map(|b| b.outline().xsmall()));

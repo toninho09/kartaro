@@ -185,11 +185,11 @@ The sidebar shows the state of each terminal: a green icon while it works, a mut
 
 A project can have a team. A member is an agent with a name, a model, a guideline and its own memory. Without a team, all works as before.
 
-1. Create a member: open "Project settings" → "Team" and click "New member". Give it a name, the text "when to use", the agent and a guideline. Click "Create".
+1. Create a member: open "Team" in the sidebar and click "New member". Give it a name, the text "when to use", the agent and a guideline. Click "Create".
    With "Reserve agent", the member continues with another agent when its agent is at its usage limit.
 2. Use it in a plan: in "Plan with agent", you can select a member as the planner. The planner suggests a member for some cards of the draft. To change it, select the card, click "Edit" and select a member or "No member". With "No member", the workflow decides.
    To choose who reviews, use "Reviewers" below "Member": the reviewers of the project and the members of the team. "Apply to all cards" copies the choice to the other cards of the draft.
-3. See the memory: on the page "Team", click "Memory" on a member. The member writes notes by itself. You can change or delete each note, and "History" shows each change.
+3. Follow the team: the page "Team" shows what each member does now and what it cost. Click a member to see its work, its cost and its memory. The member writes notes by itself. You can change or delete each note, and "History" shows each change.
 
 ## 5. The work loop
 

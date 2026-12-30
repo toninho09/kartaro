@@ -42,7 +42,7 @@ Index: [layout.md](../layout.md).
     A paused project shows a `Pause` icon.
     The count in the question color is the number of things that wait for you in the **other** projects: open questions, plans, notes of the memory and terminals that rang the bell.
   - "Getting started", until the user closes the guide (G-155).
-  - The pages of the project: "Board" with the count of the open cards, "Plans" with the plans that are not finished, "Conversations" with a dot when an answer is not seen, and no count (G-175), "Schedules" with the schedules that are on, and "Costs".
+  - The pages of the project: "Board" with the count of the open cards, "Plans" with the plans that are not finished, "Conversations" with a dot when an answer is not seen, and no count (G-175), "Team" with no count, "Schedules" with the schedules that are on, and "Costs".
   - "Waiting for me" with the count of what waits for you in the question color (G-64), "To review" with the cards in Review (G-135), "My tasks" and "Agents" (G-110).
     In a project they show only that project.
   - FILTERS: one item for each saved filter with its count (G-85).
@@ -57,7 +57,7 @@ Index: [layout.md](../layout.md).
   It has "All projects", the projects that are not archived and "New project".
   Each project shows what waits for you, its cards in Review and its number key (`Ctrl+1` to `Ctrl+9`, `⌘1` to `⌘9` on macOS).
   The number keys use the order of the panel with no search.
-  A project opens with the page that it had when you left it (G-195): a conversation, a plan, a terminal, Schedules, Costs or a view such as "To review".
+  A project opens with the page that it had when you left it (G-195): a conversation, a plan, a terminal, Team, Schedules, Costs or a view such as "To review".
   The first time, or when that page does not exist anymore, it opens with its board (or with the list, for a plan or a conversation that is gone from its page).
   The number of the open project shows its board.
   Each window has its own memory, and Kartaro keeps it only while it runs.

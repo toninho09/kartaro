@@ -19,6 +19,7 @@ A project with no team looks as before.
   It does not stop a save.
 - A member shows by name with the CLI as the second text: on the card (a chip, the tooltip has the CLI), in the runs and the reviewers of the task dialog, in the view "Agents", in the conversations, and in the list and the calendar of the schedules.
   An old run of an archived member keeps the name.
+  In the view "Agents" and in the task dialog, the name opens the [page of the member](team.md).
   With the reserve agent, the CLI is the one that works.
   A past start in the calendar has the member of its run, also a run that creates a card; when an entry has many runs, it is the run that gives the state.
 - "Run agent" of a card with a member runs as the member when the CLI is the one of the member (P-133).
@@ -95,7 +96,7 @@ The palette has "Costs of `<project>`", and `--open costs` shows the page in a s
 
 `crates/gui/src/app/schedules/` has the views: `mod.rs` (the tab, the list and the rows of the view "Agents"), `form.rs` (the dialog) and `calendar.rs` (the month and the week).
 
-- **Page "Schedules"**: in the sidebar, with "Board", "Plans", "Conversations" and "Costs".
+- **Page "Schedules"**: in the sidebar, with "Board", "Plans", "Conversations", "Team" and "Costs".
   The count is the number of schedules that are on.
   A row has the time, the next start, the action, the last start, "Run now", "Edit" and a switch.
   "History" shows the last 10 starts, with "Open" for a card and "Log" for an agent.

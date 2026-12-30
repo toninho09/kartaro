@@ -9,7 +9,7 @@ Index: [settings.md](../settings.md).
   A deleted group does not delete its projects.
   "New group…" adds a group.
   A dialog that this page opens goes back to Settings when you save.
-- **Project** (this page and the pages Budget, Git server, Sandbox, Memory, Team, Workflow and Columns are in "Project settings" in the sidebar, not in "Settings", G-159):
+- **Project** (this page and the pages Budget, Git server, Sandbox, Memory, Workflow and Columns are in "Project settings" in the sidebar, not in "Settings", G-159):
   - **Look**: the Name field with "Save" (changes the name only; the key does not change), the Icon picker ("Letter" plus 12 icons; a click saves the icon in `projects.icon`, G-59) and the color swatches ("From key" plus 8 colors, G-62).
   - **Sidebar**: "Place in the project switcher": Pinned, No group or a group (G-93).
   - **Agents**:
@@ -45,23 +45,6 @@ Index: [settings.md](../settings.md).
   After that many requests, the agent starts work on the card in a new conversation.
   The page warns if the number is greater than **Review rounds**.
   The card stops before the agent can start.
-- **Team** (project settings, P-136, `settings/team.rs`; [rule 30](../../business-rules/projects.md)): the active members with the name, "when to use", the CLI, the model and the effort, and a line "Reserve: …" for a member with a reserve agent (P-145).
-  With no member, a text tells what a team is and that it is optional.
-  "New member" and "Edit" open a form on the page: name, "when to use", the fields of the agent (P-44), the same fields for "Reserve agent" ("None: use the one of the project" by default) and the guideline, with a line that tells that changes apply to the next new conversations.
-  An error of the core shows in the form, and the text stays.
-  A form with a change asks before it closes (G-171).
-  "Archive" first shows the uses of the member (cards, workflow rules, "Agents by card", reviewers, schedules).
-  With a card in the list, it also says that a card with the member as reviewer ignores the member until the restore (P-142).
-  "Archived (n)" is closed at the start and has "Restore".
-  The page reads the team again when another window or a member changes it.
-- **Memory of a member** (P-137, `settings/team_memory.rs`): "Memory" on a member opens its notes on the page, each with the author and the age, and the space in use of 8 KiB.
-  The human adds, changes and deletes notes.
-  "History" is closed at the start and shows each change: who, when, the action, the old text and the new text.
-  "Copy old text" copies the old text; there is no undo.
-  The memory of an archived member is read only.
-  A new read keeps the text in the fields; if the member changes the note in edit mode, the editor tells that "Save" replaces the new text; if the member deletes it, the text can become a new note.
-  A text that is not saved asks before it is lost (G-171).
-  The notes are not in "Waiting for me" and give no notification.
 - **Members in Workflow** (P-138): the stages, the reviewers and "Agents by card" also offer the [members of the team](../agents/views.md#members-of-the-team-in-the-agent-fields-p-138).
   The reserve agent does not.
   A warning shows when a member can review their own work.

@@ -89,6 +89,7 @@ impl KartaroApp {
         self.plans_view = None;
         self.leave_costs();
         self.leave_chats();
+        self.leave_team();
         self.schedules.open = Some(project);
         // The board and its selection are not on the screen.
         self.selection.clear();
@@ -253,7 +254,7 @@ impl KartaroApp {
     }
 
     /// The name of the member that the schedule `id` uses, and the name of its CLI.
-    fn schedule_member(&self, id: i64) -> Option<(String, String)> {
+    fn schedule_member(&self, id: i64) -> Option<crate::app::members::MemberLabel> {
         let (schedule, _) = self.schedules.list.iter().find(|(s, _)| s.id == id)?;
         let choice = schedule.draft.action.choice();
         self.member_label(&choice.agent, choice.member)
@@ -274,7 +275,7 @@ impl KartaroApp {
         let open = self.schedules.history == Some(id);
         let action = match &s.draft.action {
             ScheduleAction::Card(card) => match self.schedule_member(id) {
-                Some((name, cli)) => format!("Card: {} · {name} · {cli}", card.title),
+                Some(m) => format!("Card: {} · {} · {}", card.title, m.name, m.cli),
                 None => format!("Card: {}", card.title),
             },
             ScheduleAction::Agent { choice, .. } if choice.member.is_some() => {

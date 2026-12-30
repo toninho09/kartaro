@@ -47,6 +47,7 @@ mod schedules;
 mod selection;
 mod settings;
 mod sidebar;
+mod team;
 mod terminals;
 mod undo;
 mod views;
@@ -362,7 +363,7 @@ pub struct KartaroApp {
     merge_queue: Vec<kartaro_core::QueuedMerge>,
     /// The memory of the projects (P-43).
     memory_form: memory::MemoryForm,
-    team_form: settings::TeamForm,
+    team: team::TeamView,
     /// The page Sandbox of the settings of a project.
     sandbox_form: settings::SandboxForm,
     /// The open plans (P-35), the goal dialog and the page of a plan.
@@ -692,6 +693,7 @@ impl Render for KartaroApp {
         let main = self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx));
         let main = main.or_else(|| self.render_plans(cx)).or_else(|| self.render_schedules(window, cx));
         let main = main.or_else(|| self.render_chats(cx));
+        let main = main.or_else(|| self.render_team(cx));
         let main = match main.or_else(|| self.render_costs(cx)) {
             Some(terminal) => terminal,
             None => {

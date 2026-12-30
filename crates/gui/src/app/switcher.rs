@@ -421,8 +421,11 @@ fn project_menu(
     let chat = project_action(&app, &key, |this, key, window, cx| {
         if let Some(id) = this.projects.iter().find(|p| p.key == key).map(|p| p.id) {
             this.switcher_open = false;
-            this.open_view(Scope::Project(id), cx);
-            this.show_chats(None, window, cx);
+            let open = move |this: &mut KartaroApp, window: &mut Window, cx: &mut Context<KartaroApp>| {
+                this.open_view(Scope::Project(id), cx);
+                this.show_chats(None, window, cx);
+            };
+            this.leave_team_then(open, window, cx);
         }
     });
     menu = menu.item(PopupMenuItem::new("New conversation…").on_click(chat));

@@ -56,6 +56,8 @@ pub(crate) enum Cmd {
     NewSchedule,
     /// The tab "Costs" of the current project (P-52).
     Costs,
+    /// The page "Team" of the current project.
+    Team,
     /// The dialog "Import issues" of the current project (P-91).
     Issues,
     NewCard,
@@ -76,6 +78,28 @@ pub(crate) enum Cmd {
 }
 
 impl Cmd {
+    /// `true` when the command shows another page in the main area.
+    fn leaves_page(&self) -> bool {
+        matches!(
+            self,
+            Cmd::Project(_)
+                | Cmd::AllProjects
+                | Cmd::Inbox
+                | Cmd::Review
+                | Cmd::MyTasks
+                | Cmd::Agents
+                | Cmd::Guide
+                | Cmd::View(_)
+                | Cmd::Terminal(_)
+                | Cmd::NewTerminal
+                | Cmd::Plans
+                | Cmd::Chats
+                | Cmd::Schedules
+                | Cmd::Costs
+                | Cmd::Team
+        )
+    }
+
     fn icon(&self) -> Icon {
         match self {
             Cmd::Card(_) => gpui_kit_assets::IconName::Kanban.into(),
@@ -97,6 +121,7 @@ impl Cmd {
             Cmd::Schedules | Cmd::NewSchedule => IconName::Calendar.into(),
             Cmd::Issues => gpui_kit_assets::IconName::Download.into(),
             Cmd::Costs => gpui_kit_assets::IconName::Coins.into(),
+            Cmd::Team => gpui_kit_assets::IconName::Users.into(),
             Cmd::Plan => gpui_kit_assets::IconName::ListOrdered.into(),
             Cmd::NewCard => IconName::Plus.into(),
             Cmd::Release => gpui_kit_assets::IconName::CornerUpLeft.into(),
@@ -166,6 +191,10 @@ const PALETTE_CARDS: usize = 8;
 
 impl KartaroApp {
     pub(crate) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
+        let again = cmd.clone();
+        if cmd.leaves_page() && self.ask_leave_team(move |this, w, cx| this.run_cmd(again, w, cx), window, cx) {
+            return;
+        }
         self.palette = None;
         self.switcher_open = false;
         self.focus_main(window, cx);
@@ -218,6 +247,10 @@ impl KartaroApp {
             Cmd::Costs => {
                 self.hide_terminal(cx);
                 self.show_costs(cx);
+            }
+            Cmd::Team => {
+                self.hide_terminal(cx);
+                self.show_team(None, window, cx);
             }
             Cmd::Issues => {
                 if let Some(key) = self.project().map(|p| p.key.clone()) {
@@ -348,6 +381,7 @@ impl KartaroApp {
             project.push((format!("Plan with agent in {}", p.name), Cmd::Plan));
             project.push((format!("Conversations of {}", p.name), Cmd::Chats));
             project.push((format!("New conversation in {}", p.name), Cmd::Chats));
+            project.push((format!("Team of {}", p.name), Cmd::Team));
             project.push((format!("Schedules of {}", p.name), Cmd::Schedules));
             project.push((format!("Costs of {}", p.name), Cmd::Costs));
             if self.palette.as_ref().is_some_and(|palette| palette.issues) {

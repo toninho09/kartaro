@@ -22,8 +22,6 @@ mod reviewers;
 mod sandbox;
 mod server;
 mod storage;
-mod team;
-mod team_memory;
 mod workflow;
 mod workflow_flow;
 
@@ -39,7 +37,6 @@ pub(in crate::app) use log::LogView;
 pub(in crate::app) use sandbox::SandboxForm;
 pub(in crate::app) use server::ServerForm;
 pub(in crate::app) use storage::StorageView;
-pub(in crate::app) use team::TeamForm;
 pub(in crate::app) use workflow::WorkflowForm;
 
 use super::KartaroApp;
@@ -66,7 +63,6 @@ pub(in crate::app) enum SettingsPage {
     Sidebar,
     Project,
     Workflow,
-    Team,
     Budget,
     Server,
     Sandbox,
@@ -90,7 +86,6 @@ impl SettingsPage {
             Self::Sidebar => "Sidebar",
             Self::Project => "Project",
             Self::Workflow => "Workflow",
-            Self::Team => "Team",
             Self::Budget => "Budget",
             Self::Server => "Git server",
             Self::Sandbox => "Sandbox",
@@ -114,7 +109,6 @@ impl SettingsPage {
             Self::Sidebar => IconName::PanelLeft.into(),
             Self::Project => IconName::Folder.into(),
             Self::Workflow => Icon::new(gpui_kit_assets::IconName::Workflow),
-            Self::Team => Icon::new(gpui_kit_assets::IconName::Users),
             Self::Budget => Icon::new(gpui_kit_assets::IconName::Wallet),
             Self::Server => Icon::new(gpui_kit_assets::IconName::Server),
             Self::Sandbox => Icon::new(gpui_kit_assets::IconName::Shield),
@@ -127,11 +121,11 @@ impl SettingsPage {
 
 impl KartaroApp {
     /// The pages of Settings now. Archived projects needs an archived project. The settings dialog of a
-    /// project has only its eight pages (G-102, G-159, G-163).
+    /// project has only its seven pages (G-102, G-159, G-163).
     pub(in crate::app) fn settings_pages(&self) -> Vec<SettingsPage> {
         use SettingsPage::*;
         if self.project_edit_key.is_some() {
-            return vec![Project, Workflow, Team, Budget, Server, Sandbox, Memory, Columns];
+            return vec![Project, Workflow, Budget, Server, Sandbox, Memory, Columns];
         }
         let mut pages =
             vec![General, Appearance, Notifications, Integrations, Agents, Prompts, Terminals, Storage, Log, Sidebar];
@@ -160,7 +154,6 @@ impl KartaroApp {
             SettingsPage::Sidebar => self.render_sidebar_page(cx),
             SettingsPage::Project => self.render_project_page(cx),
             SettingsPage::Workflow => self.render_workflow_page(cx),
-            SettingsPage::Team => self.render_team_page(cx),
             SettingsPage::Budget => self.render_budget_page(cx),
             SettingsPage::Server => self.render_server_page(cx),
             SettingsPage::Sandbox => self.render_sandbox_page(cx),
@@ -276,7 +269,6 @@ impl KartaroApp {
             || self.workflow_has_changes(cx)
             || self.server_has_changes(cx)
             || self.memory_has_changes(cx)
-            || self.team_has_changes(cx)
             || self.sandbox_has_changes(cx)
     }
 
@@ -287,7 +279,6 @@ impl KartaroApp {
             self.svc.list_archived_projects().or_log("read.list_archived_projects").unwrap_or_default();
         self.reload_workflow();
         self.reload_memory();
-        self.reload_team();
         self.reload_integrations();
     }
 
@@ -308,12 +299,12 @@ fn differs(input: &Entity<InputState>, saved: &str, cx: &gpui::App) -> bool {
 }
 
 /// The pages of the Settings dialog in one column with a gap between the groups.
-fn page(groups: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+pub(in crate::app) fn page(groups: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     v_flex().gap_5().children(groups).into_any_element()
 }
 
 /// A group of a page: an icon and a title, then the content in a rounded box (G-78).
-fn settings_group(
+pub(in crate::app) fn settings_group(
     icon: Icon,
     title: impl Into<gpui::SharedString>,
     content: impl IntoElement,
@@ -352,7 +343,7 @@ fn settings_group(
 }
 
 /// The rows of a group with a line between two rows.
-fn rows(items: impl IntoIterator<Item = AnyElement>, cx: &gpui::App) -> AnyElement {
+pub(in crate::app) fn rows(items: impl IntoIterator<Item = AnyElement>, cx: &gpui::App) -> AnyElement {
     let border = cx.theme().border;
     let mut list = v_flex();
     for (i, item) in items.into_iter().enumerate() {
@@ -389,7 +380,7 @@ fn setting_row(
 }
 
 /// One setting with a wide control below the label and a hint below the control.
-fn setting_block(
+pub(in crate::app) fn setting_block(
     label: &'static str,
     hint: Option<&'static str>,
     control: impl IntoElement,
@@ -411,6 +402,6 @@ fn choice(id: impl Into<ElementId>, label: impl Into<SharedString>, picked: bool
 }
 
 /// A muted line of text in a group.
-fn hint(text: impl Into<SharedString>, cx: &gpui::App) -> AnyElement {
+pub(in crate::app) fn hint(text: impl Into<SharedString>, cx: &gpui::App) -> AnyElement {
     div().py_2().text_xs().text_color(cx.theme().muted_foreground).child(text.into()).into_any_element()
 }

@@ -65,6 +65,9 @@ Index: [cli.md](../cli.md).
 - `plan-change-error` (an approved plan with a failed approval of its change proposal).
 - `plan-revert` (the revert dialog of the first plan that can revert).
 - `plans-timeline` (the chart of all the plans, with the first one open).
+- `team`, `team-new` (the form of a new member).
+- `team-member`, `team-history`, `team-archive` (the page of the first member; with the history open; with the question to archive).
+- `team-memory-empty` (the page of the second member).
 - `terminal` (a new terminal).
 - `talk` (the first open ACP conversation).
 - `new-card`, `settings`, `settings-agents`, `workflow`, `plans`, `agents`, `costs`, `schedules`, `schedules-month`, `schedules-week`, `schedule`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `palette`, `git-server`, `issues`, `request`, `chats`, `chat`, `review`, `switcher`.

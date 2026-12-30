@@ -66,3 +66,16 @@ Each member has its own list of notes, apart from the memory of the project (P-1
 | The member is archived | `the member is archived; restore it first` |
 | The note is of another member | `this note is of another member` |
 | The note does not exist | `this note does not exist anymore` |
+
+### Work and cost of a member
+
+`service_team_work.rs` reads the work and the cost. All can read them, also for an archived member.
+
+- The work of a member is its runs, its "Run agent", its plans, its schedules and its conversations.
+  Each work shows one time: a conversation of a run or of a schedule is not a second work.
+- A run in the queue and a run that waits for the human are current work.
+  A conversation that waits for a message is recent work, and a closed one does not show.
+- A schedule that creates a card is not work of the member, and a start that Kartaro skipped is not either.
+- The cost is the sum of all the conversations of the member in the time range.
+- The quality uses the rule of the costs of a project (P-66): a card belongs to the member of the last run before the approval that is not a review.
+  A card counts one time for a member, also with two models.

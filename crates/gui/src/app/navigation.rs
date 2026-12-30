@@ -156,6 +156,7 @@ impl KartaroApp {
             Some(ProjectPage::Chats(shown)) => self.show_chats(shown, window, cx),
             Some(ProjectPage::Schedules) => self.show_schedules(cx),
             Some(ProjectPage::Costs) => self.show_costs(cx),
+            Some(ProjectPage::Team(member)) => self.show_team(member, window, cx),
         }
     }
 
@@ -177,6 +178,8 @@ impl KartaroApp {
             ProjectPage::Schedules
         } else if self.costs_open() {
             ProjectPage::Costs
+        } else if self.team_open() {
+            ProjectPage::Team(self.team_member())
         } else if self.board_project().is_some() {
             self.last_pages.remove(&project);
             return;
@@ -194,7 +197,7 @@ impl KartaroApp {
         }
     }
 
-    /// Shows the board of the current project under its pages Plans, Conversations, Schedules and Costs.
+    /// Shows the board of the current project under its pages Plans, Conversations, Team, Schedules and Costs.
     pub(super) fn show_own_board(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.current
             && self.scope != Some(Scope::Project(id))
@@ -332,6 +335,8 @@ impl KartaroApp {
             return self.leave_plan_page(window, cx);
         } else if self.terminal_open.is_none() && self.leave_plans(cx) {
             // `leave_plans` closed one level.
+        } else if self.terminal_open.is_none() && self.team_open() {
+            return self.team_back(window, cx);
         } else if self.terminal_open.is_none() {
             self.leave_schedules();
             self.leave_costs();
@@ -365,6 +370,8 @@ pub(super) enum ProjectPage {
     Chats(Option<i64>),
     Schedules,
     Costs,
+    /// The page "Team", with the open member.
+    Team(Option<i64>),
 }
 
 /// The view and the project after a reload. A project or a saved filter can go away at any time.

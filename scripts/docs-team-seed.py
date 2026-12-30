@@ -621,6 +621,35 @@ EVENTS = [
 ]
 (HOME / "runs" / f"acp-{cur.lastrowid}.jsonl").write_text("".join(json.dumps(e) + "\n" for e in EVENTS))
 
+# The team of "checkout": the members get the runs of their agent. The approval of checkout#13 keeps
+# the reviewer of the workflow, else it does not count on the board.
+def member(name, use_for, agent, model, guideline, runs, notes=()):
+    cur.execute(
+        "INSERT INTO team_members (project_id, name, use_for, agent, model, effort, profile, guideline, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?)",
+        (P, name, use_for, agent, model, guideline, ago(days=30), ago(days=30)),
+    )
+    mid = cur.lastrowid
+    for author, body, created in notes:
+        cur.execute("INSERT INTO member_notes (member_id, body, author, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                    (mid, body, author, created, created))
+    cur.execute(f"UPDATE runs SET member_id = ? WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?) AND task_id != ? AND {runs}",
+                (mid, P, T[13]))
+    cur.execute("UPDATE agent_sessions SET member_id = ? WHERE run_id IN (SELECT id FROM runs WHERE member_id = ?)", (mid, mid))
+    return mid
+
+
+ANA = member("Ana", "Payments and webhooks", "claude", "sonnet",
+             "Write the test first. Keep the amounts in cents.", "rule = 'work' AND agent = 'claude'", [
+                 ("Ana", "Stripe sends the same webhook more than one time: use the event ID as the key.", ago(days=6)),
+                 ("human", "Ask before you change the public API of the checkout.", ago(days=3)),
+             ])
+member("Bruno", "The cart, the prices and the taxes", "codex", "gpt-5", "", "rule = 'work' AND agent = 'codex'", [
+    ("Bruno", "The tax tables are in `config/taxes.toml`.", ago(days=4)),
+])
+member("Carla", "Reviews", "codex", "gpt-5", "Look for errors in the rounding of money.", "rule = 'review'")
+cur.execute("UPDATE agent_sessions SET member_id = ? WHERE session = 'claude-commands'", (ANA,))
+
 cur.execute("UPDATE projects SET next_number = (SELECT max(number) + 1 FROM tasks WHERE tasks.project_id = projects.id)")
 conn.commit()
 print(f"checkout: {cur.execute('SELECT count(*) FROM tasks WHERE project_id = ?', (P,)).fetchone()[0]} cards, "

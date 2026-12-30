@@ -879,3 +879,130 @@ fn the_filter_member_finds_the_reviewer_one_time_for_many_runs() {
     }
     assert_eq!(found(&s, "member:Ana"), [reviewed]);
 }
+
+fn owners(works: &[MemberWork]) -> Vec<WorkOwner> {
+    works.iter().map(|w| w.owner.clone()).collect()
+}
+
+#[test]
+fn the_work_of_a_member_has_each_run_and_conversation_one_time() {
+    let mut s = board(|wf| wf.work.enabled = true);
+    let (ana, bo) = (claude(&mut s, "Ana"), claude(&mut s, "Bo"));
+    assert_eq!(s.member_work(ana, 20).unwrap(), MemberWorks::default());
+
+    // The run has a conversation too, but it is one work.
+    let done = card(&mut s, &[], Some(ana));
+    work(&mut s, &done);
+    move_to(&mut s, &done, Status::Done);
+    let talked = card(&mut s, &[], Some(bo));
+    run_agent(&mut s, &talked, ana);
+    let plan = s.start_plan(&Actor::Human, "api", "the goal", of_member(ana)).unwrap().id;
+    let (mode, folder) = (config::RunMode::Kartaro, std::path::Path::new("/"));
+    session::prepare(&mut s, SessionOwner::Plan(plan), "claude", "claude {prompt}", mode, folder, false, Some(ana))
+        .unwrap();
+    // A schedule that makes a card is not a work of the member. The start of an agent is.
+    let makes_card = schedule(&mut s, card_action(ana));
+    s.run_schedule_now(&Actor::Human, makes_card.id).unwrap();
+    let starts = schedule(&mut s, agent_action(ana));
+    s.run_schedule_now(&Actor::Human, starts.id).unwrap();
+
+    let works = s.member_work(ana, 20).unwrap();
+    let mut current = owners(&works.current);
+    current.sort_by_key(|o| format!("{o:?}"));
+    assert_eq!(current, [WorkOwner::Plan(plan), WorkOwner::Schedule(starts.id), WorkOwner::Task(talked)]);
+    assert_eq!(owners(&works.recent), [WorkOwner::Run(done, RuleKind::Work)]);
+    assert!(works.recent[0].ended_at.is_some());
+    assert!(works.current.iter().any(|w| w.title == "the goal"));
+    assert!(s.member_work(ana, 0).unwrap().recent.is_empty());
+    assert_eq!(s.member_work(bo, 20).unwrap(), MemberWorks::default());
+
+    // An archived member keeps its work.
+    s.archive_member(&Actor::Human, ana).unwrap();
+    assert_eq!(s.member_work(ana, 20).unwrap().recent.len(), 1);
+    assert!(matches!(s.member_work(999, 20), Err(Error::NotFound(_))));
+}
+
+/// A board in a file, so that a test can write the rows that only an agent makes.
+fn board_file(name: &str) -> (Service, rusqlite::Connection, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("kartaro-team-work-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+    s.create_project("api", "API").unwrap();
+    let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
+    (s, conn, dir)
+}
+
+#[test]
+fn a_conversation_that_waits_for_a_message_is_not_current_work() {
+    let (mut s, conn, dir) = board_file("chat");
+    let ana = claude(&mut s, "Ana");
+    let chat = |turn: &str, closed: bool| {
+        conn.execute(
+            "INSERT INTO agent_sessions (project_id, kind, agent, session, folder, title, acp, turn, created_at, \
+             started_at, member_id, closed) VALUES (1, 'chat', 'claude', '', '/', ?1, 1, ?1, 5, 5, ?2, ?3)",
+            (turn, ana, closed),
+        )
+        .unwrap();
+        WorkOwner::Chat(conn.last_insert_rowid())
+    };
+    let (working, idle) = (chat("working", false), chat("idle", false));
+    // The human deleted this one.
+    chat("idle", true);
+    let works = s.member_work(ana, 20).unwrap();
+    assert_eq!((owners(&works.current), owners(&works.recent)), (vec![working], vec![idle]));
+    assert_eq!(works.recent[0].ended_at, None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_cost_and_the_quality_belong_to_the_member() {
+    let (mut s, conn, dir) = board_file("cost");
+    let (ana, bo) = (claude(&mut s, "Ana"), claude(&mut s, "Bo"));
+    let reference = card(&mut s, &[], None);
+    let task = s.task(&reference).unwrap().id;
+    let ran = |member: Option<i64>, model: &str, rule: &str, at: i64, cost: f64| {
+        conn.execute(
+            "INSERT INTO runs (task_id, rule, entry, agent, model, mode, prompt, state, created_at, started_at, \
+             member_id) VALUES (?1, ?2, 0, 'claude', ?3, 'headless', '', 'done', ?4, ?4, ?5)",
+            (task, rule, model, at, member),
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO agent_sessions (project_id, kind, run_id, agent, session, folder, created_at, started_at, \
+             ended_at, work_secs, cost, member_id) VALUES (1, 'run', ?1, 'claude', '', '/', ?2, ?2, ?2, 60, ?3, ?4)",
+            (conn.last_insert_rowid(), at, cost, member),
+        )
+        .unwrap();
+    };
+    // Two models of Ana on one card, a review of Bo, and a run with no member.
+    ran(None, "", "work", 10, 8.);
+    ran(Some(ana), "opus", "work", 10, 1.);
+    ran(Some(ana), "sonnet", "changes", 20, 2.);
+    ran(Some(bo), "", "review", 30, 4.);
+    move_to(&mut s, &reference, Status::Review);
+    move_to(&mut s, &reference, Status::Done);
+
+    let costs = s.member_costs("api", None).unwrap();
+    assert_eq!((costs.len(), costs[&ana].cost, costs[&bo].cost), (2, Some(3.), Some(4.)));
+    assert_eq!(s.member_costs("api", Some(20)).unwrap()[&ana].cost, Some(2.));
+
+    let quality = s.member_quality("api", None).unwrap();
+    assert_eq!(quality.len(), 2);
+    let (a, b) = (&quality[&ana], &quality[&bo]);
+    assert_eq!((a.cards, a.approved, a.first_try, a.reviewed), (1, 1, 1, 0));
+    assert_eq!((b.cards, b.approved, b.reviewed), (1, 0, 1));
+    assert_eq!(a.card_cost().unwrap(), "$3.00 per card");
+    assert!(s.member_quality("api", Some(now() + 60)).unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_notes_have_a_count_for_each_member() {
+    let (mut s, ana, bo, _) = two_members();
+    s.add_member_note(&Actor::Human, ana, "one").unwrap();
+    s.add_member_note(&Actor::Human, ana, "two").unwrap();
+    let counts = s.member_note_counts("api").unwrap();
+    assert_eq!((counts.get(&ana), counts.get(&bo)), (Some(&2), None));
+    assert!(s.member_note_counts("web").unwrap().is_empty());
+}

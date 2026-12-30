@@ -492,16 +492,22 @@ impl KartaroApp {
             list = list.child(h_flex().gap_2().text_sm().child(icon).child(format!("Not started: {reason}")));
         }
         for r in self.review_progress.get(&d.task.id).into_iter().flatten() {
-            let text = self.reviewer_text(r);
+            let agent = self.agent_name(&r.agent, r.member);
+            let id = SharedString::from(format!("reviewer-member-{}", r.name));
+            let text = member_text(id, self.reviewer_text(r), &agent, r.member, cx);
             let row = h_flex().gap_2().text_sm().child(reviewer_icon(r.state, cx));
             list = list.child(row.child(div().min_w_0().child(text)));
         }
         for (i, run) in d.runs.iter().enumerate() {
+            let member = run.choice.member;
+            let agent = self.agent_name(&run.choice.agent, member);
+            let id = SharedString::from(format!("run-member-{}", run.id));
+            let text = member_text(id, self.run_text(run), &agent, member, cx);
             let mut row = h_flex()
                 .gap_2()
                 .text_sm()
                 .child(run_icon(run.state, cx))
-                .child(div().min_w_0().child(self.run_text(run)))
+                .child(div().min_w_0().child(text))
                 .child(div().flex_none().text_xs().text_color(muted).child(format!("{} ago", age(run.started_at, now))))
                 .children(run.sandbox.then(|| sandbox_mark(cx)))
                 .child(div().flex_1());
@@ -522,6 +528,27 @@ impl KartaroApp {
         }
         Some(v_flex().gap_2().child(section_label("Workflow", cx)).child(list).into_any_element())
     }
+}
+
+/// `text`, where the name `agent` of a member opens the page of the member.
+pub(super) fn member_text(
+    id: impl Into<gpui::ElementId>,
+    text: String,
+    agent: &str,
+    member: Option<i64>,
+    cx: &mut Context<KartaroApp>,
+) -> AnyElement {
+    let place = member.and_then(|m| Some((m, text.find(agent)?)));
+    let Some((member, start)) = place else { return div().child(text).into_any_element() };
+    let range = start..start + agent.len();
+    let style = gpui::HighlightStyle { color: Some(cx.theme().primary), ..Default::default() };
+    let styled = gpui::StyledText::new(text).with_highlights([(range.clone(), style)]);
+    let app = cx.entity().downgrade();
+    gpui::InteractiveText::new(id, styled)
+        .on_click(vec![range], move |_, window, cx| {
+            let _ = app.update(cx, |this, cx| this.open_member(member, window, cx));
+        })
+        .into_any_element()
 }
 
 /// The mark of a run whose agent started in the sandbox.

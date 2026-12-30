@@ -98,6 +98,8 @@ mod service_storage;
 mod service_team;
 #[path = "service_team_memory.rs"]
 mod service_team_memory;
+#[path = "service_team_work.rs"]
+mod service_team_work;
 #[path = "service_timeline.rs"]
 mod service_timeline;
 #[path = "service_workflow.rs"]
@@ -135,6 +137,7 @@ pub use service_team::{
 };
 use service_team::{check_member, choice_text, without_archived};
 pub use service_team_memory::{MemberNote, NoteAction, NoteChange};
+pub use service_team_work::{MemberWork, MemberWorks, WorkOwner};
 pub(crate) use service_workflow::limit_text;
 pub(crate) use service_workflow::{SHOWN_RUN_SQL, run_number_line};
 

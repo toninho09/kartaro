@@ -366,7 +366,7 @@ impl KartaroApp {
             away: Default::default(),
             merge_queue: Vec::new(),
             memory_form: memory::MemoryForm::new(window, cx),
-            team_form: settings::TeamForm::new(window, cx),
+            team: team::TeamView::new(window, cx),
             sandbox_form: settings::SandboxForm::new(window, cx),
             plans: Vec::new(),
             plan_revisions: None,
@@ -634,27 +634,21 @@ impl KartaroApp {
                         };
                     }
                 }
-                "team" | "team-new" | "team-archive" | "team-memory" | "team-memory-empty" | "team-history" => {
-                    if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
-                        this.open_project_settings(&key, window, cx);
-                        this.settings_page = settings::SettingsPage::Team;
-                        if target == "team-new" {
-                            this.edit_member(None, window, cx);
+                "team" | "team-member" | "team-new" | "team-archive" | "team-memory-empty" | "team-history" => {
+                    // The first member has notes, the second one has none.
+                    let key = this.project().map(|p| p.key.clone());
+                    let team = key.and_then(|key| this.svc.team(&key).ok()).unwrap_or_default();
+                    let member = team.get(usize::from(target == "team-memory-empty")).map(|m| m.id);
+                    this.show_team(member.filter(|_| !["team", "team-new"].contains(&target.as_str())), window, cx);
+                    match target.as_str() {
+                        "team-new" => this.edit_member(None, window, cx),
+                        "team-history" => this.show_member_history(),
+                        "team-archive" => {
+                            if let Some(id) = member {
+                                this.ask_archive_member(id, window, cx);
+                            }
                         }
-                        let first = this.svc.team(&key).ok().and_then(|team| team.first().map(|m| m.id));
-                        if let Some(id) = first.filter(|_| target == "team-archive") {
-                            this.ask_archive_member(id, window, cx);
-                        }
-                        // The first member has notes, the second one has none.
-                        let team = this.svc.team(&key).unwrap_or_default();
-                        let member = team.get(usize::from(target == "team-memory-empty")).map(|m| m.id);
-                        let memory = ["team-memory", "team-memory-empty", "team-history"].contains(&target.as_str());
-                        if let Some(id) = member.filter(|_| memory) {
-                            this.open_member_memory(id, window, cx);
-                        }
-                        if target == "team-history" {
-                            this.show_member_history();
-                        }
+                        _ => {}
                     }
                 }
                 "plan" => {

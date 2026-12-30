@@ -4,7 +4,7 @@ Index: [agents.md](../agents.md).
 
 ## Plan with an agent: progress
 
-- **Page "Plans"** (`list.rs`, P-38): the sidebar of a project has "Board", "Plans", "Conversations", "Schedules" and "Costs" (G-159).
+- **Page "Plans"** (`list.rs`, P-38): the sidebar of a project has "Board", "Plans", "Conversations", "Team", "Schedules" and "Costs" (G-159).
   The list has the drafts, the plans in progress and the finished plans.
   Each row, also of a draft or a failed plan, shows the number of the plan (`#14`) before the goal.
   It is the number that the agents use.

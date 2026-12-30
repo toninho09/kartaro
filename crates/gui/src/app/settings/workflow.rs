@@ -518,7 +518,7 @@ impl KartaroApp {
     }
 
     /// The agent of a stage: its profile, or the name of the CLI.
-    pub(super) fn choice_label(&self, choice: &AgentChoice) -> String {
+    pub(in crate::app) fn choice_label(&self, choice: &AgentChoice) -> String {
         if choice.member.is_some() {
             return self.agent_name(&choice.agent, choice.member);
         }

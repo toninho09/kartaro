@@ -73,7 +73,7 @@ pub(super) struct Row {
     pub(super) icon: AnyElement,
     pub(super) agent: String,
     /// The member of the team and the name of its CLI. With it, the row shows them in place of `agent`.
-    pub(super) member: Option<(String, String)>,
+    pub(super) member: Option<super::members::MemberLabel>,
     pub(super) reference: Option<String>,
     pub(super) title: String,
     pub(super) project: String,
@@ -655,10 +655,14 @@ pub(super) fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) ->
             let id = SharedString::from(format!("{}-agent", row.id));
             match row.member {
                 // The name of the member first, then the CLI as a smaller text.
-                Some((name, cli)) => d.child(
+                Some(super::members::MemberLabel { id: member, name, cli }) => d.child(
                     v_flex()
+                        .id(SharedString::from(format!("{}-member", row.id)))
                         .w_full()
                         .min_w_0()
+                        .cursor_pointer()
+                        .hover(|d| d.opacity(0.7))
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_member(member, window, cx)))
                         .child(owner_chip(&name, id, cx))
                         .child(div().truncate().text_xs().text_color(muted).child(cli)),
                 ),

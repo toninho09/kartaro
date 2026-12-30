@@ -171,6 +171,8 @@ pub(super) enum PendingDiscard {
     OpenTask(String),
     /// Close the dialog, then open the plan of a card: the plan and the project of the card.
     Plan(i64, i64),
+    /// Close the dialog, then open the page of a member of the team.
+    Member(i64),
     /// Open the merge dialog of the reference (P-34).
     Merge(String),
     /// Open the revert dialog of the reference (P-77).
@@ -466,6 +468,11 @@ impl KartaroApp {
                 window.close_dialog(cx);
                 self.clear_dialog_state();
                 self.open_plan_of_card(id, project_id, window, cx);
+            }
+            PendingDiscard::Member(id) => {
+                window.close_dialog(cx);
+                self.clear_dialog_state();
+                self.open_member(id, window, cx);
             }
             PendingDiscard::Merge(reference) => {
                 self.clear_dialog_state();
@@ -773,7 +780,6 @@ impl KartaroApp {
         self.refresh_command_inputs(window, cx);
         self.refresh_workflow_inputs(window, cx);
         self.refresh_memory_inputs(window, cx);
-        self.refresh_team_inputs();
         self.refresh_server_inputs(window, cx);
         self.refresh_sandbox(window, cx);
         if let Some(name) = self.edited_project().map(|p| p.name.clone()) {

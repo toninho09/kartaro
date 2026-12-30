@@ -17,11 +17,11 @@ const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.
      (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL), s.branch \
      FROM agent_sessions s";
 
-const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
+pub(super) const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
      COALESCE(SUM(s.cache_read), 0), COALESCE(SUM(s.cache_write), 0), SUM(s.cost), \
      COUNT(*), COUNT(s.input), COUNT(s.cost)";
 
-fn spent_row(r: &Row) -> rusqlite::Result<Spent> {
+pub(super) fn spent_row(r: &Row) -> rusqlite::Result<Spent> {
     Ok(Spent {
         secs: r.get(0)?,
         input: r.get(1)?,
@@ -478,16 +478,33 @@ impl Service {
         since: Option<i64>,
         tag: Option<&str>,
     ) -> Result<Vec<AgentQuality>, Error> {
+        let all = self.quality_by(key, since, tag, ["{run}.agent", "{run}.model"])?;
+        let named = |((agent, model), q)| AgentQuality { agent, model, ..q };
+        let mut list: Vec<_> = all.into_iter().map(named).collect();
+        list.sort_by_key(|q| std::cmp::Reverse((q.approved, q.cards)));
+        Ok(list)
+    }
+
+    /// The quality of each worker. `worker` has the two SQL texts that identify the worker of the run `{run}`.
+    pub(super) fn quality_by(
+        &self,
+        key: &str,
+        since: Option<i64>,
+        tag: Option<&str>,
+        worker: [&str; 2],
+    ) -> Result<BTreeMap<(String, String), AgentQuality>, Error> {
         let project = find_project(&self.conn, key)?;
+        let columns = |run: &str| worker.join(", ").replace("{run}", run);
+        let (user, author) = (columns("r"), columns("w"));
         let mut used = self.conn.prepare_cached(&format!(
-            "SELECT {SPENT_COLUMNS}, r.agent, r.model, MAX(r.rule = 'review'), \
+            "SELECT {SPENT_COLUMNS}, {user}, MAX(r.rule = 'review'), \
                COALESCE(SUM(s.work_secs) FILTER (WHERE s.work_secs > 0 AND s.cost IS NOT NULL), 0), \
                COALESCE(SUM(s.cost) FILTER (WHERE s.work_secs > 0), 0.0) \
-             FROM agent_sessions s JOIN runs r ON r.id = s.run_id WHERE r.task_id = ?1 GROUP BY r.agent, r.model"
+             FROM agent_sessions s JOIN runs r ON r.id = s.run_id WHERE r.task_id = ?1 GROUP BY 10, 11"
         ))?;
         // `a.id` is the last approval of the card. A return for a failed check is a failed check, not a return.
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT t.id, w.agent, w.model, \
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT t.id, {author}, \
                (SELECT COUNT(*) FROM task_changes c WHERE c.task_id = t.id AND c.field = 'status' \
                 AND c.old_value = 'review' AND c.new_value = 'todo' AND c.id < a.id \
                 AND NOT EXISTS (SELECT 1 FROM task_changes k WHERE k.id = (SELECT MAX(id) FROM task_changes \
@@ -500,7 +517,7 @@ impl Service {
                AND created_at <= a.created_at) \
              WHERE t.project_id = ?1 AND a.created_at >= ?2 AND t.status IN ('done', 'archived') \
                AND (?3 IS NULL OR EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id AND g.tag = ?3))",
-        )?;
+        ))?;
         let mut rows = stmt.query(params![project.id, since.unwrap_or(0), tag])?;
         let mut all: BTreeMap<(String, String), AgentQuality> = BTreeMap::new();
         while let Some(r) = rows.next()? {
@@ -526,10 +543,7 @@ impl Service {
             q.returned += returned;
             q.failed_checks += r.get::<_, i64>(4)?;
         }
-        let named = |((agent, model), q)| AgentQuality { agent, model, ..q };
-        let mut list: Vec<_> = all.into_iter().map(named).collect();
-        list.sort_by_key(|q| std::cmp::Reverse((q.approved, q.cards)));
-        Ok(list)
+        Ok(all)
     }
 
     /// The IDs of the conversations of `agent` that have an owner already.

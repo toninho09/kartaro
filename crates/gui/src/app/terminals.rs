@@ -210,6 +210,9 @@ impl KartaroApp {
 
     /// Shows the terminal `id` in the main area and gives it the focus.
     pub(crate) fn show_terminal(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask_leave_team(move |this, window, cx| this.show_terminal(id, window, cx), window, cx) {
+            return;
+        }
         self.show_home(id, cx);
         if let Some(talk) = self.talk(id, cx) {
             return self.show_talk(&talk, window, cx);
@@ -235,6 +238,7 @@ impl KartaroApp {
         self.plans_view = None;
         self.leave_schedules();
         self.leave_costs();
+        self.leave_team();
         self.leave_chats();
         self.close_plan_page(cx);
         self.sync_terminal_visible(cx);

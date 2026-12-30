@@ -16,7 +16,7 @@ use crate::theme;
 use crate::theme::px;
 
 /// The time ranges: the label and the number of days. `None`: all the time.
-const RANGES: [(&str, Option<i64>); 3] = [("7 days", Some(7)), ("30 days", Some(30)), ("All", None)];
+pub(super) const RANGES: [(&str, Option<i64>); 3] = [("7 days", Some(7)), ("30 days", Some(30)), ("All", None)];
 
 pub(super) struct CostsView {
     /// The project whose tab is open.
@@ -86,6 +86,7 @@ impl KartaroApp {
         self.plans_view = None;
         self.leave_schedules();
         self.leave_chats();
+        self.leave_team();
         self.costs.open = Some(project);
         self.costs.tag.clear();
         // The board and its selection are not on the screen.
@@ -418,7 +419,7 @@ fn facts(spent: &Spent) -> String {
     facts.into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
-fn cost_row(label: String, spent: &Spent, cx: &gpui::App) -> gpui::Div {
+pub(super) fn cost_row(label: String, spent: &Spent, cx: &gpui::App) -> gpui::Div {
     h_flex()
         .gap_3()
         .px_3()
@@ -433,7 +434,7 @@ fn cost_row(label: String, spent: &Spent, cx: &gpui::App) -> gpui::Div {
         .child(div().flex_none().text_sm().children(spent.cost_text()))
 }
 
-fn clickable(row: gpui::Stateful<gpui::Div>, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
+pub(super) fn clickable(row: gpui::Stateful<gpui::Div>, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
     let hover = cx.theme().muted;
     row.cursor_pointer().hover(move |d| d.bg(hover))
 }

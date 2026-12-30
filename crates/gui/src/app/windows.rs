@@ -266,7 +266,10 @@ impl KartaroApp {
 
     /// `true` when this window has a text that goes away with it.
     fn has_unsaved_text(&self, cx: &App) -> bool {
-        self.has_unsaved_changes(cx) || self.memory_has_changes(cx) || self.has_message_text(cx)
+        self.has_unsaved_changes(cx)
+            || self.memory_has_changes(cx)
+            || self.team_has_changes(cx)
+            || self.has_message_text(cx)
     }
 
     /// `true` when a board window has a text that is not saved.

@@ -17,6 +17,13 @@ use super::{KartaroApp, tooltip_text};
 use crate::theme;
 use crate::theme::px;
 
+/// The member of a work and the name of the CLI that works.
+pub(super) struct MemberLabel {
+    pub(super) id: i64,
+    pub(super) name: String,
+    pub(super) cli: String,
+}
+
 /// A short warning with its icon.
 pub(super) fn warning_line(text: String) -> Div {
     h_flex()
@@ -109,10 +116,10 @@ impl KartaroApp {
     }
 
     /// The name of the member and the name of the CLI that works, for a place that shows them apart.
-    pub(super) fn member_label(&self, bin: &str, member: Option<i64>) -> Option<(String, String)> {
+    pub(super) fn member_label(&self, bin: &str, member: Option<i64>) -> Option<MemberLabel> {
         let member = self.member_of(member?)?;
         let bin = if bin.is_empty() { &member.choice.agent } else { bin };
-        Some((member.name.clone(), self.agent_label(bin)))
+        Some(MemberLabel { id: member.id, name: member.name.clone(), cli: self.agent_label(bin) })
     }
 
     /// The mark of the member of a card: the member of its run, else the member of the card. The tooltip has
@@ -123,7 +130,7 @@ impl KartaroApp {
             Some(run) => (run.choice.agent.as_str(), run.choice.member),
             None => ("", t.agent.as_ref().and_then(|choice| choice.member)),
         };
-        let (name, cli) = self.member_label(bin, member)?;
+        let MemberLabel { name, cli, .. } = self.member_label(bin, member)?;
         let tooltip = format!("{name} · {cli}");
         let chip = pill(name.into(), cx.theme().muted_foreground, cx).max_w(px(96.));
         let id = SharedString::from(format!("card-member-{base}"));

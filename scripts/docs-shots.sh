@@ -75,6 +75,8 @@ run_captures() {
         capture code-image --project api --open api#5@assets/icon.png
         # The team of agents on "checkout".
         capture team-board --project checkout
+        capture team --project checkout --open team
+        capture team-member --project checkout --open team-member
         capture agents --open agents
         capture workflow --open workflow
         capture plan-goal --open plan

@@ -171,9 +171,11 @@ impl KartaroApp {
             .text_sm()
             .child(Icon::new(Lucide::Clock).xsmall().text_color(accent))
             .child(div().flex_1().min_w_0().truncate().child(text))
-            .child(Button::new("away-show").label("Show").ghost().xsmall().on_click(cx.listener(|this, _, _, cx| {
-                this.open_all_projects(cx);
-            })))
+            .child(Button::new("away-show").label("Show").ghost().xsmall().on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.leave_team_then(|this, _, cx| this.open_all_projects(cx), window, cx);
+                },
+            )))
             .child(dismiss_button("away-line-dismiss", cx));
         Some(line.into_any_element())
     }

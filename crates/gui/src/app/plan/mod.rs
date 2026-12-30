@@ -433,11 +433,14 @@ impl KartaroApp {
                     )
                     .child(Button::new(("plan-change-open", id as u64)).label("Open").primary().small().on_click(
                         cx.listener(move |this, _, window, cx| {
-                            if let Some(project) = this.projects.iter().find(|p| p.key == open_key) {
-                                let project_id = project.id;
-                                this.open_project(project_id, window, cx);
-                            }
-                            this.show_plans(Some(id), cx);
+                            let project = this.projects.iter().find(|p| p.key == open_key).map(|p| p.id);
+                            let open = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                                if let Some(project) = project {
+                                    this.open_project(project, window, cx);
+                                }
+                                this.show_plans(Some(id), cx);
+                            };
+                            this.leave_team_then(open, window, cx);
                         }),
                     ))
                     .into_any_element(),

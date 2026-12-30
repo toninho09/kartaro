@@ -251,6 +251,7 @@ impl KartaroApp {
         self.reload_schedules();
         self.check_alerts();
         self.reload_costs();
+        self.reload_team();
         self.reload_away();
         self.reload_pending_notes();
         // The menu needs only the first cards. A counter needs no row.

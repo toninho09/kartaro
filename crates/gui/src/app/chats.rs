@@ -90,6 +90,9 @@ impl KartaroApp {
 
     /// Shows the page with the conversation `shown`, or with the fields of a new one.
     pub(super) fn show_chats(&mut self, shown: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask_leave_team(move |this, window, cx| this.show_chats(shown, window, cx), window, cx) {
+            return;
+        }
         let Some((project, key)) = self.project().map(|p| (p.id, p.key.clone())) else { return };
         self.hide_terminal(cx);
         self.show_own_board(cx);

@@ -27,7 +27,7 @@ impl KartaroApp {
         let views = self.render_view_items(cx);
         let terminals = self.render_terminal_items(cx);
         let new_terminal = plain_item("terminal-new", IconName::Plus.into(), "New terminal", cx)
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.new_terminal(window, cx)));
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.run_cmd(Cmd::NewTerminal, window, cx)));
         let project_settings = self.project().map(|_| {
             plain_item("project-settings", IconName::Settings.into(), "Project settings", cx).on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.run_cmd(Cmd::ProjectSettings, window, cx)),
@@ -114,7 +114,7 @@ impl KartaroApp {
         self.scope == Some(scope) && self.terminal_open.is_none() && self.plan_page.is_none()
     }
 
-    /// The pages of the project: Board, Plans, Conversations, Schedules and Costs. "All projects" has none.
+    /// The pages of the project: Board, Plans, Conversations, Team, Schedules and Costs. "All projects" has none.
     fn render_page_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some((id, cards)) = self.project().map(|p| (p.id, p.open_tasks.max(0) as usize)) else {
             return Vec::new();
@@ -122,12 +122,12 @@ impl KartaroApp {
         let shown = self.shows(Scope::Project(id));
         let (plans, schedules, costs) =
             (shown && self.plans_open(), shown && self.schedules_open(), shown && self.costs_open());
-        let chats = shown && self.chats_open();
+        let (chats, team) = (shown && self.chats_open(), shown && self.team_open());
         let plan_page = self.plan_page.is_some() && self.terminal_open.is_none();
-        let board = shown && !plans && !schedules && !costs && !chats;
+        let board = shown && !plans && !schedules && !costs && !chats && !team;
         let muted = cx.theme().muted_foreground;
         let count = |n: usize| (n > 0).then_some((n, muted));
-        let rows: [PageRow; 5] = [
+        let rows: [PageRow; 6] = [
             ("page-board", "Board", Lucide::Kanban.into(), count(cards), board, Cmd::Project(id)),
             (
                 "page-plans",
@@ -138,6 +138,7 @@ impl KartaroApp {
                 Cmd::Plans,
             ),
             ("page-chats", "Conversations", Lucide::MessageSquare.into(), None, chats, Cmd::Chats),
+            ("page-team", "Team", Lucide::Users.into(), None, team, Cmd::Team),
             (
                 "page-schedules",
                 "Schedules",

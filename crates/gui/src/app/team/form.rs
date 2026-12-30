@@ -1,31 +1,25 @@
-//! The page Team of a project (P-136): the members, the form of a member and the archived members.
-//! `team_memory.rs` has the memory of a member.
-//! Doc: docs/gui/settings/project.md
+//! The form of a member (P-136) and its archive.
+//! Doc: docs/gui/agents/team.md
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Entity, FontWeight, SharedString, Window, div};
+use gpui::{AnyElement, Context, Entity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
-use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
+use gpui_component::{Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::journal::OrLog;
-use kartaro_core::{Actor, AgentChoice, Member, MemberDraft, MemberUses, RuleKind};
+use kartaro_core::{Actor, AgentChoice, MemberDraft, MemberUses, RuleKind};
 
-use super::team_memory::MemberMemory;
-use super::{hint, page, rows, setting_block, settings_group};
+use crate::app::settings::{hint, setting_block, settings_group};
 use crate::app::{AgentMenu, AgentPicker, KartaroApp};
 use crate::theme;
 
 /// The uses of a kind that the dialog "Archive" names. It counts the other ones.
 const USES_SHOWN: usize = 8;
 
-pub(in crate::app) struct TeamForm {
-    /// The members of the project of the settings.
-    members: Vec<Member>,
-    archived: Vec<Member>,
-    show_archived: bool,
+pub(super) struct MemberForm {
     /// The open form: `Some(None)` is a new member.
-    editing: Option<Option<i64>>,
+    pub(super) editing: Option<Option<i64>>,
     /// The values of the form when it opened, to find a text that is not saved.
     start: MemberDraft,
     name: Entity<InputState>,
@@ -36,18 +30,14 @@ pub(in crate::app) struct TeamForm {
     guideline: Entity<TextareaState>,
     /// The error of the last save.
     error: Option<String>,
-    pub(super) memory: MemberMemory,
 }
 
-impl TeamForm {
-    pub(in crate::app) fn new(window: &mut Window, cx: &mut Context<KartaroApp>) -> Self {
+impl MemberForm {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<KartaroApp>) -> Self {
         let input = |placeholder, window: &mut Window, cx: &mut Context<KartaroApp>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder))
         };
         Self {
-            members: Vec::new(),
-            archived: Vec::new(),
-            show_archived: false,
             editing: None,
             start: MemberDraft::default(),
             name: input("For example: Ana", window, cx),
@@ -58,13 +48,12 @@ impl TeamForm {
                 TextareaState::new(window, cx).auto_grow(4, 12).placeholder("How this member works, and what to avoid.")
             }),
             error: None,
-            memory: MemberMemory::new(window, cx),
         }
     }
 
-    /// The member `id` of the project, also an archived one.
-    pub(super) fn find(&self, id: i64) -> Option<&Member> {
-        self.members.iter().chain(&self.archived).find(|m| m.id == id)
+    /// `true` when the open form has a change that is not saved.
+    pub(super) fn has_changes(&self, cx: &gpui::App) -> bool {
+        self.editing.is_some() && self.draft(cx) != self.start
     }
 
     fn draft(&self, cx: &gpui::App) -> MemberDraft {
@@ -127,32 +116,10 @@ fn uses_text(uses: &MemberUses, routes: &[String]) -> String {
 }
 
 impl KartaroApp {
-    /// Reads the team for the page of the settings.
-    pub(in crate::app) fn reload_team(&mut self) {
-        let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
-        self.team_form.members = self.svc.team(&key).or_log("read.team").unwrap_or_default();
-        self.team_form.archived = self.svc.archived_team(&key).or_log("read.archived_team").unwrap_or_default();
-        self.reload_member_memory();
-    }
-
-    /// Closes the form when the settings open.
-    pub(in crate::app) fn refresh_team_inputs(&mut self) {
-        self.team_form.editing = None;
-        self.team_form.show_archived = false;
-        self.team_form.memory.member = None;
-    }
-
-    /// `true` when the form of a member has a change that is not saved.
-    pub(super) fn team_has_changes(&self, cx: &gpui::App) -> bool {
-        let form = &self.team_form;
-        let changed = form.editing.is_some() && form.draft(cx) != form.start;
-        self.settings_open && (changed || form.memory.has_changes(cx))
-    }
-
     /// Opens the form of the member `id`, or of a new member.
     pub(in crate::app) fn edit_member(&mut self, id: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
-        let member = id.and_then(|id| self.team_form.members.iter().find(|m| m.id == id));
+        let Some(key) = self.project().map(|p| p.key.clone()) else { return };
+        let member = id.and_then(|id| self.team.members.iter().find(|m| m.id == id));
         let start = match member {
             Some(m) => MemberDraft {
                 name: m.name.clone(),
@@ -163,7 +130,7 @@ impl KartaroApp {
             },
             None => MemberDraft { choice: AgentChoice::of(self.config.default_agent()), ..Default::default() },
         };
-        let form = &mut self.team_form;
+        let form = &mut self.team.form;
         form.name.update(cx, |s, cx| {
             s.set_value(start.name.clone(), window, cx);
             s.focus(window, cx);
@@ -179,26 +146,25 @@ impl KartaroApp {
     }
 
     fn save_member(&mut self, cx: &mut Context<Self>) {
-        let Some(key) = self.edited_project().map(|p| p.key.clone()) else { return };
-        let Some(id) = self.team_form.editing else { return };
-        let draft = self.team_form.draft(cx);
+        let Some(key) = self.project().map(|p| p.key.clone()) else { return };
+        let Some(id) = self.team.form.editing else { return };
+        let draft = self.team.form.draft(cx);
         let saved = self.try_write(cx, |svc| match id {
             Some(id) => svc.update_member(&Actor::Human, id, draft),
             None => svc.create_member(&Actor::Human, &key, draft).map(drop),
         });
         match saved {
             Ok(()) => {
-                self.team_form.editing = None;
-                self.reload_team();
+                self.team.form.editing = None;
             }
-            Err(e) => self.team_form.error = Some(e.to_string()),
+            Err(e) => self.team.form.error = Some(e.to_string()),
         }
         cx.notify();
     }
 
     /// Shows the uses of the member and archives it when the user confirms.
     pub(in crate::app) fn ask_archive_member(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(member) = self.team_form.members.iter().find(|m| m.id == id) else { return };
+        let Some(member) = self.team.members.iter().find(|m| m.id == id) else { return };
         let (heading, key) = (format!("Archive {}?", member.name), member.project.clone());
         let uses = match self.svc.member_uses(id) {
             Ok(uses) => uses,
@@ -218,13 +184,12 @@ impl KartaroApp {
             .collect();
         let run = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.write(cx, |svc| svc.archive_member(&Actor::Human, id));
-            this.reload_team();
-            this.reload_workflow();
+            cx.notify();
         };
         self.ask_delete(heading, uses_text(&uses, &routes), "Archive", run, window, cx);
     }
 
-    fn member_agent_text(&self, choice: &AgentChoice) -> String {
+    pub(super) fn member_agent_text(&self, choice: &AgentChoice) -> String {
         let or = |value: &str, default: &str| if value.is_empty() { default.to_string() } else { value.to_string() };
         let model = or(&choice.model, "default model");
         let effort = match choice.effort.as_str() {
@@ -234,54 +199,13 @@ impl KartaroApp {
         format!("{} · {model} · {effort}", self.choice_label(choice))
     }
 
-    fn member_row(&self, m: &Member, cx: &mut Context<Self>) -> AnyElement {
-        let (id, key) = (m.id, m.id as u64);
-        let muted = cx.theme().muted_foreground;
-        let line = |text: String| div().text_xs().text_color(muted).child(text);
-        let memory = Button::new(("member-memory", key)).label("Memory").ghost().small();
-        let memory = memory.on_click(cx.listener(move |this, _, w, cx| this.open_member_memory(id, w, cx)));
-        let buttons = if m.archived_at.is_some() {
-            let restore = Button::new(("member-restore", key)).label("Restore").ghost().small();
-            h_flex().gap_1().child(memory).child(restore.on_click(cx.listener(move |this, _, _, cx| {
-                this.write(cx, |svc| svc.restore_member(&Actor::Human, id));
-                this.reload_team();
-            })))
-        } else {
-            let archive = Button::new(("member-archive", key)).label("Archive").ghost().small();
-            let edit = Button::new(("member-edit", key)).label("Edit").ghost().small();
-            h_flex()
-                .gap_1()
-                .child(memory)
-                .child(archive.on_click(cx.listener(move |this, _, w, cx| this.ask_archive_member(id, w, cx))))
-                .child(edit.on_click(cx.listener(move |this, _, w, cx| this.edit_member(Some(id), w, cx))))
-        };
-        h_flex()
-            .py_2()
-            .gap_3()
-            .items_start()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_0p5()
-                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(SharedString::from(m.name.clone())))
-                    .when(!m.use_for.is_empty(), |d| d.child(div().text_sm().child(m.use_for.clone())))
-                    .child(line(self.member_agent_text(&m.choice)))
-                    .when(!m.reserve.agent.is_empty(), |d| {
-                        d.child(line(format!("Reserve: {}", self.member_agent_text(&m.reserve))))
-                    }),
-            )
-            .child(buttons.flex_none())
-            .into_any_element()
-    }
-
-    fn member_form(&self, new: bool, cx: &mut Context<Self>) -> AnyElement {
-        let form = &self.team_form;
+    pub(super) fn member_form(&self, new: bool, cx: &mut Context<Self>) -> AnyElement {
+        let form = &self.team.form;
         let save = Button::new("member-save").label(if new { "Create" } else { "Save" }).primary().small();
         let save = save.on_click(cx.listener(|this, _, _, cx| this.save_member(cx)));
         let cancel = Button::new("member-cancel").label("Cancel").ghost().small();
         let cancel = cancel.on_click(cx.listener(|this, _, _, cx| {
-            this.team_form.editing = None;
+            this.team.form.editing = None;
             cx.notify();
         }));
         let error = form.error.clone().map(|error| {
@@ -321,45 +245,5 @@ impl KartaroApp {
             .child(h_flex().py_2().gap_2().child(save).child(cancel));
         let title = if new { "New member" } else { "Edit member" };
         settings_group(Icon::new(Lucide::Users), title, fields, cx)
-    }
-
-    pub(super) fn render_team_page(&self, cx: &mut Context<Self>) -> AnyElement {
-        let form = &self.team_form;
-        if let Some(id) = form.editing {
-            return page([self.member_form(id.is_none(), cx)]);
-        }
-        if let Some(id) = form.memory.member.filter(|id| form.find(*id).is_some()) {
-            return self.render_member_memory(id, cx);
-        }
-        let new = Button::new("member-new").label("New member").icon(IconName::Plus).outline().small();
-        let new = h_flex().py_2().child(new.on_click(cx.listener(|this, _, w, cx| this.edit_member(None, w, cx))));
-        let mut items: Vec<AnyElement> = form.members.iter().map(|m| self.member_row(m, cx)).collect();
-        if items.is_empty() {
-            items.push(hint(
-                "A team is optional. A member is an agent with a name, a guideline and a memory of its own, for \
-                 this project only. Without a team, the project works with the agents as before.",
-                cx,
-            ));
-        }
-        items.push(new.into_any_element());
-        let mut groups = vec![settings_group(Icon::new(Lucide::Users), "Members", rows(items, cx), cx)];
-        if !form.archived.is_empty() {
-            let open = form.show_archived;
-            let toggle = Button::new("member-archived")
-                .label(format!("Archived ({})", form.archived.len()))
-                .icon(if open { IconName::ChevronDown } else { IconName::ChevronRight })
-                .ghost()
-                .small()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.team_form.show_archived = !this.team_form.show_archived;
-                    cx.notify();
-                }));
-            let mut archived = vec![h_flex().py_1().child(toggle).into_any_element()];
-            if open {
-                archived.extend(form.archived.iter().map(|m| self.member_row(m, cx)));
-            }
-            groups.push(rows(archived, cx));
-        }
-        page(groups)
     }
 }

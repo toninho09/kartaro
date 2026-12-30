@@ -143,6 +143,7 @@ impl KartaroApp {
                 (Lucide::MessageSquare.into(), accent, "Conversations".into())
             }
             Some(Scope::Project(_)) if self.costs_open() => (Lucide::Coins.into(), accent, "Costs".into()),
+            Some(Scope::Project(_)) if self.team_open() => (Lucide::Users.into(), accent, "Team".into()),
             Some(Scope::Project(_)) => (Lucide::Kanban.into(), accent, "Board".into()),
             Some(Scope::Inbox) => (IconName::Inbox.into(), theme::question_color(), "Waiting for me".into()),
             Some(Scope::Review) => (IconName::Eye.into(), theme::status_color(Status::Review, cx), "To review".into()),
@@ -157,7 +158,7 @@ impl KartaroApp {
         };
         let mark = view_mark(icon, color);
         let (plans, schedules, costs) = (self.plans_open(), self.schedules_open(), self.costs_open());
-        let chats = self.chats_open();
+        let (chats, team) = (self.chats_open(), self.team_open());
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
         let query = self.search.read(cx).value().to_string();
@@ -211,6 +212,7 @@ impl KartaroApp {
                     && !schedules
                     && !costs
                     && !chats
+                    && !team
                     && !matches!(self.scope, Some(Scope::Agents | Scope::Guide)),
                 |d| {
                     d.child(
