@@ -279,6 +279,7 @@ fn request(dir: &Path, repo: &Path, folder: Option<PathBuf>, command: &str) -> m
         sandbox: None,
         passed: None,
         force: false,
+        again: false,
     }
 }
 
@@ -1490,5 +1491,98 @@ fn an_approval_new_code_and_a_merge_stop_the_check() {
     assert_eq!((task.status, task.checked, task.check), (Status::Done, false, None));
     assert!(start.elapsed() < std::time::Duration::from_secs(25), "the checks did not stop");
     assert_eq!(merge::current_branch(&folder).as_deref(), Some("kartaro/api-1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The command is slow only the first time that it runs. The marker is outside the worktree.
+fn slow_once(dir: &Path, name: &str) -> String {
+    let ran = dir.join(name);
+    format!("test -f '{}' || {{ touch '{}'; sleep 30; }}", ran.display(), ran.display())
+}
+
+#[test]
+fn a_check_that_passes_the_time_limit_runs_one_more_time() {
+    let (dir, repo) = repo("later-again");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(&Actor::Human, "api", &slow_once(&dir, "ran"), 1).unwrap();
+    all_rules(&mut s);
+    send(&mut s, &folder, "one");
+    s.settle_runs(|_| false).unwrap();
+    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    let task = s.task("api#1").unwrap();
+    assert_eq!((task.status, task.checked, task.check), (Status::Review, true, None));
+    assert_eq!(candidate(&s).blocked, None);
+    assert!(s.task_detail("api#1").unwrap().comment_list.is_empty());
+    assert_eq!(merge::current_branch(&folder).as_deref(), Some("kartaro/api-1"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn two_time_limits_return_the_card_one_time() {
+    let (dir, repo) = repo("later-twice");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(&Actor::Human, "api", "sleep 30", 1).unwrap();
+    all_rules(&mut s);
+    for n in 1..=3 {
+        send(&mut s, &folder, &format!("t{n}"));
+        s.settle_runs(|_| false).unwrap();
+        dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+        let d = s.task_detail("api#1").unwrap();
+        assert_eq!(d.task.status, Status::Todo);
+        assert!(matches!(&d.task.check, Some(RoundCheck::Failed(text)) if text.starts_with("check timed out after")));
+        assert_eq!(d.comment_list.len(), n);
+        let body = &d.comment_list.last().unwrap().body;
+        assert!(body.contains("passed the time limit two times"), "{body}");
+        // The two runs are one failure in the work log and for the count.
+        assert!(d.logs.iter().filter(|l| l.body.starts_with("check timed out after")).count() == n);
+        // Only the third failure stops the card: the two runs are one failure.
+        let stopped = "check failed 3 times; move the card to start again";
+        let blocked = candidate(&s).blocked;
+        assert_eq!(blocked.as_deref() == Some(stopped), n == 3, "{n}: {blocked:?}");
+        // The rule `changes` starts the author again, then the author sends the card a new time.
+        let mut tick = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+        tick.tick(&mut s, &config::Config::default());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_result_of_the_second_run_counts() {
+    let (dir, repo) = repo("later-second");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    let ran = dir.join("ran");
+    let command = format!(
+        "if test -f '{}'; then echo broken; exit 3; else touch '{}'; sleep 30; fi",
+        ran.display(),
+        ran.display()
+    );
+    s.set_check(&Actor::Human, "api", &command, 1).unwrap();
+    all_rules(&mut s);
+    send(&mut s, &folder, "one");
+    s.settle_runs(|_| false).unwrap();
+    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    let d = s.task_detail("api#1").unwrap();
+    assert_eq!(d.task.status, Status::Todo);
+    assert!(matches!(&d.task.check, Some(RoundCheck::Failed(text)) if text.starts_with("check failed (exit 3, ")));
+    assert_eq!(d.comment_list.len(), 1);
+    let body = &d.comment_list[0].body;
+    assert!(body.contains("broken") && !body.contains("two times"), "{body}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_check_that_fails_does_not_run_again() {
+    let (dir, repo) = repo("later-once");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    let ran = dir.join("ran");
+    s.set_check(&Actor::Human, "api", &format!("echo x >> '{}'; echo broken; exit 3", ran.display()), 1).unwrap();
+    all_rules(&mut s);
+    send(&mut s, &folder, "one");
+    s.settle_runs(|_| false).unwrap();
+    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    let d = s.task_detail("api#1").unwrap();
+    assert_eq!(d.task.status, Status::Todo);
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "x\n");
+    assert!(d.comment_list[0].body.contains("broken"));
     let _ = std::fs::remove_dir_all(&dir);
 }

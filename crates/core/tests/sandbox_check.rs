@@ -99,6 +99,7 @@ fn the_commands_of_a_project_run_in_its_sandbox() {
         sandbox: Some(sandbox.clone()),
         passed: None,
         force: false,
+        again: false,
     };
     let outcome = merge_check::only_check(&request(&format!("{command}; false")), &|| false).unwrap().unwrap();
     assert!(!outcome.passed && outcome.tail.is_empty(), "{outcome:?}");
