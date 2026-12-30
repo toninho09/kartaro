@@ -122,9 +122,11 @@ ask_human { id: "checkout#31", timeout_s: 120, questions: [
 update_task { id: "checkout#31", status: "review", comment: "Done. `cargo test` passes.", code: { commits: ["93ba57c"] } }
 → checkout#31 [review] P1 Add a retry to the Stripe webhook sender  tags:infra,payments  owner:codex  comments:2
 
-  (the check command of the project fails:)
-→ error: check failed (exit 101, 0 s):
-  … the end of the output of the check command
+  (the check commands of the project fail:)
+→ error: check failed
+  ✓ make fmt-check: passed (2 s)
+  ✗ make test: failed (exit 101, 12 s)
+  … the last 40 lines of the output of make test
 
 list_tasks { query: "status:review", project: "checkout" }
 → checkout#13 [review] P1 Fix the race in the cart merge  tags:bug,cart  owner:claude-code  comments:5

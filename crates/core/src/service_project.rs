@@ -413,7 +413,7 @@ impl Service {
         })
     }
 
-    /// Adds the report of a failed check or setup to the work log of the task (P-29, P-64).
+    /// Adds the report of a check or setup to the work log of the task (P-29, P-64, P-c161).
     pub fn record_check_failure(
         &mut self,
         actor: &Actor,

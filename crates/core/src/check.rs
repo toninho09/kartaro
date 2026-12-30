@@ -100,6 +100,9 @@ pub struct CommandResult {
     pub secs: u32,
 }
 
+/// The longest command in the text of a check run, in characters.
+const COMMAND_CHARS: usize = 120;
+
 /// The result of one run of the check command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckOutcome {
@@ -136,7 +139,7 @@ impl CheckOutcome {
         }
     }
 
-    /// The summary and the tail, for the work log and the reply to the agent.
+    /// The summary and the tail, for the setup command.
     pub fn report(&self) -> String {
         let mut text =
             if self.tail.is_empty() { self.summary() } else { format!("{}:\n{}", self.summary(), self.tail) };
@@ -144,6 +147,69 @@ impl CheckOutcome {
             text.push_str(TWICE);
         }
         text
+    }
+}
+
+/// The text of a check run for the work log, the reply to the agent and the comment (P-c161).
+/// The text has at most `max` bytes. The command lines stay complete. A cut starts at the output.
+pub fn log_text(outcome: &CheckOutcome, max: usize) -> String {
+    let mut head = String::from(if outcome.passed { "check passed" } else { "check failed" });
+    for result in &outcome.commands {
+        head.push('\n');
+        head.push_str(&command_line(result));
+    }
+    if outcome.passed {
+        return head;
+    }
+    let output = output_text(outcome);
+    if output.is_empty() {
+        return head;
+    }
+    let full_room = max.saturating_sub(head.len() + 1);
+    if output.len() <= full_room {
+        return format!("{head}\n{output}");
+    }
+    let room = full_room.saturating_sub('…'.len_utf8());
+    if room == 0 {
+        return head;
+    }
+    let mut start = output.len() - room;
+    while start < output.len() && !output.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("{head}\n…{}", &output[start..])
+}
+
+/// One line for a command in the text of a check run.
+fn command_line(result: &CommandResult) -> String {
+    let command = one_line(&result.command);
+    match result.state {
+        CommandState::Passed => format!("✓ {command}: passed ({} s)", result.secs),
+        CommandState::Failed(code) => format!("✗ {command}: failed (exit {code}, {} s)", result.secs),
+        CommandState::TimedOut => format!("✗ {command}: timed out after {} s", result.secs),
+        CommandState::CouldNotStart | CommandState::Signal => format!("✗ {command}: cannot run"),
+        CommandState::NotRun => format!("– {command}: not run"),
+    }
+}
+
+/// The first line of a command, with at most `COMMAND_CHARS` characters.
+fn one_line(command: &str) -> String {
+    let first = command.lines().next().unwrap_or_default().trim();
+    if first.chars().count() <= COMMAND_CHARS {
+        return first.into();
+    }
+    let start: String = first.chars().take(COMMAND_CHARS - 1).collect();
+    format!("{}…", start.trim_end())
+}
+
+/// The output of a failed check, with the note of two time limits.
+fn output_text(outcome: &CheckOutcome) -> String {
+    let twice = if outcome.timed_out_again { TWICE.trim_start_matches('\n') } else { "" };
+    match (outcome.tail.is_empty(), twice.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => outcome.tail.clone(),
+        (true, false) => twice.into(),
+        (false, false) => format!("{}\n\n{twice}", outcome.tail),
     }
 }
 
@@ -466,6 +532,94 @@ mod tests {
         });
         assert!(start.elapsed() < Duration::from_secs(5));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn outcome(passed: bool, tail: &str, commands: Vec<CommandResult>) -> CheckOutcome {
+        CheckOutcome {
+            name: "check",
+            passed,
+            exit: passed.then_some(0).or(Some(2)),
+            timed_out: false,
+            timed_out_again: false,
+            secs: commands.iter().map(|c| c.secs).sum(),
+            tail: tail.into(),
+            commands,
+        }
+    }
+
+    fn result(command: &str, state: CommandState, secs: u32) -> CommandResult {
+        CommandResult { command: command.into(), state, secs }
+    }
+
+    #[test]
+    fn the_text_of_a_passed_run_has_all_commands() {
+        let out = outcome(
+            true,
+            "",
+            vec![result("make fmt-check", CommandState::Passed, 3), result("make test", CommandState::Passed, 41)],
+        );
+        assert_eq!(
+            log_text(&out, crate::MAX_TEXT_BYTES),
+            "check passed\n✓ make fmt-check: passed (3 s)\n✓ make test: passed (41 s)"
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_run_that_fails_at_the_second_command() {
+        let out = outcome(
+            false,
+            "boom\nerr",
+            vec![
+                result("make fmt-check", CommandState::Passed, 3),
+                result("make test", CommandState::Failed(2), 41),
+                result("make deny", CommandState::NotRun, 0),
+            ],
+        );
+        assert_eq!(
+            log_text(&out, crate::MAX_TEXT_BYTES),
+            "check failed\n✓ make fmt-check: passed (3 s)\n✗ make test: failed (exit 2, 41 s)\n\
+             – make deny: not run\nboom\nerr"
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_time_limit_and_a_command_that_cannot_run() {
+        let timed = outcome(false, "", vec![result("make test", CommandState::TimedOut, 300)]);
+        assert_eq!(log_text(&timed, crate::MAX_TEXT_BYTES), "check failed\n✗ make test: timed out after 300 s");
+        for state in [CommandState::CouldNotStart, CommandState::Signal] {
+            let out = outcome(false, "", vec![result("make test", state, 0)]);
+            assert_eq!(log_text(&out, crate::MAX_TEXT_BYTES), "check failed\n✗ make test: cannot run");
+        }
+    }
+
+    #[test]
+    fn a_command_uses_one_short_line() {
+        let command = "echo one\necho two";
+        let long = "x".repeat(200);
+        let out =
+            outcome(false, "", vec![result(command, CommandState::Passed, 1), result(&long, CommandState::NotRun, 0)]);
+        let text = log_text(&out, crate::MAX_TEXT_BYTES);
+        assert_eq!(text.lines().count(), 3, "{text}");
+        assert!(text.contains("✓ echo one: passed (1 s)"), "{text}");
+        assert!(text.contains(&format!("– {}…: not run", "x".repeat(119))), "{text}");
+    }
+
+    #[test]
+    fn a_long_output_keeps_the_command_lines_and_its_end() {
+        let tail = format!("{}{}", "a".repeat(20_000), "END");
+        let out = outcome(
+            false,
+            &tail,
+            vec![
+                result("make fmt-check", CommandState::Passed, 3),
+                result("make test", CommandState::Failed(2), 41),
+                result("make deny", CommandState::NotRun, 0),
+            ],
+        );
+        let text = log_text(&out, crate::MAX_TEXT_BYTES);
+        assert!(text.len() <= crate::MAX_TEXT_BYTES, "{}", text.len());
+        assert!(text.starts_with("check failed\n✓ make fmt-check: passed (3 s)\n✗ make test: failed (exit 2, 41 s)\n– make deny: not run\n…"), "{text}");
+        assert!(text.ends_with("END"), "{text}");
     }
 
     #[test]

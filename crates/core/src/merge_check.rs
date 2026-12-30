@@ -136,9 +136,7 @@ pub fn check_comment(outcome: &CheckOutcome) -> String {
 
 /// The end of the report, in a code block.
 fn report_block(outcome: &CheckOutcome) -> String {
-    let report = outcome.report();
-    let skip = report.chars().count().saturating_sub(COMMENT_CHARS);
-    let report: String = report.chars().skip(skip).collect();
+    let report = check::log_text(outcome, COMMENT_CHARS);
     format!("````\n{report}\n````")
 }
 

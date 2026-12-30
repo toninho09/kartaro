@@ -1425,6 +1425,10 @@ fn the_check_runs_after_the_move_and_before_the_reviewer() {
     dispatch::exec_checks(&mut s, &dir, "api").unwrap();
     let task = s.task("api#1").unwrap();
     assert_eq!((task.status, task.checked, task.check), (Status::Review, true, None));
+    let d = s.task_detail("api#1").unwrap();
+    assert_eq!(d.logs.len(), 1, "{:?}", d.logs);
+    assert!(d.logs[0].body.starts_with("check passed\n✓ test -f one: passed ("), "{:?}", d.logs);
+    assert_eq!(d.logs[0].author, "kartaro");
     assert_eq!(candidate(&s).blocked, None);
     // The merge does not check the same commit again.
     assert_eq!(s.check_for_merge("api#1").unwrap().1, Some(git(&folder, &["rev-parse", "HEAD"])));
@@ -1452,7 +1456,17 @@ fn a_failed_check_returns_the_card_and_the_third_one_stops_it() {
         assert!(matches!(&d.task.check, Some(RoundCheck::Failed(text)) if text.starts_with("check failed (exit 3, ")));
         assert_eq!(d.comment_list.len(), n);
         assert!(d.comment_list.last().unwrap().body.contains("broken"));
-        assert!(d.logs.iter().filter(|l| l.body.starts_with("check failed (exit 3")).count() == n);
+        assert!(d.comment_list.last().unwrap().body.starts_with("The code fails the check of the project."));
+        assert!(d.comment_list.last().unwrap().body.contains("✗ echo broken; exit 3: failed (exit 3, "));
+        assert_eq!(d.logs.len(), n, "{:?}", d.logs);
+        assert!(
+            d.logs
+                .iter()
+                .filter(|l| l.body.starts_with("check failed\n✗ echo broken; exit 3: failed (exit 3, "))
+                .count()
+                == n
+        );
+        assert!(d.logs.iter().all(|l| l.author == "kartaro"));
         let mut tick = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
         let started = tick.tick(&mut s, &config::Config::default()).started;
         assert_eq!(started.iter().any(|(r, _)| r.task_id == d.task.id && r.rule == RuleKind::Changes), n < 3, "{n}");
@@ -1491,6 +1505,9 @@ fn a_check_that_cannot_run_keeps_the_card_in_review() {
     let task = s.task("api#1").unwrap();
     assert_eq!(task.status, Status::Review);
     assert!(matches!(task.check, Some(RoundCheck::Error(_))), "{:?}", task.check);
+    let d = s.task_detail("api#1").unwrap();
+    assert_eq!(d.logs.len(), 1, "{:?}", d.logs);
+    assert!(d.logs[0].body.starts_with("check failed\n✗ kill -9 $$: cannot run"), "{:?}", d.logs);
     let c = candidate(&s);
     assert!(c.at_limit && c.blocked.as_deref().unwrap().starts_with("cannot run the check: "), "{:?}", c.blocked);
     assert!(s.stalled_cards().unwrap().contains_key(&task.id));
@@ -1599,7 +1616,10 @@ fn two_time_limits_return_the_card_one_time() {
         let body = &d.comment_list.last().unwrap().body;
         assert!(body.contains("passed the time limit two times"), "{body}");
         // The two runs are one failure in the work log and for the count.
-        assert!(d.logs.iter().filter(|l| l.body.starts_with("check timed out after")).count() == n);
+        assert_eq!(d.logs.len(), n, "{:?}", d.logs);
+        assert!(
+            d.logs.iter().filter(|l| l.body.starts_with("check failed\n✗ sleep 30: timed out after ")).count() == n
+        );
         // Only the third failure stops the card: the two runs are one failure.
         let stopped = "check failed 3 times; move the card to start again";
         let blocked = candidate(&s).blocked;
