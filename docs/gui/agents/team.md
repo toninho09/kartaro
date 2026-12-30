@@ -29,7 +29,7 @@ The sections are:
 1. "Preset": the agent, the reserve agent and the guideline.
 2. "Working now".
 3. "Memory".
-4. "Cost and quality": all the work of the member, then the approved cards with the rule of the page "Costs" (P-66).
+4. "Cost and quality": all the work of the member, then the approved cards with the rule of the page "Costs".
 5. "Recent work": the last 20 works.
 
 A click on a work opens its card, its plan, its conversation or the page "Schedules".
@@ -38,16 +38,16 @@ The name of a member opens this page from the view "Agents" and from the runs, t
 A dialog with a text that is not saved asks first.
 The chip on a card of the board is not a link.
 
-## Form (`team/form.rs`, P-136)
+## Form (`team/form.rs`)
 
 - "New member" and "Edit" open the form on the page.
-  It has the name, "when to use", the fields of the agent (P-44), the same fields for "Reserve agent" ("None: use the one of the project" by default) and the guideline.
+  It has the name, "when to use", the fields of the agent, the same fields for "Reserve agent" ("None: use the one of the project" by default) and the guideline.
   A line tells that changes apply to the next new conversations.
 - An error of the core shows in the form, and the text stays.
 - "Archive" first shows the uses of the member (cards, workflow rules, "Agents by card", reviewers, schedules) and the cards where an agent of the member runs now. That agent continues until its end (G-d20261230-5).
-  With a card in the list, it also says that a card with the member as reviewer ignores the member until the restore (P-142).
+  With a card in the list, it also says that a card with the member as reviewer ignores the member until the restore.
 
-## Memory (`team/memory.rs`, P-137)
+## Memory (`team/memory.rs`)
 
 - Each note has its author and its age, and the section shows the space in use of 8 KiB.
   The human adds, changes and deletes notes.

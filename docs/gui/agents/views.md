@@ -2,7 +2,7 @@
 
 Index: [agents.md](../agents.md).
 
-## Members of the team in the agent fields (P-138)
+## Members of the team in the agent fields
 
 `app/agent_picker.rs` and `app/members.rs`.
 A project with no team looks as before.
@@ -22,7 +22,7 @@ A project with no team looks as before.
   In the view "Agents" and in the task dialog, the name opens the [page of the member](team.md).
   With the reserve agent, the CLI is the one that works.
   A past start in the calendar has the member of its run, also a run that creates a card; when an entry has many runs, it is the run that gives the state.
-- "Run agent" of a card with a member runs as the member when the CLI is the one of the member (P-133).
+- "Run agent" of a card with a member runs as the member when the CLI is the one of the member.
 
 ## Sync with agents
 
@@ -47,10 +47,10 @@ An empty section does not show:
 | Section | Rows | Buttons |
 |---|---|---|
 | Needs attention | Runs that failed or wait for an answer; terminals that ask or rang the bell | "Continue", "Start over", "Try again", "Answer", "Terminal" |
-| Working | Active runs (a quiet run shows `no activity for 20m`, P-57), the terminals and the headless agents of "Run agent" (G-120), and the cards in Doing of other agents ("external", at most 50) | "Stop", "Log", "Terminal" |
+| Working | Active runs (a quiet run shows `no activity for 20m`), the terminals and the headless agents of "Run agent" (G-120), and the cards in Doing of other agents ("external", at most 50) | "Stop", "Log", "Terminal" |
 | Queue | The cards that the workflow does not start yet, with the reason. The projects keep their order. In a project, the rows have the start order. The next card of a project has the label `next` | None |
 | Recent | The last 20 ended runs | "Log" |
-| Usage (P-40) | For each agent CLI: the cards, how many came back from review, the time, the tokens and the cost | "7 days", "30 days" |
+| Usage | For each agent CLI: the cards, how many came back from review, the time, the tokens and the cost | "7 days", "30 days" |
 
 A row has the card (a click opens it), the last output line, the rule, the agent and the time.
 The rule, the agent, the time and the buttons are in columns with a fixed width (G-133).
@@ -58,18 +58,18 @@ A headless run reads the end of its log.
 A terminal reads its screen.
 An external agent shows the progress text of its card (G-109), or for how long it gave no signal.
 The view reads the output each second on a background thread, only while it is open.
-"Stop" sends `SIGTERM` to the agent and its children, then `SIGKILL` after `stop_grace_s` (P-50).
-A run shows "finishing" when its card is complete and its process still works (P-51).
+"Stop" sends `SIGTERM` to the agent and its children, then `SIGKILL` after `stop_grace_s`.
+A run shows "finishing" when its card is complete and its process still works.
 An external agent has no "Stop": Kartaro does not control its process.
 
-## Memory of a project (P-43)
+## Memory of a project
 
 `crates/gui/src/app/memory.rs`.
 "Waiting for me" shows each suggestion of an agent after the questions, and the counter of the sidebar includes it.
 "Edit" opens the text in its row, and "Save" accepts it.
 An answered question in the task dialog has "Save to memory".
 
-## Costs of a project (P-52, G-123)
+## Costs of a project (G-123)
 
 `crates/gui/src/app/costs.rs`.
 The page "Costs" is below "Schedules" in the sidebar.
@@ -85,15 +85,15 @@ The palette has "Costs of `<project>`", and `--open costs` shows the page in a s
   Two lines show the highest cost and its half (G-133).
 - **Lists**: by source (workflow, plans, "Run agent", conversations, schedules), by agent, by plan, and the 10 cards with the highest cost.
   A click opens the plan or the card.
-- **Many reviewers** (P-124): each reviewer that works on a card has its own row, and the counts of the agents count each one.
+- **Many reviewers**: each reviewer that works on a card has its own row, and the counts of the agents count each one.
   As with one run, a run that waits in the queue also counts.
   The card menu item "Send to reviewer" is disabled while one of them works.
-- **Quality** (P-66): for each agent and model, the number of cards, the cards approved the first time, the returns, the failed checks, the reviewed cards, the cost of a card and the cost of an hour of work.
-  The costs have only the runs of that agent and model (P-d20261229).
+- **Quality**: for each agent and model, the number of cards, the cards approved the first time, the returns, the failed checks, the reviewed cards, the cost of a card and the cost of an hour of work.
+  The costs have only the runs of that agent and model.
   The menu shows only the cards with one tag.
 - The list of the plans and the cards in a plan show their cost too.
 
-## Schedules of a project (P-47, G-118, G-119)
+## Schedules of a project (G-118, G-119)
 
 `crates/gui/src/app/schedules/` has the views: `mod.rs` (the tab, the list and the rows of the view "Agents"), `form.rs` (the dialog) and `calendar.rs` (the month and the week).
 

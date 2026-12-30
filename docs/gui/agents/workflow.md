@@ -6,7 +6,7 @@ Index: [agents.md](../agents.md).
 
 The page Workflow of the settings has these parts (G-105, `settings/workflow.rs`, `settings/workflow_flow.rs` and `settings/reviewers.rs`):
 
-- **Autonomy** (P-84, G-152, `app/autonomy.rs`): the cards "Off", "Assisted" and "Automatic".
+- **Autonomy** (G-152, `app/autonomy.rs`): the cards "Off", "Assisted" and "Automatic".
   A click changes the settings below.
   When cards are ready, it asks before it starts agents.
   No card is selected when the values are "Custom".
@@ -19,16 +19,16 @@ The page Workflow of the settings has these parts (G-105, `settings/workflow.rs`
   A stage that is on has the accent color.
   A stage that is off is dashed.
   A click selects a stage.
-- **Options of the selected stage**: the switch, the agent fields (P-44, with "Default agent"), "Opens in" (default, terminal, conversation or headless, P-80) and the prompt, a field with more than one line.
-  "Author" also has the switch "Same agent for the cards of a plan" (P-72, off by default).
-  "Reviewer" also has the switch "Approve automatically" (P-84); the arrow from Review to Done then has the accent color.
-  "Changes" also has the switch "Continue the conversation" at the top (P-61, on by default).
-  When it is on, the agent fields of "Changes" do not show, and the diagram shows "Same as Author" (P-63).
+- **Options of the selected stage**: the switch, the agent fields (with "Default agent"), "Opens in" (default, terminal, conversation or headless) and the prompt, a field with more than one line.
+  "Author" also has the switch "Same agent for the cards of a plan" (off by default).
+  "Reviewer" also has the switch "Approve automatically"; the arrow from Review to Done then has the accent color.
+  "Changes" also has the switch "Continue the conversation" at the top (on by default).
+  When it is on, the agent fields of "Changes" do not show, and the diagram shows "Same as Author".
   When cards are ready, the switch asks before it starts agents.
   A headless stage shows a note about permissions with a link to the Agents page.
-  When the agent is Claude Code with no headless command of the user, "Permit" saves the command of P-75 for all the projects.
-  The note does not show when the command of the agent skips the permissions (P-79).
-- **Reviewers** (P-122, in the options of "Reviewer"): the button "Add reviewer".
+  When the agent is Claude Code with no headless command of the user, "Permit" saves the command of  for all the projects.
+  The note does not show when the command of the agent skips the permissions.
+- **Reviewers** (in the options of "Reviewer"): the button "Add reviewer".
   With 2 or more reviewers, also the list with the name and the agent of each one.
   A click selects a reviewer: "Name", the agent fields, "Opens in" and the prompt are then for that reviewer.
   The arrows change the order and "×" removes a reviewer.
@@ -43,10 +43,10 @@ The page Workflow of the settings has these parts (G-105, `settings/workflow.rs`
   With a saved text of the project it asks first, then deletes that text.
   With only an edit of the field, it does not ask.
   A changed default shows in the fields with no text of the project and no edit.
-- **Agents by card** (P-41): the rows that select an agent and its options by tag and priority, with the number of cards in Todo.
+- **Agents by card**: the rows that select an agent and its options by tag and priority, with the number of cards in Todo.
   The arrows change the order.
   "Add" or `Enter` saves the new row.
-- **Limits**: the concurrency as three cards, the numbers with "−" and "+", and the agent fields "Reserve agent" (P-95, G-167, "None: wait for the reset" by default).
+- **Limits**: the concurrency as three cards, the numbers with "−" and "+", and the agent fields "Reserve agent" (G-167, "None: wait for the reset" by default).
   Each click saves.
 - A project with no linked folder shows "Link repository folder…" at the top.
 
@@ -66,9 +66,9 @@ The limits of the project and of the day do not move the pill: the tooltip `Next
 A project whose workflow rules are off shows no pill.
 A filter does not move the pill to another card.
 
-A card has a comparison icon when its branch changes the same files as another card (P-59): red for a conflict, gray for the same files.
+A card has a comparison icon when its branch changes the same files as another card: red for a conflict, gray for the same files.
 The tooltip has the cards and the files.
-An orange triangle in place of the run icon is a quiet agent (P-57).
+An orange triangle in place of the run icon is a quiet agent.
 
 ## Terminals
 
@@ -116,7 +116,7 @@ The terminals of the other projects continue to run, and a bell counts in the pr
 - The item of a "Run agent" in Kartaro also shows the mark of its project (G-91), tooltip the project name.
   A free shell from "New terminal" shows no project mark.
 - The item of a "Run agent" in Kartaro for a task also shows the status icon of its task.
-  A `doing` task with an expired lease (P-15) shows a warning clock.
+  A `doing` task with an expired lease  shows a warning clock.
   Kartaro reads the status at each reload of the board.
 - The tooltip of the item and the header of the terminal show the state, the task status and the title that the program sets (OSC 0 or 2).
 - A terminal that rang the bell counts in "Waiting for me" and in the Dock badge.

@@ -5,7 +5,7 @@ Index: [mcp.md](../mcp.md).
 ## Structured output
 
 Each tool declares an `outputSchema`.
-Each reply has two forms of the same data (M-29):
+Each reply has two forms of the same data:
 
 - `content`: the compact text.
   The table of the tools and the section [Reply format](#reply-format) describe it.
@@ -33,7 +33,7 @@ A task line has `id`, `status`, `title`, `priority?`, `tags?`, `owner?`, `human_
 A full task adds the parts of the full text: `created_by`, `created_at`, `status_at`, `no_signal_since?`, `workflow?`, `plan?`, `blocks?`, `subtasks?`, `changes?`, `description?`, `files?`, `code?`, `steps?`, `comments?` and `log?`.
 
 `plan` has `id`, `position`, `total`, `goal`, `goal_cut?`, `decisions?`, `branch?`, `shared_branch?`, `plan_review?` and `message`.
-`message` is the text of the plan context. When `goal_cut` is `true`, it also says to read the full goal with `get_plan` and the number of the plan (P-c155).
+`message` is the text of the plan context. When `goal_cut` is `true`, it also says to read the full goal with `get_plan` and the number of the plan.
 
 Each result in `dependency_results` has `id`, `title`, `work_summary?`, `work_summary_cut?`, `last_comment?`, `last_comment_cut?`, `commits?` and `commits_more?`.
 `work_summary` is the last comment of the author before the first code round of the card.
@@ -82,7 +82,7 @@ It is absent when the task has no steps.
 Each comment line starts with `#<comment id>`: `- #12 claude 3h ago: note text`.
 An edited comment shows `(edited)` after the age: `- #12 claude 3h ago (edited): note text`.
 A question or answer comment has `QUESTION` or `ANSWER` after the age.
-A question comment lists its questions with `[options: ...]`.
+A question comment lists its questions with `[options:...]`.
 An answer comment lists the value of each question, in the format of the reply of `ask_human`:
 
 ```

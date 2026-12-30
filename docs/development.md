@@ -38,19 +38,19 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Clippy uses its default rules and the rules of `[workspace.lints.clippy]` in `Cargo.toml` (T-17):
+Clippy uses its default rules and the rules of `[workspace.lints.clippy]` in `Cargo.toml`:
 
 | Rule | It finds |
 |---|---|
-| `unwrap_used` | `unwrap()` outside the tests. Return the error, use `let … else`, or use `expect` with the reason why it cannot fail. |
+| `unwrap_used` | `unwrap` outside the tests. Return the error, use `let … else`, or use `expect` with the reason why it cannot fail. |
 | `dbg_macro`, `todo` | Code that is not finished. |
-| `redundant_clone` | A `clone()` that is not necessary. This rule can be wrong: then add `#[allow(clippy::redundant_clone, reason = "…")]` to the line. |
+| `redundant_clone` | A `clone` that is not necessary. This rule can be wrong: then add `#[allow(clippy::redundant_clone, reason = "…")]` to the line. |
 
 A new crate needs `[lints] workspace = true`. A new test file with helper functions needs `#![allow(clippy::unwrap_used)]`.
 
 `make deny` checks the dependencies with `cargo-deny` (`cargo install cargo-deny --locked`) and `deny.toml`: known security problems, crates with no maintainer, licenses and sources. It is not a part of `make check`, because it needs the network and a new report can make it fail with no change in the code. Run it when you change a dependency. When a new license appears, ask the human before you add it to `deny.toml`.
 
-`make` with no target lists all targets (`test-core`, `test-mcp`, `test-cli`, `build`, `run`, `seed`, `perf`, ...).
+`make` with no target lists all targets (`test-core`, `test-mcp`, `test-cli`, `build`, `run`, `seed`, `perf`,...).
 `make test-cli` runs only the tests of the CLI (`-p kartaro`). It builds the binary, thus the GUI.
 The test targets run some test binaries at the same time (`scripts/test.sh`, T-30). `make test JOBS=1` runs them one after the other.
 
@@ -105,7 +105,7 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev-<folder name>`
 | `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |
 | `crates/cli/tests/cli.rs` | Each CLI command on a temporary data folder: `project add/link/list/rename/archive/delete`, `add`, `list`, `move`, `done`, `comment`, `log`, `export`, the default project of a linked repo, and the errors. |
 
-Do not use a fixed `sleep` to wait for a result: wait for the condition, with a limit. `crates/core/tests/common/mod.rs` has `next_second`, for a rule that compares times in seconds. `crates/cli/tests/common/mod.rs` has the shell functions of a fake agent that talks to `kartaro mcp` (T-29).
+Do not use a fixed `sleep` to wait for a result: wait for the condition, with a limit. `crates/core/tests/common/mod.rs` has `next_second`, for a rule that compares times in seconds. `crates/cli/tests/common/mod.rs` has the shell functions of a fake agent that talks to `kartaro mcp`.
 
 ## Manual runs without touching your data
 

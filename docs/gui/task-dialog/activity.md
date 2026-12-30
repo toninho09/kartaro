@@ -7,24 +7,24 @@ Index: [task-dialog.md](../task-dialog.md).
 - **Workflow** (G-103): the runs of the card, newest first, with the rule, the agent, the state, the reason and the age.
   "Log" opens the output of a headless run.
   "Stop" stops an active run.
-  "Start now" starts a run that waits for a usage limit (P-56).
+  "Start now" starts a run that waits for a usage limit.
   "Continue" starts a failed run again in the same conversation and "Start over" with a new one.
-  For a run of an author, "Start over" also uses the present agent and model of the card (P-39, P-151).
+  For a run of an author, "Start over" also uses the present agent and model of the card.
   When the agent cannot continue, there is only "Try again".
-  Under each run are its time, tokens and cost (P-40), and the total of the card when there is more than one run or a conversation of "Run agent" (P-52).
+  Under each run are its time, tokens and cost, and the total of the card when there is more than one run or a conversation of "Run agent".
   A run whose agent started in the sandbox has the mark "Sandbox" (G-174).
   It shows the last start of the run, not the option of the project now.
-- "Workflow", with 2 or more reviewers on a card in `review` (P-124): before the runs, one line for each reviewer with the name, the agent and the state ("to do", "working", "approved", "asked for changes" or "failed").
+- "Workflow", with 2 or more reviewers on a card in `review`: before the runs, one line for each reviewer with the name, the agent and the state ("to do", "working", "approved", "asked for changes" or "failed").
   Each reviewer of the present round has its own last run, so "Log", "Stop" and "Try again" work on the run of that reviewer.
-- **Conversation** (P-45): the last conversation of "Run agent", with the agent, the state and the age.
+- **Conversation**: the last conversation of "Run agent", with the agent, the state and the age.
   While the agent runs in Kartaro, "Show terminal" goes to its terminal: a closed task dialog does not stop the agent.
   After the end, "Continue" opens the conversation again in a terminal tab of the dialog, and you write the next message.
 - **Question** (G-121): when an agent waits for an answer, the answer form is directly below the title (G-d20261230-6).
   Activity shows the open question as "Answer it at the top".
 - The actions are at the bottom, under the reply box, and do not scroll (G-121): "Save" on the left, "Comment" on the right.
-- A card in `done` that can be reverted has "Revert…" after "Comment" (P-77).
-  A card whose merge also has other cards of its plan does not have it (P-87): the page of the plan has "Revert plan…" (P-94).
-  It opens the [revert dialog](other.md#revert-dialog-p-77).
+- A card in `done` that can be reverted has "Revert…" after "Comment".
+  A card whose merge also has other cards of its plan does not have it: the page of the plan has "Revert plan…".
+  It opens the [revert dialog](other.md#revert-dialog).
   The dialog reads this when it loads or reloads its card.
 - "Save" saves title, tags, waits on, parent, description and steps.
   It shows only when one of these fields has a change, with the text "Unsaved changes" (G-136).
@@ -64,7 +64,7 @@ Index: [task-dialog.md](../task-dialog.md).
   An edited comment shows `(edited)` next to the age.
   Question and answer comments do not change.
   A log line has no edit and no delete: the log is append-only.
-  The GUI does not write the log; agents (MCP `log`) and the CLI (`kartaro log`) write it (P-16, G-81).
+  The GUI does not write the log; agents (MCP `log`) and the CLI (`kartaro log`) write it (G-81).
 - The reply box is at the bottom of the dialog.
   It does not scroll with the body.
   "Comment" adds a comment.
@@ -75,7 +75,7 @@ Index: [task-dialog.md](../task-dialog.md).
 
 ![Code panel](../../images/code-light.png)
 
-When the task has a code round (M-21) or a terminal (G-90), the dialog is wide and the right panel shows (G-80).
+When the task has a code round  or a terminal (G-90), the dialog is wide and the right panel shows (G-80).
 The button in the dialog title (`+a −r`, or `Terminal` when the task has no code) hides and shows it.
 The wide dialog has the full window height.
 Its two sides scroll alone: many comments in the activity do not make the right panel taller, and the panel keeps the dialog height.
@@ -91,9 +91,9 @@ The terminal is the same as in the sidebar TERMINALS: closing the dialog does no
 When the main area shows the same terminal, the main area shows `Shown in the task dialog`, because a terminal draws in one place only.
 The chosen tab stays when the task opens again; when its terminal is closed, the panel shows `Code`, else the first terminal, else it hides.
 
-- Header: a button that hides or shows the file list (for the session, for more space for the diff, G-122), the round menu (`Round 2 · claude-code · 1h ago`, newest first), the source (`feat/x → main` or `3 commits`), the result of the check (`check passed (30 s)`, `check pending`, the failure, or why Kartaro cannot run it; P-d20261229-2), the counts and Unified / Split.
+- Header: a button that hides or shows the file list (for the session, for more space for the diff, G-122), the round menu (`Round 2 · claude-code · 1h ago`, newest first), the source (`feat/x → main` or `3 commits`), the result of the check (`check passed (30 s)`, `check pending`, the failure, or why Kartaro cannot run it; ), the counts and Unified / Split.
   For a card in Review, the footer of the dialog shows a check that did not pass too: the human can approve during the check.
-  Under it, the commit chips: "All", "Since round N" when Kartaro knows the changes since the last round (P-58), and one chip for each commit (`a1b2c3d subject`).
+  Under it, the commit chips: "All", "Since round N" when Kartaro knows the changes since the last round, and one chip for each commit (`a1b2c3d subject`).
   "N open notes" lists the open line notes of all the rounds; a click shows the round and the file.
   A new round shows when it comes.
   When a line note has text in edit, the round of the note stays; select the new round in the menu.
@@ -113,10 +113,10 @@ The chosen tab stays when the task opens again; when its terminal is closed, the
   A note box with text counts as an unsaved change.
   A note with a text moves to the new lines when you click another `+`.
   Add or cancel it before you show another part or round (G-168).
-- "Save to memory" on a line note saves its text in the memory of the project (P-65).
-- "Resolve" on a line note marks it as resolved, and "Reopen" opens it again (P-58).
+- "Save to memory" on a line note saves its text in the memory of the project.
+- "Resolve" on a line note marks it as resolved, and "Reopen" opens it again.
   A resolved note is pale and shows who resolved it.
-- A note of a review point shows its severity in a label after the author (P-c140): `Blocker` in red, `Major` in orange, `Minor` in amber.
+- A note of a review point shows its severity in a label after the author: `Blocker` in red, `Major` in orange, `Minor` in amber.
   These are the colors of the priorities.
   A note of a human and an old note have no label.
   A resolved note is pale and shows its label.

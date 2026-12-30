@@ -2,7 +2,7 @@
 
 Index: [agents.md](../agents.md).
 
-## Conversations (ACP, P-80)
+## Conversations (ACP)
 
 `crates/gui/src/app/conversation/`: `mod.rs` has the state, `view.rs` the elements, `events.rs` reads the file of events.
 The rules are in [workflow.md](../../business-rules/workflow/acp.md#conversations-acp).
@@ -23,7 +23,7 @@ The rules are in [workflow.md](../../business-rules/workflow/acp.md#conversation
   A tool with no known kind, for example a tool of an MCP server, counts in `Used 2 tools`.
   A line of thoughts only shows "Thinking".
 - When the agent asks for a permission, a card above the message field has one button for each option of the agent.
-- When the agent asks a question (P-83), the same place shows the answer form of the cards.
+- When the agent asks a question, the same place shows the answer form of the cards.
   "Skip" gives no answer, and the agent continues.
   A second click on a selected option clears it, also in the form of a card.
   The human can then send only the text.
@@ -33,7 +33,7 @@ The rules are in [workflow.md](../../business-rules/workflow/acp.md#conversation
   A message during a turn waits for the end of the turn.
   "Stop turn" stops the work, and the conversation stays open.
   "End conversation" stops the agent.
-- **Commands** (P-126).
+- **Commands**.
   A menu shows above the field when the message starts with `/` and the cursor is in the first word.
   It has the commands of the last `available_commands_update` of the conversation, also after its end.
   It shows first the names that start with the word, then the names that contain it, with no difference of case.
@@ -42,7 +42,7 @@ The rules are in [workflow.md](../../business-rules/workflow/acp.md#conversation
   `enter`, `tab` or a click put `/name ` in the field, and send nothing.
   `esc` closes only the menu, until the text changes.
   With no row, the keys work as usual.
-- **Files** (P-128).
+- **Files**.
   The same menu, with the same keys, shows the files and folders of the folder of the conversation when the word of the cursor starts with `@`, at the start or after a space.
   `name@email.com` does not open it.
   Each row has the icon, the name and the path.
@@ -73,7 +73,7 @@ The rules are in [workflow.md](../../business-rules/workflow/acp.md#conversation
   `talk-commands` also opens the menu of the commands, and `talk-files` the menu of the files.
   The sample data of `scripts/docs-shots.sh` has a conversation with commands.
 
-## Conversations of a project (P-89, G-160)
+## Conversations of a project (G-160)
 
 `crates/gui/src/app/chats.rs`.
 The page "Conversations" is below "Plans" in the sidebar.
@@ -84,7 +84,7 @@ The rules are in [workflow.md](../../business-rules/workflow/chats.md#conversati
   A row has the state, the title, the agent and the age since the creation.
   The icon shows the state, with a tooltip: the green loader ("Working"), the bell ("Asks a question" or "Waits for your permission"), a green message ("Active") or a faint message ("Ended").
   The header of the conversation has the same icon.
-- **Unread** (P-112, G-175): a row with an answer that you did not see has a semibold title and a dot with the tooltip "New messages".
+- **Unread** (G-175): a row with an answer that you did not see has a semibold title and a dot with the tooltip "New messages".
   The item "Conversations" of the sidebar shows a dot when the project has one.
   The conversation becomes seen when it shows in an active window.
 - **New conversation**: the message, the agent, the model, the effort and the checkbox "Send the instructions and the memory of the project".
@@ -94,14 +94,14 @@ The rules are in [workflow.md](../../business-rules/workflow/chats.md#conversati
   When the start fails, the message shows the reason and the text stays in the field.
 - **Conversation**: the same view as for a card.
   After the end, the field stays: a message starts the agent again.
-- **Idle close** (P-114): after 1 hour with no work, the process of the agent closes and the conversation shows as ended.
+- **Idle close**: after 1 hour with no work, the process of the agent closes and the conversation shows as ended.
   A message continues it.
   See [workflow.md](../../business-rules/workflow/chats.md#conversations-of-a-project-p-89) for the exceptions.
-- **Plan** (P-105, G-172): ask the agent for a plan.
+- **Plan** (G-172): ask the agent for a plan.
   A line below the header shows the number and the state of the open plan, with "Open plan".
   On the page of the plan, the tab "Agent" shows the conversation, and "Ask for changes" sends the request there.
   A failed plan has "Continue", but no "Start over".
-- **Pin** (P-113, G-176): "Pin" or "Unpin" is in the right click menu of the row, above "Delete…", also while the agent runs.
+- **Pin** (G-176): "Pin" or "Unpin" is in the right click menu of the row, above "Delete…", also while the agent runs.
   With a pin, the list has the section PINNED and then CONVERSATIONS.
   A pinned one shows only in PINNED.
   When all are pinned, the second label does not show.

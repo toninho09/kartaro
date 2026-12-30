@@ -14,7 +14,7 @@ The task, "New card", "Settings" and "New project" open as modal dialogs over th
   The palette does not open while a dialog shows.
 - `Esc`, the close button or a click outside closes a dialog.
   A closed dialog does not save its fields; click "Save" first to keep the changes.
-  When an agent changed the same field at the same time, "Save" replaces its text with no message (P-49).
+  When an agent changed the same field at the same time, "Save" replaces its text with no message.
   When a field is edited, the dialog asks first (G-37).
 - When a field differs from its loaded value, the dialog does not close at once (G-37).
   The task dialog fields are title, description, tags, `waits_on` and steps.
@@ -39,7 +39,7 @@ The task, "New card", "Settings" and "New project" open as modal dialogs over th
 The dialog lists the open issues of the git server, page by page, with the filters "Search", "Label", "Assignee" and "Milestone".
 A click on an issue shows its text.
 An issue that has a card shows the ID of the card.
-"Import" makes the cards in Backlog (P-91).
+"Import" makes the cards in Backlog.
 When the read fails, the dialog shows a short text with the repository path, and the tooltip has the error of the server.
 
 ### New project
@@ -72,10 +72,10 @@ Sidebar "New project", the guide "Getting started" (G-155) or the empty state bu
   - After the commit, the warning goes away and the fields keep their text.
     During `git init` and the commit, "Create project", "Clear" and "Choose folder…" are disabled.
     "Clear", another folder and a new dialog remove the warning, the list and the error.
-- **How the agents work** (G-152): "Off", "Assisted" or "Automatic" (P-84).
+- **How the agents work** (G-152): "Off", "Assisted" or "Automatic".
   None is selected at the start, and the project needs one: `Select how the agents work.`.
   Notes below tell that no agent CLI is installed, that the repository is not linked, or, for "Automatic", that the code merges with no look of a human and that the cost has no limit.
-  "Automatic" also has a checkbox that turns on "Skip permissions" (P-79) for the agents that need it.
+  "Automatic" also has a checkbox that turns on "Skip permissions"  for the agents that need it.
   It is off at the start.
 - `Enter` in a field or "Create project" creates the project, closes the dialog and shows the new board.
   From the guide, the guide stays.

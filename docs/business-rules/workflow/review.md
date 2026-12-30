@@ -116,7 +116,7 @@ A reviewer that gave a verdict on a code round of a card reads only the changes 
     The reviewer checks only the points of its last review and gives the verdict.
 - `Service::run_changes_since(reference, run)` is the read for `get_task` with `run`.
   The run must be of the card and a `review` run.
-  The reply forms are in [mcp.md](../../mcp/flows.md#changes-since-the-last-review-p-c141).
+  The reply forms are in [mcp.md](../../mcp/flows.md#changes-since-the-last-review).
 
 ### Concurrency
 

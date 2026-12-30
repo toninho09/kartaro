@@ -29,7 +29,7 @@ Index: [layout.md](../layout.md).
 - **Waiting for me**: a feed of the open questions of the agents in all projects (G-64).
   Only the cards in `awaiting_human` with a question that has no answer are in the feed.
   The order is: terminals that rang the bell, questions, plans, notes of the memory (G-d20261230-2).
-  A question in the conversation of a planner or of a reviewer shows only in the item of its plan (P-d20261230-12).
+  A question in the conversation of a planner or of a reviewer shows only in the item of its plan.
   The newest question is first.
   Each item shows the reference, the project, the agent, the age of the question, the title of the card, the description of the card (Markdown; a long one is collapsed, with "Show more" and "Show less") and the answer form, the same form as the task dialog ([Answer form](../task-dialog/fields.md#task-dialog)).
   **Send answer** writes the answer and the item leaves the feed.
@@ -41,16 +41,16 @@ Index: [layout.md](../layout.md).
 
 ![Waiting for me feed](../../images/waiting-light.png)
 - **To review** (G-135): the cards in Review of all projects in one list, the oldest first.
-  Each row shows the reference, the title, the size of the code, "check passed" when the check of the project passed (else "check pending" or why the check did not pass, P-d20261229-2), the project, the agent, the age in Review, "Request changes" and "Approve".
+  Each row shows the reference, the title, the size of the code, "check passed" when the check of the project passed (else "check pending" or why the check did not pass), the project, the agent, the age in Review, "Request changes" and "Approve".
   The buttons do the same as in the task dialog: "Approve" opens the merge dialog when the workflow made a branch for the card.
-  For a card of a plan with a shared branch, "Approve" adds the card to the merge queue and the target is the plan branch (P-149, P-152).
-  The card of the final review of a plan (P-154) goes to Done when you approve it.
+  For a card of a plan with a shared branch, "Approve" adds the card to the merge queue and the target is the plan branch.
+  The card of the final review of a plan  goes to Done when you approve it.
   It has no merge, pull request or revert action.
   The cursor keys, `Enter`, `Shift+A`, `Shift+R` and the search box work as on the board.
   When the reviewer agent approved the card, the line of the code starts with the seal of the board card and "Approved by <agent>" in green (G-149).
   The rule is the one of G-138.
   A card with no approval shows nothing more.
-  With 2 or more reviewers (P-124), the line shows "1 of 3 approved" until all of them approve, then the count, the seal and "Approved by <names of the reviewers>".
+  With 2 or more reviewers, the line shows "1 of 3 approved" until all of them approve, then the count, the seal and "Approved by <names of the reviewers>".
   With no card, the view shows "Nothing to review".
 
 ![To review](../../images/review-light.png)

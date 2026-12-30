@@ -47,8 +47,8 @@ Open it with `Enter` or a click on a card.
   "Open", or a click on the thumbnail, opens the file in the app of the system.
   A type that can start a program has no "Open", only "Show in folder" (G-196).
   A paste or a drop of an image or file on the description or the comment box copies the file to `files/` and inserts `![name](../path)` for an image or `[name](../path)` for another file at the cursor in that field.
-  A file larger than 10 MB shows a toast (P-19).
-- **Properties**: "Agent" (P-41) shows when the project has a workflow: the agent fields (P-44), with "By the workflow" for no agent of its own.
+  A file larger than 10 MB shows a toast.
+- **Properties**: "Agent"  shows when the project has a workflow: the agent fields, with "By the workflow" for no agent of its own.
   Each label has an icon (G-78).
   The fields, in this order:
   - Status (menu with the status icons).
@@ -59,7 +59,7 @@ Open it with `Enter` or a click on a card.
   - Waits on (`api#3, api#7`).
   - Steps.
   - Plan (only for a card of a plan, G-178: a link with the number of the plan, the first line of its goal and `card 2 of 5`; the tooltip has the full goal).
-  - Parent (`api#3`; only for a task with no subtasks, P-30).
+  - Parent (`api#3`; only for a task with no subtasks).
   - Subtasks (only for a task with no parent: the finished count, one link with the status icon for each subtask, and "Add subtask", which opens the New card dialog for a subtask).
   - Blocks (only when tasks wait on this one).
   In `review` with the right panel open, one line shows the status, the priority, the owner and the tags, and "Show properties" shows all the fields for the session (G-136).
@@ -71,9 +71,9 @@ Open it with `Enter` or a click on a card.
   With unsaved changes, the dialog asks first.
   The IDs under Waits on and in Blocks are links.
   A click opens the dialog of that task, also when that task is not on the board.
-- **Agent with a team** (P-138): "Agent" also offers the [members of the team](../agents/views.md#members-of-the-team-in-the-agent-fields-p-138).
+- **Agent with a team**: "Agent" also offers the [members of the team](../agents/views.md#members-of-the-team-in-the-agent-fields).
   The runs, the reviewers and the conversation of the card name the member, with the CLI.
-- **Reviewers** (P-142, G-191, `app/reviewer_picker.rs`): below "Agent".
+- **Reviewers** (G-191, `app/reviewer_picker.rs`): below "Agent".
   It always shows, also when all the steps of the workflow are off.
   A button opens a menu that stays open while you check the boxes: "Project default", then the reviewers of the project, then the active members of the team.
   The button shows "Project default", the names, or "No reviewer".
@@ -89,7 +89,7 @@ Open it with `Enter` or a click on a card.
   - Each change saves at once and has Undo.
     More than 8 reviewers gives the error of the core.
   - Warnings come from `Service::card_reviewers` and do not stop the choice: the member of the card can review their own work, the limit of runs is too small for one round, or a request for changes does not go back to an agent.
-  - For a card in `review`, a line tells that a change applies to the next review round (P-143).
+  - For a card in `review`, a line tells that a change applies to the next review round.
 - **Steps**: one checkbox for each step, a field and "Add" for a new step, and an "×" button to remove a step.
   `Enter` in the step field adds the step.
   The changes save with "Save"; the GUI sends the whole list.

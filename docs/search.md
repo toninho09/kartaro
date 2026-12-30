@@ -12,13 +12,13 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 | `priority:P1`, `priority:<=P1`, `priority:>P2` | Priority compare. No priority counts as P2. |
 | `priority:P0..P1` | Priority range, both ends inclusive. |
 | `owner:claude` | Owner name. |
-| `member:Ana`, `member:"Ana Maria"` | The cards of a member of the team (P-140), see below. |
+| `member:Ana`, `member:"Ana Maria"` | The cards of a member of the team, see below. |
 | `project:api` | Project key. |
 | `created:>2026-01-01`, `updated:<2026-02-01` | Date compare (`>`, `>=`, `<`, `<=`, `=`). A date is a whole day (UTC): `=` and `<=` include the day, `>` starts at the next day. The year is 1 to 9999. |
 | `created:2026-01-01..2026-01-31`, `updated:..2026-02-01` | Date range, both ends inclusive. The end date covers the whole day. |
-| `updated:<7d`, `created:>2w`, `updated:1d..7d` | Age (P-54): `h`, `d` or `w`. `<7d` and `7d` are less than 7 days ago, `>7d` is more. |
-| `cost:>2`, `cost:1..5` | The dollars of the runs and "Run agent" of the card (P-54). A card with no known cost does not match. |
-| `run:failed`, `run:queued,running` | The state of the last workflow run of the card (P-54). |
+| `updated:<7d`, `created:>2w`, `updated:1d..7d` | Age: `h`, `d` or `w`. `<7d` and `7d` are less than 7 days ago, `>7d` is more. |
+| `cost:>2`, `cost:1..5` | The dollars of the runs and "Run agent" of the card. A card with no known cost does not match. |
+| `run:failed`, `run:queued,running` | The state of the last workflow run of the card. |
 | `title:login`, `description:old` | The title or the description contains the text. `%` and `_` are literal. |
 | `comment:blocked` | A comment contains the text. |
 | `id:12`, `id:api#12` | The task number `12` in the project of the filter, or the full reference. |
@@ -26,7 +26,7 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 | `comments:2`, `comments:>2` | Comment count compare (`>`, `>=`, `<`, `<=`, `=`). No operator means equal. |
 | `comments:1..3`, `comments:..3`, `comments:3..` | Comment count range, both ends inclusive. Open sides are accepted. |
 | `is:waiting` | A `waits_on` task, a subtask or a plan that its plan waits for is not finished. |
-| `parent:api#3` | The subtasks of the task (P-30). |
+| `parent:api#3` | The subtasks of the task. |
 | `is:human` | Human-only tasks. |
 | `is:open` / `is:finished` | Not in / in `done`, `archived`. |
 | `has:deps` / `has:owner` / `has:priority` / `has:tags` / `has:description` | The field has a value. A description with only spaces is empty. |
@@ -37,10 +37,10 @@ The parser makes a SQL condition with parameters. User text never goes into the 
 - Put `-` before a term to negate it: `-is:human`, `-status:done`. A negated term also keeps the tasks with no value: `-owner:claude` shows the tasks with no owner too.
 - Use double quotes for literal text with spaces or colons: `"login page"`, `"note: draft"`. Quote a qualifier value as in `tag:"needs review"`. URLs such as `https://example.com` and times such as `12:30` also match as text without quotes.
 - A range `a..b` works on `created`, `updated`, `id`, `priority` and `comments`. Both ends are inclusive. An open side (`..3`, `3..`) is accepted; `..` with no side is an error. An operator and a range together (`comments:>1..3`) is an error. For dates, the end date covers the whole day.
-- `OR` in capital letters joins the two terms next to it (P-54): `tag:a OR tag:b is:open` is (`tag:a` or `tag:b`) and `is:open`. There are no parentheses. `OR` at the start, at the end or beside `sort:` is an error. `"OR"` is text.
+- `OR` in capital letters joins the two terms next to it: `tag:a OR tag:b is:open` is (`tag:a` or `tag:b`) and `is:open`. There are no parentheses. `OR` at the start, at the end or beside `sort:` is an error. `"OR"` is text.
 - All other terms must match (AND). An empty query matches all tasks.
 - An unknown qualifier gives an error with the valid values.
-- `member:<name>` matches a card when one of these is true or more (P-140): the member is assigned to the card; the card has a run of the member, in each state, also in the queue and as the reviewer; the card has a conversation of the member from "Run agent".
+- `member:<name>` matches a card when one of these is true or more: the member is assigned to the card; the card has a run of the member, in each state, also in the queue and as the reviewer; the card has a conversation of the member from "Run agent".
   It applies to each column, also Done.
   A member that only a rule of the workflow names does not count until the rule makes a run on the card.
   The name is exact, as with `owner:`, and archived members match too.

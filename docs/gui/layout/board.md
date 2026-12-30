@@ -9,7 +9,7 @@ Index: [layout.md](../layout.md).
 - **Column header**: status icon (G-78), name, count in a pill and a "+" button.
   The column has a gradient of the status color at the top.
   "+" opens the New card dialog with the status of that column.
-  In a project view with a WIP limit, a 3 px bar under the `doing` header shows the number of cards against the limit, and the count pill is amber when the number of cards in `doing` of the project is at or above the limit; the tooltip is `WIP limit <n>` (P-17).
+  In a project view with a WIP limit, a 3 px bar under the `doing` header shows the number of cards against the limit, and the count pill is amber when the number of cards in `doing` of the project is at or above the limit; the tooltip is `WIP limit <n>`.
   The color uses all cards in `doing` of the project, not only the visible cards after the filter.
 - **Columns**: the 7 statuses, minimum 235 px wide (G-134).
   A column with no cards after the filter shows only its header (icon, name, count, `+`).
@@ -40,7 +40,7 @@ Index: [layout.md](../layout.md).
   The "Waiting for me" feed has no columns (G-64).
   Hidden columns are skipped by the left/right cursor keys.
 - **Card**: a raised surface with a soft shadow; the hover adds a larger shadow (G-78).
-  - Line 1: the ID (mono font), the cost of its agents when it is known (P-52; the tooltip has the time and the tokens) and the priority bars (P0 is a red square with `!`).
+  - Line 1: the ID (mono font), the cost of its agents when it is known (; the tooltip has the time and the tokens) and the priority bars (P0 is a red square with `!`).
   - Line 2: the title (without the backticks of Markdown, G-133), at most two lines; the tooltip shows a title that is cut.
   - Line 3:
     - the plan of a card of a plan:
@@ -48,10 +48,10 @@ Index: [layout.md](../layout.md).
       - the tooltip is `Plan #21: <first line of the goal>`, or `Plan #21` in the views of all the projects.
       - it does not shrink, and on a full card the parent and the tags are cut first.
       - a click opens the progress page of the plan, G-179.
-      - for the card of the final review of a plan (P-154), the line shows `Review #21` and the tooltip is `Final review of Plan #21: <first line of the goal>`.
+      - for the card of the final review of a plan, the line shows `Review #21` and the tooltip is `Final review of Plan #21: <first line of the goal>`.
     - the tags (each tag has a fixed color from its name, never red, which is the color of P0, G-122; at most two, or one when the card has a plan, code, steps or subtasks, then `+N` with the other tags in its tooltip, G-133; a tag does not shrink, so long tags also go into `+N`).
     - the steps count (for example `2/5` with a checklist icon, only when the task has steps).
-    - the subtasks count (for example `1/3` with a tree icon, only for a parent, P-30).
+    - the subtasks count (for example `1/3` with a tree icon, only for a parent).
     - the parent of a subtask (for example `api#1` with an arrow icon).
     - the age in the current column (for example `3h`) and the owner.
   A click on a tag or on the priority adds `tag:<tag>` or `priority:P<n>` to the filter box, or removes the term when it is already there (G-33).
@@ -60,18 +60,18 @@ Index: [layout.md](../layout.md).
   The selected card has a ring and a glow.
   `Awaiting human` cards have an orange bar inside the left edge and an orange tint.
   Cards that wait on unfinished tasks or subtasks are flat, with a dashed border and a gray title, and show a link icon (G-129).
-  A card with a code round whose check passed shows a check icon next to the line counts (P-29).
+  A card with a code round whose check passed shows a check icon next to the line counts.
   A card in `review` that the reviewer agent approved shows a green badge icon on a tint of green next to it, always visible; the tooltip is `Approved by the reviewer <agent>` (G-138).
   With 2 or more reviewers, a card in `review` shows the count of approvals there, for example `1/3`; its tooltip has the name, the agent and the state of each reviewer.
   The count and the list in the dialog start with the first review run of the present stay in `review`: a card whose first run waits for a slot shows no `0/3`.
   The badge shows only when all of them approved, and its tooltip has all the names.
   A card in `review` shows Approve and Request changes (check and comment icons), pale without a hover or selection: Approve moves it to Done without opening the dialog; Request changes opens the dialog and puts the focus in the comment box (G-31).
-  The card of the final review of a plan (P-154) shows no merge, pull request or revert action.
-  A card of a plan with a shared branch goes to the merge queue when you approve it, and the target is the plan branch (P-149, P-152).
+  The card of the final review of a plan  shows no merge, pull request or revert action.
+  A card of a plan with a shared branch goes to the merge queue when you approve it, and the target is the plan branch.
   A card with an agent change, comment or work log line newer than the last time you opened it shows a small accent dot before the ID, tooltip "Changed by an agent" (G-43).
   A change of the user does not show the dot.
   Opening the task dialog clears the dot and saves `seen_at`.
-  A card in `doing` whose lease is expired (more than 2 h without a signal from the owner agent, P-15) shows a warning-colored clock icon before the age; the tooltip is `No signal from <owner> for <age>`.
+  A card in `doing` whose lease is expired (more than 2 h without a signal from the owner agent) shows a warning-colored clock icon before the age; the tooltip is `No signal from <owner> for <age>`.
   A card in `doing` has one more line (G-109): a thin bar of the finished steps, the current step (`3/5 · Write tests`) and the time of work.
   With no steps, the text is the last line of the work log, or "No progress reported yet" (G-133).
   The time starts at the start of the active run of the workflow, else when the card came into Doing; it updates each minute.

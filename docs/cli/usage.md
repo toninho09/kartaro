@@ -12,7 +12,7 @@ Index: [cli.md](../cli.md).
 | `--status <s>` | Default `todo`. The human can use any status. |
 | `--waits-on api#3,api#4` | Dependencies. |
 | `--human` | Only a human can take the task. |
-| `--parent api#3` | The parent task. The new task is a subtask of it (P-30). |
+| `--parent api#3` | The parent task. The new task is a subtask of it. |
 | `-d`, `--description <text>` | Description. |
 
 Output: the task line of `list` and `move` (`task_line`), for example `api#1 [todo] P1 Fix login  tags:ui`.
@@ -27,7 +27,7 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 ## `code`
 
-`kartaro code <id> (--commits <sha>... | --branch <b> [--base <base>])` sends a code round of the task from the git repo of the current folder, as the human (M-21, P-25). It prints the task line. The branch that Kartaro made for the task needs no `--base` (P-155). The round also keeps a copy of each image of the commits (M-22). The rules of the snapshot are in [mcp.md](../mcp/flows.md#code).
+`kartaro code <id> (--commits <sha>... | --branch <b> [--base <base>])` sends a code round of the task from the git repo of the current folder, as the human. It prints the task line. The branch that Kartaro made for the task needs no `--base`. The round also keeps a copy of each image of the commits. The rules of the snapshot are in [mcp.md](../mcp/flows.md#code).
 
 ## `watch`
 
@@ -58,7 +58,7 @@ commandcode mcp add --scope user kartaro -- <kartaro path> mcp
 copilot mcp add kartaro -- <kartaro path> mcp
 ```
 
-For `opencode`, `cursor-agent` and `junie`, `connect` adds the server to their config file (G-89, P-46, P-86).
+For `opencode`, `cursor-agent` and `junie`, `connect` adds the server to their config file (G-89).
 
 If a command fails (for example, `kartaro` is registered already), `connect` prints the command so you can run it by hand. When one or more commands fail, `connect` exits with code 1.
 If no CLI is found, `connect` gives an error with the server command to register by hand.

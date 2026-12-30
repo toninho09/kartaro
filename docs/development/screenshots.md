@@ -4,7 +4,7 @@ Index: [development.md](../development.md).
 
 ## Screenshots
 
-On Linux, the screenshots need an X server: X11, or XWayland in a Wayland session (T-18). `make docs-shots` also needs ImageMagick there.
+On Linux, the screenshots need an X server: X11, or XWayland in a Wayland session. `make docs-shots` also needs ImageMagick there.
 
 Use screenshots to check the GUI and to update the docs. Agents can read the PNG files.
 
@@ -31,7 +31,7 @@ the capture has 2800 px and up to 4.8 MB, too heavy for a page of GitHub. The ca
 smaller (840 px), so the script does not resample it.
 
 At its end, `make docs-shots` runs `scripts/landing-images.sh`: each `assets/img/<name>.webp` in `landingpage/index.html` is a WebP copy of
-`docs/images/<name>.png` (T-24). `make landing-images` does only this step. It needs ImageMagick, also on macOS. To add a screenshot to the
+`docs/images/<name>.png`. `make landing-images` does only this step. It needs ImageMagick, also on macOS. To add a screenshot to the
 page, write its name in `index.html`. The image for the shared links (`preview.png`) is not a screenshot of the app: make it by hand.
 
 - The `screenshot` cargo feature (`crates/gui`, `crates/cli`) enables `gpui/test-support`, because `Window::render_to_image` is only in that feature. On Linux it also adds `x11rb`. Do not use it for releases.

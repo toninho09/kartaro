@@ -19,7 +19,7 @@ Index: [layout.md](../layout.md).
   The macOS window buttons sit on the sidebar.
   The header row moves the window.
 - **Header**: the icon and the name of the view (the sidebar shows the project, G-159), the search box (with the `/` key hint when it is empty), the bookmark menu of the saved filters, the "Member" menu (G-189, only on the board of a project with active members), the "Group" menu, "Plan with agent" with an arrow that opens a menu with "New card" (G-157), the pause button, "⌘K" as a key cap and the bell with a bubble that shows the count of unread activity (G-78).
-  In a project the pause button sits left of "⌘K": it shows the `Pause` icon when the agents run and the `Play` icon when the project is paused, with the tooltip "Pause agents" or "Resume agents" (P-14).
+  In a project the pause button sits left of "⌘K": it shows the `Pause` icon when the agents run and the `Play` icon when the project is paused, with the tooltip "Pause agents" or "Resume agents".
   With the caret right after a prefix (for example `tag:` or `status:`), the search box shows up to 8 matching values under it (G-35, [search.md](../../search.md#autocomplete)).
   `↑`/`↓` move in the list, `Tab` or `Enter` complete the value and add a space, `Esc` closes the list (a second `Esc` clears the focus).
   With terms in the filter, a row under the header shows one chip per term with an `×` that removes the term, and a count next to the search box shows `"<filtered> of <total> cards"` (G-36).
@@ -62,6 +62,6 @@ Index: [layout.md](../layout.md).
   The number of the open project shows its board.
   Each window has its own memory, and Kartaro keeps it only while it runs.
   `Esc` or a click outside closes the panel.
-  A right click on a project opens a menu (G-62): "Open in new window" (G-158), "Settings…" (G-102), "Rename…", "Pin" or "Unpin", "Move to group" (each group, "New group…", "No group"), "Plan with agent…" (P-35), "Run agent" (G-91), "Icon" (Letter and the 12 icons), "Color" (From key and the 8 colors) and "Delete project…" (G-93).
+  A right click on a project opens a menu (G-62): "Open in new window" (G-158), "Settings…" (G-102), "Rename…", "Pin" or "Unpin", "Move to group" (each group, "New group…", "No group"), "Plan with agent…", "Run agent" (G-91), "Icon" (Letter and the 12 icons), "Color" (From key and the 8 colors) and "Delete project…" (G-93).
 
 ![Project switcher](../../images/switcher-dark.png)

@@ -5,7 +5,7 @@ Index: [development.md](../development.md).
 ## CI (GitHub Actions)
 
 `.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09).
-A second job runs `make deny` on Ubuntu (T-17).
+A second job runs `make deny` on Ubuntu.
 The first job runs on `macos-15` and `ubuntu-24.04`, because the GUI has code for each system (T-14).
 On Linux it first installs the libraries of GPUI with `apt-get`; the list is in the workflow.
 It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`.
@@ -49,7 +49,7 @@ A push of a `v*` tag publishes the release. Do these steps for each version:
 
 ## Linux packages
 
-`scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo > .SRCINFO`, then commit and push the two files.
+`scripts/package-linux.sh <binary> <out>` makes the archive, the AppImage and the `PKGBUILD` (T-15). `release.yml` runs it after the release build. It needs `mksquashfs` (package `squashfs-tools`) and downloads the AppImage runtime. To publish in the AUR: copy the `PKGBUILD` of the GitHub Release to the AUR repository `kartaro-bin`, run `makepkg --printsrcinfo >.SRCINFO`, then commit and push the two files.
 
 ## macOS app bundle and Homebrew cask
 

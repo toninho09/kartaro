@@ -118,7 +118,7 @@ When the window is less than 1200 px wide at 100% zoom, the header shows less: "
 The controls of the header never cover the window buttons.
 The task dialog shows the task and the code in two tabs (G-136).
 
-## While you were away (P-68)
+## While you were away
 
 `crates/gui/src/app/away.rs`.
 An absence is 30 minutes with no key and no mouse in the main window, or with the app closed.

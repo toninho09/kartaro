@@ -64,10 +64,10 @@ For `awaiting_human`, the title is "<id> asks you" and the text is the first ope
 For `review`, the title is "<id> is ready for review" and the text is the title of the task.
 For each other status, the title is "<id> is <status>" and the text is the title of the task.
 The GUI does not notify about changes that the user made in the same window.
-In an automatic project (P-84), a card that goes to Review gives no notification and no sound.
+In an automatic project, a card that goes to Review gives no notification and no sound.
 A card that stops, or a plan that does not merge, gives one with the reason.
 A card in Review that waits for its check gives the notification and the sound when the check passes.
-In each project, a check that cannot run, or that failed 3 times, gives a notification with the reason (P-d20261229-2).
+In each project, a check that cannot run, or that failed 3 times, gives a notification with the reason.
 
 Settings → Notifications → "Notifications" turns them all off (`[gui] notifications`, G-94).
 The groups below it select the statuses and the kinds (G-154).
@@ -80,17 +80,17 @@ The groups below it select the statuses and the kinds (G-154).
 | `plan_complete` | All the cards of an approved plan are finished and one or more are in `done`. Also when the user moves the last card. |
 | `agents_idle` | The agents of the workflow worked in a project, and for 30 s it has no agent at work or in the queue, no card that can start and no merge in the queue. A paused project sends nothing. |
 | `schedule_done` | The agent of a schedule ended with no error. A schedule that only creates a card sends nothing. |
-| `conversation_waiting` | A conversation needs a permission, an answer or a message, or the agent answered in a conversation of a project (P-89). |
-| `card_stopped` | A card of an automatic project stopped (P-84). |
-| `agent_failed`, `agent_quiet` | A run failed (G-103), or it is quiet (P-57). |
+| `conversation_waiting` | A conversation needs a permission, an answer or a message, or the agent answered in a conversation of a project. |
+| `card_stopped` | A card of an automatic project stopped. |
+| `agent_failed`, `agent_quiet` | A run failed (G-103), or it is quiet. |
 | `merge_failed` | A card or a plan did not merge. |
 | `schedule_failed` | The agent of a schedule failed. |
 | `plan_failed` | The agent stopped before it sent a plan. |
-| `day_budget` | A project reached its budget of today (P-55). One time for each project and day. |
+| `day_budget` | A project reached its budget of today. One time for each project and day. |
 | `plan_budget` | A plan reaches a cost or token limit (G-c147). |
-| `usage_limit` | The CLI of a run is at its usage limit (P-56). The run waits, or the reserve agent continues it (P-95). One time for each CLI and time. |
-| `card_conflict` | Two cards change the same files (P-59). One time for each pair, until the GUI stops. |
-| `request_problem` | The CI of a pull request failed, a person asks for changes, there is a conflict, or the server closed it (P-93). One time for each problem. |
+| `usage_limit` | The CLI of a run is at its usage limit. The run waits, or the reserve agent continues it. One time for each CLI and time. |
+| `card_conflict` | Two cards change the same files. One time for each pair, until the GUI stops. |
+| `request_problem` | The CI of a pull request failed, a person asks for changes, there is a conflict, or the server closed it. One time for each problem. |
 
 The GUI must be open.
 Its first read of the board sends nothing.
@@ -99,4 +99,4 @@ A click on the notification does not open the task (G-26).
 The binary has no app bundle; `UNUserNotificationCenter` needs a bundle identifier and aborts without one.
 Use the menu bar item to open a task.
 
-The external alerts go to a command of the user, and they have their own events and switches ([settings.md](../settings.md), page "Integrations", P-108).
+The external alerts go to a command of the user, and they have their own events and switches ([settings.md](../settings.md), page "Integrations").

@@ -31,9 +31,9 @@ Old projects start as not paused.
 Migration 9 added `tasks.lease_at` (unix time, NULL = no lease).
 Old tasks start with NULL.
 
-Migration 10 added the `work_log` table (P-16).
+Migration 10 added the `work_log` table.
 
-Migration 11 added `projects.wip_limit` (0 = no limit, P-17).
+Migration 11 added `projects.wip_limit` (0 = no limit).
 
 Migration 12 added `tasks.seen_at` (G-43).
 Migration 14 rejects invalid task statuses on insert and update.
@@ -43,59 +43,59 @@ Migration 17 adds `projects.icon` (empty = the first letter, G-59).
 Migration 18 adds `projects.color` (empty = the color from the key, G-62).
 Migration 19 removes the directory from `attachments.file`: the row holds only the file name, so the data directory can move.
 Migration 20 adds the indexes `task_changes(created_at)` and `comments(created_at)` for the activity feed (G-44).
-Migration 46 adds `projects.instructions` (empty = no instructions, P-69).
-Migration 48 adds `merges.new_commit` (1 = the merge made a new commit) and `merges.revert_commit` (the commit of the revert, empty = not reverted, P-77).
-Migration 50 adds `plans.archived_at` (NULL = not archived, P-82).
-Migration 45 adds the table `merge_queue` and `merges.queued` (1 = the queue did the merge, P-67, P-68).
-Migration 51 adds the table `plan_merges`, `runs.auto_approve`, `merge_queue.approved_by`, `plans.auto_merge` and `plans.auto_fixes` (P-84).
-Migration 52 adds the table `plan_deps` (P-85).
+Migration 46 adds `projects.instructions` (empty = no instructions).
+Migration 48 adds `merges.new_commit` (1 = the merge made a new commit) and `merges.revert_commit` (the commit of the revert, empty = not reverted).
+Migration 50 adds `plans.archived_at` (NULL = not archived).
+Migration 45 adds the table `merge_queue` and `merges.queued` (1 = the queue did the merge).
+Migration 51 adds the table `plan_merges`, `runs.auto_approve`, `merge_queue.approved_by`, `plans.auto_merge` and `plans.auto_fixes`.
+Migration 52 adds the table `plan_deps`.
 
-Migration 53 adds `agent_sessions.title` (P-89).
-Migration 54 adds `projects.forge` (`{}` = local merge), the tables `issue_links` and `requests`, and `merges.on_server` (1 = the git server did the merge) (P-90 to P-93).
-Migration 55 adds `runs.stopping`: 1 while the process of a stopped run still ends, so the run keeps its slot (P-97).
-Migration 56 adds `schedule_runs.stopping`: the same for an agent of a schedule (P-101).
+Migration 53 adds `agent_sessions.title`.
+Migration 54 adds `projects.forge` (`{}` = local merge), the tables `issue_links` and `requests`, and `merges.on_server` (1 = the git server did the merge).
+Migration 55 adds `runs.stopping`: 1 while the process of a stopped run still ends, so the run keeps its slot.
+Migration 56 adds `schedule_runs.stopping`: the same for an agent of a schedule.
 Migration 57 adds `plans.chat_id`: the conversation of a project that started the plan.
 NULL = the human started it.
-`plans.chat_news` is 1 until the agent of the conversation gets the decision of the human (P-105).
-Migration 61 adds `agent_sessions.unread` (P-112).
-Migration 62 adds `agent_sessions.pinned` (P-113).
-Migration 74 adds `agent_sessions.branch` (NULL = no worktree), the branch of the worktree of a "Run agent", and the view `card_worktrees`: the worktrees of the cards, from `runs` and `agent_sessions` (P-149).
-Migration 89 adds the table `revert_cards`: the cards that revert with a conflict (P-d20261230-3).
-Migration 66 adds the table `team_members` (P-130).
-Migration 67 adds the tables `member_notes` and `member_note_changes` (P-131).
-Migration 68 adds `member_id` (NULL = no member) to `tasks`, `runs` and `schedule_runs` (P-132).
+`plans.chat_news` is 1 until the agent of the conversation gets the decision of the human.
+Migration 61 adds `agent_sessions.unread`.
+Migration 62 adds `agent_sessions.pinned`.
+Migration 74 adds `agent_sessions.branch` (NULL = no worktree), the branch of the worktree of a "Run agent", and the view `card_worktrees`: the worktrees of the cards, from `runs` and `agent_sessions`.
+Migration 89 adds the table `revert_cards`: the cards that revert with a conflict.
+Migration 66 adds the table `team_members`.
+Migration 67 adds the tables `member_notes` and `member_note_changes`.
+Migration 68 adds `member_id` (NULL = no member) to `tasks`, `runs` and `schedule_runs`.
 A card with a member has an empty `agent`.
 The workflow and the action of a schedule keep the member in their JSON (`member`, not there = no member).
-Migration 69 adds `agent_sessions.member_id` (NULL = no member), the member of a conversation (P-133).
+Migration 69 adds `agent_sessions.member_id` (NULL = no member), the member of a conversation.
 
-Migration 70 adds `plans.member_id` (NULL = no member), the member that makes the plan (P-135).
+Migration 70 adds `plans.member_id` (NULL = no member), the member that makes the plan.
 The member of a draft card is in the JSON of `items`.
-Migration 76 adds `plans.conflict_base`, `plans.conflict_branch` and `plans.conflict_files` (P-153).
-Migration 77 adds `plans.reviewers` and `tasks.plan_review` (P-154).
-Migration 91 adds `draft_reviews`, `plan_questions`, `plans.draft_review` and `agent_sessions.draft_review` (P-d20261230-11).
+Migration 76 adds `plans.conflict_base`, `plans.conflict_branch` and `plans.conflict_files`.
+Migration 77 adds `plans.reviewers` and `tasks.plan_review`.
+Migration 91 adds `draft_reviews`, `plan_questions`, `plans.draft_review` and `agent_sessions.draft_review`.
 `plan_review` is 1 for the final review card of a plan with many agents; it is 0 for other tasks.
 
-Migration 80 adds `plans.cost_limit_cents` and `plans.token_limit` (P-c145).
+Migration 80 adds `plans.cost_limit_cents` and `plans.token_limit`.
 Each value is a positive integer or NULL.
 NULL means there is no limit.
-Migration 85 adds `plans.target_branch` (empty = the base branch of the project, P-d20261230).
-Migration 86 adds `project_checks` for the ordered check commands of a project and removes `projects.check_command` and `projects.check_timeout_s` (P-c160).
-Migration 87 adds `projects.check_mode` (`sequential` = the default, or `parallel`, P-c165).
-Migration 88 adds `projects.check_on_failure` (`stop` = the default, or `run-all`, P-c166).
-Migration 82 adds `code_rounds.check_state` (empty, `pending`, `failed` or `error`) and `code_rounds.check_note`, the text of a failure or an error (P-d20261229-2).
+Migration 85 adds `plans.target_branch` (empty = the base branch of the project).
+Migration 86 adds `project_checks` for the ordered check commands of a project and removes `projects.check_command` and `projects.check_timeout_s`.
+Migration 87 adds `projects.check_mode` (`sequential` = the default, or `parallel`).
+Migration 88 adds `projects.check_on_failure` (`stop` = the default, or `run-all`).
+Migration 82 adds `code_rounds.check_state` (empty, `pending`, `failed` or `error`) and `code_rounds.check_note`, the text of a failure or an error.
 A passed check is in `check_secs`.
-Migration 81 adds the tables for proposals, their card holds and their source-card refusals (P-c148).
-Migration 78 adds `runs.code_round` (0 = no verdict), the code round that a review run read last (P-c141).
-Migration 79 adds `runs.escalation` (P-c142).
+Migration 81 adds the tables for proposals, their card holds and their source-card refusals.
+Migration 78 adds `runs.code_round` (0 = no verdict), the code round that a review run read last.
+Migration 79 adds `runs.escalation`.
 It is 1 when the escalation agent did the run.
-Migration 44 adds `project_notes.discarded_at` (NULL = not discarded, P-65).
-Migration 43 adds `projects.setup_command` (empty = no setup) and `projects.setup_timeout_s` (default 600, P-64).
+Migration 44 adds `project_notes.discarded_at` (NULL = not discarded).
+Migration 43 adds `projects.setup_command` (empty = no setup) and `projects.setup_timeout_s` (default 600).
 Migration 23 adds `project_repos.path`, `projects.check_command`, `projects.check_timeout_s`, `code_rounds.check_secs` and `tasks.parent_id`.
 
 Each migration is one `IMMEDIATE` transaction, with the read of the version in it.
 Two processes that start together do not run the same migration.
 
-Migration 13 added the `attachments` table (P-19).
+Migration 13 added the `attachments` table.
 The attachment files are in `files/` next to the database (`~/.kartaro/files` by default).
 The services join the directory and the file name when they read or write the files.
 
@@ -131,7 +131,7 @@ It orders the tasks inside one column.
 Projects also have a `position`.
 A new project goes to the end (`MAX(position) + 1`).
 `reorder_project` sets the middle value between the visible neighbours, or `MAX(position) + 1` at the end.
-When no value is free between the neighbours, the visible projects get the positions 0, 1, 2, ... first.
+When no value is free between the neighbours, the visible projects get the positions 0, 1, 2,... first.
 Archived projects do not count in the order.
 
 ## Tags
@@ -147,6 +147,6 @@ Archived projects do not count in the order.
 1. Each git remote (`origin` first), normalized: no scheme, no user, no port, no `.git`, lowercase.
    `git@github.com:Acme/API.git` and `https://github.com/acme/api` both become `github.com/acme/api`.
 2. `path:<repo root>` (or `path:<directory>` when it is not a git repo).
-3. For a linked git worktree, also `path:<root of the main repository>` (P-33).
+3. For a linked git worktree, also `path:<root of the main repository>`.
 
 `Service::resolve_project(dir)` returns the project linked to the first identity that matches.

@@ -43,7 +43,7 @@ The differences from macOS:
   The sounds use `canberra-gtk-play`.
   Without these programs there is no notification or no sound.
 - "Run agent" in a terminal window opens `$TERMINAL`, or the first known terminal app that is installed.
-- GPUI 0.3 cannot save a window image on Linux, so the X server gives the pixels (T-18).
+- GPUI 0.3 cannot save a window image on Linux, so the X server gives the pixels.
   `make shot` and `make docs-shots` use X11, also in a Wayland session (XWayland).
   The screenshot shortcut works only when the board uses X11.
 
@@ -124,7 +124,7 @@ An old socket file gives a failed connection: the CLI then starts the GUI.
 
 Builds with the `screenshot` feature can save a PNG of the window.
 On macOS, GPUI draws the frame to an image (`Window::render_to_image`), so the screen recording permission is not necessary.
-On Linux, `crates/gui/src/x11_shot.rs` reads the window from the X server (T-18).
+On Linux, `crates/gui/src/x11_shot.rs` reads the window from the X server.
 
 - `cmd-shift-s` saves `screenshots/kartaro-<unix time>.png` in the current directory and shows a notification.
 - `kartaro --screenshot <path>` saves one PNG, then quits.
