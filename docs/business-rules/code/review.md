@@ -89,6 +89,10 @@ Index: [code.md](../code.md).
   One check works at a time in each project.
   The check waits until the process of the author ends.
   It runs on the last commit of the round, in the worktree of the card when this has no changes, else in a temporary folder.
+  When the time limit stops the check, the dispatcher runs it one more time on the same commit (P-c156).
+  Each run has the full time limit.
+  Only the result of the second run counts: one pass, or one failure for the count below.
+  When the time limit stops also the second run, the output ends with a line that says that the check passed the time limit two times.
 - Pass: the round keeps the run time, and the reviewers can start.
   A merge of the same code does not run the check again.
 - Fail: the card goes to `todo` with the end of the output in a comment and in the work log.

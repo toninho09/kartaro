@@ -278,6 +278,7 @@ fn try_merge(svc: &Service, home: &Path, job: &Job, gone: &dyn Fn() -> bool) -> 
         sandbox: svc.project_sandbox(&job.project)?,
         passed: job.passed.clone(),
         force: false,
+        again: true,
     };
     let allowed = || {
         if gone() {

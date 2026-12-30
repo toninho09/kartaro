@@ -65,6 +65,7 @@ fn run_check(svc: &Service, home: &Path, check: &PendingCheck) -> Result<Option<
         sandbox: svc.project_sandbox(&check.project)?,
         passed: None,
         force: false,
+        again: true,
     };
     merge_check::check_commit(&request, commit, &|| !svc.check_is_current(check).unwrap_or(true))
 }

@@ -44,6 +44,9 @@ pub struct Request {
     pub passed: Option<String>,
     /// "Merge anyway": the check failed and the human merges all the same.
     pub force: bool,
+    /// The check runs one more time when the time limit stops it (P-c156). Only the dispatcher sets it:
+    /// in the GUI a human waits for the end of the check.
+    pub again: bool,
 }
 
 #[derive(Debug)]
@@ -213,8 +216,33 @@ impl Lock {
         self.file.sync_all().map_err(io)
     }
 
-    /// Runs the check command on `commit`. `None` when the human stopped it.
+    /// Runs the check command on `commit`. When the time limit stops it and `r.again` is set, the check
+    /// runs one more time on the same commit (P-c156). `None` when the human stopped it.
     fn check(
+        &mut self,
+        r: &Request,
+        commit: &str,
+        command: &str,
+        limit: Duration,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<CheckOutcome>, Error> {
+        let first = self.once(r, commit, command, limit, stop)?;
+        if !r.again || !first.as_ref().is_some_and(|o| o.timed_out) {
+            return Ok(first);
+        }
+        // The human can move the card or stop the merge between the two runs.
+        if stop() {
+            return Ok(None);
+        }
+        let summary = first.as_ref().map(CheckOutcome::summary).unwrap_or_default();
+        journal::info("check.again", &self.name, format!("{summary}; the check runs again"));
+        let Some(mut second) = self.once(r, commit, command, limit, stop)? else { return Ok(None) };
+        second.timed_out_again = second.timed_out;
+        Ok(Some(second))
+    }
+
+    /// Runs the check command on `commit` one time. `None` when the human stopped it.
+    fn once(
         &mut self,
         r: &Request,
         commit: &str,

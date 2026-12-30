@@ -23,6 +23,7 @@ Index: [code.md](../code.md).
   After a crash, it starts the process again.
 - A conflict or a failed check moves the card to `todo` with the same comment as the merge dialog.
   The history gets `not merged: <reason>`.
+  A check that passes the time limit runs one more time before this result (P-c156).
 - Another error (changes with no commit, a new commit, a failed setup) keeps the card in `review` with the reason.
   Kartaro does not try it again.
   A new approval does.
@@ -46,6 +47,7 @@ The same process merges them, after the cards.
 - The archive of a plan (P-82) stops its automatic merge.
   It does not come back with the plan: the human merges the branch.
 - A conflict or a failed check adds a card to the plan.
+  A check that passes the time limit runs one more time before this result (P-c156).
   After 3 such cards, the merge stops and the page of the plan shows the reason.
   A new card of the human starts the count again.
 - Another error, for example a commit after the last review, stops the merge.

@@ -420,6 +420,7 @@ impl KartaroApp {
             sandbox,
             passed,
             force,
+            again: false,
         };
         let run = stop.clone();
         let work = cx.background_executor().spawn(async move {
