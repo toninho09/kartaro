@@ -1,4 +1,4 @@
-//! The conversations with the ACP agents (P-80). `kartaro run-exec` and `kartaro acp-exec` talk to the
+//! The conversations with the ACP agents. `kartaro run-exec` and `kartaro acp-exec` talk to the
 //! agent. This view reads their event file and writes the messages and the answers with `Service`.
 //! A conversation has an ID of the terminals, so the sidebar, the tabs and the menus show it in the same way.
 //! Doc: docs/gui/agents/conversations.md
@@ -43,7 +43,7 @@ pub(in crate::app) struct Conversation {
     pub project: Option<String>,
     status: Option<Status>,
     /// The human answered the question of the card after the end of the turn, so the agent did not get
-    /// the answer (G-169).
+    /// the answer.
     late_answer: bool,
     /// The messages, the permission requests and the questions that are open.
     requests: Vec<AcpRequest>,
@@ -55,7 +55,7 @@ pub(in crate::app) struct Conversation {
     list: ListState,
     /// The tool calls and the thoughts that the user opened.
     open: std::collections::HashSet<usize>,
-    /// The groups that the user opened, by the index of their first item (G-161).
+    /// The groups that the user opened, by the index of their first item.
     open_groups: std::collections::HashSet<usize>,
     detail: TalkDetail,
     /// The first render makes the field, because it needs the window.
@@ -216,7 +216,7 @@ impl Conversation {
         }
     }
 
-    /// `true` for a conversation of a project with no card (P-89).
+    /// `true` for a conversation of a project with no card.
     pub fn chat(&self) -> bool {
         matches!(self.session.owner, SessionOwner::Chat(_))
     }

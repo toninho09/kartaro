@@ -1,4 +1,4 @@
-//! The terminals in the Kartaro window (G-87). `alacritty_terminal` runs the PTY and keeps the
+//! The terminals in the Kartaro window. `alacritty_terminal` runs the PTY and keeps the
 //! grid. This module draws the grid and sends the keys, the text and the mouse to the PTY.
 //! Doc: docs/gui/agents/workflow.md
 
@@ -91,8 +91,8 @@ struct Layout {
 /// The thread of the PTY. Its end drops the PTY, which sends SIGHUP to the process, or closes its console on Windows.
 type LoopThread = JoinHandle<(EventLoop<Pty, Listener>, State)>;
 
-/// The settings of the terminals (G-94): the font size and the time without output after which
-/// a terminal is idle (G-88). The app sets this global at start and after each change.
+/// The settings of the terminals: the font size and the time without output after which
+/// a terminal is idle. The app sets this global at start and after each change.
 #[derive(Clone, Copy)]
 pub struct TerminalPrefs {
     pub font_size: f32,
@@ -111,7 +111,7 @@ impl TerminalPrefs {
 /// The events of a terminal for the app.
 pub enum TerminalEvent {
     /// The state changed: working or idle, new output, bell, program title or end. The app
-    /// updates the sidebar and the badge (G-88).
+    /// updates the sidebar and the badge.
     Changed,
 }
 
@@ -121,19 +121,19 @@ pub struct TerminalSession {
     pub title: SharedString,
     /// The exit code. `None` while the process runs.
     pub exit_code: Option<i32>,
-    /// The task of a "Run agent" in Kartaro (G-87). `None` for a free shell.
+    /// The task of a "Run agent" in Kartaro. `None` for a free shell.
     pub reference: Option<String>,
-    /// The project key of a "Run agent" in Kartaro, for a task or a project (G-91). `None` for
+    /// The project key of a "Run agent" in Kartaro, for a task or a project. `None` for
     /// a free shell.
     pub project: Option<String>,
-    /// The key of the project that lists this terminal in the sidebar (G-159). A shell has it too, so it
+    /// The key of the project that lists this terminal in the sidebar. A shell has it too, so it
     /// is not `project`. `None` = the shell started in "All projects".
     pub home: Option<String>,
-    /// The plan that the agent makes in this terminal (P-35).
+    /// The plan that the agent makes in this terminal.
     pub plan: Option<i64>,
-    /// The process ID of the PTY child (P-40). `None` when the system gives no ID.
+    /// The process ID of the PTY child. `None` when the system gives no ID.
     pub pid: Option<u32>,
-    /// The saved conversation of "Run agent" that runs here (P-45).
+    /// The saved conversation of "Run agent" that runs here.
     pub conversation: Option<i64>,
     /// The member of the team of that conversation.
     pub member: Option<i64>,
@@ -141,14 +141,14 @@ pub struct TerminalSession {
     pub run: Option<i64>,
     /// The title that the program sets (OSC 0 or 2).
     pub program_title: Option<String>,
-    /// The program rang the bell. Input of the user or a click on the item clears it (G-88).
+    /// The program rang the bell. Input of the user or a click on the item clears it.
     pub bell: bool,
     /// The main area shows this terminal. Output of a visible terminal is not unseen.
     visible: bool,
     /// The time of the last output, and of the last output that the user saw.
     last_output: Option<Instant>,
     seen_output: Option<Instant>,
-    /// The program set the same title again. The next output can have no text (G-146).
+    /// The program set the same title again. The next output can have no text.
     same_title: bool,
     /// The screen at the last output with the same title.
     title_screen: Option<Screen>,
@@ -256,7 +256,7 @@ impl TerminalSession {
         self.exit_code.is_none()
     }
 
-    /// `true` when the program wrote output in the last idle time of `TerminalPrefs` (G-88).
+    /// `true` when the program wrote output in the last idle time of `TerminalPrefs`.
     pub fn working(&self, cx: &App) -> bool {
         let idle = TerminalPrefs::get(cx).idle;
         self.running() && self.last_output.is_some_and(|t| t.elapsed() < idle)
@@ -321,7 +321,7 @@ impl TerminalSession {
     }
 
     /// `true` when the output only set the same title again. Command Code does this each 5 s, also
-    /// when it is idle (G-146).
+    /// when it is idle.
     fn only_title(&mut self) -> bool {
         if !std::mem::take(&mut self.same_title) {
             return false;
@@ -408,7 +408,7 @@ impl TerminalSession {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let ks = &event.keystroke;
-        // Linux uses ctrl-shift-c and ctrl-shift-v, because ctrl-c is a key of the shell (G-95).
+        // Linux uses ctrl-shift-c and ctrl-shift-v, because ctrl-c is a key of the shell.
         if crate::platform::CTRL_SHIFT_CLIPBOARD && ks.modifiers.control && ks.modifiers.shift {
             match ks.key.to_ascii_lowercase().as_str() {
                 "v" => {
@@ -465,7 +465,7 @@ impl TerminalSession {
         }
     }
 
-    /// The last line with text on the screen, for the "Agents" view (G-110).
+    /// The last line with text on the screen, for the "Agents" view.
     pub fn last_line(&self) -> Option<String> {
         let term = self.term.lock();
         let grid = term.grid();

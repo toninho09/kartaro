@@ -1,4 +1,4 @@
-//! The tab "Costs" of a project (P-52, G-123): the use of all its agents.
+//! The tab "Costs" of a project: the use of all its agents.
 //! Doc: docs/gui/agents/views.md
 
 use super::widgets::{PARTIAL_COST, cost_label};
@@ -245,7 +245,7 @@ impl KartaroApp {
         list
     }
 
-    /// The quality of each agent and model (P-66). `None`: no approved card in this time.
+    /// The quality of each agent and model. `None`: no approved card in this time.
     fn quality_section(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = &self.costs;
         if view.quality.is_empty() && view.tag.is_empty() {
@@ -336,7 +336,7 @@ impl KartaroApp {
         let columns = chart_columns("cost-bar", columns, theme::hex(theme::ACCENT), cx);
         let ends = [bars.first(), bars.last().filter(|_| bars.len() > 1)];
         let labels = ends.into_iter().flatten().map(|(label, _)| div().child(label.clone()));
-        // The largest cost and its half, with a line across the chart (G-133).
+        // The largest cost and its half, with a line across the chart.
         let border = cx.theme().border;
         let line = |part: f32| div().absolute().left_0().right_0().top(relative(part)).h(px(1.)).bg(border);
         let scale = |part: f32, cost: f64| {

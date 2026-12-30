@@ -1,5 +1,5 @@
 //! The "Waiting for me" feed: the open questions of the agents, newest first. Each item shows
-//! the answer form, so the user answers from the feed (G-64).
+//! the answer form, so the user answers from the feed.
 //! Doc: docs/gui/layout/views.md
 
 use gpui::FontWeight;
@@ -43,7 +43,7 @@ impl KartaroApp {
         }
     }
 
-    /// The feed: the terminals that rang the bell (G-88), then the questions. The empty message
+    /// The feed: the terminals that rang the bell, then the questions. The empty message
     /// shows when nothing waits.
     pub(super) fn render_inbox(&self, cx: &mut Context<Self>) -> AnyElement {
         let bells = self.render_bell_items(cx);
@@ -74,7 +74,7 @@ impl KartaroApp {
                 .child(div().text_sm().text_color(theme.muted_foreground).child("No question waits for you."))
                 .into_any_element();
         }
-        // The feed is a centered column (G-78).
+        // The feed is a centered column.
         h_flex()
             .flex_1()
             .h_full()
