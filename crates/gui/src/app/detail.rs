@@ -648,8 +648,10 @@ impl KartaroApp {
         if row == r {
             return;
         }
+        // The column can be empty, or shorter than the row of an old cursor.
+        let Some(task) = column.get(row) else { return };
         if self.has_unsaved_changes(cx) {
-            let reference = column[row].reference.clone();
+            let reference = task.reference.clone();
             self.open_discard(PendingDiscard::Switch(reference), window, cx);
         } else {
             self.select(c, row, window, cx);

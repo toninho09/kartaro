@@ -222,7 +222,11 @@ impl Service {
             .map_err(|e| Error::Invalid(format!("cannot create {}: {e}", self.files.display())))?;
         let file = unique_file_name(name);
         let path = self.files.join(&file);
-        std::fs::write(&path, bytes).map_err(|e| Error::Invalid(format!("cannot write {}: {e}", path.display())))?;
+        std::fs::write(&path, bytes).map_err(|e| {
+            // A full disk can leave a part of the file.
+            remove_files(&self.files, [&file]);
+            Error::Invalid(format!("cannot write {}: {e}", path.display()))
+        })?;
         Ok(file)
     }
 

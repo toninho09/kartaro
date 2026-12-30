@@ -434,7 +434,8 @@ fn run_parallel(
     let failure_stop = AtomicBool::new(false);
     let (tx, rx) = mpsc::channel::<(usize, ParallelResult)>();
     let mut results: Vec<Option<CommandResult>> = (0..commands.len()).map(|_| None).collect();
-    let mut chosen_failure: Option<CheckOutcome> = None;
+    // The failure that is first in list order, with its index.
+    let mut chosen_failure: Option<(usize, CheckOutcome)> = None;
     let mut human_stopped = false;
     std::thread::scope(|scope| {
         for (i, item) in commands.iter().enumerate() {
@@ -480,10 +481,10 @@ fn run_parallel(
                             results[i] = Some(command);
                             if !out.passed
                                 && on_failure == crate::CheckOnFailure::Stop
-                                && chosen_failure.is_none()
+                                && chosen_failure.as_ref().is_none_or(|(first, _)| i < *first)
                                 && !human_stopped
                             {
-                                chosen_failure = Some(out);
+                                chosen_failure = Some((i, out));
                                 failure_stop.store(true, Ordering::Relaxed);
                             }
                         }
@@ -521,7 +522,7 @@ fn run_parallel(
         .collect();
     if on_failure == crate::CheckOnFailure::Stop {
         return Some(match chosen_failure {
-            Some(out) => CheckOutcome { secs, commands, ..out },
+            Some((_, out)) => CheckOutcome { secs, commands, ..out },
             None => CheckOutcome { name: "check", passed: true, exit: Some(0), secs, commands, ..Default::default() },
         });
     }

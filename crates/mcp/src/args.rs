@@ -527,10 +527,12 @@ pub struct PointArg {
 
 impl From<PointArg> for ReviewPoint {
     fn from(p: PointArg) -> Self {
+        // A line that is too large stays too large. The service refuses it.
+        let line = |v: i64| u32::try_from(v).unwrap_or(u32::MAX);
         ReviewPoint {
             file: p.file,
-            line: u32::try_from(p.line).unwrap_or(0),
-            end_line: p.end_line.map(|v| u32::try_from(v).unwrap_or(0)),
+            line: line(p.line),
+            end_line: p.end_line.map(line),
             severity: p.severity.into(),
             text: p.text,
         }

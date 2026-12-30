@@ -115,6 +115,8 @@ impl KartaroApp {
             self.remember_page(cx);
         }
         self.hide_terminal(cx);
+        // "Board" of the open project must close the Team page too.
+        self.leave_team();
         self.set_scope(scope);
         self.reload(cx);
         cx.notify();

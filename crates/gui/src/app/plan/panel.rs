@@ -93,12 +93,18 @@ impl KartaroApp {
             Button::new("plan-card-menu").icon(IconName::Ellipsis).ghost().small().tooltip("More").dropdown_menu(
                 move |mut menu, _, _| {
                     for (label, other) in [("Move up", above), ("Move down", below)] {
-                        let app = app.clone();
+                        let (app, card) = (app.clone(), removed.clone());
                         menu = menu.item(PopupMenuItem::new(label).disabled(other.is_none()).on_click(
                             move |_, window, cx| {
                                 let Some(other) = other else { return };
+                                let card = card.clone();
                                 let _ = app.update(cx, |this, cx| {
-                                    this.change_plan_list(other, window, cx, |items| swap_items(items, i, other));
+                                    this.change_plan_list(other, window, cx, |items| {
+                                        // The agent can send a new draft while the menu is open.
+                                        if items.get(i) == Some(&card) {
+                                            swap_items(items, i, other)
+                                        }
+                                    });
                                 });
                             },
                         ));

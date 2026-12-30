@@ -385,6 +385,25 @@ pub(super) fn cancel(tx: &Transaction, plan: i64) -> Result<(), Error> {
     Ok(())
 }
 
+/// Cancels each proposal that names a card that does not exist. Call it after the delete of cards: such a
+/// proposal can never get an approval.
+pub(super) fn cancel_for_deleted(tx: &Transaction) -> Result<(), Error> {
+    let gone = tx
+        .prepare_cached(
+            "SELECT plan_id, min(reference) FROM plan_change_cards
+             WHERE task_id NOT IN (SELECT id FROM tasks) GROUP BY plan_id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<Vec<(i64, String)>, _>>()?;
+    for (id, reference) in gone {
+        let plan = load_plan(tx, id)?;
+        resolve(tx, id, PlanChangeState::Cancelled, &format!("{reference} was deleted"))?;
+        record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)?;
+        service_plan_review::maybe_start_review(tx, &plan)?;
+    }
+    Ok(())
+}
+
 impl Service {
     /// Reads the cards of an approved plan and whether a proposal can change them.
     pub fn plan_change_targets(&self, id: i64) -> Result<Vec<PlanChangeTarget>, Error> {

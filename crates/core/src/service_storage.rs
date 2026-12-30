@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-use super::{ACTIVE_RUNS, Service, all_task_files, record};
+use super::{ACTIVE_RUNS, Service, all_task_files, record, service_plan_change};
 use crate::filter::open_plan_sql;
 use crate::journal::{self, OrLog};
 use crate::model::*;
@@ -102,6 +102,7 @@ impl Service {
             tx.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
             record(&tx, "task.deleted", *project, Some(*id))?;
         }
+        service_plan_change::cancel_for_deleted(&tx)?;
         tx.commit()?;
         for file in &old.files {
             journal::remove_file(file);

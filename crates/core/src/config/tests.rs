@@ -400,7 +400,7 @@ fn load_save_and_bad_file() {
     cfg.agent_prompts.insert("pi".into(), "Do {ref}".into());
     save(&dir, &cfg).unwrap();
     assert_eq!(load(&dir).unwrap().gui.theme, ThemeChoice::Dark);
-    assert!(!dir.join("config.toml.tmp").exists());
+    assert!(!dir.join(format!("config.toml.{}.tmp", std::process::id())).exists());
     // A bad file gives an error and moves to `config.toml.bad`. The next load gives the default.
     std::fs::write(dir.join(FILE), "[gui]\ntheme = \\").unwrap();
     let err = load(&dir).unwrap_err().to_string();

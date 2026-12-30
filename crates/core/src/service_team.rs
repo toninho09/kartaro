@@ -421,6 +421,9 @@ impl Service {
         need_human(actor)?;
         let tx = self.write()?;
         let (member, project) = find_member(&tx, id)?;
+        if member.archived_at.is_some() {
+            return Ok(());
+        }
         clear_uses(&tx, actor, project, &member)?;
         let sql = "UPDATE team_members SET archived_at = ?1, updated_at = ?1 WHERE id = ?2 AND archived_at IS NULL";
         tx.execute(sql, params![now(), id])?;

@@ -377,7 +377,8 @@ impl KartaroApp {
 
     /// Opens the fields of the selected card.
     pub(super) fn edit_plan_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(page) = &self.plan_page else { return };
+        // A second call adds the same subscriptions again.
+        let Some(page) = self.plan_page.as_ref().filter(|p| p.edit.is_none()) else { return };
         let i = page.selected;
         let Some(PlanItem { title, description, tags, steps, .. }) = page.draft.items.get(i).map(|d| d.item.clone())
         else {

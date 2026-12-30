@@ -76,18 +76,7 @@ pub(super) fn plan_changed(tx: &Transaction, plan_id: i64) -> Result<(), Error> 
 
 /// A card of the plan entered the plan branch. The old approval is not valid now.
 pub(super) fn card_merged(tx: &Transaction, task: &Task) -> Result<(), Error> {
-    let Some(plan_id) = task.plan else { return Ok(()) };
-    let plan = service_plan::load_plan(tx, plan_id)?;
-    if !plan.shared_branch || plan.same_agent {
-        return Ok(());
-    }
-    if let Some(card) = review_card(tx, plan_id)?
-        && matches!(card.status, Status::Review | Status::Done | Status::Archived)
-    {
-        cancel_review_runs(tx, &plan, "the plan changed")?;
-        reset_review(tx, &card)?;
-    }
-    maybe_start_review(tx, &plan)
+    task.plan.map_or(Ok(()), |plan_id| plan_changed(tx, plan_id))
 }
 
 /// Starts the final review when all cards are finished and the plan branch can merge.

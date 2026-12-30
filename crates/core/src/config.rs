@@ -269,7 +269,8 @@ pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
         .or_else(|_| std::fs::read_link(&file).map(|target| dir.join(target)))
         .unwrap_or(file);
     let text = toml::to_string(cfg).map_err(|e| Error::Invalid(e.to_string()))?;
-    let tmp = file.with_extension("toml.tmp");
+    // The GUI, the CLI and MCP can save at the same time. Each process has its own file.
+    let tmp = file.with_extension(format!("toml.{}.tmp", std::process::id()));
     std::fs::create_dir_all(dir)
         .and_then(|_| {
             let mut f = std::fs::File::create(&tmp)?;

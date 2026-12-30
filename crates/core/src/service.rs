@@ -938,6 +938,7 @@ impl Service {
             record(&tx, "task.deleted", task.project_id, Some(child))?;
         }
         record(&tx, "task.deleted", task.project_id, Some(task.id))?;
+        service_plan_change::cancel_for_deleted(&tx)?;
         tx.commit()?;
         remove_files(&self.files, files);
         Ok(())
@@ -959,6 +960,7 @@ impl Service {
         for id in gone {
             record(&tx, "task.deleted", project_id, Some(id))?;
         }
+        service_plan_change::cancel_for_deleted(&tx)?;
         tx.commit()?;
         remove_files(&self.files, files);
         Ok(count)

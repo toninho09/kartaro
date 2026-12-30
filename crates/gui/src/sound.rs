@@ -42,7 +42,7 @@ pub fn sound_events(
             && !human_moved.contains(&t.reference)
         {
             match t.status {
-                Status::AwaitingHuman => events.push(SoundEvent::Question),
+                Status::AwaitingHuman if o.status != t.status => events.push(SoundEvent::Question),
                 // The sound waits for the end of the check (P-d20261229-2).
                 Status::Review if !t.checking => events.push(SoundEvent::Review),
                 _ => {}

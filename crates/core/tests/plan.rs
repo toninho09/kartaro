@@ -1620,3 +1620,16 @@ fn plan_change_holds_the_merge_and_archive_cancels_it() {
     drop(s);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn the_delete_of_a_card_cancels_the_proposal_that_names_it() {
+    let mut s = setup();
+    let (id, cards) = approved(&mut s, &["a", "b"]);
+    let ops = [PlanChangeOp::Remove { reference: cards[1].reference.clone() }];
+    let sent = s.propose_plan_change(&agent(), id, None, "Drop b", &ops).unwrap();
+    s.delete_task(&Actor::Human, &cards[1].reference).unwrap();
+    let change = s.plan_change(id).unwrap().unwrap();
+    assert_eq!(change.state, PlanChangeState::Cancelled);
+    assert_eq!(change.comment, format!("{} was deleted", cards[1].reference));
+    assert!(s.approve_plan_change(&Actor::Human, id, sent.revision, "").is_err());
+}

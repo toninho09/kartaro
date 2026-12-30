@@ -84,6 +84,7 @@ A human gives a goal, and an agent writes a draft of the cards (P-35).
     A different source card can still send a proposal.
   - The plan stays `approved`.
     Archiving cancels a pending proposal.
+    The delete of a card that the proposal changes or removes cancels the proposal (P-d20261230-2).
     An archived plan does not accept a proposal.
 - **Request a proposal** (P-c149).
   The human calls `Service::request_plan_change` with text.
