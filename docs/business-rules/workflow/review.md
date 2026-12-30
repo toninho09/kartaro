@@ -102,6 +102,8 @@ A reviewer that gave a verdict on a code round of a card reads only the changes 
 - A review run has the complete review prompt.
   The prompt gets also the part `prompts::REVIEW_AGAIN` when the reviewer has a verdict on a code round of the card (`Service::changes_since` finds a base) and the changes are known (`text` is set, or they are over the limit).
   The part says: read the points of the last review, call `get_task` with `id` and `run`, read only the changes that the reply shows.
+  When the reply shows removed lines with conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`), the reviewer checks that the solution of the author keeps the two sides (P-c153).
+  When the reply shows no new code, the reviewer checks only the points of its last review and gives the verdict.
   The prompt of the human (`review` in `config.toml`) keeps its text and gets the part after it.
 - `Service::changes_since(task_id, reviewer)` gives `ChangesSince`: `base_round` (the code round of the last verdict), `last_round` (the latest code round of the card), `text` (the `since` patches of the rounds after the base, together), `bytes`, `too_large` and `command`.
   - `text` is `None` when one round after the base has no `since` patch: the author sent the code without a diff.
@@ -109,7 +111,9 @@ A reviewer that gave a verdict on a code round of a card reads only the changes 
   - The limit is `MAX_CHANGES_BYTES` (32 KiB).
     Over the limit, `text` is `None`, `too_large` is `true` and `command` is `git diff <a>..<b>` with the last commit of the base and the last commit of the latest round.
     `command` is `None` when a round has no commits.
-  - With no code round after the base, `text` is empty: the reviewer reads only the points of its last review.
+  - With no code round after the base, `text` is empty.
+    It is also empty when the rounds after the base have no changes, for example after a rebase that changed nothing.
+    The reviewer checks only the points of its last review and gives the verdict.
 - `Service::run_changes_since(reference, run)` is the read for `get_task` with `run`.
   The run must be of the card and a `review` run.
   The reply forms are in [mcp.md](../../mcp/flows.md#changes-since-the-last-review-p-c141).

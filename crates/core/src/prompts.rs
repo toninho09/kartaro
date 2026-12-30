@@ -20,14 +20,17 @@ macro_rules! resolve_notes {
 }
 pub const RESOLVE_NOTES: &str = resolve_notes!();
 
-/// The review of a card that the same reviewer reviewed before (P-c141). Kartaro adds it to the prompt of the
-/// review. `{ref}` is the task and `{run}` the number of the run of the reviewer.
+/// The review of a card that the same reviewer reviewed before (P-c141, P-c153). Kartaro adds it to the
+/// prompt of the review. `{ref}` is the task and `{run}` the number of the run of the reviewer.
 macro_rules! review_again {
     () => {
         "You reviewed this card before. Now do a short review. \
          1. Read each point of your last review in the comments of the task. Check that the code solves each point. \
          2. Call get_task with the id of the task and your run: {\"id\": \"{ref}\", \"run\": {run}}. The reply has \
          the changes since the code round that you read last. Read only these changes. \
+         Removed lines with conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`) show how the author solved a \
+         conflict. Check that the solution keeps the two sides. \
+         When the reply shows no new code, check only the points of your last review and give the verdict. \
          3. Read other code only when a change affects it. \
          When the reply does not show the changes, do as the reply says. \
          Then call review_task as the moves of the card say."
