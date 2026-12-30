@@ -56,4 +56,4 @@ Only the human changes a status from `proposed` to `accepted`. To change a decis
 
 ## List
 
-`make decisions` lists every ADR with ID, date, status and title. The script fails on a format error: a missing title, status, date, `Context` or `Decision` section, a status outside the vocabulary, or a `replaced by` that names an ID with no file. `make docs-check` runs it. The old per-card files that still exist during the migration appear as pending and do not fail the check.
+`make decisions` lists every ADR with ID, date, status and title. The script fails on a format error: a missing title, status, date, `Context` or `Decision` section, a status outside the vocabulary, or a `replaced by` that names an ID with no file. `make docs-check` runs it. The old per-card files that still exist during the migration appear as pending and do not fail the check. The script finds them in `docs/decisions-migration.csv`; a file that is not there must use the new format.

@@ -34,6 +34,7 @@ This folder has the reference of Kartaro: the rules, the tools, the GUI, the dat
 
 | Document | Content |
 |---|---|
+| `<module>/AGENTS.md` | The rules of one module. A module has this file only when it has rules of its own. |
 | [development.md](development.md) | Toolchain, build profiles, checks, tests. How to add a migration or an MCP tool. Its files in `development/`: CI, releases, packages, screenshots, performance runs. |
 | [windows-vm.md](windows-vm.md) | How to make a Windows 11 VM on Linux from zero, and how to test Kartaro in it. |
 | [pending.md](pending.md) | The open work and the work that is not verified. |

@@ -77,6 +77,7 @@ The entry points. To find other code, use CodeGraph ("Context budget"). Each mod
    - An architecture decision record (ADR, `docs/decisions/`) is only for a decision that affects several modules or is hard to revert. Ask the human before you create one. A new ADR uses the next free number of its prefix (`docs/decisions/README.md`).
    - Before you change the architecture or a dependency, read the ADRs in `docs/decisions/`. Do not go against an accepted ADR without asking.
    - To change a decision, write a new ADR and mark the old one as `replaced by`. Do not edit the decision of an old ADR.
+   - When you add open work, update `docs/pending.md`. Remove the entry when you finish the work.
 9. When you change behaviour, update its owner doc in the same change (`docs/README.md`, "Which doc to change"). Do not copy the text to other docs. To edit the docs, wait until the code is ready, then: run `make docs-for`, find the sentence with `grep -n`, read only that section, and change only that sentence. When you add or move a doc, update its index and the `//! Doc:` lines. Keep a reference doc below 12 KB and a line below 500 bytes (`make docs-check`).
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.
