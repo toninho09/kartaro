@@ -646,6 +646,102 @@ fn the_queue_merges_the_cards_in_order() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A pass and a failure of the queue check each add one work log entry with all commands (P-c162).
+#[test]
+fn the_queue_logs_each_check_run_with_all_commands() {
+    let (dir, repo, mut s, _d) = queue_of("queue-logs", 2);
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[
+            CheckItem { command: "test ! -f f2".into(), timeout_s: 20 },
+            CheckItem { command: "echo after".into(), timeout_s: 20 },
+        ],
+    )
+    .unwrap();
+    for i in 1..=2 {
+        s.queue_merge(&Actor::Human, &format!("api#{i}"), &order(&repo, i)).unwrap();
+    }
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!([status(&s, 1), status(&s, 2)], [Status::Done, Status::Todo]);
+
+    let d1 = s.task_detail("api#1").unwrap();
+    let logs1: Vec<_> = d1.logs.iter().filter(|l| l.body.starts_with("check ")).collect();
+    assert_eq!(logs1.len(), 1, "{:?}", d1.logs);
+    assert!(logs1[0].body.starts_with("check passed\n✓ test ! -f f2: passed ("), "{}", logs1[0].body);
+    assert!(logs1[0].body.contains("\n✓ echo after: passed ("), "{}", logs1[0].body);
+    assert_eq!((logs1[0].author_kind.as_str(), logs1[0].author.as_str()), ("agent", "kartaro"));
+
+    let d2 = s.task_detail("api#2").unwrap();
+    let logs2: Vec<_> = d2.logs.iter().filter(|l| l.body.starts_with("check ")).collect();
+    assert_eq!(logs2.len(), 1, "{:?}", d2.logs);
+    assert!(logs2[0].body.starts_with("check failed\n✗ test ! -f f2: failed (exit 1, "), "{}", logs2[0].body);
+    assert!(logs2[0].body.contains("\n– echo after: not run"), "{}", logs2[0].body);
+    assert_eq!((logs2[0].author_kind.as_str(), logs2[0].author.as_str()), ("agent", "kartaro"));
+    let comment = &d2.comment_list.last().unwrap().body;
+    assert!(comment.contains("✗ test ! -f f2: failed") && comment.contains("– echo after: not run"), "{comment}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A check that passed on the way to review does not add a second entry (P-c162).
+#[test]
+fn a_passed_check_before_the_merge_does_not_log_again() {
+    let (dir, repo) = repo("queue-passed");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(&Actor::Human, "api", &[CheckItem { command: "exit 7".into(), timeout_s: 20 }]).unwrap();
+    commit(&folder, "one", "1");
+    let tip = git(&folder, &["rev-parse", "HEAD"]);
+    let spec = CodeSpec::Branch { branch: "kartaro/api-1".into(), base: "main".into() };
+    let code = Some(CodeChange::Round(repo::snapshot(&folder, &spec).unwrap()));
+    let up = TaskUpdate { status: Some(Status::Review), code, check: Some(3), ..Default::default() };
+    s.update_task(&Actor::Agent("claude".into()), "api#1", up).unwrap();
+    s.settle_runs(|_| false).unwrap();
+    let order = MergeOrder {
+        target: "main".into(),
+        kind: MergeKind::Merge,
+        message: "m".into(),
+        delete_branch: true,
+        branch_commit: tip,
+    };
+    s.queue_merge(&Actor::Human, "api#1", &order).unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!(status(&s, 1), Status::Done);
+    let logs = s.task_detail("api#1").unwrap().logs;
+    assert!(
+        logs.iter().all(|l| !l.body.starts_with("check passed") && !l.body.starts_with("check failed")),
+        "{logs:?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A check that ended before the merge was refused still adds its entry (P-c162).
+#[test]
+fn a_passed_check_before_a_refused_merge_is_logged() {
+    let (dir, repo, mut s, _d) = queue_of("queue-refused", 2);
+    let branch = "kartaro/api-1";
+    let old = git(&repo, &["rev-parse", branch]);
+    let tree = git(&repo, &["rev-parse", &format!("{old}^{{tree}}")]);
+    let command = format!(
+        "new=$(git -C '{0}' commit-tree '{1}' -p '{2}' -m changed) && git -C '{0}' update-ref refs/heads/{3} $new",
+        repo.display(),
+        tree,
+        old,
+        branch
+    );
+    s.set_check(&Actor::Human, "api", &[CheckItem { command, timeout_s: 20 }]).unwrap();
+    s.queue_merge(&Actor::Human, "api#1", &order(&repo, 1)).unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!(status(&s, 1), Status::Review);
+    let queue = s.merge_queue().unwrap();
+    assert_eq!(queue.len(), 1, "{queue:?}");
+    assert!(queue[0].reason.contains("changed after the approval"), "{}", queue[0].reason);
+    let logs: Vec<_> =
+        s.task_detail("api#1").unwrap().logs.into_iter().filter(|l| l.body.starts_with("check passed")).collect();
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert!(logs[0].body.contains(": passed ("), "{}", logs[0].body);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// An approval is for one code and one stay in `review` (P-67).
 #[test]
 fn the_queue_does_not_merge_code_that_nobody_approved() {
@@ -709,6 +805,10 @@ fn a_removal_a_second_process_and_a_crash_of_the_queue() {
     });
     assert!(start.elapsed() < std::time::Duration::from_secs(25));
     assert_eq!(status(&s, 1), Status::Review);
+    assert!(
+        s.task_detail("api#1").unwrap().logs.iter().all(|l| !l.body.starts_with("check ")),
+        "a stopped check must add no entry"
+    );
 
     // The human moves the card during its check. The old approval does not hold the project.
     std::fs::remove_file(&began).unwrap();
@@ -726,6 +826,10 @@ fn a_removal_a_second_process_and_a_crash_of_the_queue() {
         work.join().unwrap();
         s.update_task(&Actor::Human, "api#1", to(Status::Review)).unwrap();
     });
+    assert!(
+        s.task_detail("api#1").unwrap().logs.iter().all(|l| !l.body.starts_with("check ")),
+        "a stop of the card must add no entry"
+    );
     let host = |delivery| ForgeSettings {
         kind: Some(ForgeKind::GitLab),
         host: "gitlab.com".into(),
@@ -1239,6 +1343,58 @@ fn a_shared_plan_merge_includes_archived_cards_and_waits_for_card_merges() {
     assert!(repo.join("one").is_file() && repo.join("two").is_file());
     for n in [1, 2] {
         assert_eq!(s.last_merge("api", n).unwrap().unwrap().target, "main");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plan_merge_logs_the_check_on_each_card() {
+    let (dir, repo) = repo("plan-check-log");
+    let (mut s, mut d, id) = shared_setup(&dir, &repo, &["a", "b"], 9);
+    let config = config::Config::default();
+    let started = d.tick(&mut s, &config).started;
+    for (i, run) in started.iter().enumerate() {
+        let (run, file, text) = (&run.0, ["one", "two"][i], ["1\n", "2\n"][i]);
+        commit(Path::new(run.folder.as_ref().unwrap()), file, text);
+        s.end_run(run.id, "").unwrap();
+    }
+    for r in ["api#1", "api#2"] {
+        s.update_task(&Actor::Human, r, TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();
+    }
+    for r in ["api#1", "api#2"] {
+        let sha = merge::branch_commit(&repo, &branch_of(r)).unwrap();
+        s.queue_plan_card(&Actor::Human, r, &sha).unwrap();
+    }
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert_eq!([status(&s, 1), status(&s, 2)], [Status::Done, Status::Done]);
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[
+            CheckItem { command: "test -f one".into(), timeout_s: 20 },
+            CheckItem { command: "echo plan-ok".into(), timeout_s: 20 },
+        ],
+    )
+    .unwrap();
+    let plan_branch = format!("kartaro/api-plan{id}");
+    let commit = merge::branch_commit(&repo, &plan_branch).unwrap();
+    rusqlite::Connection::open(dir.join("kartaro.db"))
+        .unwrap()
+        .execute(
+            "INSERT INTO plan_merges (plan_id, target, kind, message, branch_commit, approved_by, created_at) \
+             VALUES (?1, 'main', 'merge', 'plan', ?2, '', ?3)",
+            rusqlite::params![id, commit, now()],
+        )
+        .unwrap();
+    dispatch::exec_merges(&mut s, &dir, "api").unwrap();
+    assert!(repo.join("one").is_file() && repo.join("two").is_file());
+    for r in ["api#1", "api#2"] {
+        let logs: Vec<_> =
+            s.task_detail(r).unwrap().logs.into_iter().filter(|l| l.body.starts_with("check ")).collect();
+        assert_eq!(logs.len(), 1, "{r}: {logs:?}");
+        assert!(logs[0].body.starts_with("check passed\n✓ test -f one: passed ("), "{}", logs[0].body);
+        assert!(logs[0].body.contains("\n✓ echo plan-ok: passed ("), "{}", logs[0].body);
+        assert_eq!((logs[0].author_kind.as_str(), logs[0].author.as_str()), ("agent", "kartaro"));
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

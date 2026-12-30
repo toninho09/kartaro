@@ -6,7 +6,7 @@ use super::*;
 use crate::merge::{MergeKind, Preview};
 use crate::merge_check::{Outcome, Request};
 use crate::service::PlanMerge;
-use crate::{CardBranch, CheckList, MergeOrder, QueuedMerge, check::CheckOutcome};
+use crate::{CardBranch, CheckList, MergeOrder, QueuedMerge, RequestOf, check::CheckOutcome};
 
 /// The name of the lock file of the queue.
 pub(crate) fn merge_stem(key: &str) -> String {
@@ -199,16 +199,28 @@ struct Job {
 }
 
 enum JobOf {
-    /// The ID in the queue.
-    Card(i64),
+    /// The ID in the queue and the ID of the task.
+    Card {
+        queue: i64,
+        task: i64,
+    },
     Plan(PlanMerge),
+}
+
+impl JobOf {
+    fn request_of(&self) -> RequestOf {
+        match self {
+            JobOf::Card { task, .. } => RequestOf::Card(*task),
+            JobOf::Plan(q) => RequestOf::Plan(q.plan_id),
+        }
+    }
 }
 
 impl Job {
     /// `true` when the approval is not valid anymore.
     fn gone(&self, svc: &Service) -> bool {
         let queued = match &self.of {
-            JobOf::Card(id) => svc.still_queued(*id),
+            JobOf::Card { queue, .. } => svc.still_queued(*queue),
             JobOf::Plan(q) => svc.plan_still_queued(q),
         };
         queued.is_ok_and(|queued| !queued)
@@ -216,7 +228,7 @@ impl Job {
 
     fn can_merge(&self, svc: &Service) -> Result<(), Error> {
         match &self.of {
-            JobOf::Card(_) => svc.can_merge(&self.reference),
+            JobOf::Card { .. } => svc.can_merge(&self.reference),
             JobOf::Plan(q) => svc.can_merge_plan(q.plan_id).map(|_| ()),
         }
     }
@@ -229,7 +241,7 @@ fn card_job(svc: &Service, q: &QueuedMerge) -> Result<Job, Error> {
         .ok_or_else(|| Error::Invalid(format!("{} has no branch", q.reference)))?;
     let (check, passed) = svc.check_for_merge(&q.reference)?;
     let (project, reference, order) = (q.project.clone(), q.reference.clone(), q.order.clone());
-    Ok(Job { of: JobOf::Card(q.id), project, reference, order, card, check, passed })
+    Ok(Job { of: JobOf::Card { queue: q.id, task: q.task_id }, project, reference, order, card, check, passed })
 }
 
 fn plan_job(svc: &Service, q: &PlanMerge) -> Result<Job, Error> {
@@ -239,21 +251,38 @@ fn plan_job(svc: &Service, q: &PlanMerge) -> Result<Job, Error> {
     Ok(Job { of: JobOf::Plan(q.clone()), project, reference, order, card, check, passed })
 }
 
-fn merge_one(svc: &Service, home: &Path, job: &Job) -> End {
-    let gone = || job.gone(svc);
-    let result = try_merge(svc, home, job, &gone);
-    if gone() && !matches!(result, Ok(End::Merged(_))) {
+fn merge_one(svc: &mut Service, home: &Path, job: &Job) -> End {
+    let mut checks = Vec::new();
+    let (result, stopped) = {
+        let gone = || job.gone(svc);
+        let result = try_merge(svc, home, job, &gone, &mut checks);
+        let stopped = gone() && !matches!(result, Ok(End::Merged(_)));
+        (result, stopped)
+    };
+    let of = job.of.request_of();
+    for outcome in &checks {
+        if let Err(e) = svc.record_merge_check(of, outcome) {
+            return End::Error(e.to_string());
+        }
+    }
+    if stopped {
         return End::Stopped;
     }
     result.unwrap_or_else(|e| End::Error(e.to_string()))
 }
 
-fn try_merge(svc: &Service, home: &Path, job: &Job, gone: &dyn Fn() -> bool) -> Result<End, Error> {
+fn try_merge(
+    svc: &Service,
+    home: &Path,
+    job: &Job,
+    gone: &dyn Fn() -> bool,
+    checks: &mut Vec<CheckOutcome>,
+) -> Result<End, Error> {
     let repo =
         svc.repo_path(&job.project)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
     let (branch, target) = (&job.card.branch, &job.order.target);
     let again = match job.of {
-        JobOf::Card(_) => "approve the card again",
+        JobOf::Card { .. } => "approve the card again",
         JobOf::Plan(_) => "merge the plan again",
     };
     // A new commit during the check is not approved too.
@@ -288,7 +317,8 @@ fn try_merge(svc: &Service, home: &Path, job: &Job, gone: &dyn Fn() -> bool) -> 
         job.can_merge(svc)?;
         approved()
     };
-    match merge_check::run(&request, gone, allowed) {
+    let result = merge_check::run_with_checks(&request, gone, allowed, &mut |o| checks.push(o.clone()));
+    match result {
         Ok(Outcome::Merged(merged)) => Ok(End::Merged(merged)),
         Ok(Outcome::Failed(outcome)) => Ok(End::Failed(outcome)),
         Ok(Outcome::Stopped) => Ok(End::Stopped),

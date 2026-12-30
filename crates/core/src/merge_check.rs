@@ -61,6 +61,17 @@ pub enum Outcome {
 /// Merges the branch of a card when the check passes. `allowed` runs after the check: the card can
 /// move while the check works.
 pub fn run(r: &Request, stop: &dyn Fn() -> bool, allowed: impl Fn() -> Result<(), Error>) -> Result<Outcome, Error> {
+    run_with_checks(r, stop, allowed, &mut |_| {})
+}
+
+/// Merges the branch of a card when the check passes. `ended` receives each check run that ends.
+/// `allowed` runs after the check: the card can move while the check works.
+pub fn run_with_checks(
+    r: &Request,
+    stop: &dyn Fn() -> bool,
+    allowed: impl Fn() -> Result<(), Error>,
+    ended: &mut dyn FnMut(&CheckOutcome),
+) -> Result<Outcome, Error> {
     let mut lock = Lock::take(&r.home, &r.reference)?;
     for _ in 0..TRIES {
         let mut p = merge::prepare(&r.repo, &r.card.branch, &r.target, r.kind, &r.message)?;
@@ -81,8 +92,13 @@ pub fn run(r: &Request, stop: &dyn Fn() -> bool, allowed: impl Fn() -> Result<()
                             }
                             return Ok(Outcome::Stopped);
                         }
-                        Some(outcome) if !outcome.passed => return Ok(Outcome::Failed(outcome)),
-                        Some(_) => MergeCheck::Passed,
+                        Some(outcome) => {
+                            ended(&outcome);
+                            if !outcome.passed {
+                                return Ok(Outcome::Failed(outcome));
+                            }
+                            MergeCheck::Passed
+                        }
                     }
                 }
             };

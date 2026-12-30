@@ -523,10 +523,15 @@ fn the_check_runs_before_the_push() {
         };
         merge_check::only_check(&r, &|| stop).unwrap()
     };
-    assert!(check("", false, false).unwrap().passed);
-    assert!(check("test -f f", false, false).unwrap().passed);
-    assert_eq!(check("exit 3", false, false).unwrap().exit, Some(3));
-    assert!(check("exit 3", true, false).unwrap().passed);
+    let none = check("", false, false).unwrap();
+    assert!(none.passed && !none.ran());
+    let passed = check("test -f f", false, false).unwrap();
+    assert!(passed.passed && passed.ran());
+    let failed = check("exit 3", false, false).unwrap();
+    assert!(failed.ran());
+    assert_eq!(failed.exit, Some(3));
+    let forced = check("exit 3", true, false).unwrap();
+    assert!(forced.passed && !forced.ran());
     assert_eq!(check("sleep 20", false, true), None);
     assert_eq!(git(&b.repo, &["rev-parse", "main"]), main);
 }

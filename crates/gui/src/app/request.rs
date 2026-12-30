@@ -307,15 +307,23 @@ impl KartaroApp {
         let (target, squash) = (form.target.clone(), form.squash);
         let order = OpenRequest { repo: form.repo.clone(), branch: start.card.branch, settings: start.settings, new };
         let work = cx.background_executor().spawn(async move {
-            match merge_check::only_check(&check, &|| flag.load(Ordering::Relaxed))? {
-                None => return Ok(Sent::Stopped),
-                Some(outcome) if !outcome.passed => return Ok(Sent::Failed(outcome)),
-                Some(_) => {}
+            let outcome = match merge_check::only_check(&check, &|| flag.load(Ordering::Relaxed)) {
+                Ok(Some(outcome)) => outcome,
+                Ok(None) => return (Ok(Sent::Stopped), None),
+                Err(e) => return (Err(e), None),
+            };
+            let ended = outcome.ran().then(|| outcome.clone());
+            if !outcome.passed {
+                return (Ok(Sent::Failed(outcome)), ended);
             }
-            request::open(&Client::new(&order.settings)?, &order).map(Sent::Opened)
+            let client = match Client::new(&order.settings) {
+                Ok(client) => client,
+                Err(e) => return (Err(e), ended),
+            };
+            (request::open(&client, &order).map(Sent::Opened), ended)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let result: Result<Sent, kartaro_core::Error> = work.await;
+            let (result, outcome) = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.git_work -= 1;
                 let own = this.request_form.as_mut().filter(|f| Arc::ptr_eq(&f.mark, &mark));
@@ -325,6 +333,9 @@ impl KartaroApp {
                     if let Ok(Sent::Failed(outcome)) = &result {
                         form.failed = Some(outcome.clone());
                     }
+                }
+                if let Some(outcome) = &outcome {
+                    this.write(cx, |svc| svc.record_merge_check(of, outcome));
                 }
                 match result {
                     Ok(Sent::Opened(opened)) => {
