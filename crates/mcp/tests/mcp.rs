@@ -1420,31 +1420,48 @@ async fn get_task_gives_the_changes_since_the_last_review() {
     assert!(!out.contains("changes since") && data["changes_since"].is_null(), "{out}");
     verdict(&mut svc, run);
 
+    // The card came back with a rebase and no change: there is no new code round.
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
+    assert!(out.contains("changes since round 2: none. The card has no new code since your last review."), "{out}");
+    assert_eq!(
+        data["changes_since"],
+        json!({"base_round": 2, "last_round": 2, "text": "", "bytes": 0, "limit": 32768, "too_large": false})
+    );
+
+    // The author solved a conflict of the rebase: the changes show the lines with the markers and the solution.
+    let solved = "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1,5 +1 @@\n-<<<<<<< main\n-different\n-=======\n-first\n->>>>>>> work\n+both\n";
+    let run = send(&mut svc, round(Some(solved), Some(("t2", "t3"))));
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains(&format!("changes since round 2: round 3, {} bytes\n{solved}", solved.len())), "{out}");
+    assert_eq!(data["changes_since"]["text"], solved);
+    verdict(&mut svc, run);
+
     // The changes are over the limit: the reply names the command that reads them.
     let big = "x".repeat(kartaro_core::MAX_CHANGES_BYTES + 1);
-    let run = send(&mut svc, round(Some(&big), Some(("t2", "t3"))));
+    let run = send(&mut svc, round(Some(&big), Some(("t3", "t4"))));
     let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
     assert!(!e, "{out}");
     assert!(
         out.contains(
-            "changes since round 2: 32769 bytes, over the limit of 32768 bytes. Read them with `git diff t2..t3`."
+            "changes since round 3: 32769 bytes, over the limit of 32768 bytes. Read them with `git diff t3..t4`."
         ),
         "{out}"
     );
     assert_eq!(
         data["changes_since"],
-        json!({"base_round": 2, "last_round": 3, "bytes": 32769, "limit": 32768, "too_large": true, "command": "git diff t2..t3"})
+        json!({"base_round": 3, "last_round": 4, "bytes": 32769, "limit": 32768, "too_large": true, "command": "git diff t3..t4"})
     );
     verdict(&mut svc, run);
 
     // Kartaro does not know the changes: the review is complete.
-    let run = send(&mut svc, round(None, Some(("t3", "t4"))));
+    let run = send(&mut svc, round(None, Some(("t4", "t5"))));
     let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "run": run})).await;
     assert!(!e, "{out}");
-    assert!(out.contains("changes since round 3: round 4, not known. Do a complete review."), "{out}");
+    assert!(out.contains("changes since round 4: round 5, not known. Do a complete review."), "{out}");
     assert_eq!(
         data["changes_since"],
-        json!({"base_round": 3, "last_round": 4, "bytes": 0, "limit": 32768, "too_large": false})
+        json!({"base_round": 4, "last_round": 5, "bytes": 0, "limit": 32768, "too_large": false})
     );
 }
 

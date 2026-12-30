@@ -24,7 +24,8 @@ Index: [code.md](../code.md).
 - In a project with a check command, an agent move to `review` also needs a passed check (rule 17).
 - **Changes since the last round** (P-58): Kartaro calculates them when the round comes, because the old commits can go away after a rebase.
   After a rebase, git makes the last round again on the new base, so the changes of other cards do not show.
-  There are none when this gives a conflict, when the commits are not one chain, when an old commit is not there, with git older than 2.40, or when the last round is from before P-58.
+  There are none when the commits are not one chain, when an old commit is not there, when git fails or is older than 2.40, or when the last round is from before P-58.
+  When git gives a conflict, the changes are from the tree that git writes: the removed lines have the conflict markers and the added lines show the solution of the author (P-c153).
 - **Review points** (P-c139): `review_task` takes an optional list of points with `file`, `line`, an optional `end_line`, a `severity` (`blocker`, `major` or `minor`) and `text`, in both verdicts.
   In the same transaction as the verdict, `Service::review_task` makes one line note for each point on the last code round.
   `diff::line_ref` finds the line and its side in the patch of that round.

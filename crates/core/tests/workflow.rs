@@ -3429,6 +3429,15 @@ fn the_second_review_of_a_reviewer_reads_only_the_changes() {
     assert!(after(&text, "Read api#1 your way"), "{text}");
     verdict(&mut s, &dir, &run, "wrong again");
 
+    // The card has no new code (a rebase with no change): the changes are empty and the review is short.
+    send_code(&mut s, "api#1", Some(""));
+    s.send_to_agent(&Actor::Human, "api#1", RuleKind::Review, &config).unwrap();
+    let (run, _) = d.tick(&mut s, &config).started.remove(0);
+    let text = script(&run);
+    assert!(after(&text, "Read api#1 your way"), "{text}");
+    assert!(text.contains("shows no new code") && text.contains("conflict markers"), "{text}");
+    verdict(&mut s, &dir, &run, "nothing new");
+
     // Kartaro does not know the changes: the review is complete.
     send_code(&mut s, "api#1", None);
     s.send_to_agent(&Actor::Human, "api#1", RuleKind::Review, &config).unwrap();

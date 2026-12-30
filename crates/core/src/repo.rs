@@ -298,25 +298,32 @@ fn shown_only(files: &[CodeFile], patch: &str) -> String {
     diff::chunks(patch).into_iter().filter(|(path, _)| shown(path)).map(|(_, text)| text).collect()
 }
 
-/// The changes of the round `snap` since the round with the range `last` (P-58).
+/// The changes of the round `snap` since the round with the range `last` (P-58, P-c153).
 ///
 /// After a rebase, git makes the last round again on the new base, so the changes of other cards
-/// do not show. `None` when this gives a conflict, when a commit is not there anymore, when the
-/// commits are not one chain, or when git is older than 2.40.
+/// do not show. A conflict gives a tree with conflict markers: the changes show how the author
+/// solved it. `None` when a commit is not there anymore, when the commits are not one chain, when
+/// git fails, or when git is older than 2.40.
 pub fn since(dir: &Path, last: &(String, String), snap: &CodeSnapshot) -> Option<String> {
     let ((from, to), (new_from, new_to)) = (last, snap.range.as_ref()?);
-    let start = if from == new_from {
-        to.clone()
-    } else {
-        // Exit code 1 is a conflict: then `git` gives `None`.
-        let base = format!("--merge-base={from}");
-        git(dir, &["merge-tree", "--write-tree", &base, new_from, to])?.lines().next()?.to_string()
-    };
+    let start =
+        if from == new_from { to.clone() } else { replayed_tree(dir, &format!("--merge-base={from}"), new_from, to)? };
     let mut files = numstat(dir, &start, new_to).ok()?;
     hide_large(&mut files);
     let text = patch(dir, &start, new_to, &hidden_paths(&files)).ok()?;
     limit_size(&mut files, &[&text]);
     Some(shown_only(&files, &text))
+}
+
+/// The tree of the last round `to` on the new base `new_from`: `git merge-tree --write-tree` makes
+/// the merge with no change to the folder. Git exits with 1 on a conflict: the first line is still
+/// the tree, with the conflict markers in the files. `None` on each other exit code.
+fn replayed_tree(dir: &Path, base: &str, new_from: &str, to: &str) -> Option<String> {
+    let out = command(dir).args(["merge-tree", "--write-tree", base, new_from, to]).output().ok()?;
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout).lines().next().map(str::to_string)
 }
 
 /// The first revision of `revs` that has the file `path`, with the size of the file in bytes.
