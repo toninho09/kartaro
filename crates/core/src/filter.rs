@@ -58,7 +58,6 @@ pub struct Order {
 
 /// A parsed filter: a SQL condition, its parameters and an optional order.
 #[derive(Debug, Default)]
-// decisions
 pub struct Filter {
     pub sql: String,
     pub params: Vec<Value>,
@@ -241,7 +240,6 @@ fn tokenize(query: &str) -> Vec<(String, bool, bool)> {
 
 /// Splits `a..b` into its two sides. An open side is `None`: `..3` gives `(None, Some("3"))`.
 /// `None` when `value` has no `..`.
-// decisions
 fn split_range(value: &str) -> Option<(Option<&str>, Option<&str>)> {
     let (a, b) = value.split_once("..")?;
     Some(((!a.is_empty()).then_some(a), (!b.is_empty()).then_some(b)))
@@ -343,7 +341,6 @@ fn has_cond(value: &str) -> Option<&'static str> {
     })
 }
 
-// decisions
 fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, Error> {
     let qualifier = token.split_once(':').filter(|(key, value)| {
         !literal && !value.starts_with("//") && key.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)

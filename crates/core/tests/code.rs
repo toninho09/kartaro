@@ -475,8 +475,7 @@ fn agent_move_to_review_needs_a_passed_check() {
     let dir = repo("check");
     let (mut s, t) = setup(true);
     let human = Actor::Human;
-    // The default mode is sequential and the default option for a failure is stop after the migration
-    //.
+    // The default mode is sequential and the default option for a failure is stop after the migration.
     assert_eq!(s.project("api").unwrap().check_mode, CheckMode::Sequential);
     assert_eq!(s.project("api").unwrap().check_on_failure, CheckOnFailure::Stop);
     // Only a human sets the check or its mode. Each item has a time limit.

@@ -1682,8 +1682,7 @@ fn the_cards_of_a_plan_wait_when_the_project_leaves_worktrees() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// With no base branch, no card waits on a merge. A card of a plan with its branch stays the next card
-///.
+/// With no base branch, no card waits on a merge. A card of a plan with its branch stays the next card.
 #[test]
 fn a_card_of_the_plan_stays_the_next_card_with_no_base_branch() {
     let dir = temp("plan-no-base");
@@ -1911,8 +1910,7 @@ fn the_moves_of_a_run_follow_the_settings() {
     assert!(s.run_moves(&last).unwrap().contains("stays in review with your comment"));
 }
 
-/// The moves of the reviewer name the check that passed on the latest code round, and only that check
-///.
+/// The moves of the reviewer name the check that passed on the latest code round, and only that check.
 #[test]
 fn the_moves_of_the_reviewer_name_the_passed_check() {
     let mut s = setup(all_on());

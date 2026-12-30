@@ -156,8 +156,8 @@ pub(crate) fn stop_group(group: u32, grace: Duration) {
     }
 }
 
-/// Waits for the end of the process tree `group`, `limit` at most. It does not stop the tree
-///: a CLI can write its cost when it leaves, so the caller waits before it reads the use.
+/// Waits for the end of the process tree `group`, `limit` at most. It does not stop the tree.
+/// The use comes from the files of the CLI: a CLI can write its cost when it leaves, so the caller waits before it reads the use.
 pub fn wait_tree(group: u32, limit: Duration) {
     let end = Instant::now() + limit;
     while platform::tree_alive(group) {

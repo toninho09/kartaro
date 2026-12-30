@@ -131,8 +131,8 @@ pub fn only_check(r: &Request, stop: &dyn Fn() -> bool) -> Result<Option<CheckOu
     lock.check(r, &p.merged.commit, commands, stop, &|| !stop())
 }
 
-/// Runs the check of the project on `commit`, the code of a card in review, and changes no branch
-///. A merge of the card stops this check. `None`: the check stopped, or a merge works.
+/// Runs the check of the project on `commit`, the code of a card in review, and changes no branch.
+/// A merge of the card stops this check. `None`: the check stopped, or a merge works.
 pub fn check_commit(r: &Request, commit: &str, stop: &dyn Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
     let Some(commands) = &r.check else { return Ok(None) };
     let mut lock = match Lock::take(&r.home, &r.reference) {

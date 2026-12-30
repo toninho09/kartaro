@@ -937,8 +937,7 @@ CREATE TABLE revert_cards (
     reason    TEXT NOT NULL
 );
 "#,
-    // 90: the end of the wait of an agent for an answer, and the agent that returned a card to `todo`
-    //.
+    // 90: the end of the wait of an agent for an answer, and the agent that returned a card to `todo`.
     "ALTER TABLE tasks ADD COLUMN waiting_until INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE tasks ADD COLUMN returned_by TEXT NOT NULL DEFAULT '';
      CREATE TRIGGER comments_returned_by AFTER INSERT ON comments WHEN NEW.author_kind = 'human'

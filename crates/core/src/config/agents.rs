@@ -383,7 +383,6 @@ impl RunMode {
 }
 
 /// The agent CLIs of "Run agent": the binary and the name in the UI.
-// decisions
 pub const RUN_AGENTS: [(&str, &str); 11] = [
     ("claude", "Claude Code"),
     ("codex", "Codex"),

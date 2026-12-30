@@ -901,7 +901,7 @@ fn a_card_that_goes_back_to_the_author_is_not_stalled_by_a_failed_reviewer() {
     assert!(b.s.stalled_cards().unwrap().is_empty());
 }
 
-// The whole path of the reviewers of a card, from the draft of a plan to the merge (to).
+// The whole path of the reviewers of a card, from the draft of a plan to the merge.
 
 /// The reviewers "Reviewer" (0), "Security" (1) and "Docs" (2) of the project, and the members Ana and Bia.
 fn team_of_reviewers(b: &mut Bench, order: ReviewOrder) -> (i64, i64) {

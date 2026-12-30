@@ -681,8 +681,8 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
         prompt += "\n\n";
         prompt += instruction;
     }
-    // The second review of a card by the same reviewer reads only the changes since its last review
-    //. A custom prompt also gets the text.
+    // The second review of a card by the same reviewer reads only the changes since its last review.
+    // A custom prompt also gets the text.
     let again = !resume
         && run.rule == crate::RuleKind::Review
         && svc.changes_since(run.task_id, run.reviewer)?.is_some_and(|c| c.text.is_some() || c.too_large);

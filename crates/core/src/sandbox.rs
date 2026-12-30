@@ -103,8 +103,7 @@ pub struct Policy {
     /// project of the folder.
     #[serde(default)]
     pub project: String,
-    /// The data folder of Kartaro. The agent sees in it only the paths of `writable` and `read_only`
-    ///.
+    /// The data folder of Kartaro. The agent sees in it only the paths of `writable` and `read_only`.
     #[serde(default)]
     pub private: Option<PathBuf>,
     /// The variables that the command does not get.

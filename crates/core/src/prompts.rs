@@ -101,7 +101,6 @@ impl PromptKind {
     }
 
     /// The text of Kartaro.
-    // decisions
     pub fn builtin(self) -> &'static str {
         match self {
             Self::Task => {
@@ -224,7 +223,6 @@ impl PromptKind {
 }
 
 #[test]
-// decisions
 fn review_prompt_names_review_task_and_the_moves() {
     let text = PromptKind::Review.builtin();
     assert!(text.contains("review_task"), "the review prompt names review_task");
@@ -249,7 +247,6 @@ fn card_prompts_show_the_call_of_get_task() {
 }
 
 #[test]
-// decisions
 fn author_prompts_end_with_the_move_to_review() {
     for kind in [PromptKind::Task, PromptKind::Work, PromptKind::Changes, PromptKind::Continue] {
         let text = kind.builtin().strip_suffix("\n\n{project_instructions}").unwrap_or(kind.builtin());
