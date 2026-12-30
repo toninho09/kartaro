@@ -514,6 +514,7 @@ fn the_check_runs_before_the_push() {
             sandbox: None,
             passed: None,
             force,
+            again: false,
         };
         merge_check::only_check(&r, &|| stop).unwrap()
     };

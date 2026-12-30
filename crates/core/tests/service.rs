@@ -192,6 +192,126 @@ fn a_subtask_cannot_wait_on_its_parent() {
     s.update_task(&Actor::Human, &sub.reference, deps(&sibling.reference)).unwrap();
 }
 
+/// A code round with no commit.
+fn empty_round() -> CodeChange {
+    CodeChange::Round(CodeSnapshot {
+        branch: None,
+        base: None,
+        commits: Vec::new(),
+        files: Vec::new(),
+        patch: None,
+        images: Vec::new(),
+        range: None,
+        since: None,
+    })
+}
+
+/// The body of a comment of a dependency and `true` when it is cut.
+fn comment_text(c: &Option<DependencyComment>) -> Option<(&str, bool)> {
+    c.as_ref().map(|c| (c.body.as_str(), c.cut))
+}
+
+#[test]
+fn dependency_results_give_the_work_summary_and_the_last_comment() {
+    let mut s = setup();
+    s.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    // The author and the reviewer have the same name.
+    let pi = agent("pi");
+    // A comment and its code round in one call: `update_task` writes the comment before the round.
+    let send = |s: &mut Service, r: &str, comment: &str| {
+        let up = TaskUpdate {
+            status: Some(Status::Review),
+            code: Some(empty_round()),
+            comment: Some(comment.into()),
+            ..Default::default()
+        };
+        s.update_task(&pi, r, up).unwrap();
+    };
+    let back = |s: &mut Service, r: &str| {
+        let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+        s.update_task(&pi, r, up).unwrap();
+    };
+    // The reviewer `pi` gives its verdict.
+    let verdict = |s: &mut Service, r: &str, v: Verdict| {
+        let candidate = s.run_candidates("api").unwrap().remove(0);
+        let run = s.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
+        s.review_task(&pi, r, v, "Reviewer comment", Some(run.id), &[]).unwrap();
+    };
+    let done = |s: &mut Service, r: &str| {
+        let up = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+        s.update_task(&Actor::Human, r, up).unwrap();
+    };
+    // The body has 1024 bytes: the cut removes `é` and the rest.
+    let long = format!("{}é not shown", "a".repeat(1023));
+    let cards: Vec<Task> = ["One round", "Three rounds", "No code", "No owner", "Comment after code"]
+        .map(|title| add(&mut s, title, |n| n.status = Some(Status::Doing)))
+        .into();
+    let [one, three, no_code, no_owner, after] = &cards[..] else { unreachable!() };
+    // One round: one comment.
+    back(&mut s, &one.reference);
+    send(&mut s, &one.reference, &long);
+    verdict(&mut s, &one.reference, Verdict::Approve);
+    done(&mut s, &one.reference);
+    // Three rounds: the comment of the first round and the comment of the last one.
+    // The board saves its times in seconds: each round is in a later second than the one before.
+    back(&mut s, &three.reference);
+    send(&mut s, &three.reference, "Summary of the work");
+    verdict(&mut s, &three.reference, Verdict::Changes);
+    back(&mut s, &three.reference);
+    common::next_second();
+    send(&mut s, &three.reference, "Second comment");
+    verdict(&mut s, &three.reference, Verdict::Approve);
+    back(&mut s, &three.reference);
+    common::next_second();
+    send(&mut s, &three.reference, "Last comment");
+    verdict(&mut s, &three.reference, Verdict::Approve);
+    done(&mut s, &three.reference);
+    // No code: the last comment of the owner.
+    back(&mut s, &no_code.reference);
+    let up = TaskUpdate { comment: Some("No code".into()), ..Default::default() };
+    s.update_task(&pi, &no_code.reference, up).unwrap();
+    done(&mut s, &no_code.reference);
+    // No owner: the author is the agent of the code round.
+    send(&mut s, &no_owner.reference, "No owner");
+    verdict(&mut s, &no_owner.reference, Verdict::Approve);
+    done(&mut s, &no_owner.reference);
+    // A code round with no comment, then one comment after the round.
+    let up = TaskUpdate { status: Some(Status::Review), code: Some(empty_round()), ..Default::default() };
+    s.update_task(&pi, &after.reference, up).unwrap();
+    common::next_second();
+    let up = TaskUpdate { comment: Some("Only comment".into()), ..Default::default() };
+    s.update_task(&pi, &after.reference, up).unwrap();
+    verdict(&mut s, &after.reference, Verdict::Approve);
+    done(&mut s, &after.reference);
+
+    let waits: Vec<String> = cards.iter().map(|t| t.reference.clone()).collect();
+    let task = add(&mut s, "Use all", |n| n.waits_on = waits);
+    let results = s.dependency_results(task.id).unwrap();
+    let titles: Vec<&str> = results.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(titles, ["One round", "Three rounds", "No code", "No owner", "Comment after code"]);
+    // One round: the comment is cut at 1 KiB. The review comment of `pi` does not count.
+    let cut = "a".repeat(1023);
+    assert_eq!(comment_text(&results[0].work_summary), Some((cut.as_str(), true)));
+    assert_eq!(comment_text(&results[0].last_comment), None);
+    // Three rounds: the first comment and the last one. The second comment is out.
+    assert_eq!(comment_text(&results[1].work_summary), Some(("Summary of the work", false)));
+    assert_eq!(comment_text(&results[1].last_comment), Some(("Last comment", false)));
+    // No code: the last comment of the owner.
+    assert_eq!(comment_text(&results[2].work_summary), Some(("No code", false)));
+    assert_eq!(comment_text(&results[2].last_comment), None);
+    // No owner: the author of the code round.
+    assert_eq!(comment_text(&results[3].work_summary), Some(("No owner", false)));
+    assert_eq!(comment_text(&results[3].last_comment), None);
+    // Comment after code: no work summary, and the only comment is the last comment.
+    assert_eq!(comment_text(&results[4].work_summary), None);
+    assert_eq!(comment_text(&results[4].last_comment), Some(("Only comment", false)));
+    for r in &results {
+        assert!(r.commits.is_empty() && r.commits_more == 0);
+    }
+}
+
 #[test]
 fn text_limits() {
     let mut s = setup();

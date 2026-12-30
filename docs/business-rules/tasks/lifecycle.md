@@ -90,6 +90,20 @@ That clears the owner.
   A new card or a new commit of a card is new work.
 - The cycle check runs for a new `waits_on`, a new `parent`, a new card in `create_task`, the cards of `approve_plan`, `set_plan_waits`, `add_plan_card`, and a status change of a card.
 - A cycle through a shared-branch plan names the cards and the plans: `<id> already waits on <id> through plan <n>: <ids>`.
+- `get_task` and `next_task` give a result for each finished direct dependency, in `done` or `archived` (P-c144).
+  The result has the title, the comments of the author and the commits of the last code round.
+  An open dependency and an indirect dependency give no result.
+- The author of a card is the actor of its first code round. A card without a code round has the owner (P-c155).
+- The work summary is the last comment of the author at or before the first code round.
+  A card without code gives its last comment as the work summary.
+  The result also gives the last comment of the author, when it is another comment.
+  When the author has no comment at or before the first code round, the result gives no work summary
+  and gives the last comment as `last_comment`.
+- A comment of the author is a `note` without a path.
+  A comment that starts with `Review: approve` or `Review: changes` is a review comment and does not count, also when the reviewer has the name of the author.
+  Questions and answers do not count.
+- The result cuts each comment at 1 KiB and marks the cut.
+  It lists at most 10 commits of the last code round and the number of the other commits.
 
 ## 7. Events
 

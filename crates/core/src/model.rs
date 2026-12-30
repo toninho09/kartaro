@@ -448,12 +448,22 @@ impl Comment {
     }
 }
 
-/// The result of a finished direct dependency (P-c144).
+/// A comment of the author of a finished dependency, cut at 1 KiB (P-c144).
+pub struct DependencyComment {
+    pub body: String,
+    /// `true` when Kartaro cut `body`.
+    pub cut: bool,
+}
+
+/// The result of a finished direct dependency (P-c144, P-c155).
 pub struct DependencyResult {
     pub reference: String,
     pub title: String,
-    pub comment: Option<String>,
-    pub comment_cut: bool,
+    /// The summary of the work: the last comment of the author at or before its first code round.
+    /// A card without code gives its last comment.
+    pub work_summary: Option<DependencyComment>,
+    /// The last comment of the author, when it is not the work summary.
+    pub last_comment: Option<DependencyComment>,
     pub commits: Vec<(String, String)>,
     pub commits_more: i64,
 }

@@ -23,6 +23,14 @@ fn temp_db(name: &str) -> PathBuf {
     dir.join("kartaro.db")
 }
 
+/// Waits until the clock of the board is in a later second. The board saves its times in seconds.
+fn next_second() {
+    let start = kartaro_core::now();
+    while kartaro_core::now() <= start {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 type Client = rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>;
 
 /// Checks `value` against the part of JSON Schema that the output schemas use. A field that is not in
@@ -894,6 +902,9 @@ async fn update_task_sends_code_for_review() {
     assert!(!e, "{out}");
     let line = format!("round 1 · commits {} · 1 commit · 1 file +1 −0", &sha[..7]);
     assert!(out.contains(&line), "{out}");
+    let text = format!("{{\"commits\": [\"{}\"]}}", &sha[..8]);
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "code": text})).await;
+    assert!(!e, "{out}");
 
     // A code round with the branch of a card and the plan branch as base shows only the card (P-149).
     let wf = Workflow { concurrency: kartaro_core::Concurrency::Worktree, ..svc.workflow("api").unwrap() };
@@ -1068,6 +1079,11 @@ async fn bad_arguments_give_short_errors() {
         let (e, out) = call(&client, "update_task", json!({"id": "api#1", "status": "review", "code": code})).await;
         assert!(e && out.contains(text), "{code}: {out}");
     }
+    // Code as text must be the JSON object, with an example when it is not.
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "code": "branch: feat"})).await;
+    assert!(e && out.contains("for example") && out.contains("{\"branch\": \"feat\""), "{out}");
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "code": "{\"unknown\": true}"})).await;
+    assert!(e && out.contains("unknown field"), "{out}");
 
     // `none` removes the priority.
     let (e, out) = call(&client, "update_task", json!({"id": "api#1", "priority": "none"})).await;
@@ -1137,6 +1153,37 @@ async fn review_task_needs_a_review_run() {
     // The project has no review rounds: the card stays in review.
     let (e, out) = call(&client, "review_task", args("changes")).await;
     assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn review_task_accepts_decision_as_alias() {
+    let db = temp_db("review-decision");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let new = NewTask { title: "Fix".into(), status: Some(Status::Review), ..Default::default() };
+    svc.create_task(&Actor::Human, "api", new).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+    let candidate = svc.run_candidates("api").unwrap().remove(0);
+    svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
+
+    let (e, out) =
+        call(&client, "review_task", json!({"id": "api#1", "decision": "changes", "comment": "a.rs:1 is wrong"})).await;
+    assert!(!e && out.starts_with("api#1 [review]"), "{out}");
+    let (e, out) = call(
+        &client,
+        "review_task",
+        json!({"id": "api#1", "verdict": "changes", "decision": "changes", "comment": "a.rs:1 is wrong"}),
+    )
+    .await;
+    assert!(e && out.contains("duplicate field"), "{out}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1293,7 +1340,9 @@ async fn full_tasks_show_only_finished_direct_dependency_results() {
         )
         .unwrap();
     };
+    // The comment of each round is in the same call as the round. Each round is in a later second.
     send(&mut svc, 1, "Old author comment".into());
+    next_second();
     let long = "a".repeat(1023);
     send(&mut svc, 12, format!("{long}é not shown"));
     let candidate = svc.run_candidates("api").unwrap().remove(0);
@@ -1309,7 +1358,7 @@ async fn full_tasks_show_only_finished_direct_dependency_results() {
     .unwrap();
     move_to(&mut svc, &Actor::Human, &no_comment, Status::Archived);
 
-    let server = KartaroMcp::new(db, std::env::temp_dir()).unwrap();
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
     let (a, b) = tokio::io::duplex(64 * 1024);
     tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
     let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
@@ -1323,17 +1372,22 @@ async fn full_tasks_show_only_finished_direct_dependency_results() {
     assert_eq!(
         *results,
         json!([
-            {"id": dep, "title": "Add token table", "comment": long, "comment_cut": true, "commits": commits, "commits_more": 2},
+            {"id": dep, "title": "Add token table", "work_summary": "Old author comment", "last_comment": long,
+             "last_comment_cut": true, "commits": commits, "commits_more": 2},
             {"id": no_comment, "title": "No author comment"}
         ])
     );
-    assert!(out.contains(&format!("- {dep} Add token table\n  Author comment: {long}… (comment cut)")), "{out}");
+    assert!(
+        out.contains(&format!(
+            "- {dep} Add token table\n  Work summary: Old author comment\n  Last comment: {long}… (comment cut)"
+        )),
+        "{out}"
+    );
     assert!(out.contains("0000009 Round of 12, commit 9\n  … 2 more commits"), "{out}");
     assert!(out.contains(&format!("- {no_comment} No author comment")), "{out}");
     for hidden in [
         "Open work",
         "Indirect result",
-        "Old author comment",
         "Reviewer comment",
         "Not an author comment?",
         "Round of 1,",
@@ -1342,6 +1396,14 @@ async fn full_tasks_show_only_finished_direct_dependency_results() {
     ] {
         assert!(!out.contains(hidden), "{hidden}: {out}");
     }
+    // The author of a card is the agent of its code round, not its owner (P-c155).
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute("UPDATE tasks SET owner = NULL WHERE id = ?1", [svc.task(&dep).unwrap().id]).unwrap();
+    drop(conn);
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": task})).await;
+    assert!(!e, "{out}");
+    assert_eq!(&data["task"]["dependency_results"][0], &results[0]);
+    assert!(out.contains("  Work summary: Old author comment"), "{out}");
 
     move_to(&mut svc, &Actor::Human, &open, Status::Done);
     let (e, out, data) = call_full(&client, "next_task", json!({"project": "api"})).await;
@@ -1531,17 +1593,25 @@ async fn propose_plan_sends_a_draft() {
     let mut items = svc.plan(plan.id).unwrap().items;
     items[0].was = None;
     svc.approve_plan(&Actor::Human, plan.id, "Use JWT", &items, Status::Todo, false).unwrap();
-    let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
+    let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
     let context = "task 1 of 1. This is context: do only this task.\nplan goal: Add a login\nplan decisions: Use JWT";
     assert!(out.contains(context), "{out}");
+    // A full goal: the two forms say only that the plan is context.
+    assert_eq!(data["task"]["plan"]["goal"], "Add a login");
+    assert_eq!(data["task"]["plan"].get("goal_cut"), None);
+    assert_eq!(data["task"]["plan"]["message"], "This is context: do only this task.");
     let (_, out) = call(&client, "get_plan", json!({"plan": plan.id})).await;
     assert!(out.contains("[approved]") && out.contains("\ndecisions: Use JWT\n\n1. Page and test"), "{out}");
     let long = svc.start_plan(&Actor::Human, "api", &"g".repeat(1001), AgentChoice::of("claude")).unwrap();
     svc.propose_plan(&Actor::Agent("claude".into()), long.id, None, &items).unwrap();
     svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo, false).unwrap();
     let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#2"})).await;
+    // A cut goal: the two forms say how to read the full one, before the agent starts (P-c155).
+    let hint = format!("The goal is cut. Read the full goal with `get_plan {}` before you start.", long.id);
     assert_eq!(data["task"]["plan"]["goal_cut"], true);
-    assert!(out.contains("g… (get_plan") && !out.contains("decisions"), "{out}");
+    assert_eq!(data["task"]["plan"]["goal"], "g".repeat(1000));
+    assert_eq!(data["task"]["plan"]["message"], format!("This is context: do only this task. {hint}"));
+    assert!(out.contains(&format!("plan goal: {}… ({hint})", "g".repeat(1000))) && !out.contains("decisions"), "{out}");
     assert_eq!(data["task"]["plan"].get("branch"), None);
 
     // A plan that waits for another plan holds its cards (P-85).

@@ -5,7 +5,8 @@ Index: [mcp.md](../mcp.md).
 ## Tools
 
 The tools that take the `id` of a card also accept the name `task` (M-38).
-The schemas show only `id`.
+The tool `review_task` also accepts `decision` for `verdict` (M-c159).
+The schemas show only the correct names.
 
 ### `list_projects`
 
@@ -91,10 +92,11 @@ If a file fails, the task change does not commit.
 `steps` replaces the whole list.
 `attachments` adds local files (max 10 MB each).
 `code` sends a code round, see [Code](flows.md#code).
+`code` accepts an object or text with the JSON object of that code (M-c159).
 
 ### `review_task`
 
-Arguments: `id`, `verdict` (`approve`/`changes`), `comment`, `points?` (`file`, `line`, `end_line?`,
+Arguments: `id`, `verdict` (`approve`/`changes`; `decision` is an alias, M-c159), `comment`, `points?` (`file`, `line`, `end_line?`,
 `severity` (`blocker`/`major`/`minor`), `text`), `run` (optional)
 
 Reply: The task line.
@@ -200,7 +202,9 @@ An optional field has no `null` in the schema, but the server accepts it.
 The schemas are small because a client can send them to the model in each session (M-30).
 JSON Schema counts text in characters, and `kartaro-core` counts bytes: for text that is not ASCII, the core can refuse a text that the schema accepts.
 Unknown fields are rejected (`additionalProperties: false`).
-`priority` stays a string field and `code` stays a flat object.
+`priority` stays a string field and `code` stays a flat object in the schema.
+`code` as text must be the JSON object; a bad text gives an error with an example (M-c159).
+A call with both `verdict` and `decision` is an error (M-c159).
 `timeout_s` above 300 is clamped to 300.
 
 `tags` and `waits_on` replace the full list.

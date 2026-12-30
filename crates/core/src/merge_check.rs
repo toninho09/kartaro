@@ -44,6 +44,9 @@ pub struct Request {
     pub passed: Option<String>,
     /// "Merge anyway": the check failed and the human merges all the same.
     pub force: bool,
+    /// The check runs one more time when the time limit stops it (P-c156). Only the dispatcher sets it:
+    /// in the GUI a human waits for the end of the check.
+    pub again: bool,
 }
 
 #[derive(Debug)]
@@ -67,11 +70,21 @@ pub fn run(r: &Request, stop: &dyn Fn() -> bool, allowed: impl Fn() -> Result<()
                 Some(_) if r.force => MergeCheck::Failed,
                 // The target has nothing new, so the merge has the code that passed.
                 Some(_) if p.same_code && r.passed.as_ref() == Some(&p.merged.branch_commit) => MergeCheck::Passed,
-                Some((command, limit)) => match lock.check(r, &p.merged.commit, command, *limit, stop)? {
-                    None => return Ok(Outcome::Stopped),
-                    Some(outcome) if !outcome.passed => return Ok(Outcome::Failed(outcome)),
-                    Some(_) => MergeCheck::Passed,
-                },
+                Some((command, limit)) => {
+                    match lock.check(r, &p.merged.commit, command, *limit, stop, &|| allowed().is_ok())? {
+                        None => {
+                            // The human stopped the check. Between the two runs (P-c156), work that is not valid
+                            // anymore stops it too: a card still in the queue gets the reason, so the merge does
+                            // not run the check again for nothing.
+                            if r.again && !stop() {
+                                allowed()?;
+                            }
+                            return Ok(Outcome::Stopped);
+                        }
+                        Some(outcome) if !outcome.passed => return Ok(Outcome::Failed(outcome)),
+                        Some(_) => MergeCheck::Passed,
+                    }
+                }
             };
         }
         allowed()?;
@@ -93,7 +106,7 @@ pub fn only_check(r: &Request, stop: &dyn Fn() -> bool) -> Result<Option<CheckOu
     if p.done() || r.force || (p.same_code && r.passed.as_ref() == Some(&p.merged.branch_commit)) {
         return Ok(Some(passed()));
     }
-    lock.check(r, &p.merged.commit, command, *limit, stop)
+    lock.check(r, &p.merged.commit, command, *limit, stop, &|| !stop())
 }
 
 /// Runs the check of the project on `commit`, the code of a card in review, and changes no branch
@@ -107,7 +120,8 @@ pub fn check_commit(r: &Request, commit: &str, stop: &dyn Fn() -> bool) -> Resul
     };
     let marker = marker_path(&r.home, &r.reference);
     std::fs::write(&marker, "").map_err(|e| Error::Invalid(format!("cannot start the check: {e}")))?;
-    let result = lock.check(r, commit, command, *limit, &|| !marker.exists() || stop());
+    let stop = || !marker.exists() || stop();
+    let result = lock.check(r, commit, command, *limit, &stop, &|| !stop());
     let _ = std::fs::remove_file(&marker);
     result
 }
@@ -213,8 +227,35 @@ impl Lock {
         self.file.sync_all().map_err(io)
     }
 
-    /// Runs the check command on `commit`. `None` when the human stopped it.
+    /// Runs the check command on `commit`. When the time limit stops it and `r.again` is set, `valid`
+    /// decides if the check runs one more time on the same commit (P-c156): the human can move the card,
+    /// or the work can change, between the two runs. `None` when the human stopped it or `valid` gave
+    /// `false`.
     fn check(
+        &mut self,
+        r: &Request,
+        commit: &str,
+        command: &str,
+        limit: Duration,
+        stop: &dyn Fn() -> bool,
+        valid: &dyn Fn() -> bool,
+    ) -> Result<Option<CheckOutcome>, Error> {
+        let first = self.once(r, commit, command, limit, stop)?;
+        if !r.again || !first.as_ref().is_some_and(|o| o.timed_out) {
+            return Ok(first);
+        }
+        if !valid() {
+            return Ok(None);
+        }
+        let summary = first.as_ref().map(CheckOutcome::summary).unwrap_or_default();
+        journal::info("check.again", &self.name, format!("{summary}; the check runs again"));
+        let Some(mut second) = self.once(r, commit, command, limit, stop)? else { return Ok(None) };
+        second.timed_out_again = second.timed_out;
+        Ok(Some(second))
+    }
+
+    /// Runs the check command on `commit` one time. `None` when the human stopped it.
+    fn once(
         &mut self,
         r: &Request,
         commit: &str,
