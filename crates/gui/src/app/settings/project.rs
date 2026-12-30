@@ -875,24 +875,37 @@ mod tests {
         let cx = cx.add_empty_window();
         let mut svc = Service::open_in_memory().unwrap();
         svc.create_project("api", "API").unwrap();
-        let mut form = CheckForm::default();
-        cx.update(|window, cx| {
-            form.set(&[], CheckMode::Sequential, CheckOnFailure::Stop, window, cx);
-            assert_eq!(form.on_failure(), CheckOnFailure::Stop);
-            assert!(!form.has_changes(&[], CheckMode::Sequential, CheckOnFailure::Stop, cx));
-            form.on_failure = CheckOnFailure::RunAll;
-            assert_eq!(form.on_failure(), CheckOnFailure::RunAll);
-            assert!(form.has_changes(&[], CheckMode::Sequential, CheckOnFailure::Stop, cx));
-            assert!(!form.has_changes(&[], CheckMode::Sequential, CheckOnFailure::RunAll, cx));
+        let app = cx.update(|window, cx| {
+            let app = cx.new(|cx| {
+                KartaroApp::new(
+                    svc,
+                    Ok(kartaro_core::config::Config::default()),
+                    crate::RunOptions::default(),
+                    None,
+                    window,
+                    cx,
+                )
+            });
+            app.update(cx, |app, cx| {
+                app.project_edit_key = Some("api".to_string());
+                app.check_form.set(&[], CheckMode::Sequential, CheckOnFailure::Stop, window, cx);
+            });
+            app
         });
-        let on_failure = cx.update(|_, _| form.on_failure());
-        svc.set_check(&Actor::Human, "api", &[], CheckMode::Sequential, on_failure).unwrap();
-        let p = svc.project("api").unwrap();
-        assert_eq!(p.check_on_failure, CheckOnFailure::RunAll);
         cx.update(|window, cx| {
-            form.set(&p.checks, p.check_mode, p.check_on_failure, window, cx);
-            assert_eq!(form.on_failure(), CheckOnFailure::RunAll);
-            assert!(!form.has_changes(&p.checks, p.check_mode, p.check_on_failure, cx));
+            app.update(cx, |app, cx| {
+                assert_eq!(app.check_form.on_failure(), CheckOnFailure::Stop);
+                assert!(!app.check_form.has_changes(&[], CheckMode::Sequential, CheckOnFailure::Stop, cx));
+                app.check_form.on_failure = CheckOnFailure::RunAll;
+                assert_eq!(app.check_form.on_failure(), CheckOnFailure::RunAll);
+                assert!(app.check_form.has_changes(&[], CheckMode::Sequential, CheckOnFailure::Stop, cx));
+                assert!(!app.check_form.has_changes(&[], CheckMode::Sequential, CheckOnFailure::RunAll, cx));
+                // The Settings button calls this save path.
+                app.save_check("api", window, cx);
+                assert_eq!(app.svc.project("api").unwrap().check_on_failure, CheckOnFailure::RunAll);
+                assert_eq!(app.check_form.on_failure(), CheckOnFailure::RunAll);
+                assert!(!app.check_form.has_changes(&[], CheckMode::Sequential, CheckOnFailure::RunAll, cx));
+            });
         });
     }
 }
