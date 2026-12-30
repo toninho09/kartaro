@@ -1,3 +1,4 @@
+arquivo,resumo,referencias,destino,ainda_valida,duvida,adr_final
 "docs/decisions/A-01.md","One binary `kartaro`. No command opens the GUI. `kartaro mcp` is the MCP server. Other commands are the CLI. There is no daemon. ","1 em .rs (crates/cli/src/main.rs )","adr","sim","","A-01"
 "docs/decisions/A-02.md","`~/.kartaro/kartaro.db` holds all projects. `KARTARO_HOME` changes the folder. WAL mode, `busy_timeout = 5000`. ","1 em .rs (crates/core/src/db.rs )","adr","sim","","A-02"
 "docs/decisions/A-03.md","`kartaro_core::Service` holds all reads, writes and business rules. Each write is one `IMMEDIATE` transaction and adds a row to `events`. ","1 em .rs (crates/core/src/service.rs )","adr","sim","","A-03"
