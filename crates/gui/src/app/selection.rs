@@ -50,7 +50,6 @@ impl KartaroApp {
     }
 
     /// Selects the cards of column `col` from row `anchor` to row `row`, inclusive.
-    // decisions (G-25)
     pub(super) fn select_range(&mut self, col: usize, anchor: usize, row: usize, cx: &mut Context<Self>) {
         let Some(last) = self.columns[col].len().checked_sub(1) else { return };
         let (lo, hi) = (anchor.min(row).min(last), anchor.max(row).min(last));

@@ -1,4 +1,4 @@
-//! The merge dialog of a card in review (P-34, G-108) and of a plan with one agent (P-73).
+//! The merge dialog of a card in review () and of a plan with one agent.
 //! Doc: docs/gui/task-dialog/other.md
 
 use std::path::PathBuf;
@@ -94,7 +94,7 @@ pub(super) struct MergeForm {
     changes_rule: bool,
     /// `None` while git calculates.
     preview: Option<Result<Preview, String>>,
-    /// The project has a check command, which runs on the merged code (P-42).
+    /// The project has a check command, which runs on the merged code.
     checks: bool,
     /// The check needs a new folder, because the worktree of the card is not usable.
     new_folder: bool,
@@ -110,7 +110,7 @@ pub(super) struct MergeForm {
     busy: bool,
     /// The number of the last calculation. An older result is not shown.
     seq: u64,
-    /// The state of the final review of the plan (P-154).
+    /// The state of the final review of the plan.
     plan_review: Option<PlanReviewState>,
     /// `true` when the plan has a final review: one shared branch and many agents.
     plan_final_review: bool,
@@ -203,7 +203,7 @@ impl KartaroApp {
         self.open_merge_form(start, window, cx);
     }
 
-    /// Adds a card of a plan with one branch to the merge queue, without a dialog (P-152).
+    /// Adds a card of a plan with one branch to the merge queue, without a dialog.
     /// Returns `true` when the card is of such a plan and is in review with a branch.
     pub(super) fn queue_plan_card(&mut self, reference: &str, cx: &mut Context<Self>) -> bool {
         let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return false };
@@ -252,7 +252,7 @@ impl KartaroApp {
         true
     }
 
-    /// Opens the dialog for the branch of a plan whose cards are all finished (P-73).
+    /// Opens the dialog for the branch of a plan whose cards are all finished.
     pub(super) fn open_plan_merge(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.svc.plan(id).map(|p| p.project).unwrap_or_default();
         if self.request_name(&project).is_some() {
@@ -560,7 +560,7 @@ impl KartaroApp {
         }
     }
 
-    /// Adds the card to the merge queue (P-67) and closes the dialog.
+    /// Adds the card to the merge queue and closes the dialog.
     fn queue_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.merge_form else { return };
         let Some(Ok(preview)) = &form.preview else { return };
@@ -579,7 +579,7 @@ impl KartaroApp {
     }
 
     /// Sends the card back to Todo with a comment about the conflict or the failed check. A plan gets a
-    /// new card for its agent (P-73).
+    /// new card for its agent.
     fn send_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.merge_form else { return };
         let owner = if matches!(form.target_of, MergeOf::Card(_)) { "this card" } else { "the plan" };
@@ -752,7 +752,7 @@ impl KartaroApp {
             };
             summary = summary.child(small(text.into()).pl_6());
         }
-        // The other card gets the conflict after this merge (P-59).
+        // The other card gets the conflict after this merge.
         let conflicts = match form.target_of {
             MergeOf::Card(id) => self.conflicts.get(&id),
             MergeOf::Plan(_) => None,

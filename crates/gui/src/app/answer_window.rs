@@ -1,5 +1,5 @@
 //! The small window under the menu bar item. It has the answer form of one card, so the user
-//! answers without the board window (G-17). The window closes after the answer, with the
+//! answers without the board window. The window closes after the answer, with the
 //! Escape key, or when the user clicks outside of it.
 //! Doc: docs/gui/system/platforms.md
 

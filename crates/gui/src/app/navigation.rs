@@ -135,7 +135,7 @@ impl KartaroApp {
         self.open_view(scope, cx);
     }
 
-    /// Opens the project `id` with the page that it had when the human left it (G-195). For the open project,
+    /// Opens the project `id` with the page that it had when the human left it. For the open project,
     /// this is the item "Board" and shows the board.
     pub(super) fn open_project(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.last_pages.get(&id).cloned().filter(|_| self.current != Some(id));
@@ -224,7 +224,7 @@ impl KartaroApp {
         self.project().is_none_or(|p| p.key == key)
     }
 
-    /// Saves the window bounds and the last project in `config.toml` (G-39, G-159).
+    /// Saves the window bounds and the last project in `config.toml` ().
     pub(crate) fn save_window_state(&mut self, bounds: Option<Bounds<Pixels>>) {
         if let Some(b) = bounds {
             self.config.gui.window_x = Some(f32::from(b.origin.x));
@@ -267,7 +267,7 @@ impl KartaroApp {
     }
 
     pub(super) fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        // A collapsed column opens when the cursor goes into it (G-50). This does not change the saved choice.
+        // A collapsed column opens when the cursor goes into it. This does not change the saved choice.
         let status = Status::ALL[col];
         if self.is_collapsed(status) {
             self.open_collapsed.insert(status);
@@ -276,7 +276,7 @@ impl KartaroApp {
             self.review_scroll.scroll_to_item(row);
         }
         self.cursor = (col, row);
-        // In a small window, the board scrolls to the column of the card (G-122).
+        // In a small window, the board scrolls to the column of the card.
         if let Some(ix) = self.board_columns().0.iter().position(|s| *s == status) {
             self.board_scroll.scroll_to_item(ix);
         }
@@ -331,7 +331,7 @@ impl KartaroApp {
         if window.context_stack().iter().any(|c| c.contains("PopupMenu")) {
             return cx.propagate();
         }
-        // The first Esc in the search of the plans clears its text (G-151).
+        // The first Esc in the search of the plans clears its text.
         let list = self.plans_open() && self.plans_view.is_some_and(|v| v.open.is_none());
         let search = self.plan_search.read(cx);
         if list && search.focus_handle(cx).is_focused(window) && !search.value().is_empty() {
@@ -360,7 +360,7 @@ impl KartaroApp {
     }
 }
 
-/// The view and the project that a window shows (G-158, G-159).
+/// The view and the project that a window shows ().
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Place {
     /// `None` = "All projects".
@@ -369,7 +369,7 @@ pub(super) struct Place {
     pub(super) view: String,
 }
 
-/// The page of a project that is not its board (G-195).
+/// The page of a project that is not its board.
 #[derive(Clone)]
 pub(super) enum ProjectPage {
     /// "Waiting for me", "To review", "My tasks", "Agents", the guide or a saved filter.

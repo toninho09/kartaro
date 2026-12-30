@@ -1,4 +1,4 @@
-//! The page "Conversations" of a project (P-89, G-160): the conversations with the agents that need no card.
+//! The page "Conversations" of a project (): the conversations with the agents that need no card.
 //! The list is on the left. The right side has the selected conversation, or the fields of a new one.
 //! Doc: docs/gui/agents/conversations.md
 
@@ -75,7 +75,7 @@ impl KartaroApp {
         self.chats.list.iter().any(|s| s.unread)
     }
 
-    /// Marks the conversation on the screen as seen, when its window is active (P-112).
+    /// Marks the conversation on the screen as seen, when its window is active.
     pub(super) fn see_chat(&mut self, cx: &mut Context<Self>) {
         if !self.window_active || self.chat_talk(cx).is_none() {
             return;
@@ -171,7 +171,7 @@ impl KartaroApp {
         if self.config.run_agents().is_empty() {
             return self.error("Connect an agent CLI, or show one in Settings > Agents", cx);
         }
-        // The preset of a member, before the defaults of its CLI (P-132).
+        // The preset of a member, before the defaults of its CLI.
         let choice = self.member_preset(&form.picker.read(cx).choice);
         let choice = self.config.resolve(choice, RunMode::Acp);
         let folder = match self.svc.repo_path(&project) {
@@ -236,7 +236,6 @@ impl KartaroApp {
     }
 
     /// The page, in place of the board.
-    // decisions (G-176)
     pub(super) fn render_chats(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.chats_open() {
             return None;

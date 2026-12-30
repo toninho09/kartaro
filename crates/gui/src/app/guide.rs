@@ -1,4 +1,4 @@
-//! "Getting started" (G-155): the page that takes a new user to the first plan. The steps come from
+//! "Getting started": the page that takes a new user to the first plan. The steps come from
 //! the data: the state of the agent CLIs, the linked folder of the project and its plans.
 //! Doc: docs/gui/layout/look.md
 
@@ -63,7 +63,7 @@ fn steps(agent: bool, linked: bool, plan: FirstPlan) -> [bool; STEPS] {
     [agent, linked, plan == FirstPlan::Created]
 }
 
-/// `true` when the guide opens by itself at the start: the user has no project (G-155, G-159).
+/// `true` when the guide opens by itself at the start: the user has no project ().
 pub(super) fn opens_by_itself(projects: usize) -> bool {
     projects == 0
 }

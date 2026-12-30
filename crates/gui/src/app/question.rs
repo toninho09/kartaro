@@ -60,7 +60,7 @@ impl AnswerForm {
         Self::with(app, Some(reference.to_string().into()), c.id, ask, window, cx)
     }
 
-    /// Makes the form for the question `id` of a conversation (P-83).
+    /// Makes the form for the question `id` of a conversation.
     pub(super) fn for_talk(
         app: WeakEntity<KartaroApp>,
         id: i64,
@@ -215,7 +215,7 @@ impl Render for AnswerForm {
                         .on_click(on_click)
                         .into_any_element()
                 };
-                // Each option is a tile. The selected tile has the accent color (G-78).
+                // Each option is a tile. The selected tile has the accent color.
                 options = options.child(
                     div()
                         .id(SharedString::from(format!("answer-tile-{qi}-{oi}")))
@@ -309,7 +309,7 @@ pub(super) fn render_answered(q: &Comment, answer: Option<&Comment>, cx: &Contex
     for (qi, question) in q.questions.iter().enumerate() {
         let a = answer.and_then(|a| a.answers.get(qi));
         let id = SharedString::from(format!("answered-q-{}-{qi}", q.id));
-        // The human can keep the answer for the later tasks (P-43).
+        // The human can keep the answer for the later tasks.
         let save = a.map(|a| {
             let text = kartaro_core::answer_note(question, a);
             Button::new(SharedString::from(format!("remember-{}-{qi}", q.id)))
@@ -356,7 +356,7 @@ pub(super) fn question_title(
     h_flex()
         .gap_2()
         .items_start()
-        // The question badge (G-78).
+        // The question badge.
         .child(
             div()
                 .size(px(18.))

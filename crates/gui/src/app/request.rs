@@ -1,4 +1,4 @@
-//! The pull request or the merge request of a card or a plan (P-92, G-164): the dialog that opens it, its
+//! The pull request or the merge request of a card or a plan (): the dialog that opens it, its
 //! mark on the card and its section in the task dialog.
 //! Doc: docs/gui/task-dialog/other.md
 
@@ -54,7 +54,7 @@ pub(super) struct RequestForm {
     preview: Option<Result<Preview, String>>,
     failed: Option<CheckOutcome>,
     busy: bool,
-    /// The state of the final review of the plan (P-154).
+    /// The state of the final review of the plan.
     plan_review: Option<PlanReviewState>,
     /// `true` when the plan has a final review: one shared branch and many agents.
     plan_final_review: bool,

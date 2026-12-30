@@ -1,4 +1,4 @@
-//! The notifications that compare the board with the last read (G-154). The first read sends none.
+//! The notifications that compare the board with the last read. The first read sends none.
 //! Doc: docs/gui/system/windows-notifications.md
 
 use kartaro_core::alert::notice;
@@ -28,7 +28,7 @@ pub(super) struct Alerts {
     plan_budgets: Seen<String>,
     limits: Seen<String>,
     conflicts: Seen<(String, String)>,
-    /// The ID of a pull request and its problems (P-93).
+    /// The ID of a pull request and its problems.
     pub(super) requests: Seen<(i64, String)>,
     idle: Idle,
 }
@@ -105,7 +105,7 @@ fn pairs(conflicts: &Conflicts, name: impl Fn(i64) -> Option<String>) -> HashMap
 
 impl KartaroApp {
     pub(super) fn notify_if(&self, kind: NotificationKind, title: String, body: String) {
-        // The main window sends the notifications of the process (G-158).
+        // The main window sends the notifications of the process.
         if !self.is_extra() && self.config.gui.notifies(kind) {
             notify::send(title, body);
         }
@@ -169,7 +169,7 @@ impl KartaroApp {
         }
     }
 
-    /// Tells about the usage limits of the agent CLIs (P-56). The runs with the same text are one limit.
+    /// Tells about the usage limits of the agent CLIs. The runs with the same text are one limit.
     pub(super) fn warn_limits(&mut self, runs: &[Run]) {
         let limited = runs.iter().filter(|r| r.state == RunState::Queued && r.resume_at.is_some_and(|at| at > now()));
         for text in self.alerts.limits.update(limited.map(|r| r.reason.clone())) {
@@ -177,7 +177,7 @@ impl KartaroApp {
         }
     }
 
-    /// Tells about each new pair of cards that change the same files (P-59).
+    /// Tells about each new pair of cards that change the same files.
     pub(super) fn warn_conflicts(&mut self, conflicts: &Conflicts) {
         let svc = &self.svc;
         let mut found = pairs(conflicts, |id| Some(svc.task_by_id(id).or_log("read.task")??.reference));

@@ -1,4 +1,4 @@
-//! Sounds: the comparison of two board states and the system sounds (G-42).
+//! Sounds: the comparison of two board states and the system sounds.
 //! Doc: docs/gui/system/platforms.md
 
 use std::collections::HashMap;
@@ -43,12 +43,12 @@ pub fn sound_events(
         {
             match t.status {
                 Status::AwaitingHuman if o.status != t.status => events.push(SoundEvent::Question),
-                // The sound waits for the end of the check (P-d20261229-2).
+                // The sound waits for the end of the check.
                 Status::Review if !t.checking => events.push(SoundEvent::Review),
                 _ => {}
             }
         }
-        // The lease sound is only for a task in doing, as the warning on the card (P-15).
+        // The lease sound is only for a task in doing, as the warning on the card.
         if let (Some(owner), Some(lease)) = (t.owner.as_deref(), t.lease_at)
             && t.status == Status::Doing
             && is_agent(owner)

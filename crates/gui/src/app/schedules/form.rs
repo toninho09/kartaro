@@ -1,4 +1,4 @@
-//! The dialog of a schedule (P-47, G-118).
+//! The dialog of a schedule ().
 //! Doc: docs/gui/agents/views.md
 
 use gpui::prelude::*;

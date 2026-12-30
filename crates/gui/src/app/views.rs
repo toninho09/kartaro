@@ -1,4 +1,4 @@
-//! Saved filters (G-85): one list in `[[gui.views]]`. Each filter is a view of all projects in the
+//! Saved filters: one list in `[[gui.views]]`. Each filter is a view of all projects in the
 //! sidebar and an item of the bookmark menu next to the filter box.
 //! Doc: docs/gui/layout/views.md
 
@@ -16,7 +16,6 @@ const VIEW_W: f32 = 440.;
 
 impl KartaroApp {
     /// The query of a view with a filter: My tasks or a saved filter. `None` for the other views.
-    // decisions (G-23)
     pub(super) fn cross_query(&self) -> Option<String> {
         match self.scope {
             Some(Scope::MyTasks) => self.config.gui.my_tasks_query(),
@@ -95,7 +94,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Moves the saved filter `index` up (`delta` < 0) or down in the sidebar (G-94).
+    /// Moves the saved filter `index` up (`delta` < 0) or down in the sidebar.
     /// The current view keeps its filter.
     pub(super) fn move_view(&mut self, index: usize, delta: isize, cx: &mut Context<Self>) {
         let views = &mut self.config.gui.views;

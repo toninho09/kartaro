@@ -1,4 +1,4 @@
-//! The memory of one member (P-137): the notes, their edit and the history.
+//! The memory of one member: the notes, their edit and the history.
 //! Doc: docs/gui/agents/team.md
 
 use gpui::prelude::*;
