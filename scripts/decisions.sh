@@ -31,7 +31,7 @@ awk -v csv="$csv" -v dir="$dir" '
     id = FILENAME; sub(/\.md$/, "", id); ids[++n] = id; seen[id] = 1
     # New format: `# <ID>: Title`.
     new[id] = ($0 ~ ("^# [PMAGT]-[^ :]+: "))
-    old[id] = is_old[id]
+    old[id] = (!new[id] && is_old[id])
     if (new[id] && index($0, "# " id ": ") == 1) {
       title[id] = substr($0, length("# " id ": ") + 1)
       sub(/[ \t]+$/, "", title[id])
