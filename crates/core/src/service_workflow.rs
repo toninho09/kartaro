@@ -1101,35 +1101,25 @@ fn automatic_retry(run: &Run) -> bool {
 
 /// `true` when a failed headless run starts again one time (P-c158). A timeout, a setup failure,
 /// a process that did not start, a run without a saved conversation, or a used retry does not start.
-/// `unfinished` permits a conversation whose session is not finished yet (settle_runs).
-fn one_retry(tx: &Connection, run: &Run, reason: &str, unfinished: bool) -> Result<bool, Error> {
-    if !run.headless() || run.state != RunState::Running || run.retried {
-        return Ok(false);
+fn one_retry(run: &Run, reason: &str) -> bool {
+    if !run.headless() || !matches!(run.state, RunState::Running | RunState::Failed) || run.retried || !run.can_continue
+    {
+        return false;
     }
     if reason.contains("(time limit)")
-        || reason.starts_with("setup failed")
+        || reason.starts_with("setup ")
         || reason == "the setup was stopped"
         || reason.starts_with("cannot run the agent")
         || reason.starts_with("cannot start the agent")
     {
-        return Ok(false);
+        return false;
     }
-    if run.can_continue {
-        return Ok(true);
-    }
-    if !unfinished {
-        return Ok(false);
-    }
-    Ok(tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = ?1 AND s.closed = 0 AND s.session <> '')",
-        [run.id],
-        |r| r.get(0),
-    )?)
+    true
 }
 
 /// The state of a failed run: `queued` for the one automatic retry, or `failed` (P-c158).
-fn failed_state(tx: &Transaction, run: &Run, reason: &str, unfinished: bool) -> Result<(RunState, String), Error> {
-    if !one_retry(tx, run, reason, unfinished)? {
+fn failed_state(tx: &Transaction, run: &Run, reason: &str) -> Result<(RunState, String), Error> {
+    if !one_retry(run, reason) {
         return Ok((RunState::Failed, reason.to_string()));
     }
     tx.execute("UPDATE runs SET retried = 1 WHERE id = ?1", [run.id])?;
@@ -1656,7 +1646,7 @@ impl Service {
             && let Some((state, reason)) = next_state(&tx, &run, false, reason)?
         {
             let (state, reason) =
-                if state == RunState::Failed { failed_state(&tx, &run, &reason, false)? } else { (state, reason) };
+                if state == RunState::Failed { failed_state(&tx, &run, &reason)? } else { (state, reason) };
             set_state(&tx, &run, state, &reason)?;
             close_round(&tx, run.task_id, None)?;
             changed = true;
@@ -1720,11 +1710,8 @@ impl Service {
                 && current.started_at == run.started_at
                 && let Some((state, reason)) = next_state(&tx, &current, process, "the agent process stopped")?
             {
-                let (state, reason) = if state == RunState::Failed {
-                    failed_state(&tx, &current, &reason, true)?
-                } else {
-                    (state, reason)
-                };
+                let (state, reason) =
+                    if state == RunState::Failed { failed_state(&tx, &current, &reason)? } else { (state, reason) };
                 set_state(&tx, &current, state, &reason)?;
                 if process && state == RunState::Cancelled {
                     keep_slot(&tx, &current)?;
@@ -1740,6 +1727,36 @@ impl Service {
                 free_slot(&tx, &run)?;
                 tx.commit()?;
             }
+        }
+        Ok(())
+    }
+
+    /// Moves a failed headless run in the queue for its one automatic retry after the end of its
+    /// conversation (P-c158). A conversation that is not saved stays failed.
+    pub(crate) fn retry_stopped_runs(&mut self) -> Result<(), Error> {
+        let stopped = load_runs(
+            &self.conn,
+            "WHERE r.id > ?1 AND r.state = 'failed' AND r.retried = 0 AND r.mode = 'headless' \
+             AND r.reason = 'the agent process stopped'",
+            0,
+        )?;
+        for run in stopped {
+            let tx = self.write()?;
+            let current = find_run(&tx, run.id)?;
+            if current.state != RunState::Failed || current.retried || !current.can_continue {
+                continue;
+            }
+            let Some((state, reason)) = next_state(&tx, &current, false, &current.reason)? else { continue };
+            if state != RunState::Failed {
+                continue;
+            }
+            let (state, reason) = failed_state(&tx, &current, &reason)?;
+            if state != RunState::Queued {
+                continue;
+            }
+            set_state(&tx, &current, state, &reason)?;
+            close_round(&tx, current.task_id, None)?;
+            tx.commit()?;
         }
         Ok(())
     }

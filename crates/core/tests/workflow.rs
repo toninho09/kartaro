@@ -174,6 +174,7 @@ fn a_failed_headless_run_does_not_retry_when_it_cannot_continue() {
         "stopped after 5 min (time limit)",
         "setup failed: x",
         "setup failed (exit 1)",
+        "setup timed out after 60 s",
         "the setup was stopped",
         "cannot run the agent: x",
         "cannot start the agent: x",
@@ -203,6 +204,23 @@ fn a_failed_headless_run_does_not_retry_when_it_cannot_continue() {
     .unwrap();
     s.end_run(run.id, normal).unwrap();
     assert_eq!((state(&s, &run), s.run(run.id).unwrap().retried), (RunState::Failed, false));
+    // In settle_runs, an unfinished conversation is not saved either.
+    let mut s = setup(all_on());
+    add(&mut s, "a");
+    let run = claim(&mut s);
+    session::prepare(
+        &mut s,
+        SessionOwner::Run(run.id),
+        "claude",
+        "claude {prompt}",
+        RunMode::Headless,
+        &dir,
+        false,
+        None,
+    )
+    .unwrap();
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!((state(&s, &run), s.run(run.id).unwrap().retried), (RunState::Failed, false));
     // No saved conversation.
     let mut s = setup(all_on());
     add(&mut s, "a");
@@ -231,6 +249,28 @@ fn a_failed_headless_run_does_not_retry_when_it_cannot_continue() {
     mv(&mut s, &Actor::Human, &r, Status::Backlog);
     s.settle_runs(|_| false).unwrap();
     assert_eq!(state(&s, &run), RunState::Cancelled);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_dead_headless_run_retries_through_settle_runs() {
+    let dir = temp("retry-settle");
+    let mut s = setup(all_on());
+    let task = add(&mut s, "a");
+    let run = claim(&mut s);
+    let session_id = saved_session(&mut s, &run, &dir);
+    s.settle_runs(|_| false).unwrap();
+    let queued = s.run(run.id).unwrap();
+    assert_eq!(
+        (queued.state, queued.reason.as_str(), queued.can_continue, queued.retried),
+        (RunState::Queued, "the agent stopped; one automatic retry", true, true)
+    );
+    assert_eq!(s.runs(task.id).unwrap().len(), 1);
+    assert!(
+        s.logs(task.id).unwrap().iter().any(|l| l.body.ends_with("one automatic retry: the agent process stopped"))
+    );
+    assert_eq!(s.run_candidates("api").unwrap()[0].resume, Some(run.id));
+    assert_eq!(s.last_session(SessionOwner::Run(run.id)).unwrap().unwrap().session, session_id);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

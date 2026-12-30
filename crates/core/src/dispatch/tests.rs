@@ -26,6 +26,64 @@ fn the_time_limit_stops_an_agent_and_frees_the_slot() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Starts a headless run with an open conversation and lets the process stop.
+fn stopped_with_session(name: &str, file: bool) -> (PathBuf, Service, Run) {
+    let dir = std::env::temp_dir().join(format!("kartaro-stopped-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let work = crate::Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", crate::Workflow { work, ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "api", crate::NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let c = svc.run_candidates("api").unwrap().remove(0);
+    let run = svc.claim_run(&c, &Config::default()).unwrap().unwrap();
+    assert!(svc.begin_run(run.id).unwrap());
+    svc.open_session(SessionOwner::Run(run.id), "claude", None, "s1", &dir).unwrap();
+    svc.settle_runs(|_| false).unwrap();
+    let open = svc.last_session(SessionOwner::Run(run.id)).unwrap().unwrap();
+    if file {
+        std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
+        std::fs::write(dir.join("projects/-api/s1.jsonl"), "").unwrap();
+    }
+    let mut stores = Stores::from_env();
+    stores.claude = dir.join("projects");
+    session::finish(&mut svc, &stores, &open, None).unwrap();
+    let ended = svc.run(run.id).unwrap();
+    (dir, svc, ended)
+}
+
+#[test]
+fn a_stopped_headless_run_retries_after_its_conversation_ends() {
+    let (dir, mut svc, failed) = stopped_with_session("retry-file", true);
+    assert_eq!((failed.state, failed.retried), (RunState::Failed, false));
+    assert!(failed.can_continue);
+    svc.retry_stopped_runs().unwrap();
+    let queued = svc.run(failed.id).unwrap();
+    assert_eq!(
+        (queued.id, queued.state, queued.reason.as_str(), queued.retried),
+        (failed.id, RunState::Queued, "the agent stopped; one automatic retry", true)
+    );
+    assert_eq!(svc.runs(failed.task_id).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_stopped_headless_run_without_a_conversation_file_stays_failed() {
+    let (dir, mut svc, failed) = stopped_with_session("retry-missing", false);
+    assert_eq!((failed.state, failed.retried), (RunState::Failed, false));
+    assert!(!failed.can_continue);
+    svc.retry_stopped_runs().unwrap();
+    let failed = svc.run(failed.id).unwrap();
+    assert_eq!(
+        (failed.state, failed.reason.as_str(), failed.retried),
+        (RunState::Failed, "the agent process stopped", false)
+    );
+    assert_eq!(svc.runs(failed.task_id).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_run_waits_for_the_usage_limit_of_its_agent() {
     let dir = std::env::temp_dir().join(format!("kartaro-usage-limit-{}", std::process::id()));
