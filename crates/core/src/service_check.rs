@@ -26,6 +26,8 @@ pub(crate) struct PendingCheck {
     pub card: CardBranch,
     /// The check commands that this check must run.
     pub checks: CheckList,
+    /// The mode of the check list (P-c165).
+    pub check_mode: CheckMode,
 }
 
 /// `true` when Kartaro runs the check of the card after the move to `review`: an author of the workflow
@@ -180,6 +182,7 @@ impl Service {
                 commit,
                 card,
                 checks: checks.clone(),
+                check_mode: project.check_mode,
             });
         }
         Ok(found)

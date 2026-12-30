@@ -297,6 +297,9 @@ pub(super) enum ProjectCmd {
         /// The time limit of each command, in seconds.
         #[arg(long, default_value_t = 300)]
         timeout: i64,
+        /// The order of the commands: sequential or parallel. With no option, the project keeps its mode.
+        #[arg(long, value_name = "MODE", value_parser = CheckMode::parse)]
+        mode: Option<CheckMode>,
     },
     /// Set the command that prepares each new worktree. An empty command removes it.
     Setup {

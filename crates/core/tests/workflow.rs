@@ -1306,8 +1306,13 @@ fn a_card_that_shares_its_folder_or_branch_has_its_check_before_the_move() {
         let mut s = plan_project_with(&dir, &repo, &items(&["a", "b"]), same_agent, false);
         let wf = Workflow { concurrency, ..s.workflow("api").unwrap() };
         s.set_workflow(&Actor::Human, "api", wf).unwrap();
-        s.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 60 }])
-            .unwrap();
+        s.set_check(
+            &Actor::Human,
+            "api",
+            &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 60 }],
+            kartaro_core::CheckMode::Sequential,
+        )
+        .unwrap();
         let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
         let run = d.tick(&mut s, &config::Config::default()).started.remove(0).0;
         commit_file(&run, "a.txt", "a");
@@ -1862,6 +1867,7 @@ fn the_moves_of_a_run_follow_the_settings() {
         &Actor::Human,
         "api",
         &[kartaro_core::CheckItem { command: ("make check").to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
     )
     .unwrap();
     s.set_agents_can_finish("api", true).unwrap();
@@ -1869,7 +1875,13 @@ fn the_moves_of_a_run_follow_the_settings() {
     let text = s.run_moves(&work).unwrap();
     assert!(text.contains("the check `make check`") && text.contains("Then the human reviews"), "{text}");
     assert!(text.contains("the project permits them"), "{text}");
-    s.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: ("").to_string(), timeout_s: 30 }]).unwrap();
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("").to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+    )
+    .unwrap();
     s.set_agents_can_finish("api", false).unwrap();
     set(&mut s, &|wf| wf.review.enabled = true);
 
@@ -1934,6 +1946,7 @@ fn the_moves_of_the_reviewer_name_the_passed_check() {
         &Actor::Human,
         "api",
         &[kartaro_core::CheckItem { command: ("make check").to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
     )
     .unwrap();
     mv(&mut s, &author, &r, Status::Doing);

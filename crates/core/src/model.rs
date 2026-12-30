@@ -189,6 +189,36 @@ pub struct CheckItem {
 /// The ordered check commands of a project.
 pub type CheckList = Vec<CheckItem>;
 
+/// The order of the check commands of a project (P-c165).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckMode {
+    /// One command at a time, in the order of the list.
+    #[default]
+    Sequential,
+    /// All commands start together.
+    Parallel,
+}
+
+impl CheckMode {
+    pub const ALL: [CheckMode; 2] = [CheckMode::Sequential, CheckMode::Parallel];
+
+    /// The value in the CLI and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckMode::Sequential => "sequential",
+            CheckMode::Parallel => "parallel",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.as_str() == s)
+            .ok_or_else(|| Error::Invalid(format!("unknown check mode '{s}'; use sequential or parallel")))
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Project {
     pub id: i64,
@@ -213,6 +243,8 @@ pub struct Project {
     /// The ordered check commands that an agent move to review must pass (P-c160).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub checks: CheckList,
+    /// The mode of the check list (P-c165).
+    pub check_mode: CheckMode,
     /// The command that prepares each new worktree (P-64). Empty = no setup.
     pub setup_command: String,
     /// The time limit of the setup command, in seconds.

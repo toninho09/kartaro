@@ -53,26 +53,34 @@ Index: [code.md](../code.md).
 - A project has an ordered list of check commands (`CheckList`), and each item has a command and a time limit in seconds (`CheckItem`) (P-c160).
   An empty list means no check.
   The default time limit is 300 seconds.
-- Only a human sets the list with `set_check(actor, key, commands)`.
+- A project has a check mode (`CheckMode`): `sequential` (default) or `parallel` (P-c165).
+  It applies to all commands.
+- Only a human sets the list and the mode with `set_check(actor, key, commands, mode)`.
   The function trims each command and ignores empty commands.
   An agent gives `agents cannot change the check command`.
   A time limit out of 1 to 3600 gives `the check time limit must be 1 to 3600 seconds`.
-  The write replaces the full list in one `IMMEDIATE` transaction with the event `project.check`.
+  The write replaces the full list and its mode in one `IMMEDIATE` transaction with the event `project.check`.
 - When `set_check` changes the list (a new, removed, different or moved command), the passed checks of unfinished cards stop being valid (P-c164).
   The latest code round of each unfinished card loses `check_secs` in the same transaction.
   The card stays in its column, and its reviews and approval stay.
   No check starts at the change.
   A merge, a merge queue merge and a request run the new list.
-  The same list or a change of only a time limit keeps the passed checks.
+  The same list or a change of only a time limit or the mode keeps the passed checks.
   Finished cards and older code rounds do not change.
 - A check that runs when the list changes does not count as a pass with the old list (P-c164).
   Before the move, the move can continue, but the round does not keep a valid passed check.
   After the move, the card keeps `check pending` and the dispatcher runs the new list.
-- The list runs in order in the same folder and sandbox, and each command has its own time limit.
+- In `sequential` mode, the list runs in order in the same folder and sandbox, and each command has its own time limit.
   The check stops at the first command that does not pass, and the next commands are `not run` (P-c160).
-  `check::run_commands` runs the list, and `CheckOutcome` keeps the result of each command in `commands`.
+- `parallel` starts all commands together in the same folder and sandbox (P-c165).
+  Each command has its own process tree, output and time limit.
+  The first failure stops the other commands and sets their state to `stopped`; a `passed` command stays `passed`.
+  A stop by the human or a merge stops all commands.
+  The function returns after all process trees end.
+- `check::run_commands` runs the list in the project mode, and `CheckOutcome` keeps the results in `commands`, in list order.
   A stop between or during commands gives `None`.
-  The full outcome uses the total seconds of the commands, and its exit code, time-limit flag and output come from the command that did not pass.
+  Its seconds are the sum for sequential and the elapsed time for parallel.
+  The exit code, time-limit flag and output come from the command that did not pass.
 - `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`.
   For a card of the workflow with its own branch, Kartaro runs the check after the move (see below).
   The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`).
@@ -89,6 +97,7 @@ Index: [code.md](../code.md).
   - `✓ <command>: passed (<n> s)`
   - `✗ <command>: failed (exit <code>, <n> s)`, `✗ <command>: timed out after <n> s`, or `✗ <command>: cannot run`
   - `– <command>: not run`
+  - `– <command>: stopped (<n> s)` (P-c165)
   A command with many lines shows its first line, shortened to one line.
   A failure also has the last 40 lines of the output of the command that did not pass.
   The text has at most 16 KiB. A longer output loses its start. The command lines stay.

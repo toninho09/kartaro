@@ -1027,6 +1027,7 @@ async fn subtasks_and_the_check() {
         &Actor::Human,
         "api",
         &[kartaro_core::CheckItem { command: ("echo broken; exit 1").to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
     )
     .unwrap();
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "doing"})).await;
@@ -1050,6 +1051,7 @@ async fn subtasks_and_the_check() {
             kartaro_core::CheckItem { command: "true".into(), timeout_s: 30 },
             kartaro_core::CheckItem { command: "echo second; exit 1".into(), timeout_s: 30 },
         ],
+        kartaro_core::CheckMode::Sequential,
     )
     .unwrap();
     let before = svc.task_detail("api#2").unwrap().logs.len();
@@ -1062,8 +1064,13 @@ async fn subtasks_and_the_check() {
     assert_eq!(svc.task_detail("api#2").unwrap().logs.len(), before + 1);
 
     // A check that passes moves the card and adds one entry.
-    svc.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 30 }])
-        .unwrap();
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+    )
+    .unwrap();
     let before = svc.task_detail("api#2").unwrap().logs.len();
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
     assert!(!e, "{out}");
@@ -1100,7 +1107,13 @@ async fn a_change_of_the_check_list_during_the_check_before_the_move() {
     let old_cmd =
         format!("touch '{}'; while [ ! -f '{}' ]; do sleep 0.05; done", old_marker.display(), release.display());
     let new_cmd = format!("touch '{}'", new_marker.display());
-    svc.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: old_cmd, timeout_s: 30 }]).unwrap();
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: old_cmd, timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+    )
+    .unwrap();
 
     let server = KartaroMcp::new(db.clone(), repo.clone()).unwrap();
     let (a, b) = tokio::io::duplex(64 * 1024);
@@ -1120,8 +1133,13 @@ async fn a_change_of_the_check_list_during_the_check_before_the_move() {
                 std::thread::sleep(Duration::from_millis(20));
             }
             let mut svc = Service::open(&db).unwrap();
-            svc.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: new_cmd, timeout_s: 30 }])
-                .unwrap();
+            svc.set_check(
+                &Actor::Human,
+                "api",
+                &[kartaro_core::CheckItem { command: new_cmd, timeout_s: 30 }],
+                kartaro_core::CheckMode::Sequential,
+            )
+            .unwrap();
             std::fs::write(&release, "go").unwrap();
         })
     };
@@ -2217,8 +2235,13 @@ async fn the_check_of_a_move_to_review_runs_in_the_sandbox() {
     svc.set_sandbox(&Actor::Human, "api", &change).unwrap();
     let out = root.join("out");
     let check = format!("if echo x > '{}'; then echo escaped; exit 1; fi; echo built > built", out.display());
-    svc.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: check.to_string(), timeout_s: 30 }])
-        .unwrap();
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: check.to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+    )
+    .unwrap();
 
     let server = KartaroMcp::new(db, root.join("work")).unwrap();
     let (a, b) = tokio::io::duplex(64 * 1024);

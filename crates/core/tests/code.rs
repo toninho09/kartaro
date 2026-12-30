@@ -475,13 +475,20 @@ fn agent_move_to_review_needs_a_passed_check() {
     let dir = repo("check");
     let (mut s, t) = setup(true);
     let human = Actor::Human;
-    // Only a human sets the check (P-c160). Each item has a time limit.
+    // The default mode is sequential after the migration (P-c165).
+    assert_eq!(s.project("api").unwrap().check_mode, CheckMode::Sequential);
+    // Only a human sets the check or its mode (P-c160, P-c165). Each item has a time limit.
     assert!(matches!(
-        s.set_check(&agent(), "api", &[CheckItem { command: "make check".into(), timeout_s: 60 }]),
+        s.set_check(&agent(), "api", &[CheckItem { command: "make check".into(), timeout_s: 60 }], CheckMode::Parallel),
         Err(Error::Forbidden(_))
     ));
     assert!(matches!(
-        s.set_check(&human, "api", &[CheckItem { command: "make check".into(), timeout_s: 0 }]),
+        s.set_check(
+            &human,
+            "api",
+            &[CheckItem { command: "make check".into(), timeout_s: 0 }],
+            kartaro_core::CheckMode::Sequential
+        ),
         Err(Error::Invalid(_))
     ));
     assert!(matches!(
@@ -491,7 +498,8 @@ fn agent_move_to_review_needs_a_passed_check() {
             &[
                 CheckItem { command: "make fmt".into(), timeout_s: 60 },
                 CheckItem { command: "make test".into(), timeout_s: 3601 },
-            ]
+            ],
+            kartaro_core::CheckMode::Sequential
         ),
         Err(Error::Invalid(_))
     ));
@@ -504,6 +512,7 @@ fn agent_move_to_review_needs_a_passed_check() {
             CheckItem { command: "  ".into(), timeout_s: 60 },
             CheckItem { command: "make test".into(), timeout_s: 120 },
         ],
+        kartaro_core::CheckMode::Sequential,
     )
     .unwrap();
     assert_eq!(
@@ -513,9 +522,14 @@ fn agent_move_to_review_needs_a_passed_check() {
             CheckItem { command: "make test".into(), timeout_s: 120 },
         ]
     );
-    s.set_check(&human, "api", &[CheckItem { command: "make check".into(), timeout_s: 60 }]).unwrap();
+    s.set_check(&human, "api", &[CheckItem { command: "make check".into(), timeout_s: 60 }], CheckMode::Parallel)
+        .unwrap();
     let p = s.project("api").unwrap();
     assert_eq!(p.checks, [CheckItem { command: "make check".into(), timeout_s: 60 }]);
+    assert_eq!(p.check_mode, CheckMode::Parallel);
+    s.set_check(&human, "api", &[CheckItem { command: "make check".into(), timeout_s: 60 }], CheckMode::Sequential)
+        .unwrap();
+    assert_eq!(s.project("api").unwrap().check_mode, CheckMode::Sequential);
 
     let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
     let up = to_review(Some(CodeChange::Round(snap)));

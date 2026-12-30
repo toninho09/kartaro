@@ -142,8 +142,16 @@ fn project_link_list_rename_archive_and_delete() {
     // The checks of the project (P-c160). Many commands, then one command. An empty command removes them.
     home.ok(&["project", "check", "api", "make fmt", "make test", "--timeout", "60"]);
     assert!(home.ok(&["project", "list"]).contains("  check:\"make fmt\" (60 s) \"make test\" (60 s)  "));
+    assert!(!home.ok(&["project", "list"]).contains("check-mode:"));
+    home.ok(&["project", "check", "api", "make fmt", "make test", "--timeout", "60", "--mode", "parallel"]);
+    assert!(home.ok(&["project", "list"]).contains("  check-mode:parallel  "));
+    // With no --mode, the project keeps its mode.
     home.ok(&["project", "check", "api", "make check", "--timeout", "60"]);
+    let list = home.ok(&["project", "list"]);
+    assert!(list.contains("  check:\"make check\" (60 s)  check-mode:parallel  "), "{list}");
+    home.ok(&["project", "check", "api", "make check", "--timeout", "60", "--mode", "sequential"]);
     assert!(home.ok(&["project", "list"]).contains("  check:\"make check\" (60 s)  "));
+    assert!(home.error(&["project", "check", "api", "x", "--mode", "fast"]).contains("unknown check mode"));
     assert!(home.error(&["project", "check", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
     home.ok(&["project", "check", "api", ""]);
     assert!(!home.ok(&["project", "list"]).contains("check:"));
@@ -559,6 +567,7 @@ fn work_checks_the_code_before_the_reviewer() {
         &Actor::Human,
         "api",
         &[kartaro_core::CheckItem { command: ("test -f fixed").to_string(), timeout_s: 60 }],
+        kartaro_core::CheckMode::Sequential,
     )
     .unwrap();
     home.ok(&["add", "First", "-p", "api"]);

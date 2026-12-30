@@ -40,7 +40,7 @@ pub(super) const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_fini
      p.archived, p.paused, p.wip_limit, p.icon, p.color, \
      (SELECT json_group_array(json_object('command', command, 'timeout_s', timeout_s)) \
       FROM (SELECT command, timeout_s FROM project_checks WHERE project_id = p.id ORDER BY position)), \
-     p.setup_command, p.setup_timeout_s, p.instructions, p.sandbox";
+     p.setup_command, p.setup_timeout_s, p.instructions, p.sandbox, p.check_mode";
 
 pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -65,6 +65,10 @@ pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
         // A text that is not valid must not turn the sandbox off with no error.
         sandbox: serde_json::from_str(&r.get::<_, String>(15)?)
             .map_err(|e| rusqlite::Error::FromSqlConversionFailure(15, rusqlite::types::Type::Text, Box::new(e)))?,
+        check_mode: match r.get::<_, String>(16)?.as_str() {
+            "parallel" => CheckMode::Parallel,
+            _ => CheckMode::Sequential,
+        },
     })
 }
 
@@ -281,9 +285,15 @@ impl Service {
         Ok(())
     }
 
-    /// Replaces the ordered check commands of the project. An empty list removes the check.
-    /// Only a human can do it (P-c160).
-    pub fn set_check(&mut self, actor: &Actor, key: &str, commands: &[CheckItem]) -> Result<(), Error> {
+    /// Replaces the ordered check commands of the project and their mode. An empty list removes the check.
+    /// Only a human can do it (P-c160, P-c165).
+    pub fn set_check(
+        &mut self,
+        actor: &Actor,
+        key: &str,
+        commands: &[CheckItem],
+        mode: CheckMode,
+    ) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
             return Err(Error::Forbidden("agents cannot change the check command".into()));
@@ -301,6 +311,7 @@ impl Service {
                 (!command.is_empty()).then(|| CheckItem { command: command.into(), timeout_s: item.timeout_s })
             })
             .collect();
+        tx.execute("UPDATE projects SET check_mode = ?1 WHERE id = ?2", params![mode.as_str(), p.id])?;
         tx.execute("DELETE FROM project_checks WHERE project_id = ?1", [p.id])?;
         for (position, item) in new.iter().enumerate() {
             tx.execute(

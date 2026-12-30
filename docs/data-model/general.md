@@ -78,6 +78,7 @@ Each value is a positive integer or NULL.
 NULL means there is no limit.
 Migration 85 adds `plans.target_branch` (empty = the base branch of the project, P-d20261230).
 Migration 86 adds `project_checks` for the ordered check commands of a project and removes `projects.check_command` and `projects.check_timeout_s` (P-c160).
+Migration 87 adds `projects.check_mode` (`sequential` = the default, or `parallel`, P-c165).
 Migration 82 adds `code_rounds.check_state` (empty, `pending`, `failed` or `error`) and `code_rounds.check_note`, the text of a failure or an error (P-d20261229-2).
 A passed check is in `check_secs`.
 Migration 81 adds the tables for proposals, their card holds and their source-card refusals (P-c148).

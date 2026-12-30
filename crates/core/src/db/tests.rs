@@ -414,7 +414,7 @@ fn a_card_from_before_the_reviewers_follows_the_project() {
 #[test]
 fn migration_86_moves_the_check_command_to_the_list() {
     let mut conn = Connection::open_in_memory().unwrap();
-    let last = MIGRATIONS.len();
+    let last = 86;
     conn.execute_batch(&MIGRATIONS[..last - 1].join("\n")).unwrap();
     conn.pragma_update(None, "user_version", (last - 1) as i64).unwrap();
     conn.execute_batch(
@@ -440,4 +440,13 @@ fn migration_86_moves_the_check_command_to_the_list() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert!(!columns.iter().any(|c| c == "check_command" || c == "check_timeout_s"), "{columns:?}");
+    // Migration 87 gives the existing projects the sequential mode.
+    let modes: Vec<String> = conn
+        .prepare("SELECT check_mode FROM projects ORDER BY id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(modes, ["sequential", "sequential"]);
 }

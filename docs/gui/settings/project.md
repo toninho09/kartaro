@@ -20,9 +20,12 @@ Index: [settings.md](../settings.md).
     - the "Check commands" list (P-c160, G-c163): one row for each command, with its time limit in seconds, "Move up", "Move down" and "Remove".
       "Add command" adds a row with the limit 300.
       The first row does not move up and the last row does not move down.
-      "Save" sends the full list in one call.
+      "Mode" selects "Sequential" or "Parallel" (P-c165).
+      In parallel, all commands start together in the same folder, so they must not write the same files.
+      "Save" sends the full list and the mode in one call.
       An empty command is ignored; no commands = no check.
       A time limit that is not a number from 1 to 3600 shows the error text and saves nothing.
+      The detection of unsaved changes includes the mode.
     - the "Instructions" text with "Save" (P-69): it goes in the prompts at `{project_instructions}`; empty = no instructions, maximum 8 KiB.
     An error keeps the typed text in the field.
   - **Repositories**: the linked repositories and "Link repository folder…".
