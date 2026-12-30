@@ -405,8 +405,8 @@ impl KartaroApp {
                 Ok(found) => found,
                 Err(e) => return self.error(e.to_string(), cx),
             };
-        let check_mode = match self.svc.project(&form.project) {
-            Ok(p) => p.check_mode,
+        let (check_mode, check_on_failure) = match self.svc.project(&form.project) {
+            Ok(p) => (p.check_mode, p.check_on_failure),
             Err(e) => return self.error(e.to_string(), cx),
         };
         form.checks = command.is_some();
@@ -427,6 +427,7 @@ impl KartaroApp {
             message: form.message.read(cx).value().to_string(),
             check: command,
             check_mode,
+            check_on_failure,
             setup,
             sandbox,
             passed,

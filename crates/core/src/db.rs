@@ -924,6 +924,8 @@ ALTER TABLE projects DROP COLUMN check_timeout_s;
 "#,
     // 87: the mode of the check list of a project (P-c165).
     "ALTER TABLE projects ADD COLUMN check_mode TEXT NOT NULL DEFAULT 'sequential';",
+    // 88: the option for a failed check command of a project (P-c166).
+    "ALTER TABLE projects ADD COLUMN check_on_failure TEXT NOT NULL DEFAULT 'stop';",
 ];
 
 /// The version of the schema that this program writes.

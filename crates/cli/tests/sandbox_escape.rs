@@ -188,6 +188,7 @@ fn escape(root: &Path, concurrency: Concurrency) {
         "api",
         &[kartaro_core::CheckItem { command: fill(CHECK), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let hidden = vec![root.join("secret").to_string_lossy().into_owned()];

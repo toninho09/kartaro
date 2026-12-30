@@ -449,4 +449,13 @@ fn migration_86_moves_the_check_command_to_the_list() {
         .collect::<Result<_, _>>()
         .unwrap();
     assert_eq!(modes, ["sequential", "sequential"]);
+    // Migration 88 gives the existing projects the stop option for a failure.
+    let options: Vec<String> = conn
+        .prepare("SELECT check_on_failure FROM projects ORDER BY id")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(options, ["stop", "stop"]);
 }

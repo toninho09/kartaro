@@ -219,6 +219,36 @@ impl CheckMode {
     }
 }
 
+/// The option of a project for a failed check command (P-c166).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckOnFailure {
+    /// The run stops at the first command that does not pass.
+    #[default]
+    Stop,
+    /// Each command runs to its end.
+    RunAll,
+}
+
+impl CheckOnFailure {
+    pub const ALL: [CheckOnFailure; 2] = [CheckOnFailure::Stop, CheckOnFailure::RunAll];
+
+    /// The value in the CLI and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckOnFailure::Stop => "stop",
+            CheckOnFailure::RunAll => "run-all",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|o| o.as_str() == s)
+            .ok_or_else(|| Error::Invalid(format!("unknown check on-failure option '{s}'; use stop or run-all")))
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Project {
     pub id: i64,
@@ -245,6 +275,8 @@ pub struct Project {
     pub checks: CheckList,
     /// The mode of the check list (P-c165).
     pub check_mode: CheckMode,
+    /// The option for a failed check command (P-c166).
+    pub check_on_failure: CheckOnFailure,
     /// The command that prepares each new worktree (P-64). Empty = no setup.
     pub setup_command: String,
     /// The time limit of the setup command, in seconds.

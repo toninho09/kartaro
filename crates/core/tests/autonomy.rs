@@ -423,6 +423,7 @@ fn a_check_that_always_fails_has_an_end() {
         "api",
         &[kartaro_core::CheckItem { command: ("exit 3").to_string(), timeout_s: 20 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let r = b.card("a");
@@ -454,6 +455,7 @@ fn a_merge_that_passes_the_time_limit_runs_the_check_again() {
         "api",
         &[kartaro_core::CheckItem { command: check, timeout_s: 1 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let r = b.card("a");
@@ -468,6 +470,7 @@ fn a_plan_merge_that_passes_the_time_limit_twice_adds_a_card() {
         "api",
         &[kartaro_core::CheckItem { command: ("sleep 30").to_string(), timeout_s: 1 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     plan(&mut b);
@@ -536,6 +539,7 @@ fn queued_card(b: &mut Bench, check: &str) -> (String, PathBuf) {
         "api",
         &[kartaro_core::CheckItem { command: (check).to_string(), timeout_s: 1 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let r = b.card("a");
@@ -713,6 +717,7 @@ fn a_plan_that_does_not_merge_stops_after_three_cards() {
         "api",
         &[kartaro_core::CheckItem { command: (check).to_string(), timeout_s: 20 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let id = plan(&mut b);
@@ -732,6 +737,7 @@ fn a_plan_that_does_not_merge_stops_after_three_cards() {
         "api",
         &[kartaro_core::CheckItem { command: ("").to_string(), timeout_s: 20 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     b.s.add_plan_card(&Actor::Human, id, "Mine", "").unwrap();

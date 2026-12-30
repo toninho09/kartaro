@@ -16,7 +16,9 @@ use crate::journal::{self, OrLog};
 use crate::lock::{self, LockFile};
 use crate::merge::{self, MergeCheck, MergeKind, Merged};
 use crate::repo::run as git;
-use crate::{CardBranch, CheckCommand, CheckItem, CheckList, CheckMode, Error, ProjectSandbox, worktree};
+use crate::{
+    CardBranch, CheckCommand, CheckItem, CheckList, CheckMode, CheckOnFailure, Error, ProjectSandbox, worktree,
+};
 
 /// How many times a target that moves during the check starts the check again.
 const TRIES: usize = 3;
@@ -38,6 +40,8 @@ pub struct Request {
     pub check: Option<CheckList>,
     /// The mode of the check list (P-c165).
     pub check_mode: CheckMode,
+    /// The option for a failed check command (P-c166).
+    pub check_on_failure: CheckOnFailure,
     /// The setup command (P-64). It runs only in a temporary folder.
     pub setup: Option<CheckCommand>,
     /// The sandbox of the project, for the check and the setup (A-41).
@@ -304,7 +308,7 @@ impl Lock {
                 }
             }
             let sandbox = r.sandbox.as_ref().map(|s| s.policy(&dir, "", &r.home, None)).transpose()?;
-            Ok(check::run_commands(&dir, commands, r.check_mode, sandbox.as_ref(), stop))
+            Ok(check::run_commands(&dir, commands, r.check_mode, r.check_on_failure, sandbox.as_ref(), stop))
         });
         let restored = restore(&r.repo, &dir, branch, commit);
         if restored.is_ok() {

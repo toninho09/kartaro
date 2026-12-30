@@ -265,10 +265,11 @@ impl KartaroApp {
         let (of, reference) = (form.of, form.reference.clone());
         let found = self.svc.can_request(of).and_then(|start| {
             let setup = (self.svc.setup_for(&form.project)?, self.svc.project_sandbox(&form.project)?);
-            let check_mode = self.svc.project(&form.project)?.check_mode;
-            Ok((start, self.svc.check_for_request(of)?, setup, check_mode))
+            let p = self.svc.project(&form.project)?;
+            let (check_mode, check_on_failure) = (p.check_mode, p.check_on_failure);
+            Ok((start, self.svc.check_for_request(of)?, setup, check_mode, check_on_failure))
         });
-        let (start, (check, passed), (setup, sandbox), check_mode) = match found {
+        let (start, (check, passed), (setup, sandbox), check_mode, check_on_failure) = match found {
             Ok(found) => found,
             Err(e) => return self.error(e.to_string(), cx),
         };
@@ -294,6 +295,7 @@ impl KartaroApp {
             message: new.title.clone(),
             check,
             check_mode,
+            check_on_failure,
             setup,
             sandbox,
             passed,

@@ -101,6 +101,8 @@ pub struct CommandResult {
     pub state: CommandState,
     /// The run time, in seconds.
     pub secs: u32,
+    /// The last `TAIL_LINES` lines of the command output (P-c166).
+    pub tail: String,
 }
 
 /// The longest command in the text of a check run, in characters.
@@ -169,6 +171,10 @@ pub fn log_text(outcome: &CheckOutcome, max: usize) -> String {
     if outcome.passed {
         return head;
     }
+    let failed: Vec<&CommandResult> = outcome.commands.iter().filter(|r| is_failure(r.state)).collect();
+    if failed.len() > 1 && failed.iter().any(|r| !r.tail.is_empty()) {
+        return multi_failure_log(&head, &failed, max, outcome.timed_out_again);
+    }
     let output = output_text(outcome);
     if output.is_empty() {
         return head;
@@ -186,6 +192,66 @@ pub fn log_text(outcome: &CheckOutcome, max: usize) -> String {
         start += 1;
     }
     format!("{head}\n…{}", &output[start..])
+}
+
+/// `true` for a command that did not pass.
+fn is_failure(state: CommandState) -> bool {
+    !matches!(state, CommandState::Passed | CommandState::NotRun | CommandState::Stopped)
+}
+
+/// The log with the output of each failed command, each after a line with its command.
+fn multi_failure_log(head: &str, failed: &[&CommandResult], max: usize, timed_out_again: bool) -> String {
+    let blocks: Vec<(String, &str)> =
+        failed.iter().filter(|r| !r.tail.is_empty()).map(|r| (one_line(&r.command), r.tail.as_str())).collect();
+    if blocks.is_empty() {
+        return head.to_string();
+    }
+    let twice = timed_out_again.then(|| TWICE.trim_start_matches('\n'));
+    let build = |outputs: Vec<String>| -> String {
+        let mut out = String::from(head);
+        for (i, ((command, _), output)) in blocks.iter().zip(outputs).enumerate() {
+            out.push('\n');
+            out.push_str(command);
+            out.push('\n');
+            out.push_str(&output);
+            if twice.is_some() && i + 1 == blocks.len() {
+                out.push_str("\n\n");
+                out.push_str(twice.unwrap_or_default());
+            }
+        }
+        out
+    };
+    let full: Vec<String> = blocks.iter().map(|(_, tail)| (*tail).to_string()).collect();
+    let full_text = build(full);
+    if full_text.len() <= max {
+        return full_text;
+    }
+    // Keep every command line. Divide the remaining room between the outputs.
+    let overhead = 1 + blocks.iter().map(|(c, _)| c.len() + 1).sum::<usize>();
+    let note = twice.map_or(0, |t| 2 + t.len());
+    let room = max.saturating_sub(head.len() + overhead + note);
+    if room == 0 {
+        return head.to_string();
+    }
+    let share = room / blocks.len();
+    let outputs: Vec<String> = blocks.iter().map(|(_, tail)| keep_end(tail, share)).collect();
+    build(outputs)
+}
+
+/// Keeps the end of `text` in at most `room` bytes. A cut starts with `…`.
+fn keep_end(text: &str, room: usize) -> String {
+    if text.len() <= room {
+        return text.to_string();
+    }
+    let room = room.saturating_sub('…'.len_utf8());
+    if room == 0 {
+        return String::new();
+    }
+    let mut start = text.len() - room;
+    while start < text.len() && !text.is_char_boundary(start) {
+        start += 1;
+    }
+    format!("…{}", &text[start..])
 }
 
 /// One line for a command in the text of a check run.
@@ -246,33 +312,65 @@ pub fn run_with(
     run_one(dir, command, env, sandbox, timeout, stop, "check")
 }
 
-/// Runs the check list in one folder with its mode: sequential or parallel.
-/// Sequential stops at the first command that does not pass and marks the next commands `NotRun`.
-/// Parallel starts all commands together. The first command that does not pass decides the result,
-/// and the other running commands are `Stopped`. `None` when `stop` gives `true` between or during
-/// commands.
+/// Runs the check list in one folder with its mode and its option for a failure.
+/// `Stop` ends the run at the first command that does not pass: sequential marks the next commands
+/// `NotRun`, and parallel stops the other commands and marks them `Stopped`. `RunAll` runs each
+/// command to its end. The full result takes the exit code and the time limit of the first command in
+/// list order that failed or reached its time limit. `None` when `stop` gives `true` between or
+/// during commands.
 pub fn run_commands(
     dir: &Path,
     commands: &[crate::CheckItem],
     mode: crate::CheckMode,
+    on_failure: crate::CheckOnFailure,
     sandbox: Option<&Policy>,
     stop: impl Fn() -> bool,
 ) -> Option<CheckOutcome> {
     match mode {
-        crate::CheckMode::Sequential => run_sequential(dir, commands, sandbox, stop),
-        crate::CheckMode::Parallel => run_parallel(dir, commands, sandbox, stop),
+        crate::CheckMode::Sequential => run_sequential(dir, commands, on_failure, sandbox, stop),
+        crate::CheckMode::Parallel => run_parallel(dir, commands, on_failure, sandbox, stop),
+    }
+}
+
+/// The state of the full result from the first failure in list order. A command that failed or reached
+/// its time limit has priority over a command that could not run.
+fn full_failure(results: &[CommandResult]) -> Option<&CommandResult> {
+    results
+        .iter()
+        .find(|r| matches!(r.state, CommandState::Failed(_) | CommandState::TimedOut))
+        .or_else(|| results.iter().find(|r| matches!(r.state, CommandState::CouldNotStart | CommandState::Signal)))
+}
+
+fn full_outcome(results: Vec<CommandResult>, secs: u32) -> CheckOutcome {
+    match full_failure(&results) {
+        Some(chosen) => CheckOutcome {
+            name: "check",
+            passed: false,
+            exit: match chosen.state {
+                CommandState::Failed(code) => Some(code),
+                _ => None,
+            },
+            timed_out: matches!(chosen.state, CommandState::TimedOut),
+            timed_out_again: false,
+            secs,
+            tail: chosen.tail.clone(),
+            commands: results,
+        },
+        None => {
+            CheckOutcome { name: "check", passed: true, exit: Some(0), secs, commands: results, ..Default::default() }
+        }
     }
 }
 
 fn run_sequential(
     dir: &Path,
     commands: &[crate::CheckItem],
+    on_failure: crate::CheckOnFailure,
     sandbox: Option<&Policy>,
     stop: impl Fn() -> bool,
 ) -> Option<CheckOutcome> {
     let mut results = Vec::with_capacity(commands.len());
     let mut total_secs = 0u32;
-    let mut failure = None;
     for (i, item) in commands.iter().enumerate() {
         if stop() {
             return None;
@@ -280,26 +378,38 @@ fn run_sequential(
         let timeout = Duration::from_secs(item.timeout_s.max(1) as u64);
         let out = run_one(dir, &item.command, &[], sandbox, timeout, &stop, "check")?;
         total_secs = total_secs.saturating_add(out.secs);
-        let state = out.commands.first().map_or(CommandState::CouldNotStart, |c| c.state);
-        results.push(CommandResult { command: item.command.clone(), state, secs: out.secs });
-        if !out.passed {
+        let mut result = out.commands.first().cloned().unwrap_or(CommandResult {
+            command: item.command.clone(),
+            state: CommandState::CouldNotStart,
+            secs: out.secs,
+            tail: String::new(),
+        });
+        if !out.passed && on_failure == crate::CheckOnFailure::RunAll {
+            result.tail = out.tail.clone();
+        }
+        results.push(result);
+        if !out.passed && on_failure == crate::CheckOnFailure::Stop {
             for rest in &commands[i + 1..] {
-                results.push(CommandResult { command: rest.command.clone(), state: CommandState::NotRun, secs: 0 });
+                results.push(CommandResult {
+                    command: rest.command.clone(),
+                    state: CommandState::NotRun,
+                    secs: 0,
+                    tail: String::new(),
+                });
             }
-            failure = Some(out);
-            break;
+            return Some(CheckOutcome { secs: total_secs, commands: results, ..out });
         }
     }
-    Some(match failure {
-        Some(out) => CheckOutcome { secs: total_secs, commands: results, ..out },
-        None => CheckOutcome {
-            name: "check",
-            passed: true,
-            exit: Some(0),
-            secs: total_secs,
-            commands: results,
-            ..Default::default()
-        },
+    if on_failure == crate::CheckOnFailure::RunAll {
+        return Some(full_outcome(results, total_secs));
+    }
+    Some(CheckOutcome {
+        name: "check",
+        passed: true,
+        exit: Some(0),
+        secs: total_secs,
+        commands: results,
+        ..Default::default()
     })
 }
 
@@ -312,6 +422,7 @@ enum ParallelResult {
 fn run_parallel(
     dir: &Path,
     commands: &[crate::CheckItem],
+    on_failure: crate::CheckOnFailure,
     sandbox: Option<&Policy>,
     stop: impl Fn() -> bool,
 ) -> Option<CheckOutcome> {
@@ -357,19 +468,32 @@ fn run_parallel(
                     remaining -= 1;
                     match result {
                         ParallelResult::Done(out) => {
-                            let command = out.commands.first().cloned().unwrap_or(CommandResult {
+                            let mut command = out.commands.first().cloned().unwrap_or(CommandResult {
                                 command: commands[i].command.clone(),
                                 state: CommandState::CouldNotStart,
                                 secs: out.secs,
+                                tail: String::new(),
                             });
+                            if !out.passed && on_failure == crate::CheckOnFailure::RunAll {
+                                command.tail = out.tail.clone();
+                            }
                             results[i] = Some(command);
-                            if !out.passed && chosen_failure.is_none() && !human_stopped {
+                            if !out.passed
+                                && on_failure == crate::CheckOnFailure::Stop
+                                && chosen_failure.is_none()
+                                && !human_stopped
+                            {
                                 chosen_failure = Some(out);
                                 failure_stop.store(true, Ordering::Relaxed);
                             }
                         }
                         ParallelResult::Stopped { command, secs } => {
-                            results[i] = Some(CommandResult { command, state: CommandState::Stopped, secs });
+                            results[i] = Some(CommandResult {
+                                command,
+                                state: CommandState::Stopped,
+                                secs,
+                                tail: String::new(),
+                            });
                         }
                         ParallelResult::HumanStopped => {}
                     }
@@ -391,13 +515,17 @@ fn run_parallel(
                 command: item.command.clone(),
                 state: CommandState::NotRun,
                 secs: 0,
+                tail: String::new(),
             })
         })
         .collect();
-    Some(match chosen_failure {
-        Some(out) => CheckOutcome { secs, commands, ..out },
-        None => CheckOutcome { name: "check", passed: true, exit: Some(0), secs, commands, ..Default::default() },
-    })
+    if on_failure == crate::CheckOnFailure::Stop {
+        return Some(match chosen_failure {
+            Some(out) => CheckOutcome { secs, commands, ..out },
+            None => CheckOutcome { name: "check", passed: true, exit: Some(0), secs, commands, ..Default::default() },
+        });
+    }
+    Some(full_outcome(commands, secs))
 }
 
 fn run_one(
@@ -468,6 +596,7 @@ fn run_one(
             None => CommandState::Signal,
         }
     };
+    let tail = tail(&String::from_utf8_lossy(&bytes), TAIL_LINES);
     Some(CheckOutcome {
         name,
         passed: exit == Some(0),
@@ -475,8 +604,8 @@ fn run_one(
         timed_out,
         timed_out_again: false,
         secs,
-        tail: tail(&String::from_utf8_lossy(&bytes), TAIL_LINES),
-        commands: vec![CommandResult { command: command.to_string(), state, secs }],
+        commands: vec![CommandResult { command: command.to_string(), state, secs, tail: tail.clone() }],
+        tail,
     })
 }
 
@@ -489,7 +618,12 @@ fn error_outcome(text: String, command: &str) -> CheckOutcome {
         timed_out_again: false,
         secs: 0,
         tail: text,
-        commands: vec![CommandResult { command: command.to_string(), state: CommandState::CouldNotStart, secs: 0 }],
+        commands: vec![CommandResult {
+            command: command.to_string(),
+            state: CommandState::CouldNotStart,
+            secs: 0,
+            tail: String::new(),
+        }],
     }
 }
 
@@ -591,7 +725,9 @@ mod tests {
             item("echo two >> order; echo bad; exit 2", 10),
             item(&format!("touch '{}'", marker.display()), 10),
         ];
-        let out = run_commands(&dir, &commands, crate::CheckMode::Sequential, None, || false).unwrap();
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Sequential, crate::CheckOnFailure::Stop, None, || false)
+                .unwrap();
         assert!(!out.passed);
         assert_eq!(out.exit, Some(2));
         assert_eq!(out.tail, "bad");
@@ -607,7 +743,9 @@ mod tests {
         assert!(!marker.exists());
 
         let commands = [item("true", 10), item("echo ok >> order", 10)];
-        let out = run_commands(&dir, &commands, crate::CheckMode::Sequential, None, || false).unwrap();
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Sequential, crate::CheckOnFailure::Stop, None, || false)
+                .unwrap();
         assert!(out.passed);
         assert_eq!(out.exit, Some(0));
         assert_eq!(out.commands.iter().map(|c| c.state).collect::<Vec<_>>(), [CommandState::Passed; 2]);
@@ -620,7 +758,9 @@ mod tests {
         let dir = list_dir("list-timeout");
         let commands = [item("true", 10), item("sleep 30", 1), item("true", 10)];
         let start = Instant::now();
-        let out = run_commands(&dir, &commands, crate::CheckMode::Sequential, None, || false).unwrap();
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Sequential, crate::CheckOnFailure::Stop, None, || false)
+                .unwrap();
         assert!(!out.passed && out.timed_out);
         assert!(start.elapsed() < Duration::from_secs(5));
         assert_eq!(
@@ -637,7 +777,10 @@ mod tests {
         let marker = dir.join("ran");
         let stop = || marker.exists();
         let commands = [item(&format!("touch '{}'", marker.display()), 10), item("echo no > second", 10)];
-        assert_eq!(run_commands(&dir, &commands, crate::CheckMode::Sequential, None, stop), None);
+        assert_eq!(
+            run_commands(&dir, &commands, crate::CheckMode::Sequential, crate::CheckOnFailure::Stop, None, stop),
+            None
+        );
         assert!(!dir.join("second").exists());
 
         let running = std::sync::atomic::AtomicBool::new(false);
@@ -649,7 +792,9 @@ mod tests {
                 running.store(true, Ordering::Relaxed);
             });
             assert_eq!(
-                run_commands(&dir, &commands, crate::CheckMode::Sequential, None, || running.load(Ordering::Relaxed)),
+                run_commands(&dir, &commands, crate::CheckMode::Sequential, crate::CheckOnFailure::Stop, None, || {
+                    running.load(Ordering::Relaxed)
+                }),
                 None
             );
         });
@@ -671,7 +816,7 @@ mod tests {
     }
 
     fn result(command: &str, state: CommandState, secs: u32) -> CommandResult {
-        CommandResult { command: command.into(), state, secs }
+        CommandResult { command: command.into(), state, secs, tail: String::new() }
     }
 
     #[test]
@@ -731,14 +876,17 @@ mod tests {
             item(&format!("touch '{}'; while [ ! -f '{}' ]; do sleep 0.05; done", a.display(), b.display()), 10),
             item(&format!("touch '{}'; while [ ! -f '{}' ]; do sleep 0.05; done", b.display(), a.display()), 10),
         ];
-        let out = run_commands(&dir, &commands, crate::CheckMode::Parallel, None, || false).unwrap();
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Parallel, crate::CheckOnFailure::Stop, None, || false)
+                .unwrap();
         assert!(out.passed, "{out:?}");
         assert_eq!(out.commands.iter().map(|c| c.state).collect::<Vec<_>>(), [CommandState::Passed; 2]);
 
         let _ = std::fs::remove_file(&a);
         let _ = std::fs::remove_file(&b);
         let short = [item(&commands[0].command, 1), item(&commands[1].command, 1)];
-        let out = run_commands(&dir, &short, crate::CheckMode::Sequential, None, || false).unwrap();
+        let out = run_commands(&dir, &short, crate::CheckMode::Sequential, crate::CheckOnFailure::Stop, None, || false)
+            .unwrap();
         assert!(out.timed_out && !out.passed, "{out:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -757,7 +905,9 @@ mod tests {
         let pass = format!("touch '{}'", passed.display());
         let commands = [item(&long, 60), item(&fail, 60), item(&pass, 60)];
         let start = Instant::now();
-        let out = run_commands(&dir, &commands, crate::CheckMode::Parallel, None, || false).unwrap();
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Parallel, crate::CheckOnFailure::Stop, None, || false)
+                .unwrap();
         assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
         assert!(!out.passed);
         assert_eq!((out.exit, out.tail.as_str()), (Some(2), "bad"));
@@ -786,7 +936,9 @@ mod tests {
         let slow = format!("while [ ! -f '{}' ]; do sleep 0.02; done; sleep 30", started.display());
         let commands = [item(&long, 60), item(&slow, 1)];
         let start = Instant::now();
-        let out = run_commands(&dir, &commands, crate::CheckMode::Parallel, None, || false).unwrap();
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Parallel, crate::CheckOnFailure::Stop, None, || false)
+                .unwrap();
         assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
         assert!(!out.passed && out.timed_out, "{out:?}");
         assert_eq!(
@@ -808,7 +960,9 @@ mod tests {
                 running.store(true, Ordering::Relaxed);
             });
             assert_eq!(
-                run_commands(&dir, &commands, crate::CheckMode::Parallel, None, || running.load(Ordering::Relaxed)),
+                run_commands(&dir, &commands, crate::CheckMode::Parallel, crate::CheckOnFailure::Stop, None, || {
+                    running.load(Ordering::Relaxed)
+                }),
                 None
             );
         });
@@ -820,7 +974,9 @@ mod tests {
     fn the_results_of_a_passing_parallel_run_keep_the_order() {
         let dir = list_dir("parallel-order");
         let commands = [item("sleep 0.3", 10), item("true", 10)];
-        let out = run_commands(&dir, &commands, crate::CheckMode::Parallel, None, || false).unwrap();
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Parallel, crate::CheckOnFailure::Stop, None, || false)
+                .unwrap();
         assert!(out.passed);
         assert_eq!(
             out.commands.iter().map(|c| (c.command.as_str(), c.state)).collect::<Vec<_>>(),
@@ -877,5 +1033,137 @@ mod tests {
         assert!(!out.passed);
         assert!(start.elapsed() < Duration::from_secs(5));
         assert!(out.summary().starts_with("check timed out after"));
+    }
+    #[test]
+    fn run_all_sequential_runs_every_command_and_keeps_both_outputs() {
+        let dir = list_dir("run-all-sequential");
+        let commands = [item("echo first; exit 2", 10), item("echo good", 10), item("echo third; exit 3", 10)];
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Sequential, crate::CheckOnFailure::RunAll, None, || false)
+                .unwrap();
+        assert!(!out.passed);
+        assert_eq!((out.exit, out.timed_out), (Some(2), false));
+        assert_eq!(
+            out.commands.iter().map(|c| c.state).collect::<Vec<_>>(),
+            [CommandState::Failed(2), CommandState::Passed, CommandState::Failed(3)]
+        );
+        let text = log_text(&out, crate::MAX_TEXT_BYTES);
+        assert!(text.contains("✗ echo first; exit 2: failed (exit 2, "), "{text}");
+        assert!(text.contains("✓ echo good: passed ("), "{text}");
+        assert!(text.contains("✗ echo third; exit 3: failed (exit 3, "), "{text}");
+        assert!(text.contains("\necho first; exit 2\nfirst\necho third; exit 3\nthird"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn run_all_parallel_runs_every_command_and_keeps_both_outputs() {
+        let dir = list_dir("run-all-parallel");
+        let commands =
+            [item("echo first; exit 2", 10), item("sleep 0.2; echo good", 10), item("echo third; exit 3", 10)];
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Parallel, crate::CheckOnFailure::RunAll, None, || false)
+                .unwrap();
+        assert!(!out.passed);
+        assert_eq!((out.exit, out.timed_out), (Some(2), false));
+        assert_eq!(
+            out.commands.iter().map(|c| c.state).collect::<Vec<_>>(),
+            [CommandState::Failed(2), CommandState::Passed, CommandState::Failed(3)]
+        );
+        let text = log_text(&out, crate::MAX_TEXT_BYTES);
+        assert!(text.contains("\necho first; exit 2\nfirst"), "{text}");
+        assert!(text.contains("\necho third; exit 3\nthird"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_still_ends_the_run_at_the_first_failure() {
+        let dir = list_dir("run-stop");
+        let marker = dir.join("third");
+        let commands =
+            [item("echo bad; exit 2", 10), item("echo good", 10), item(&format!("touch '{}'", marker.display()), 10)];
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Sequential, crate::CheckOnFailure::Stop, None, || false)
+                .unwrap();
+        assert_eq!(out.exit, Some(2));
+        assert_eq!(
+            out.commands.iter().map(|c| c.state).collect::<Vec<_>>(),
+            [CommandState::Failed(2), CommandState::NotRun, CommandState::NotRun]
+        );
+        assert_eq!(out.tail, "bad");
+        assert!(!marker.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_time_limit_does_not_stop_the_other_commands_with_run_all() {
+        let dir = list_dir("run-all-timeout");
+        let commands = [item("sleep 30", 1), item("echo after", 10)];
+        let start = Instant::now();
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Sequential, crate::CheckOnFailure::RunAll, None, || false)
+                .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        assert!(out.timed_out && !out.passed);
+        assert_eq!(
+            out.commands.iter().map(|c| c.state).collect::<Vec<_>>(),
+            [CommandState::TimedOut, CommandState::Passed]
+        );
+
+        let started = dir.join("started");
+        let long = format!("touch '{}'; sleep 2", started.display());
+        let slow = format!("while [ ! -f '{}' ]; do sleep 0.02; done; sleep 30", started.display());
+        let commands = [item(&long, 60), item(&slow, 1)];
+        let start = Instant::now();
+        let out =
+            run_commands(&dir, &commands, crate::CheckMode::Parallel, crate::CheckOnFailure::RunAll, None, || false)
+                .unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        assert_eq!(
+            out.commands.iter().map(|c| c.state).collect::<Vec<_>>(),
+            [CommandState::Passed, CommandState::TimedOut]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_real_failure_has_priority_over_a_command_that_cannot_run() {
+        for mode in [crate::CheckMode::Sequential, crate::CheckMode::Parallel] {
+            let dir = list_dir("run-all-priority");
+            let commands = [item("kill -9 $$", 10), item("exit 2", 10)];
+            let out = run_commands(&dir, &commands, mode, crate::CheckOnFailure::RunAll, None, || false).unwrap();
+            assert_eq!((out.exit, out.timed_out), (Some(2), false), "{mode:?} {out:?}");
+            assert!(!out.passed);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn two_long_failure_outputs_stay_in_the_limit_and_keep_their_ends() {
+        let tail1 = format!("{}END-ONE", "a".repeat(20_000));
+        let tail2 = format!("{}END-TWO", "b".repeat(20_000));
+        let out = CheckOutcome {
+            name: "check",
+            passed: false,
+            exit: Some(2),
+            timed_out: false,
+            timed_out_again: false,
+            secs: 46,
+            tail: tail1.clone(),
+            commands: vec![
+                result("make fmt", CommandState::Passed, 1),
+                CommandResult { command: "make test".into(), state: CommandState::Failed(2), secs: 41, tail: tail1 },
+                CommandResult { command: "make deny".into(), state: CommandState::Failed(3), secs: 4, tail: tail2 },
+            ],
+        };
+        let text = log_text(&out, crate::MAX_TEXT_BYTES);
+        assert!(text.len() <= crate::MAX_TEXT_BYTES, "{}", text.len());
+        assert!(text.contains("✓ make fmt: passed (1 s)"), "{text}");
+        assert!(text.contains("✗ make test: failed (exit 2, 41 s)"), "{text}");
+        assert!(text.contains("✗ make deny: failed (exit 3, 4 s)"), "{text}");
+        assert!(text.contains("\nmake test\n…"), "{text}");
+        assert!(text.contains("\nmake deny\n…"), "{text}");
+        assert!(text.contains("END-ONE") && text.contains("END-TWO"), "{text}");
+        let (one, two) = (text.find("END-ONE").unwrap(), text.find("END-TWO").unwrap());
+        assert!(one < text.find("\nmake deny\n").unwrap() && two > text.find("\nmake deny\n").unwrap());
     }
 }

@@ -262,7 +262,7 @@ impl KartaroApp {
         let Some(p) = self.project_edit_key.as_ref().and(self.edited_project()) else { return false };
         differs(&self.project_name_input, &p.name, cx)
             || differs(&self.wip_limit_input, &p.wip_limit.to_string(), cx)
-            || self.check_form.has_changes(&p.checks, p.check_mode, cx)
+            || self.check_form.has_changes(&p.checks, p.check_mode, p.check_on_failure, cx)
             || differs(&self.setup_command_input, &p.setup_command, cx)
             || differs(&self.setup_timeout_input, &p.setup_timeout_s.to_string(), cx)
             || self.instructions_input.read(cx).value().trim() != p.instructions.trim()
