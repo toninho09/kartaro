@@ -601,6 +601,7 @@ impl KartaroMcp {
             resolve_notes: args.resolve_notes.unwrap_or_default(),
             parent: args.parent.map(|p| Some(p).filter(|p| !p.trim().is_empty())),
             check: None,
+            check_commands: None,
         };
         // The service lock does not wait for git: read the code before the lock.
         let mut notice = None;
@@ -634,6 +635,7 @@ impl KartaroMcp {
         let mut up = TaskUpdate { code, ..up };
         // The check of the project runs before the lock (P-29). A failure does not move the card.
         if let Some(commands) = self.with(|svc| svc.check_for(&actor, &args.id, &up))? {
+            let used = commands.clone();
             let dir = self.cwd.clone();
             // The check runs code of the agent, so it has the sandbox of the project (A-41).
             let data = self.db_path.parent().unwrap_or(Path::new("")).to_path_buf();
@@ -650,6 +652,7 @@ impl KartaroMcp {
                 return Err(format!("error: {}", check::log_text(&outcome, MAX_TEXT_BYTES)));
             }
             up.check = Some(outcome.secs);
+            up.check_commands = Some(used);
         }
         // The service lock does not wait for the disk: read the files before the lock. The check can make them.
         let mut files = args

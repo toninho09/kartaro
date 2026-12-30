@@ -41,7 +41,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
     The entry is on the card, or on each card of a plan merge.
     It has the text of each command.
     No entry exists when no command runs or when the check stops.
-  - The check does not run again when the code of the merge is the code that passed on the way to `review`, or when the target already has the code.
+  - The check does not run again when the code of the merge is the code that passed on the way to `review` and the check list did not change (P-c164), or when the target already has the code.
   - When the time limit stops the check, the dispatcher runs it one more time on the same commit (P-c156).
     Only the result of the second run counts.
     Before the second run, the dispatcher tests again if the merge is still valid: the card is in the queue, it can merge and its branch has the approved commit.

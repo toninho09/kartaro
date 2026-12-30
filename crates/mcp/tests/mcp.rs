@@ -1076,6 +1076,70 @@ async fn subtasks_and_the_check() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_the_check_list_during_the_check_before_the_move() {
+    let db = temp_db("check-change");
+    let repo = db.parent().unwrap().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = kartaro_core::platform::real_path(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "Tester"]);
+    std::fs::write(repo.join("a.rs"), "fn a() {}\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "Add a"]);
+    let sha = git(&repo, &["rev-parse", "HEAD"]);
+
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", &format!("path:{}", repo.display()), None).unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix".into(), ..Default::default() }).unwrap();
+    let dir = db.parent().unwrap().to_path_buf();
+    let old_marker = dir.join("old-ran");
+    let release = dir.join("release");
+    let new_marker = dir.join("new-ran");
+    let old_cmd =
+        format!("touch '{}'; while [ ! -f '{}' ]; do sleep 0.05; done", old_marker.display(), release.display());
+    let new_cmd = format!("touch '{}'", new_marker.display());
+    svc.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: old_cmd, timeout_s: 30 }]).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), repo.clone()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e, "{out}");
+
+    let watcher = {
+        let db = db.clone();
+        let old_marker = old_marker.clone();
+        let release = release.clone();
+        let new_cmd = new_cmd.clone();
+        std::thread::spawn(move || {
+            while !old_marker.exists() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let mut svc = Service::open(&db).unwrap();
+            svc.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: new_cmd, timeout_s: 30 }])
+                .unwrap();
+            std::fs::write(&release, "go").unwrap();
+        })
+    };
+    let (e, out) =
+        call(&client, "update_task", json!({"id": "api#1", "status": "review", "code": {"commits": [&sha[..8]]}}))
+            .await;
+    watcher.join().unwrap();
+    assert!(!e, "{out}");
+    assert_eq!(svc.task("api#1").unwrap().status, Status::Review);
+    assert_eq!(svc.task_detail("api#1").unwrap().rounds.last().unwrap().check_secs, None);
+    let (check, passed) = svc.check_for_merge("api#1").unwrap();
+    assert_eq!(check.unwrap()[0].command, new_cmd);
+    assert_eq!(passed, None);
+    assert!(!new_marker.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bad_arguments_give_short_errors() {
     let db = temp_db("bad-args");
     let mut svc = Service::open(&db).unwrap();

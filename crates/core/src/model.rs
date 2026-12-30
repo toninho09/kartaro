@@ -682,6 +682,9 @@ pub struct TaskUpdate {
     pub reviewers: Option<Option<CardReviewers>>,
     /// The seconds of a passed check (P-29). Only the MCP server sets this, after it runs the check.
     pub check: Option<u32>,
+    /// The check commands that produced `check` (P-c164). The service saves the pass only while the
+    /// project has the same commands.
+    pub check_commands: Option<CheckList>,
 }
 
 impl TaskUpdate {

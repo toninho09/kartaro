@@ -476,6 +476,138 @@ fn a_commit_that_passed_on_the_way_to_review_is_not_checked_again() {
 }
 
 #[test]
+fn a_change_of_the_check_commands_makes_the_merge_run_the_new_list() {
+    let (dir, repo) = repo("list-change");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(&Actor::Human, "api", &[CheckItem { command: "false".into(), timeout_s: 60 }]).unwrap();
+    commit(&folder, "one", "1");
+    let spec = CodeSpec::Branch { branch: "kartaro/api-1".into(), base: "main".into() };
+    let code = Some(CodeChange::Round(repo::snapshot(&folder, &spec).unwrap()));
+    let up = TaskUpdate { status: Some(Status::Review), code, check: Some(3), ..Default::default() };
+    s.update_task(&Actor::Agent("claude".into()), "api#1", up).unwrap();
+    s.settle_runs(|_| false).unwrap();
+    let (_, passed) = s.check_for_merge("api#1").unwrap();
+    assert!(passed.is_some());
+
+    // The human adds a command that fails. The old pass is no longer valid.
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[CheckItem { command: "true".into(), timeout_s: 60 }, CheckItem { command: "exit 7".into(), timeout_s: 60 }],
+    )
+    .unwrap();
+    let task = s.task("api#1").unwrap();
+    assert_eq!(task.status, Status::Review);
+    assert_eq!(s.task_detail("api#1").unwrap().rounds.last().unwrap().check_secs, None);
+    let (check, passed) = s.check_for_merge("api#1").unwrap();
+    assert_eq!(passed, None);
+    assert_eq!(check.unwrap().iter().map(|c| c.command.as_str()).collect::<Vec<_>>(), ["true", "exit 7"]);
+    let before = git(&repo, &["rev-parse", "main"]);
+    let card = CardBranch { branch: "kartaro/api-1".into(), folder: Some(folder) };
+    let r = merge_check::Request {
+        card,
+        check: s.check_for_merge("api#1").unwrap().0,
+        passed,
+        ..request(&dir, &repo, None, "")
+    };
+    assert!(matches!(run_merge(&r).unwrap(), Outcome::Failed(_)));
+    assert_eq!(git(&repo, &["rev-parse", "main"]), before);
+    assert_eq!(s.task("api#1").unwrap().status, Status::Review);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_same_commands_and_a_time_limit_keep_the_passed_check() {
+    let (dir, repo) = repo("list-same");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    let command = "false".to_string();
+    s.set_check(&Actor::Human, "api", &[CheckItem { command: command.clone(), timeout_s: 60 }]).unwrap();
+    commit(&folder, "one", "1");
+    let tip = git(&folder, &["rev-parse", "HEAD"]);
+    let spec = CodeSpec::Branch { branch: "kartaro/api-1".into(), base: "main".into() };
+    let code = Some(CodeChange::Round(repo::snapshot(&folder, &spec).unwrap()));
+    let up = TaskUpdate { status: Some(Status::Review), code, check: Some(3), ..Default::default() };
+    s.update_task(&Actor::Agent("claude".into()), "api#1", up).unwrap();
+    s.settle_runs(|_| false).unwrap();
+
+    // A save with the same commands changes nothing.
+    s.set_check(&Actor::Human, "api", &[CheckItem { command, timeout_s: 60 }]).unwrap();
+    assert_eq!(s.task_detail("api#1").unwrap().rounds.last().unwrap().check_secs, Some(3));
+    assert_eq!(s.check_for_merge("api#1").unwrap().1, Some(tip.clone()));
+    // A change of only the time limit changes nothing.
+    s.set_check(&Actor::Human, "api", &[CheckItem { command: "false".into(), timeout_s: 120 }]).unwrap();
+    assert_eq!(s.task_detail("api#1").unwrap().rounds.last().unwrap().check_secs, Some(3));
+    let (check, passed) = s.check_for_merge("api#1").unwrap();
+    assert_eq!(passed, Some(tip));
+    let card = CardBranch { branch: "kartaro/api-1".into(), folder: Some(folder) };
+    let r = merge_check::Request { card, check, passed, ..request(&dir, &repo, None, "") };
+    let Outcome::Merged(m) = run_merge(&r).unwrap() else { panic!("the check passed already") };
+    assert_eq!(m.check, MergeCheck::Passed);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_change_of_the_check_commands_during_the_check_after_the_move_runs_the_new_list() {
+    let (dir, repo) = repo("later-list-change");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    let old_marker = dir.join("old-ran");
+    let release = dir.join("release");
+    let new_marker = dir.join("new-ran");
+    let old_cmd =
+        format!("touch '{}'; while [ ! -f '{}' ]; do sleep 0.05; done", old_marker.display(), release.display());
+    let new_cmd = format!("touch '{}'", new_marker.display());
+    s.set_check(&Actor::Human, "api", &[CheckItem { command: old_cmd.clone(), timeout_s: 60 }]).unwrap();
+    all_rules(&mut s);
+    send(&mut s, &folder, "one");
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
+
+    std::thread::scope(|scope| {
+        let work = scope.spawn(|| {
+            let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+            dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+        });
+        while !old_marker.exists() && !work.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!work.is_finished());
+        s.set_check(&Actor::Human, "api", &[CheckItem { command: new_cmd.clone(), timeout_s: 60 }]).unwrap();
+        std::fs::write(&release, "go").unwrap();
+    });
+    assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
+    // The dispatcher starts the check process again for the pending card.
+    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    let task = s.task("api#1").unwrap();
+    assert_eq!((task.status, task.checked, task.check), (Status::Review, true, None));
+    assert!(new_marker.exists(), "the new check list did not run");
+    let d = s.task_detail("api#1").unwrap();
+    assert!(d.logs.iter().any(|l| l.body.contains(&new_cmd)), "{:?}", d.logs);
+    assert!(!d.logs.iter().any(|l| l.body.contains(&old_cmd)), "{:?}", d.logs);
+    assert!(d.rounds.last().unwrap().check_secs.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_finished_card_keeps_the_passed_check_after_the_commands_change() {
+    let (dir, repo) = repo("finished-list");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(&Actor::Human, "api", &[CheckItem { command: "false".into(), timeout_s: 60 }]).unwrap();
+    commit(&folder, "one", "1");
+    let spec = CodeSpec::Branch { branch: "kartaro/api-1".into(), base: "main".into() };
+    let code = Some(CodeChange::Round(repo::snapshot(&folder, &spec).unwrap()));
+    let up = TaskUpdate { status: Some(Status::Review), code, check: Some(3), ..Default::default() };
+    s.update_task(&Actor::Agent("claude".into()), "api#1", up).unwrap();
+    s.settle_runs(|_| false).unwrap();
+    let done = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+    s.update_task(&Actor::Human, "api#1", done).unwrap();
+    s.set_check(&Actor::Human, "api", &[CheckItem { command: "true".into(), timeout_s: 60 }]).unwrap();
+    let d = s.task_detail("api#1").unwrap();
+    assert_eq!(d.task.status, Status::Done);
+    assert_eq!(d.rounds.last().unwrap().check_secs, Some(3));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_old_changes_of_a_check_go_away() {
     let (dir, repo) = repo("stashes");
     let stash = |name: &str, message: &str, days: i64| {

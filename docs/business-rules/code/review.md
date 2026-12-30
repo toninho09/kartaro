@@ -58,6 +58,16 @@ Index: [code.md](../code.md).
   An agent gives `agents cannot change the check command`.
   A time limit out of 1 to 3600 gives `the check time limit must be 1 to 3600 seconds`.
   The write replaces the full list in one `IMMEDIATE` transaction with the event `project.check`.
+- When `set_check` changes the list (a new, removed, different or moved command), the passed checks of unfinished cards stop being valid (P-c164).
+  The latest code round of each unfinished card loses `check_secs` in the same transaction.
+  The card stays in its column, and its reviews and approval stay.
+  No check starts at the change.
+  A merge, a merge queue merge and a request run the new list.
+  The same list or a change of only a time limit keeps the passed checks.
+  Finished cards and older code rounds do not change.
+- A check that runs when the list changes does not count as a pass with the old list (P-c164).
+  Before the move, the move can continue, but the round does not keep a valid passed check.
+  After the move, the card keeps `check pending` and the dispatcher runs the new list.
 - The list runs in order in the same folder and sandbox, and each command has its own time limit.
   The check stops at the first command that does not pass, and the next commands are `not run` (P-c160).
   `check::run_commands` runs the list, and `CheckOutcome` keeps the result of each command in `commands`.
@@ -111,7 +121,7 @@ Index: [code.md](../code.md).
   Only the result of the second run counts: one pass, or one failure for the count below.
   When the time limit stops also the second run, the output ends with a line that says that the check passed the time limit two times.
 - Pass: the round keeps the run time, the work log gets one entry from `kartaro` with the check text, and the reviewers can start.
-  A merge of the same code does not run the check again.
+  A merge of the same code does not run the check again when the check list did not change (P-c164).
 - Fail: the card goes to `todo` with the check text in a comment and one entry from `kartaro` in the work log.
   The rule `changes` starts the author.
   This return is not a request for changes.
