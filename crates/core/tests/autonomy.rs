@@ -372,16 +372,16 @@ fn a_plan_merge_that_passes_the_time_limit_twice_adds_a_card() {
     assert!(fix.description.contains("passed the time limit two times"), "{}", fix.description);
 }
 
-/// The human moves the card between the two runs of the check of a merge that passed the time limit.
-/// The second run does not start. The card gets no comment and no failed check.
-#[test]
-#[cfg_attr(windows, ignore = "the test uses a git hook with a shell")]
-fn a_move_between_the_two_runs_stops_the_check() {
+/// The check command of the tests of the two runs: it makes `ran` in `dir`, then it sleeps.
+fn slow_check(dir: &Path) -> String {
+    format!("touch '{}'; sleep 30", dir.join("ran").display())
+}
+
+/// Writes a hook that stops the first checkout after the check command made `ran`: the return to the
+/// branch at the end of the first run of the check. The hook goes on when `go` exists. The hook counts
+/// its calls in `checkouts`.
+fn hook_after_the_first_run(b: &Bench) {
     use std::os::unix::fs::PermissionsExt;
-    let mut b = Bench::new("move-between", Autonomy::Automatic);
-    // The check runs in the worktree of the card. The command makes a file before it sleeps. Git
-    // calls the hook after each checkout: the hook stops the first checkout after that file exists,
-    // the return to the branch at the end of the first run, until the test lets it go.
     let hook = format!(
         "#!/bin/sh\nn=$(( $(cat '{d}/checkouts' 2>/dev/null || echo 0) + 1 ))\necho $n > '{d}/checkouts'\n\
          if [ -f '{d}/ran' ] && [ ! -f '{d}/go' ]; then\n  touch '{d}/waiting'\n  i=0\n  \
@@ -391,18 +391,14 @@ fn a_move_between_the_two_runs_stops_the_check() {
     let path = b.repo.join(".git/hooks/post-checkout");
     std::fs::write(&path, hook).unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    b.s.set_check(&Actor::Human, "api", &format!("touch '{}'; sleep 30", b.dir.join("ran").display()), 1).unwrap();
-    let r = b.card("a");
-    b.work(&r, "f", "x\n");
-    b.verdict(&r, Verdict::Approve);
-    // The target has a new commit, so the merge runs its own check. The tick puts the card in the
-    // queue.
-    commit(&b.repo, "base", "x\n");
-    b.tick();
-    let dir = b.dir.clone();
+}
+
+/// Runs the merges of the queue of `dir` in a thread. When the hook stops at the end of the first run
+/// of the check, `act` runs. Then the hook goes on.
+fn during_the_first_run(dir: &Path, act: impl FnOnce()) {
     let waiting = dir.join("waiting");
     std::thread::scope(|scope| {
-        let home = dir.clone();
+        let home = dir.to_path_buf();
         let work = scope.spawn(move || {
             let mut s = Service::open(&home.join("kartaro.db")).unwrap();
             dispatch::exec_merges(&mut s, &home, "api").unwrap();
@@ -410,11 +406,41 @@ fn a_move_between_the_two_runs_stops_the_check() {
         while !waiting.exists() && !work.is_finished() {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(!work.is_finished());
-        let to = TaskUpdate { status: Some(Status::Todo), ..Default::default() };
-        b.s.update_task(&Actor::Human, &r, to).unwrap();
+        assert!(!work.is_finished(), "the hook did not stop the first run");
+        act();
         std::fs::write(dir.join("go"), "").unwrap();
         work.join().unwrap();
+    });
+}
+
+/// The checkouts that the hook saw when the second run of the check did not start: one for the
+/// worktree of the author, then the checkout of the first run and its return to the branch.
+const FIRST_RUN_CHECKOUTS: &str = "3";
+
+/// Makes `api#1` with the check `check`, approves it and puts it in the merge queue. The target has a
+/// new commit, so the merge runs its own check in the worktree of the card.
+fn queued_card(b: &mut Bench, check: &str) -> (String, PathBuf) {
+    b.s.set_check(&Actor::Human, "api", check, 1).unwrap();
+    let r = b.card("a");
+    let folder = b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    commit(&b.repo, "base", "x\n");
+    b.tick();
+    (r, folder)
+}
+
+/// The human moves the card between the two runs of the check of a merge that passed the time limit.
+/// The second run does not start. The card gets no comment and no failed check.
+#[test]
+#[cfg_attr(windows, ignore = "the test uses a git hook with a shell")]
+fn a_move_between_the_two_runs_stops_the_check() {
+    let mut b = Bench::new("move-between", Autonomy::Automatic);
+    hook_after_the_first_run(&b);
+    let check = slow_check(&b.dir);
+    let (r, _) = queued_card(&mut b, &check);
+    during_the_first_run(&b.dir, || {
+        let to = TaskUpdate { status: Some(Status::Todo), ..Default::default() };
+        b.s.update_task(&Actor::Human, &r, to).unwrap();
     });
     let d = b.s.task_detail(&r).unwrap();
     assert_eq!((d.task.status, d.task.check), (Status::Todo, None));
@@ -425,9 +451,27 @@ fn a_move_between_the_two_runs_stops_the_check() {
         d.comment_list.iter().map(|c| &c.body).collect::<Vec<_>>()
     );
     assert!(d.logs.is_empty());
-    // The second run did not start: the hook saw the checkout of the worktree of the author, the
-    // checkout of the first run and its return only.
-    assert_eq!(std::fs::read_to_string(dir.join("checkouts")).unwrap().trim(), "3");
+    let checkouts = std::fs::read_to_string(b.dir.join("checkouts")).unwrap();
+    assert_eq!(checkouts.trim(), FIRST_RUN_CHECKOUTS);
+}
+
+/// The branch gets a new commit between the two runs of the check of a merge that passed the time
+/// limit. The second run does not start. The card stays in `review` with the reason of the new commit.
+#[test]
+#[cfg_attr(windows, ignore = "the test uses a git hook with a shell")]
+fn a_new_commit_between_the_two_runs_keeps_the_reason() {
+    let mut b = Bench::new("late-between", Autonomy::Automatic);
+    hook_after_the_first_run(&b);
+    let check = slow_check(&b.dir);
+    let (r, folder) = queued_card(&mut b, &check);
+    during_the_first_run(&b.dir, || {
+        commit(&folder, "late", "y\n");
+    });
+    assert_eq!(b.status(&r), Status::Review);
+    let q = b.s.merge_queue().unwrap().remove(0);
+    assert_eq!(q.reason, "kartaro/api-1 changed after the approval; approve the card again");
+    let checkouts = std::fs::read_to_string(b.dir.join("checkouts")).unwrap();
+    assert_eq!(checkouts.trim(), FIRST_RUN_CHECKOUTS);
 }
 
 /// A plan with one agent and the cards `api#1` and `api#2`.
