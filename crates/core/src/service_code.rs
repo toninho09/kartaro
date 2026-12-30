@@ -5,7 +5,7 @@ use super::service_workflow::same_agent_plan;
 use super::*;
 use crate::{CodeSpec, RuleKind, merge, worktree};
 
-/// Resolves or opens a line note again (P-58). The caller checks the owner.
+/// Resolves or opens a line note again. The caller checks the owner.
 pub(super) fn set_resolved(
     tx: &Transaction,
     actor: &Actor,
@@ -122,7 +122,7 @@ pub(super) fn insert_round(
     Ok(round)
 }
 
-/// `true` when the task has a code round from after the last time it left `review` (M-21).
+/// `true` when the task has a code round from after the last time it left `review`.
 pub(super) fn has_fresh_round(conn: &Connection, task_id: i64) -> Result<bool, Error> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM code_rounds WHERE task_id = ?1 AND created_at >= coalesce(
@@ -177,7 +177,7 @@ pub(super) fn insert_note(
 }
 
 impl Service {
-    /// The patches of the code round `round_id`, for the diff view (M-21).
+    /// The patches of the code round `round_id`, for the diff view.
     pub fn code_patches(&self, round_id: i64) -> Result<CodePatches, Error> {
         let (combined, since) = self
             .conn
@@ -200,7 +200,7 @@ impl Service {
         Ok(row.optional()?.flatten())
     }
 
-    /// The changes of the code rounds after the one that the reviewer `reviewer` read last (P-c141). The base
+    /// The changes of the code rounds after the one that the reviewer `reviewer` read last. The base
     /// is the code round of the last verdict of the reviewer. `None`: the card has no code round, or the
     /// reviewer gave no verdict on one. The changes are `None` when Kartaro does not know the changes of a
     /// round after the base, or when they are over `MAX_CHANGES_BYTES`.
@@ -231,7 +231,7 @@ impl Service {
             .query_map(params![task_id, base_round], |r| r.get::<_, Option<String>>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         let mut change = ChangesSince { base_round, last_round, text: None, bytes: 0, too_large: false, command: None };
-        // One round with unknown changes makes all the changes unknown: the review is complete (P-c141).
+        // One round with unknown changes makes all the changes unknown: the review is complete.
         if patches.iter().any(|p| p.is_none()) {
             return Ok(Some(change));
         }
@@ -246,7 +246,7 @@ impl Service {
         Ok(Some(change))
     }
 
-    /// The changes since the code round that the reviewer of the run `run` read last (P-c141). The run must
+    /// The changes since the code round that the reviewer of the run `run` read last. The run must
     /// be a review run of the card.
     pub fn run_changes_since(&self, reference: &str, run: i64) -> Result<Option<ChangesSince>, Error> {
         let task = find_task(&self.conn, reference)?;
@@ -264,7 +264,7 @@ impl Service {
         self.changes_since(task.id, reviewer)
     }
 
-    /// The base of `branch`, when it is the branch that Kartaro makes for the card (P-155). The first
+    /// The base of `branch`, when it is the branch that Kartaro makes for the card. The first
     /// that exists: the branch of the plan, the saved base, the target of the plan or the base branch
     /// of the project, the open branch of the repository. `None`: another branch, or no base exists.
     pub fn code_base(&self, reference: &str, branch: &str) -> Result<Option<String>, Error> {
@@ -285,7 +285,7 @@ impl Service {
             .find(|base| !base.is_empty() && base != branch && merge::branch_commit(&repo, base).is_some()))
     }
 
-    /// The code to read for `branch`. The base of Kartaro replaces the base `sent` (P-155). The second
+    /// The code to read for `branch`. The base of Kartaro replaces the base `sent`. The second
     /// value tells the sender about a different base.
     pub fn branch_code(
         &self,
@@ -306,7 +306,7 @@ impl Service {
         Ok((CodeSpec::Branch { branch, base }, notice))
     }
 
-    /// The branch that Kartaro made for the card, and its base (P-155). `None`: no such branch, or the
+    /// The branch that Kartaro made for the card, and its base. `None`: no such branch, or the
     /// branch has the work of a whole plan.
     pub fn card_branch(&self, reference: &str) -> Result<Option<(String, String)>, Error> {
         let task = find_task(&self.conn, reference)?;
@@ -321,9 +321,9 @@ impl Service {
         Ok(self.code_base(reference, &branch)?.map(|base| (branch, base)))
     }
 
-    /// Marks a line note as resolved, or opens it again (P-58). An agent resolves the notes of the
+    /// Marks a line note as resolved, or opens it again. An agent resolves the notes of the
     /// card that it owns. Only the human opens a note again.
-    // decisions (P-25)
+    // A code round keeps the changes and the line notes of the review.
     pub fn resolve_note(
         &mut self,
         actor: &Actor,
@@ -347,7 +347,7 @@ impl Service {
     }
 
     /// Writes the images of the code round of `up` to the `files/` directory and sets their file
-    /// name in `CodeFile::image` (M-22). Returns the written file names, for the clean-up on an
+    /// name in `CodeFile::image`. Returns the written file names, for the clean-up on an
     /// error. An error removes the files that this call wrote.
     pub(super) fn write_code_images(&self, up: &mut TaskUpdate) -> Result<Vec<String>, Error> {
         let Some(CodeChange::Round(snap)) = up.code.as_mut() else { return Ok(Vec::new()) };

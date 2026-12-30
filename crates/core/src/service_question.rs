@@ -14,13 +14,12 @@ const WAIT_SLICE: std::time::Duration = std::time::Duration::from_secs(60);
 const WAIT_GRACE_SECS: i64 = 5 * 60;
 
 impl Service {
-    /// The owner agent asks a question. The task moves to `awaiting_human`.
-    // decisions (M-16, P-04)
+    /// The owner agent asks a question. The task moves to `awaiting_human`. The answer returns the card to `doing` with the same owner.
     pub fn ask_human(&mut self, agent: &str, reference: &str, questions: &[Question]) -> Result<Task, Error> {
         self.ask(agent, reference, questions, None)
     }
 
-    /// The reviewer of the review run `run` asks a question (P-d20261230-6). The card goes from `review` to
+    /// The reviewer of the review run `run` asks a question. The card goes from `review` to
     /// `awaiting_human` and keeps its owner. The answer sends it back to `review`.
     pub fn ask_reviewer(
         &mut self,
@@ -89,7 +88,7 @@ impl Service {
 
     /// The human answers the last question: one answer for each question.
     /// The task goes back to `doing` with the same owner. A question of a reviewer sends it back to
-    /// `review`. With no agent that waits and no run, the card goes to `todo` with no owner (P-d20261230-4).
+    /// `review`. With no agent that waits and no run, the card goes to `todo` with no owner.
     pub fn answer(&mut self, reference: &str, answers: &[Answer]) -> Result<Task, Error> {
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
@@ -146,7 +145,7 @@ impl Service {
 
     /// Returns the last question and its human answer, if there is one.
     /// A task with no question comment gives `None`.
-    // decisions (M-14)
+    // `get_task` lists each answer in an `ANSWER` comment.
     pub fn decision(&self, reference: &str) -> Result<Option<(Comment, Comment)>, Error> {
         let task = self.task(reference)?;
         let comments = load_comments(&self.conn, task.id)?;
@@ -172,9 +171,9 @@ impl Service {
     /// the timeout (`WaitEnd::Timeout`). `None` waits with no limit.
     /// The wait also ends when the task is no longer in `awaiting_human`: the human moved the
     /// card without an answer (`WaitEnd::Left`).
-    /// A task with no question comment gives `WaitEnd::NoQuestion` at once (M-19).
+    /// A task with no question comment gives `WaitEnd::NoQuestion` at once.
     /// It sleeps until the database changes (A-24), so it costs almost nothing.
-    // decisions (M-03)
+    // `wait_for_decision` blocks until the answer or the timeout.
     pub fn wait_for_decision(
         &mut self,
         reference: &str,
@@ -227,7 +226,7 @@ impl Service {
     }
 }
 
-/// `true` when the present question of the card is from a reviewer (P-d20261230-6).
+/// `true` when the present question of the card is from a reviewer.
 pub(super) fn asked_in_review(conn: &Connection, task_id: i64) -> Result<bool, Error> {
     let field: Option<String> = conn
         .query_row(

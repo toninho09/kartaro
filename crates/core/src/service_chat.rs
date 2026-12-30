@@ -1,4 +1,4 @@
-//! The conversations of a project with no card (P-89). The row in `agent_sessions` is its own owner.
+//! The conversations of a project with no card. The row in `agent_sessions` is its own owner.
 //! Doc: docs/business-rules/workflow/chats.md
 
 use super::service_memory::memory_text;
@@ -84,7 +84,7 @@ impl Service {
     }
 
     /// The conversations of the project `key`. The newest one is the first. A new start does not move a conversation.
-    // decisions (P-111)
+    // The conversations have the order of their creation, the newest first.
     pub fn chats(&self, key: &str) -> Result<Vec<AgentSession>, Error> {
         let project = find_project(&self.conn, key)?;
         let tail = "WHERE s.project_id = ?1 AND s.kind = 'chat' AND s.closed = 0 ORDER BY s.created_at DESC, s.id DESC";
@@ -120,7 +120,7 @@ impl Service {
         Ok(())
     }
 
-    /// Starts the close of the idle conversation `id` (P-114). `false`: it must stay open, because a request or
+    /// Starts the close of the idle conversation `id`. `false`: it must stay open, because a request or
     /// a plan is open, or the agent has no ID to continue it. The caller ends the process after `true`. From
     /// then on, `send_acp` refuses a message, so no message goes away with the process.
     pub fn close_idle_chat(&mut self, id: i64) -> Result<bool, Error> {

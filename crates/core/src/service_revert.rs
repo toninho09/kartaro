@@ -1,4 +1,4 @@
-//! The business rules of the revert of a merged card (P-77) and of a merged plan (P-94).
+//! The business rules of the revert of a merged card and of a merged plan.
 //! Doc: docs/business-rules/code/queue-revert.md
 
 use super::*;
@@ -146,7 +146,7 @@ fn revert_card_tx(
     let ts = now();
     tx.execute("UPDATE merges SET revert_commit = ?1 WHERE id = ?2", params![reverted.commit, revert.merge_id])?;
     tx.execute("UPDATE merges SET delete_branch = 0 WHERE task_id = ?1", [task.id])?;
-    // A plan merge that waited for this card cannot run now (P-84).
+    // A plan merge that waited for this card cannot run now.
     tx.execute("DELETE FROM plan_merges WHERE plan_id = (SELECT plan_id FROM tasks WHERE id = ?1)", [task.id])?;
     record_change(tx, task.id, "revert", &revert.branch, &revert_text(reverted), actor, ts)?;
     let comment = comment.filter(|c| !c.trim().is_empty());
@@ -192,7 +192,7 @@ fn revert_plan_tx(
         let up = TaskUpdate { status: Some(Status::Backlog), comment: comment.clone(), ..Default::default() };
         update_task_tx(tx, actor, &reference, up)?;
     }
-    // An approval before the revert does not merge the next code (P-84).
+    // An approval before the revert does not merge the next code.
     tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [plan_id])?;
     tx.execute("UPDATE plans SET auto_merge = '', auto_fixes = 0 WHERE id = ?1", [plan_id])?;
     service_plan_review::finish_plan_revert(tx, plan)?;
@@ -245,14 +245,14 @@ fn check_revert(conn: &Connection, reference: &str) -> Result<(Task, CardRevert)
     if !revert_commit.is_empty() {
         return Err(Error::Invalid(format!("{} is already reverted", task.reference)));
     }
-    // The cards of a plan with one agent have one merge (P-73). A merge with no new commit adds no code.
+    // The cards of a plan with one agent have one merge. A merge with no new commit adds no code.
     let shared: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM merges WHERE merge_commit = ?1 AND task_id <> ?2 AND new_commit = 1)",
         params![commit, task.id],
         |r| r.get(0),
     )?;
     // The merge of a shared plan into the base is a merge of the plan, also when the plan has one
-    // card (P-152).
+    // card.
     let plan_branch: Option<String> = conn
         .prepare_cached(
             "SELECT 'kartaro/' || p.key || '-plan' || l.id FROM tasks t JOIN plans l ON l.id = t.plan_id \
@@ -278,7 +278,7 @@ fn check_revert(conn: &Connection, reference: &str) -> Result<(Task, CardRevert)
     Ok((task, CardRevert { merge_id, branch, target, commit, older, dependents }))
 }
 
-/// The merges of a plan with one agent or of a shared plan and what a revert changes (P-94).
+/// The merges of a plan with one agent or of a shared plan and what a revert changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanRevert {
     /// The merges of the plan that are not reverted, newest first.
@@ -286,7 +286,7 @@ pub struct PlanRevert {
     /// The branch of the plan.
     pub branch: String,
     /// The branches to rename: the branch of the plan, then the branches of its cards that exist
-    /// (P-152).
+    ///
     pub branches: Vec<String>,
     pub target: String,
     /// The merge commits to revert, newest first.
@@ -330,7 +330,7 @@ pub(super) fn check_plan_revert(conn: &Connection, plan: &crate::Plan) -> Result
     let mut last: Option<(String, String)> = None;
     for (merge_id, branch, target, commit, new_commit) in rows {
         // For a shared plan, only the merges of the branch of the plan into the base count.
-        // The merges of the cards into the branch of the plan are not part of this list (P-152).
+        // The merges of the cards into the branch of the plan are not part of this list.
         if shared_branch && branch != plan_branch {
             continue;
         }
@@ -394,7 +394,7 @@ fn revert_text(reverted: &Reverted) -> String {
 
 impl Service {
     /// The merges of a plan and its revert details, or why the plan cannot revert now.
-    // decisions (P-87)
+    // A merge with the cards of its plan has no revert.
     pub fn can_revert_plan(&self, plan_id: i64) -> Result<PlanRevert, Error> {
         check_plan_revert(&self.conn, &self.plan(plan_id)?)
     }
