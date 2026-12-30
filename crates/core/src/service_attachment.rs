@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// Reads the file at `path` for an attachment (P-19). Returns the file name and the bytes.
+/// Reads the file at `path` for an attachment. Returns the file name and the bytes.
 /// Inserts the row of the file `file` that is already in the `files/` directory. The row holds
 /// only the file name, so the data directory can move. The result has the file name in `file`.
 /// Does not commit.
@@ -53,7 +53,7 @@ pub(super) fn remove_files(files: &Path, names: impl IntoIterator<Item = impl As
 }
 
 /// The file names of `files/` that the tasks of `sql` point to: the attachments and the copies of
-/// the images of the code rounds (M-22). `sql` selects task ids and has one `i64` parameter.
+/// the images of the code rounds. `sql` selects task ids and has one `i64` parameter.
 pub(super) fn task_files(conn: &Connection, tasks: &str, id: i64) -> Result<Vec<String>, Error> {
     let mut names: Vec<String> = column(conn, &format!("SELECT file FROM attachments WHERE task_id IN ({tasks})"), id)?;
     let rounds: Vec<String> = column(conn, &format!("SELECT files FROM code_rounds WHERE task_id IN ({tasks})"), id)?;
@@ -114,8 +114,7 @@ pub(crate) fn guess_mime(name: &str) -> String {
     mime.to_string()
 }
 
-/// The attachments of the task, oldest first. `file` is the path in the `files/` directory.
-// decisions (A-19)
+// Attachments live in the `files/` directory of the service (A-19).
 pub(super) fn load_attachments(conn: &Connection, task_id: i64, files: &Path) -> Result<Vec<Attachment>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, file, name, mime, size, created_at FROM attachments WHERE task_id = ?1 ORDER BY id",
@@ -146,7 +145,7 @@ impl Service {
         Ok(self.conn.query_row(sql, params![file, scope(&self.conn)?], |r| r.get(0))?)
     }
 
-    /// Attaches the file at `path` to the task (P-19). The file is copied to the `files/`
+    /// Attaches the file at `path` to the task. The file is copied to the `files/`
     /// directory. Any file type is accepted, up to 10 MB.
     /// Reads the file `path` for an attachment. Returns the display name and the bytes.
     /// Any file type is accepted, up to 10 MB. A caller that holds a lock reads the file before
@@ -173,7 +172,7 @@ impl Service {
         self.insert_attachment(actor, reference, &name, None, &bytes)
     }
 
-    /// Attaches `bytes` with the display `name` to the task (P-19). The MIME type comes from
+    /// Attaches `bytes` with the display `name` to the task. The MIME type comes from
     /// `mime`, or from the file extension when `mime` is `None`.
     pub fn add_attachment_bytes(
         &mut self,
@@ -231,7 +230,7 @@ impl Service {
     }
 
     /// Removes the attachment `attachment_id` of `reference` and its file. Any actor can
-    /// delete (P-19).
+    /// delete.
     pub fn delete_attachment(&mut self, reference: &str, attachment_id: i64) -> Result<(), Error> {
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;

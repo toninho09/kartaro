@@ -1,4 +1,4 @@
-//! The final review of a shared-branch plan by agents (P-154).
+//! The final review of a shared-branch plan by agents.
 //! Doc: docs/business-rules/code/final-review.md
 
 use super::service_reviewers::{pin_reviewers, present_reviewers, set_task_reviewers};
@@ -216,7 +216,7 @@ pub(super) fn finish_plan_revert(tx: &Transaction, plan: &Plan) -> Result<(), Er
     Ok(())
 }
 
-/// The state of the final review of the plan (P-154).
+/// The state of the final review of the plan.
 pub(super) fn review_state(conn: &Connection, plan: &Plan) -> Result<PlanReviewState, Error> {
     if plan.same_agent || !plan.shared_branch {
         return Ok(PlanReviewState::NoReview);

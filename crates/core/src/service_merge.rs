@@ -1,4 +1,4 @@
-//! The business rules of the merge of a card (P-34).
+//! The business rules of the merge of a card.
 //! Doc: docs/business-rules/code/merge.md
 
 use super::service_workflow::OPEN_PLAN_SQL;
@@ -31,11 +31,11 @@ pub struct CardMerge {
     pub branch_commit: String,
     pub target: String,
     pub commit: String,
-    /// The server made the merge (P-93).
+    /// The server made the merge.
     pub on_server: bool,
 }
 
-/// The result of an update of the branch of a plan from its base branch (P-152).
+/// The result of an update of the branch of a plan from its base branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanUpdate {
     pub branch: String,
@@ -47,7 +47,7 @@ pub struct PlanUpdate {
     pub conflicts: Vec<String>,
 }
 
-/// An error when the code of the project goes to a git server: then the server merges (P-92).
+/// An error when the code of the project goes to a git server: then the server merges.
 pub(super) fn need_local(conn: &Connection, project_id: i64) -> Result<(), Error> {
     let forge = service_forge::load_forge(conn, project_id)?;
     if forge.delivery == Delivery::Request {
@@ -82,7 +82,7 @@ pub(super) fn check_free(conn: &Connection, task: &Task) -> Result<(), Error> {
     Ok(())
 }
 
-/// The branch of a plan with one agent (P-73), or of a plan that shares one branch (P-152).
+/// The branch of a plan with one agent, or of a plan that shares one branch.
 /// `None`: no card started in a worktree.
 pub(super) fn plan_branch(conn: &Connection, plan_id: i64) -> Result<Option<CardBranch>, Error> {
     let shared: Option<String> = conn
@@ -108,7 +108,7 @@ pub(super) fn plan_branch(conn: &Connection, plan_id: i64) -> Result<Option<Card
     Ok(conn.prepare_cached(sql)?.query_row([plan_id], row).optional()?)
 }
 
-/// The branch of the plan of a card whose plan shares one branch (P-152). `None`: not such a plan.
+/// The branch of the plan of a card whose plan shares one branch. `None`: not such a plan.
 pub(super) fn shared_plan_branch(conn: &Connection, task_id: i64) -> Result<Option<String>, Error> {
     let sql = "SELECT p.key || '-plan' || l.id FROM tasks t JOIN plans l ON l.id = t.plan_id \
                JOIN projects p ON p.id = l.project_id WHERE t.id = ?1 AND l.shared_branch = 1 AND t.plan_review = 0";
@@ -116,7 +116,7 @@ pub(super) fn shared_plan_branch(conn: &Connection, task_id: i64) -> Result<Opti
     Ok(name.map(|name| crate::worktree::branch(&name)))
 }
 
-/// An error when a card of a plan with one branch has another target or a squash (P-152).
+/// An error when a card of a plan with one branch has another target or a squash.
 pub(super) fn check_shared_order(conn: &Connection, task: &Task, target: &str, kind: MergeKind) -> Result<(), Error> {
     if let Some(branch) = service_revert::revert_card_target(conn, task.id)?
         && target != branch
@@ -163,7 +163,7 @@ pub(super) fn check_plan_finished(conn: &Connection, plan_id: i64) -> Result<(),
     Ok(())
 }
 
-/// Gives the branch of a plan that can merge: all its cards are finished and no agent works (P-73).
+/// Gives the branch of a plan that can merge: all its cards are finished and no agent works.
 /// For a plan that shares one branch, all its cards with code in the last round must be in that branch.
 pub(super) fn check_plan_merge(conn: &Connection, plan_id: i64) -> Result<CardBranch, Error> {
     check_plan_finished(conn, plan_id)?;
@@ -205,7 +205,7 @@ pub(super) fn open_plan_merge(conn: &Connection, plan: &crate::Plan) -> Result<O
 }
 
 /// The cards that have code in the branch of a plan: a merge into the plan branch, or the card
-/// worktree of a plan with one agent (P-73, P-152). Includes archived cards.
+/// worktree of a plan with one agent. Includes archived cards.
 pub(super) fn plan_cards(conn: &Connection, plan_id: i64, branch: &str) -> Result<Vec<(i64, i64)>, Error> {
     let sql = "SELECT t.id, t.project_id FROM tasks t WHERE t.plan_id = ?1 AND t.plan_review = 0 \
                AND (EXISTS (SELECT 1 FROM merges m WHERE m.task_id = t.id AND m.target = ?2 AND m.revert_commit = '') \
@@ -280,7 +280,7 @@ pub(super) fn card_branches(conn: &Connection, filter: &str) -> Result<HashMap<i
 
 impl Service {
     /// The cards in review that have a branch of the workflow. The branch of a plan is not in the list:
-    /// it merges when all its cards are finished (P-73).
+    /// it merges when all its cards are finished.
     pub fn review_branches(&self) -> Result<HashMap<i64, CardBranch>, Error> {
         card_branches(
             &self.conn,
@@ -289,14 +289,14 @@ impl Service {
     }
 
     /// The target of an automatic merge: the base branch, or the current
-    /// branch (P-84). The plan `plan` can have its own target (P-d20261230).
+    /// branch. The plan `plan` can have its own target.
     pub(crate) fn automatic_target(&self, key: &str, plan: Option<i64>) -> Result<String, Error> {
         let repo = self.repo_path(key)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
         let base = plan.map_or_else(|| Ok(self.workflow(key)?.base_branch), |id| self.plan_base(id))?;
         Ok(if base.is_empty() { crate::merge::current_branch(&repo).unwrap_or_default() } else { base })
     }
 
-    /// The branch of a plan with one agent, or why it cannot merge now (P-73).
+    /// The branch of a plan with one agent, or why it cannot merge now.
     pub fn can_merge_plan(&self, plan_id: i64) -> Result<CardBranch, Error> {
         need_local(&self.conn, find_project(&self.conn, &self.plan(plan_id)?.project)?.id)?;
         check_plan_merge(&self.conn, plan_id)
@@ -308,7 +308,7 @@ impl Service {
         self.merge_checks(&project, "t.plan_id = ?1", plan_id)
     }
 
-    /// The cards of a project that are not finished and have a branch, for the conflicts between them (P-59).
+    /// The cards of a project that are not finished and have a branch, for the conflicts between them.
     pub(crate) fn open_branches(&self, key: &str) -> Result<Vec<(Task, CardBranch)>, Error> {
         let project = find_project(&self.conn, key)?.id;
         let filter = format!("t.status IN ('doing', 'awaiting_human', 'review') AND t.project_id = {project}");
@@ -329,14 +329,14 @@ impl Service {
         check_merge(&self.conn, &task)
     }
 
-    /// The branch of the plan of a card when its plan shares one branch (P-152).
+    /// The branch of the plan of a card when its plan shares one branch.
     pub fn shared_plan_branch_of(&self, reference: &str) -> Result<Option<String>, Error> {
         let task = find_task(&self.conn, reference)?;
         shared_plan_branch(&self.conn, task.id)
     }
 
     /// The check command of the project with its time limit, and the commit of the card that passed
-    /// it on the way to review (P-42).
+    /// it on the way to review.
     pub fn check_for_merge(&self, reference: &str) -> Result<(Option<CheckList>, Option<String>), Error> {
         let task = find_task(&self.conn, reference)?;
         let project = find_project(&self.conn, &task.project)?;
@@ -392,7 +392,7 @@ impl Service {
         self.finish_approved_merge(actor, reference, merged, delete_branch)
     }
 
-    /// `finish_merge` for the merge queue: `actor` approved the card, and can be the reviewer (P-84).
+    /// `finish_merge` for the merge queue: `actor` approved the card, and can be the reviewer.
     pub(crate) fn finish_approved_merge(
         &mut self,
         actor: &Actor,
@@ -426,7 +426,7 @@ impl Service {
         Ok(task)
     }
 
-    /// Saves the merge of the branch of a plan, for each card that has code in it (P-73). Only a human can do it.
+    /// Saves the merge of the branch of a plan, for each card that has code in it. Only a human can do it.
     pub fn finish_plan_merge(
         &mut self,
         actor: &Actor,
@@ -441,7 +441,7 @@ impl Service {
     }
 
     /// Adds the work log entry of one check run of a merge to its card, or to each card of the plan
-    /// (P-c162). All cards of the plan are in one transaction.
+    /// All cards of the plan are in one transaction.
     pub fn record_merge_check(&mut self, of: RequestOf, outcome: &crate::check::CheckOutcome) -> Result<(), Error> {
         let tx = self.write()?;
         let cards = match of {
@@ -464,7 +464,7 @@ impl Service {
         Ok(())
     }
 
-    /// `finish_plan_merge` for the merge queue (P-84).
+    /// `finish_plan_merge` for the merge queue.
     pub(crate) fn finish_approved_plan_merge(
         &mut self,
         actor: &Actor,
@@ -480,7 +480,7 @@ impl Service {
             insert_merge(&tx, *task_id, actor, merged, delete_branch, ts)?;
             record(&tx, "task.updated", *project_id, Some(*task_id))?;
         }
-        // The target of one plan is not the last target of the project (P-d20261230).
+        // The target of one plan is not the last target of the project.
         if let Some((_, project_id)) = cards.first()
             && service_plan::load_plan(&tx, plan_id)?.target_branch.is_empty()
         {
@@ -560,7 +560,7 @@ impl Service {
         tx.commit()?;
         Ok(())
     }
-    /// Updates the branch of a plan with many agents from its base branch (P-152, P-149). Only a human
+    /// Updates the branch of a plan with many agents from its base branch. Only a human
     /// can call it. A conflict keeps the branch as it was and returns the files.
     pub fn update_plan_branch(&mut self, actor: &Actor, plan_id: i64) -> Result<PlanUpdate, Error> {
         if matches!(actor, Actor::Agent(_)) {
@@ -571,7 +571,7 @@ impl Service {
     }
 
     /// Updates the branch of the plan of a card when the dispatcher found `merge <base> into <plan> first`.
-    /// A busy merge queue makes the card wait: the function returns `None` (P-152).
+    /// A busy merge queue makes the card wait: the function returns `None`.
     pub(crate) fn update_plan_branch_auto_for_task(&mut self, task_id: i64) -> Result<Option<PlanUpdate>, Error> {
         let Some(plan_id) = service_workflow::shared_branch_plan(&self.conn, task_id)? else { return Ok(None) };
         self.update_plan_branch_inner(plan_id, false)

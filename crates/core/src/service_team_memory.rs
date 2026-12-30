@@ -1,4 +1,4 @@
-//! The memory of a member of a team (P-131): short notes that the member writes with no approval, and the
+//! The memory of a member of a team: short notes that the member writes with no approval, and the
 //! history of each change.
 //! Doc: docs/business-rules/projects/team.md
 
