@@ -262,7 +262,7 @@ impl KartaroApp {
             unread: self.unread.contains(&t.id),
             run: self.run_mark(t.id, cx),
             next: self.next_cards.contains(&t.id).then(|| match self.run_waiting.get(&t.id) {
-                  // The tooltip tells the human which card the agents get next, and why the card waits.
+                // The tooltip tells the human which card the agents get next, and why the card waits.
                 Some(reason) => format!("Next card for the agents: {reason}"),
                 None => "Next card for the agents".to_string(),
             }),
