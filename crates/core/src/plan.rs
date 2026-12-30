@@ -193,6 +193,15 @@ pub struct Plan {
     pub cost_limit_cents: Option<i64>,
     /// The token limit. `None`: no limit.
     pub token_limit: Option<i64>,
+    /// The branch where the plan starts and merges (P-d20261230). Empty: the base branch of the project.
+    pub target_branch: String,
+}
+
+impl Plan {
+    /// The branch where the plan starts and merges. Empty: the `HEAD` of the repository.
+    pub(crate) fn base_branch<'a>(&'a self, wf: &'a crate::Workflow) -> &'a str {
+        if self.target_branch.is_empty() { &wf.base_branch } else { &self.target_branch }
+    }
 }
 
 /// A plan with no more work (G-154).

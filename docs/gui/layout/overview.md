@@ -14,6 +14,7 @@ Index: [layout.md](../layout.md).
 - **Cards**: one for each project that is not archived, in two columns.
   Each card goes to the column with the fewest rows.
 - **Activity**, at the right: the finished cards, the approved plans and the failed runs of all the projects, newest first, 40 at most.
+  The list has a maximum height and its own scroll.
   A click opens the card, the progress page of the plan or, for a schedule with no card, "Agents" of the project.
 
 A narrow window has one column, and the activity is below the cards. The page has no search box.

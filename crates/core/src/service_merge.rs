@@ -283,10 +283,11 @@ impl Service {
         )
     }
 
-    /// The target of the automatic merge of a project: the base branch, or the current branch (P-84).
-    pub(crate) fn automatic_target(&self, key: &str) -> Result<String, Error> {
+    /// The target of an automatic merge: the base branch, or the current
+    /// branch (P-84). The plan `plan` can have its own target (P-d20261230).
+    pub(crate) fn automatic_target(&self, key: &str, plan: Option<i64>) -> Result<String, Error> {
         let repo = self.repo_path(key)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
-        let base = self.workflow(key)?.base_branch;
+        let base = plan.map_or_else(|| Ok(self.workflow(key)?.base_branch), |id| self.plan_base(id))?;
         Ok(if base.is_empty() { crate::merge::current_branch(&repo).unwrap_or_default() } else { base })
     }
 
@@ -449,7 +450,10 @@ impl Service {
             insert_merge(&tx, *task_id, actor, merged, delete_branch, ts)?;
             record(&tx, "task.updated", *project_id, Some(*task_id))?;
         }
-        if let Some((_, project_id)) = cards.first() {
+        // The target of one plan is not the last target of the project (P-d20261230).
+        if let Some((_, project_id)) = cards.first()
+            && service_plan::load_plan(&tx, plan_id)?.target_branch.is_empty()
+        {
             save_prefs(&tx, *project_id, merged)?;
         }
         tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [plan_id])?;
@@ -572,7 +576,7 @@ impl Service {
         let Some(repo) = self.repo_path(&project.key)? else {
             return if human { Err(Error::Invalid("the repository folder does not exist".into())) } else { Ok(None) };
         };
-        let configured = self.workflow(&project.key)?.base_branch;
+        let configured = self.plan_base(plan_id)?;
         let empty = configured.is_empty();
         let base = if empty { crate::merge::current_branch(&repo).unwrap_or_default() } else { configured };
         let missing_base = || {

@@ -35,6 +35,8 @@ const PLANS: usize = 3;
 /// The most cards to review in an expanded card. "To review" has all of them.
 const REVIEWS: usize = 20;
 const EVENTS: usize = 40;
+/// The maximum height of the rows of the activity. More rows scroll.
+const FEED_HEIGHT: f32 = 600.;
 
 /// The data of the view. A reload fills it while the view is open.
 #[derive(Default)]
@@ -503,9 +505,9 @@ impl KartaroApp {
     fn overview_feed(&self, today: Date, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let tz = local_zone();
-        let mut list = panel(cx)
-            .pb_2()
-            .child(div().px_4().pt_3().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).child("Activity"));
+        // The title stays in its place. Only the rows scroll.
+        let title = div().px_4().pt_3().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).child("Activity");
+        let mut list = v_flex().id("overview-activity").max_h(px(FEED_HEIGHT)).overflow_y_scroll().pb_2();
         if self.overview.events.is_empty() {
             let text = format!("Nothing in the last {} days", self.overview.days());
             list = list.child(div().px_4().pb_1().text_xs().text_color(muted).child(text));
@@ -524,7 +526,7 @@ impl KartaroApp {
             }
             list = list.child(self.event_row(i, event, cx));
         }
-        list.into_any_element()
+        panel(cx).child(title).child(list).into_any_element()
     }
 
     fn event_row(&self, i: usize, event: &OverviewEvent, cx: &mut Context<Self>) -> AnyElement {

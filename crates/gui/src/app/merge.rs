@@ -274,8 +274,14 @@ impl KartaroApp {
         let Some(Some(repo)) = self.svc.repo_path(&project).or_log("read.repo_path") else {
             return self.error("The repository folder does not exist.", cx);
         };
-        let prefs = self.svc.merge_prefs(&project).or_log("read.merge_prefs").unwrap_or_default();
-        let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
+        let mut prefs = self.svc.merge_prefs(&project).or_log("read.merge_prefs").unwrap_or_default();
+        let mut wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
+        if let MergeOf::Plan(id) = of
+            && let Some(target) = self.plan_target(id)
+        {
+            prefs.target = target.clone();
+            wf.base_branch = target;
+        }
         let checks = checks_of(&self.svc, of, &reference)
             .or_log("read.check_for_merge")
             .is_some_and(|(check, _)| check.is_some());

@@ -76,6 +76,7 @@ Migration 77 adds `plans.reviewers` and `tasks.plan_review` (P-154).
 Migration 80 adds `plans.cost_limit_cents` and `plans.token_limit` (P-c145).
 Each value is a positive integer or NULL.
 NULL means there is no limit.
+Migration 85 adds `plans.target_branch` (empty = the base branch of the project, P-d20261230).
 Migration 82 adds `code_rounds.check_state` (empty, `pending`, `failed` or `error`) and `code_rounds.check_note`, the text of a failure or an error (P-d20261229-2).
 A passed check is in `check_secs`.
 Migration 81 adds the tables for proposals, their card holds and their source-card refusals (P-c148).
