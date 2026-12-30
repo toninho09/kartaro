@@ -1073,18 +1073,28 @@ fn next_state(conn: &Connection, run: &Run, alive: bool, exit: &str) -> Result<O
     let working = run.headless() && alive && run.state == RunState::Running;
     let done = || if working { Ok(None) } else { end(RunState::Done, "") };
     let same_entry = entry == run.entry;
+    // A question of a reviewer: the card comes back to `review` (P-d20261230-6).
+    let asked = task.status == Status::AwaitingHuman && service_question::asked_in_review(conn, task.id)?;
     if run.rule == RuleKind::Review {
         if run.verdict.is_some() {
             return done();
         }
+        if asked && same_entry {
+            let waits = alive || matches!(run.state, RunState::Queued | RunState::Waiting);
+            return if waits { Ok(None) } else { end(RunState::Waiting, "") };
+        }
         if task.status != Status::Review || !same_entry {
             return end(RunState::Cancelled, "the card left review");
+        }
+        if run.state == RunState::Waiting {
+            return end(RunState::Queued, "");
         }
     } else {
         match task.status {
             Status::Review | Status::Done | Status::Archived => return done(),
             Status::Backlog => return end(RunState::Cancelled, "the card went to backlog"),
             Status::Todo if !same_entry => return end(RunState::Cancelled, "the card went back to todo"),
+            Status::AwaitingHuman if asked => return done(),
             Status::AwaitingHuman => {
                 return if alive || run.state == RunState::Waiting { Ok(None) } else { end(RunState::Waiting, "") };
             }
@@ -1787,7 +1797,7 @@ impl Service {
         };
         if !fits || (task.status != Status::Doing && last_entry(&tx, task.id)?.0 != run.entry) {
             return Err(Error::Invalid(format!(
-                "{} moved after the run; move the card to start again",
+                "{} moved after the run; move the card to start it again",
                 task.reference
             )));
         }
@@ -1978,8 +1988,10 @@ impl Service {
         let task = find_task(&tx, reference)?;
         let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
         let run = verdict_run(&task.reference, &runs, run)?;
-        if task.status != Status::Review {
-            return Err(Error::Invalid(format!("{} is not in review", task.reference)));
+        // A verdict can come while another reviewer asks the human (P-d20261230-6).
+        let asked = task.status == Status::AwaitingHuman && service_question::asked_in_review(&tx, task.id)?;
+        if task.status != Status::Review && !asked {
+            return Err(Error::Invalid(format!("{} is not in review; end your work", task.reference)));
         }
         let wf = load_workflow(&tx, task.project_id)?;
         let last: Option<(i64, i64, Option<String>)> = tx
@@ -2037,9 +2049,14 @@ impl Service {
         if !run.headless() {
             set_state(&tx, run, RunState::Done, "")?;
         }
-        if task.plan_review {
+        if task.plan_review && !asked {
             service_plan_review::review_verdict(&tx, &task, run, verdict, comment, &wf)?;
             let updated = load_task(&tx, task.id)?;
+            tx.commit()?;
+            return Ok(updated);
+        }
+        if task.plan_review {
+            // `settle_review` does it after the answer.
             tx.commit()?;
             return Ok(updated);
         }
@@ -2156,7 +2173,10 @@ impl Service {
 
 /// The line of `{moves}` that tells a reviewer its run.
 pub(crate) fn run_number_line(id: i64) -> String {
-    format!("- Call review_task with run = {id}. It is the number of your run.")
+    format!(
+        "- Call review_task with run = {id}. It is the number of your run. To ask the human a question, call \
+         ask_human with the same run."
+    )
 }
 
 /// The run that gets the verdict: the run `id`, or else the only review run that waits for a verdict.
@@ -2176,11 +2196,46 @@ fn verdict_run<'a>(reference: &str, runs: &'a [Run], id: Option<i64>) -> Result<
     let mut found = runs.iter().filter(|r| r.rule == RuleKind::Review && r.verdict.is_none() && open(r));
     match (found.next(), found.next()) {
         (Some(run), None) => Ok(run),
-        (None, _) => Err(Error::Forbidden(format!("{reference} has no active review run"))),
+        (None, _) => Err(Error::Forbidden(format!("{reference} has no active review run; end your work"))),
         _ => Err(Error::Invalid(format!(
             "{reference} has more than one active review run; give `run`, the number of your run in your prompt"
         ))),
     }
+}
+
+/// `Ok` when `run` is a review run of the card that waits for its verdict, and the card is in `review`.
+pub(super) fn check_review_run(conn: &Connection, task: &Task, run: i64) -> Result<(), Error> {
+    let runs = load_runs(conn, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
+    verdict_run(&task.reference, &runs, Some(run))?;
+    if task.status != Status::Review {
+        return Err(Error::Invalid(format!("{} is not in review; end your work", task.reference)));
+    }
+    Ok(())
+}
+
+/// Applies the verdicts that came while the card waited for an answer (P-d20261230-6).
+pub(super) fn settle_review(tx: &Transaction, task_id: i64) -> Result<(), Error> {
+    let task = load_task(tx, task_id)?;
+    if !task.plan_review {
+        close_round(tx, task_id, None)?;
+        return Ok(());
+    }
+    let runs = load_runs(tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task_id)?;
+    let (_, done) = present_round(&runs, last_entry(tx, task_id)?.0);
+    let changes = done.iter().find(|r| r.verdict == Some(Verdict::Changes));
+    let Some(run) = changes.or_else(|| done.iter().find(|r| r.verdict.is_some())) else { return Ok(()) };
+    let comment: Option<String> = tx
+        .query_row(
+            "SELECT body FROM comments WHERE task_id = ?1 AND body LIKE 'Review: changes%' ORDER BY id DESC LIMIT 1",
+            [task_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let comment = comment.unwrap_or_default();
+    let comment = comment.trim_start_matches("Review: changes").trim_start();
+    let wf = load_workflow(tx, task.project_id)?;
+    let verdict = run.verdict.unwrap_or(Verdict::Approve);
+    service_plan_review::review_verdict(tx, &task, run, verdict, comment, &wf)
 }
 
 fn human_only(actor: &Actor) -> Result<(), Error> {

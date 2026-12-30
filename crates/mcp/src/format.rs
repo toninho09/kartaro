@@ -13,8 +13,9 @@ pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
     results
         .iter()
         .map(|(reference, old, new)| match new {
+            Some(new) if new == old => format!("{reference} is {}", new.as_str()),
             Some(new) => format!("{reference} {}→{}", old.as_str(), new.as_str()),
-            None => format!("{reference} timeout"),
+            None => format!("{reference} timeout, still {}", old.as_str()),
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -419,6 +420,17 @@ fn answer_lines(questions: &[kartaro_core::Question], answers: &[Answer]) -> Vec
 /// The human moved the card out of `awaiting_human` without an answer.
 pub fn left_awaiting_human(reference: &str) -> String {
     format!("{reference} left awaiting_human without an answer")
+}
+
+/// What the agent does after the end of a wait: the status of the card and the next step.
+pub fn next_step(task: &Task) -> String {
+    let next = match task.status {
+        Status::Todo => "claim it again (update_task status doing)",
+        Status::Doing => "continue if you are the owner, else end your work",
+        Status::Review => "continue if you are its reviewer, else end your work",
+        _ => "end your work",
+    };
+    format!("{} is {}: {next}", task.reference, task.status.as_str())
 }
 
 /// The task is in `awaiting_human` but has no question comment (M-19).

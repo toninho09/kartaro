@@ -882,3 +882,50 @@ esac
     assert!(list.contains("#7 T  -> api#1") && list.contains("#50 T  [bug]"), "{list}");
     run(&["request-exec", "api"]);
 }
+
+#[test]
+fn show_and_answer_a_question() {
+    let home = Home::new("answer");
+    home.ok(&["project", "add", "api"]);
+    home.ok(&["add", "a", "-p", "api"]);
+    let mut s = kartaro_core::Service::open(&home.dir.join("kartaro.db")).unwrap();
+    s.update_task(
+        &kartaro_core::Actor::Agent("claude".into()),
+        "api#1",
+        kartaro_core::TaskUpdate { status: Some(kartaro_core::Status::Doing), ..Default::default() },
+    )
+    .unwrap();
+    let option = |label: &str| kartaro_core::QuestionOption { label: label.into(), description: String::new() };
+    let question = |text: &str, multi_select| kartaro_core::Question {
+        header: String::new(),
+        question: text.into(),
+        options: vec![option("API"), option("Web")],
+        multi_select,
+    };
+    s.ask_human("claude", "api#1", &[question("Which?", true), question("One?", false)]).unwrap();
+    let shown = home.ok(&["show", "api#1"]);
+    assert!(shown.contains("Question 1 (you can select more than one): Which?"), "{shown}");
+    assert!(shown.contains("kartaro answer api#1"), "{shown}");
+    home.error(&["answer", "api#1", "API"]);
+    let done = home.ok(&["answer", "api#1", "API, Web", "my own"]);
+    assert!(done.starts_with("api#1 [todo]"), "{done}");
+    let answer = &s.decision("api#1").unwrap().unwrap().1.answers;
+    assert_eq!(answer[0].selected, ["API", "Web"]);
+    assert_eq!(answer[1].other.as_deref(), Some("my own"));
+}
+
+#[test]
+fn unlink_archive_and_watch_say_the_next_step() {
+    let home = Home::new("unlink");
+    home.ok(&["project", "add", "api"]);
+    home.ok(&["project", "link", "api", "git@example.com:a/b.git"]);
+    assert!(home.ok(&["project", "unlink", "api", "git@example.com:a/b.git"]).starts_with("unlinked "));
+    home.error(&["project", "unlink", "api", "git@example.com:a/b.git"]);
+    home.ok(&["add", "a", "-p", "api"]);
+    home.ok(&["move", "api#1", "review"]);
+    let err = home.error(&["project", "archive", "api", "on"]);
+    assert!(err.contains("api#1 waits for your review") && err.contains("--force"), "{err}");
+    home.ok(&["project", "archive", "api", "on", "--force"]);
+    let err = home.error(&["watch", "--kind", "nope"]);
+    assert!(err.contains("task.moved"), "{err}");
+}

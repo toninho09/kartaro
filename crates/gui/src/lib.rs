@@ -16,8 +16,11 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use gpui::{App, Bounds, Pixels, WindowBounds, WindowId, WindowOptions, point, prelude::*, px, size};
-use gpui_component::{Root, TitleBar};
+use gpui::{
+    App, Bounds, Context, FontWeight, Pixels, Window, WindowBounds, WindowId, WindowOptions, div, point, prelude::*,
+    px, size,
+};
+use gpui_component::{ActiveTheme, Root, TitleBar, v_flex};
 use kartaro_core::Service;
 use kartaro_core::config::{self, Config, GuiConfig, ThemeChoice};
 use kartaro_core::db;
@@ -58,6 +61,45 @@ static START: OnceLock<Instant> = OnceLock::new();
 pub fn mark(label: &str) {
     if let Some(started) = START.get() {
         eprintln!("kartaro: {label} after {} ms", started.elapsed().as_millis());
+    }
+}
+
+/// The window that shows why the board cannot open (G-d20261230-12). A start from the desktop has no
+/// terminal for the error.
+pub fn run_error(message: String) {
+    gpui_platform::application().with_assets(theme::Assets).run(move |cx: &mut App| {
+        gpui_component::init(cx);
+        theme::init(cx);
+        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        let bounds = Bounds::centered(None, size(px(560.), px(240.)), cx);
+        let options = WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() };
+        let opened = cx.open_window(options, move |window, cx| {
+            window.set_window_title("Kartaro");
+            let view = cx.new(|_| StartError(message));
+            cx.new(|cx| Root::new(view, window, cx))
+        });
+        cx.spawn(async move |cx| {
+            if opened.await.is_err() {
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
+    });
+}
+
+struct StartError(String);
+
+impl Render for StartError {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        v_flex()
+            .size_full()
+            .p_6()
+            .gap_3()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .child(div().font_weight(FontWeight::MEDIUM).child("Kartaro cannot open the board"))
+            .child(div().text_sm().child(self.0.clone()))
     }
 }
 

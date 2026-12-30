@@ -11,6 +11,9 @@ Index: [projects.md](../projects.md).
 - `next_task` and task lists without a project ignore the tasks of archived projects.
   A list of the project itself (`list_tasks` with its project) still returns its tasks.
 - `resolve_project` still returns an archived project.
+- An archive with open questions, reviews or runs needs a confirmation (`--force` in the CLI). It stops the runs (P-d20261230-8).
+- `next_task` on an archived project gives: `project '<key>' is archived`.
+- The human can unlink a repository. Active runs, worktrees and pending merges block it (P-d20261230-9).
 - A new task in an archived project gives: `project '<key>' is archived`.
 - `delete_project` needs `force = true` when the project has tasks: `project '<key>' has tasks; delete the tasks first`.
   A delete stops the agents that work on the project (P-96).

@@ -19,8 +19,8 @@ use gpui_component::text::TextView;
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::journal::OrLog;
 use kartaro_core::{
-    Actor, AgentChoice, Attachment, CommentKind, Error, HUMAN, SessionOwner, Status, Step, Task, TaskDetail,
-    TaskUpdate, age, now, size_text,
+    Actor, AgentChoice, Attachment, CommentKind, Error, HUMAN, RoundCheck, SessionOwner, Status, Step, Task,
+    TaskDetail, TaskUpdate, age, now, size_text,
 };
 use kartaro_core::{config, connect, run, session};
 
@@ -280,7 +280,7 @@ impl KartaroApp {
                 header = header.child(div().flex_1()).child(
                     h_flex()
                         .gap_1()
-                        .opacity(0.)
+                        .opacity(0.45)
                         .group_hover(group.clone(), |s| s.opacity(1.))
                         .child(Button::new(("edit-comment", c.id as u64)).label("Edit").ghost().xsmall().on_click(
                             cx.listener(move |this, _, window, cx| {
@@ -526,6 +526,18 @@ impl KartaroApp {
                     .small()
                     .on_click(cx.listener(move |this, _, window, cx| this.revert_card(&reference, window, cx))),
             );
+        }
+        // The check runs again with no agent (P-d20261230-7).
+        if matches!(
+            (t.status, &t.check),
+            (Status::Review, Some(RoundCheck::Error(_))) | (Status::Todo, Some(RoundCheck::Failed(_)))
+        ) {
+            let reference = t.reference.clone();
+            actions = actions.child(Button::new("rerun-check").label("Run check again").outline().small().on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.write(cx, |svc| svc.rerun_check(&Actor::Human, &reference));
+                }),
+            ));
         }
         if review {
             // The human can approve before the end of the check (P-d20261229-2).

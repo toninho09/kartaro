@@ -13,7 +13,7 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, Project};
 
 use super::KartaroApp;
-use super::dialogs::DialogSpec;
+use super::dialogs::{CONFIRM_W, DialogSpec};
 use super::palette::Cmd;
 
 const DIALOG_W: f32 = 420.;
@@ -25,6 +25,20 @@ pub(super) enum Section {
     Group(String),
     /// The projects with no group (PROJECTS).
     Ungrouped,
+}
+
+pub(super) struct ProjectConfirm {
+    change: ProjectChange,
+    heading: String,
+    note: String,
+}
+
+/// A change of a project that needs a confirmation.
+#[derive(Clone)]
+enum ProjectChange {
+    Archive(String),
+    /// The key of the project and the remote.
+    Unlink(String, String),
 }
 
 /// The project that the delete dialog deletes.
@@ -197,6 +211,89 @@ impl KartaroApp {
         self.group_edit = None;
         self.close_dialog_to_settings(window, cx);
         self.config_changed(cx);
+    }
+
+    /// Archives the project `key`. With open work, a dialog shows the list first (P-d20261230-8).
+    pub(super) fn confirm_archive(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.svc.archive_pending(key).or_log("read.archive_pending") else { return };
+        let change = ProjectChange::Archive(key.to_string());
+        if pending.is_empty() {
+            return self.apply_project_change(change, window, cx);
+        }
+        let note = format!("These agents and questions stop:\n{}", pending.join("\n"));
+        self.open_project_confirm(change, "Archive the project with open work?".into(), note, window, cx);
+    }
+
+    /// Asks before the project `key` loses the repository `remote` (P-d20261230-9).
+    pub(super) fn confirm_unlink(&mut self, key: &str, remote: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let change = ProjectChange::Unlink(key.to_string(), remote.to_string());
+        let note = "Agents in its folder do not use this project any more.".to_string();
+        self.open_project_confirm(change, format!("Unlink {remote}?"), note, window, cx);
+    }
+
+    fn open_project_confirm(
+        &mut self,
+        change: ProjectChange,
+        heading: String,
+        note: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_confirm = Some(ProjectConfirm { change, heading, note });
+        let spec = DialogSpec {
+            width: CONFIRM_W,
+            title: |_, _, _| Self::title_part("Confirm"),
+            body: |app, _, cx| app.render_project_confirm(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+    }
+
+    fn render_project_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(c) = &self.project_confirm else { return div().into_any_element() };
+        let button = match c.change {
+            ProjectChange::Archive(_) => "Archive",
+            ProjectChange::Unlink(..) => "Unlink",
+        };
+        v_flex()
+            .gap_4()
+            .py_2()
+            .child(div().text_base().font_weight(FontWeight::MEDIUM).child(c.heading.clone()))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(c.note.clone()))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("project-confirm-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
+                    )
+                    .child(Button::new("project-confirm-ok").label(button).danger().small().on_click(cx.listener(
+                        |this, _, window, cx| {
+                            let Some(c) = this.project_confirm.take() else { return };
+                            window.close_dialog(cx);
+                            this.apply_project_change(c.change, window, cx);
+                        },
+                    ))),
+            )
+            .into_any_element()
+    }
+
+    fn apply_project_change(&mut self, change: ProjectChange, window: &mut Window, cx: &mut Context<Self>) {
+        match change {
+            ProjectChange::Archive(key) => {
+                if self.write(cx, |svc| svc.archive_project(&key, true)) {
+                    window.close_dialog(cx);
+                }
+            }
+            ProjectChange::Unlink(key, remote) => {
+                self.write(cx, |svc| svc.unlink_repo(&key, &remote));
+            }
+        }
+        cx.notify();
     }
 
     /// Opens the dialog that deletes the project `key` with its tasks (G-93).

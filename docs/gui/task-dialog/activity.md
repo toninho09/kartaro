@@ -58,7 +58,7 @@ Index: [task-dialog.md](../task-dialog.md).
   A log line has the chip, the word "logged", the age and the text.
   A question has an orange avatar.
   The text of a note and of a question renders Markdown and task references are links (G-27).
-  A `note` comment shows "Edit" and "Delete" on hover.
+  A `note` comment shows "Edit" and "Delete", pale without a hover.
   "Edit" shows an input with "Save" and "Cancel".
   "Delete" needs two clicks ("Click again to delete").
   An edited comment shows `(edited)` next to the age.

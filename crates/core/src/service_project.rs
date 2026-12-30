@@ -247,12 +247,79 @@ impl Service {
         Ok(())
     }
 
+    /// What waits on the project: the open questions, the reviews and the active runs. The human confirms
+    /// this list before the archive (P-d20261230-8).
+    pub fn archive_pending(&self, key: &str) -> Result<Vec<String>, Error> {
+        let p = find_project(&self.conn, key)?;
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT number, 'waits for your answer' FROM tasks WHERE project_id = ?1 AND status = 'awaiting_human' \
+             UNION ALL SELECT number, 'waits for your review' FROM tasks WHERE project_id = ?1 AND status = 'review' \
+             UNION ALL SELECT t.number, 'has an active run' FROM runs r JOIN tasks t ON t.id = r.task_id \
+             WHERE t.project_id = ?1 AND r.state IN {ACTIVE_RUNS}"
+        ))?;
+        let rows = stmt.query_map([p.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        rows.map(|row| row.map(|(number, what)| format!("{}#{number} {what}", p.key)).map_err(Error::from)).collect()
+    }
+
+    /// Removes the link of a repository from a project (P-d20261230-9). When the project works in that
+    /// repository, an active run, a worktree or a card in the merge queue blocks it.
+    pub fn unlink_repo(&mut self, key: &str, remote: &str) -> Result<String, Error> {
+        let id = repo::normalize_remote(remote);
+        let used = self.repo_path(key)?;
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        let path: Option<Option<String>> = tx
+            .query_row("SELECT path FROM project_repos WHERE project_id = ?1 AND remote = ?2", params![p.id, id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(path) = path else {
+            return Err(Error::NotFound(format!("{id} is not linked to {key}")));
+        };
+        if used.is_some() && path.map(PathBuf::from) == used {
+            let mut blocks = Vec::new();
+            let mut stmt = tx.prepare(&format!(
+                "SELECT t.number, 'has an active run', NULL FROM runs r JOIN tasks t ON t.id = r.task_id \
+                 WHERE t.project_id = ?1 AND r.state IN {ACTIVE_RUNS} \
+                 UNION SELECT t.number, 'waits in the merge queue', NULL FROM merge_queue q \
+                 JOIN tasks t ON t.id = q.task_id WHERE t.project_id = ?1 \
+                 UNION SELECT t.number, 'has a worktree', w.folder FROM card_worktrees w \
+                 JOIN tasks t ON t.id = w.task_id WHERE t.project_id = ?1 AND w.folder IS NOT NULL \
+                 ORDER BY 1, 2"
+            ))?;
+            let rows = stmt.query_map([p.id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+            })?;
+            for row in rows {
+                let (number, what, folder) = row?;
+                if folder.is_none_or(|folder| Path::new(&folder).is_dir()) {
+                    blocks.push(format!("{key}#{number} {what}"));
+                }
+            }
+            if !blocks.is_empty() {
+                return Err(Error::Invalid(format!("cannot unlink {id}: {}", blocks.join(", "))));
+            }
+        }
+        tx.execute("DELETE FROM project_repos WHERE project_id = ?1 AND remote = ?2", params![p.id, id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
     /// Archives or unarchives a project. The tasks stay in the database.
     // decisions (P-13)
     pub fn archive_project(&mut self, key: &str, archived: bool) -> Result<(), Error> {
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
         tx.execute("UPDATE projects SET archived = ?1 WHERE id = ?2", params![archived, p.id])?;
+        if archived {
+            // No agent works on a project that the human does not see (P-d20261230-8).
+            let tail = format!("WHERE t.project_id = ?1 AND r.state IN {ACTIVE_RUNS}");
+            for run in service_workflow::load_runs(&tx, &tail, p.id)? {
+                service_workflow::set_state(&tx, &run, crate::RunState::Cancelled, "the project is archived")?;
+                service_workflow::keep_slot(&tx, &run)?;
+            }
+        }
         record(&tx, "project.updated", p.id, None)?;
         tx.commit()?;
         Ok(())
@@ -536,7 +603,10 @@ impl Service {
         let p = find_project(&tx, key)?;
         let count: i64 = tx.query_row("SELECT count(*) FROM tasks WHERE project_id = ?1", [p.id], |r| r.get(0))?;
         if count > 0 && !force {
-            return Err(Error::Invalid(format!("project '{}' has tasks; delete the tasks first", p.key)));
+            return Err(Error::Invalid(format!(
+                "project '{}' has tasks; delete the tasks first, or use --force",
+                p.key
+            )));
         }
         // The cascade removes the rows. The files go after the commit.
         let files = task_files(&tx, "SELECT id FROM tasks WHERE project_id = ?1", p.id)?;

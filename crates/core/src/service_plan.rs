@@ -295,7 +295,8 @@ pub(super) fn add_card_without_change(
     let new = new_tasks(std::slice::from_ref(&item), Status::Todo)?.remove(0);
     let plan = load_plan(tx, id)?;
     if plan.state != PlanState::Approved {
-        return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        let next = if plan.state == PlanState::Approved { "; use propose_plan_change" } else { "" };
+        return Err(Error::Invalid(format!("plan {id} is {}{next}", plan.state.as_str())));
     }
     if plan.archived {
         return Err(Error::Invalid(format!("plan {id} is archived")));

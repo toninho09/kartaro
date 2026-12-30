@@ -458,6 +458,7 @@ impl KartaroApp {
             group_edit: None,
             group_name_input,
             delete_project: None,
+            project_confirm: None,
             delete_key_input,
             view_name_input,
             view_query_input,

@@ -172,6 +172,19 @@ pub(super) enum Cmd {
         /// Log text. Use `-` to read the text from stdin.
         text: String,
     },
+    /// Show a task, with the question that waits for your answer.
+    Show {
+        /// Task ID, for example api#12.
+        id: String,
+    },
+    /// Answer the question of a task: one answer for each question. A text that is not an option is
+    /// your own answer. For a question with many choices, give the options with commas.
+    Answer {
+        /// Task ID, for example api#12.
+        id: String,
+        #[arg(required = true)]
+        answers: Vec<String>,
+    },
     /// Move a task to done.
     Done {
         /// Task ID, for example api#12.
@@ -282,6 +295,8 @@ pub(super) enum ProjectCmd {
     },
     /// Link the current repo (or a remote URL) to a project.
     Link { key: String, remote: Option<String> },
+    /// Remove the link of a repository from a project. Without a remote: the current repo.
+    Unlink { key: String, remote: Option<String> },
     /// List projects.
     List,
     /// Let agents move tasks to done/archived in a project (on/off).
@@ -366,7 +381,13 @@ pub(super) enum ProjectCmd {
         test: bool,
     },
     /// Archive or unarchive a project (on/off). The tasks stay.
-    Archive { key: String, value: OnOff },
+    Archive {
+        key: String,
+        value: OnOff,
+        /// Archive a project with open questions, reviews or runs. The runs stop.
+        #[arg(long)]
+        force: bool,
+    },
     /// Delete a project. It needs no tasks, unless --force is given.
     Delete {
         key: String,

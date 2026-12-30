@@ -937,6 +937,12 @@ CREATE TABLE revert_cards (
     reason    TEXT NOT NULL
 );
 "#,
+    // 90: the end of the wait of an agent for an answer, and the agent that returned a card to `todo`
+    // (P-d20261230-4, P-d20261230-5).
+    "ALTER TABLE tasks ADD COLUMN waiting_until INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE tasks ADD COLUMN returned_by TEXT NOT NULL DEFAULT '';
+     CREATE TRIGGER comments_returned_by AFTER INSERT ON comments WHEN NEW.author_kind = 'human'
+     BEGIN UPDATE tasks SET returned_by = '' WHERE id = NEW.task_id; END;",
 ];
 
 /// The version of the schema that this program writes.

@@ -185,7 +185,8 @@ When an agent needs a decision, it asks 1 to 4 questions. The card goes to `Awai
 - The menu bar item counts the cards that wait for you. A click opens a small answer window. The board window can stay closed.
 - A system notification and a sound (optional) tell you that a card waits for you.
 - Away from the computer, the alert can go to Telegram, Slack, ntfy or a command of yours ([guide](docs/guide.md#alerts-away-from-the-computer)). It is off by default.
-- **Send answer** moves the card back to `Doing` for the same agent, in the same conversation.
+- **Send answer** moves the card back to `Doing` for the same agent, in the same conversation. With no agent left to continue, the card goes to `Todo`.
+- In a terminal, `kartaro show <id>` and `kartaro answer <id> <answer>` do the same. Review and merge stay in the board.
 - **Save to memory** makes a note of the project from the question and the answer.
 
 ### 4. Follow the costs

@@ -565,6 +565,7 @@ pub struct KartaroApp {
     group_name_input: Entity<InputState>,
     /// The project of the delete dialog and the field for its key (G-93).
     delete_project: Option<projects::DeleteProject>,
+    project_confirm: Option<projects::ProjectConfirm>,
     delete_key_input: Entity<InputState>,
     view_name_input: Entity<InputState>,
     view_query_input: Entity<InputState>,

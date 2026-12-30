@@ -2,13 +2,13 @@
 //! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Context, Entity, Window, div};
+use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
-use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, v_flex};
 use kartaro_core::{Actor, CheckItem, CheckMode, CheckOnFailure, Status};
 
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
@@ -456,7 +456,17 @@ impl KartaroApp {
                     .py_2()
                     .text_sm()
                     .child(Icon::new(gpui_kit_assets::IconName::Link).xsmall())
-                    .child(div().truncate().child(r.clone()))
+                    .child(div().flex_1().min_w_0().truncate().child(r.clone()))
+                    .child(
+                        Button::new(SharedString::from(format!("unlink-{r}")))
+                            .label("Unlink")
+                            .ghost()
+                            .xsmall()
+                            .on_click({
+                                let (key, remote) = (key.clone(), r.clone());
+                                cx.listener(move |this, _, window, cx| this.confirm_unlink(&key, &remote, window, cx))
+                            }),
+                    )
                     .into_any_element(),
             );
         }
@@ -491,9 +501,10 @@ impl KartaroApp {
                         .outline()
                         .small()
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            let key = archive_key.clone();
-                            if this.write(cx, |svc| svc.archive_project(&key, !archived)) && !archived {
-                                window.close_dialog(cx);
+                            if archived {
+                                this.write(cx, |svc| svc.archive_project(&archive_key, false));
+                            } else {
+                                this.confirm_archive(&archive_key, window, cx);
                             }
                         })),
                     cx,

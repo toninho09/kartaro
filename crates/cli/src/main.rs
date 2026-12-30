@@ -15,9 +15,9 @@ use kartaro_core::gui_client::{Reply, request};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::sandbox::{Policy, SECRETS};
 use kartaro_core::{
-    Actor, AgentChoice, Autonomy, AutonomySetup, CheckItem, CheckMode, CheckOnFailure, CodeChange, CodeSpec, Event,
-    MemberDraft, NewTask, Project, ProjectCosts, SandboxChange, Service, Spent, Status, TaskUpdate, backup, civil_time,
-    config, connect, db, dispatch, doctor, parse_priority, repo, schedule, usage,
+    Actor, AgentChoice, Answer, Autonomy, AutonomySetup, CheckItem, CheckMode, CheckOnFailure, CodeChange, CodeSpec,
+    CommentKind, Event, MemberDraft, NewTask, Project, ProjectCosts, Question, SandboxChange, Service, Spent, Status,
+    TaskUpdate, backup, civil_time, config, connect, db, dispatch, doctor, parse_priority, repo, schedule, usage,
 };
 
 /// Prints one line to stdout. A closed pipe (for example `kartaro watch | head -1`) ends the
@@ -166,7 +166,13 @@ fn start(cli: Cli, started: Instant) -> Result<()> {
                 opts.filter = cli.filter;
                 opts.activity = cli.activity;
             }
-            let svc = Service::open(&path)?;
+            let svc = match Service::open(&path).context(OPEN_HELP) {
+                Ok(svc) => svc,
+                Err(e) => {
+                    kartaro_gui::run_error(format!("{e:#}"));
+                    return Err(e);
+                }
+            };
             kartaro_gui::mark("db open");
             if opts.screenshot.is_none() {
                 start_backups(path);
@@ -175,7 +181,7 @@ fn start(cli: Cli, started: Instant) -> Result<()> {
         }
         Some(Cmd::Mcp { talk }) => {
             // The event table stays small also when only agents use the database (rule 7).
-            let mut svc = Service::open(&path)?;
+            let mut svc = Service::open(&path).context(OPEN_HELP)?;
             svc.prune_events().or_log("events.prune");
             start_backups(path.clone());
             // Pi gets no server from ACP. Its own server knows the conversation from the variable.
@@ -191,6 +197,9 @@ fn start(cli: Cli, started: Instant) -> Result<()> {
     }
     Ok(())
 }
+
+/// The next step when the database does not open.
+const OPEN_HELP: &str = "cannot open the database; run `kartaro doctor`, then `kartaro restore` to use a backup";
 
 /// Prints what can stop Kartaro from working. The exit code is 1 when there is an error.
 fn doctor() -> Result<()> {
@@ -422,6 +431,12 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             svc.add_log(&Actor::Human, &id, &body)?;
             out!("logged {id}");
         }
+        Cmd::Show { id } => show(svc, &id)?,
+        Cmd::Answer { id, answers } => {
+            let answers = parse_answers(&pending_questions(svc, &id)?, &answers);
+            let task = svc.answer(&id, &answers)?;
+            out!("{}", kartaro_mcp::task_line(&task));
+        }
         Cmd::Done { id } => run(Cmd::Move { id, status: "done".into(), comment: None }, svc)?,
         Cmd::Watch { project, json, task, kind } => watch(svc, project.as_deref(), json, task, kind.as_deref())?,
         Cmd::Open { id } => open_task(&id)?,
@@ -430,6 +445,55 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::Dev { command: DevCmd::Seed { count } } => seed(svc, count)?,
     }
     Ok(())
+}
+
+/// The questions that wait for the answer of the human. Empty when the card does not wait.
+fn pending_questions(svc: &Service, id: &str) -> Result<Vec<Question>> {
+    let detail = svc.task_detail(id)?;
+    if detail.task.status != Status::AwaitingHuman {
+        return Ok(Vec::new());
+    }
+    let question = detail.comment_list.iter().rev().find(|c| c.kind == CommentKind::Question);
+    Ok(question.map(|c| c.questions.clone()).unwrap_or_default())
+}
+
+fn show(svc: &Service, id: &str) -> Result<()> {
+    let task = svc.task(id)?;
+    out!("{}", kartaro_mcp::task_line(&task));
+    if !task.description.is_empty() {
+        out!("\n{}", task.description);
+    }
+    let questions = pending_questions(svc, id)?;
+    for (n, q) in questions.iter().enumerate() {
+        let many = if q.multi_select { " (you can select more than one)" } else { "" };
+        out!("\nQuestion {}{many}: {}", n + 1, q.question);
+        for option in &q.options {
+            out!("  - {}  {}", option.label, option.description);
+        }
+    }
+    if !questions.is_empty() {
+        out!("\nAnswer with: kartaro answer {} <answer>...", task.reference);
+    }
+    Ok(())
+}
+
+/// One argument for each question. An argument that is not an option label is the own text of the human.
+/// `Service::answer` checks the number of answers.
+fn parse_answers(questions: &[Question], args: &[String]) -> Vec<Answer> {
+    let parse = |(n, text): (usize, &String)| {
+        let question = questions.get(n);
+        let known = |part: &str| question.is_some_and(|q| q.options.iter().any(|o| o.label == part));
+        let parts: Vec<&str> = match question {
+            Some(q) if q.multi_select => text.split(',').map(str::trim).collect(),
+            _ => vec![text.trim()],
+        };
+        let (selected, other): (Vec<&str>, Vec<&str>) = parts.into_iter().partition(|part| known(part));
+        Answer {
+            selected: selected.into_iter().map(String::from).collect(),
+            other: (!other.is_empty()).then(|| other.join(", ")),
+        }
+    };
+    args.iter().enumerate().map(parse).collect()
 }
 
 /// Sends `open <id>` to the GUI socket. Starts the GUI and waits up to 5 s when it is closed.
@@ -602,8 +666,20 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             svc.rename_project(&key, &name)?;
             out!("ok");
         }
-        ProjectCmd::Archive { key, value } => {
-            svc.archive_project(&key, matches!(value, OnOff::On))?;
+        ProjectCmd::Unlink { key, remote } => {
+            let remote = match remote {
+                Some(r) => r,
+                None => current_identity()?,
+            };
+            out!("unlinked {}", svc.unlink_repo(&key, &remote)?);
+        }
+        ProjectCmd::Archive { key, value, force } => {
+            let on = matches!(value, OnOff::On);
+            let pending = if on && !force { svc.archive_pending(&key)? } else { Vec::new() };
+            if !pending.is_empty() {
+                anyhow::bail!("{key} has open work:\n{}\nUse --force to archive it.", pending.join("\n"));
+            }
+            svc.archive_project(&key, on)?;
             out!("ok");
         }
         ProjectCmd::Delete { key, force } => {

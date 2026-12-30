@@ -460,7 +460,9 @@ impl Service {
             let prior_id: Option<i64> =
                 tx.query_row("SELECT source_id FROM plan_changes WHERE plan_id = ?1", [id], |r| r.get(0))?;
             if prior.author != actor.name() || prior_id != source_id {
-                return Err(Error::Forbidden(format!("plan {id} already has a pending proposal from another author")));
+                return Err(Error::Forbidden(format!(
+                    "plan {id} already has a pending proposal from another author; continue your card; do not wait"
+                )));
             }
         }
         let revision = old.map_or(1, |p| p.revision + 1);

@@ -23,7 +23,7 @@ A selected card on the board does not count.
 
 Arguments: `project?`, `query?`
 
-Reply: Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), `project '<key>' is paused by the human; no task` when the project is paused, or `project '<key>' is at its WIP limit (<doing>/<limit>)` when the project is at its WIP limit.
+Reply: Full task, `no task ready in <key>` (with a query: `no task ready in <key> for <query>`), followed by `; end your work` or `; you have <ids> in doing: continue`; `project '<key>' is archived`; `project '<key>' is paused by the human; no task` when the project is paused, or `project '<key>' is at its WIP limit (<doing>/<limit>)` when the project is at its WIP limit.
 
 ### `list_tasks`
 
@@ -159,7 +159,7 @@ A line of the owner renews the lease.
 
 ### `ask_human`
 
-Arguments: `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit)
+Arguments: `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 0 = no limit), `run?` (only for a reviewer: the number of its run)
 
 Reply: Blocks.
 The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`.
@@ -171,6 +171,7 @@ Arguments: `id`, `timeout_s?` (default 120, range 0–300; 0 = no limit)
 
 Reply: The answer of your last `ask_human`, at once when the human already answered.
 Use it also after `ask_human` ended without the answer, for example when your client ended the call.
+An answer also gives the status of the card and the next step (M-d20261230).
 Without an answer: `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`.
 When the human moves the task out of `awaiting_human` without an answer, the wait ends at once: `<id> left awaiting_human without an answer`.
 When the task has no question comment (also a task that never asked), the wait ends at once: `<id> has no question to answer`.
@@ -180,7 +181,8 @@ When the task has no question comment (also a task that never asked), the wait e
 Arguments: `ids`, `timeout_s?` (default 120, range 0–300; 0 = no limit)
 
 Reply: Blocks until all the tasks change status, or the timeout.
-One line per task: `api#7 doing→review` (status at the call → first new status, even if the task moves back) or `api#7 timeout`.
+One line per task: `api#7 doing→review` (status at the call → first new status, even if the task moves back) or `api#7 timeout, still doing`.
+For a task in `done` or `archived`, the wait ends at once: `api#7 is done`.
 An ID that does not exist gives `api#99 not found` before the wait.
 A task that the human deletes during the wait gives an error with its ID.
 

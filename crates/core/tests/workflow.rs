@@ -4707,3 +4707,100 @@ fn a_conflict_cancels_a_queued_review_run() {
     assert_eq!((review.state, review.reason.as_str()), (RunState::Cancelled, "the card left review"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn ask(header: &str) -> Question {
+    Question { header: header.into(), question: "Which?".into(), options: vec![], multi_select: false }
+}
+
+fn this() -> Answer {
+    Answer { selected: vec![], other: Some("this".into()) }
+}
+
+#[test]
+fn an_answer_with_nobody_waiting_returns_the_card_to_todo() {
+    let mut s = setup(Workflow::default());
+    let r = add(&mut s, "a").reference;
+    mv(&mut s, &agent("claude"), &r, Status::Doing);
+    s.ask_human("claude", &r, &[ask("")]).unwrap();
+    let err = s.ask_human("claude", &r, &[ask("")]).unwrap_err();
+    assert!(err.to_string().contains("call wait_for_decision"), "{err}");
+    let t = s.answer(&r, &[this()]).unwrap();
+    assert_eq!((t.status, t.owner), (Status::Todo, None));
+}
+
+#[test]
+fn an_answer_to_an_agent_that_waits_keeps_the_owner() {
+    let mut s = setup(Workflow::default());
+    let r = add(&mut s, "a").reference;
+    mv(&mut s, &agent("claude"), &r, Status::Doing);
+    s.ask_human("claude", &r, &[ask("")]).unwrap();
+    let end = s.wait_for_decision(&r, Some(std::time::Duration::ZERO)).unwrap();
+    assert_eq!(end, WaitEnd::Timeout);
+    let t = s.answer(&r, &[this()]).unwrap();
+    assert_eq!((t.status, t.owner.as_deref()), (Status::Doing, Some("claude")));
+}
+
+#[test]
+fn next_task_skips_the_card_that_the_agent_returned() {
+    let mut s = setup(Workflow::default());
+    let r = add(&mut s, "a").reference;
+    let pid = s.project("api").unwrap().id;
+    assert!(s.next_task("claude", pid, "").unwrap().is_some());
+    mv(&mut s, &agent("claude"), &r, Status::Todo);
+    assert!(s.next_task("claude", pid, "").unwrap().is_none());
+    s.update_task(&Actor::Human, &r, TaskUpdate { comment: Some("try".into()), ..Default::default() }).unwrap();
+    assert!(s.next_task("claude", pid, "").unwrap().is_some());
+}
+
+#[test]
+fn a_reviewer_asks_and_the_answer_returns_the_card_to_review() {
+    let (mut s, task) = in_review(all_on());
+    let r = task.reference;
+    let run = claim(&mut s);
+    assert!(s.ask_reviewer("reviewer", &r, run.id + 100, &[ask("")]).is_err());
+    let t = s.ask_reviewer("reviewer", &r, run.id, &[ask("")]).unwrap();
+    assert_eq!(t.status, Status::AwaitingHuman);
+    s.settle_runs(|_| true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Running);
+    // The process ends: the run waits and continues after the answer.
+    s.end_run(run.id, "exit 0").unwrap();
+    assert_eq!(state(&s, &run), RunState::Waiting);
+    assert_eq!(s.answer(&r, &[this()]).unwrap().status, Status::Review);
+    s.settle_runs(|_| false).unwrap();
+    assert_eq!(state(&s, &run), RunState::Queued);
+}
+
+#[test]
+fn a_verdict_during_a_question_waits_for_the_answer() {
+    let (mut s, task) = in_review(Workflow { review_rounds: 1, ..all_on() });
+    let r = task.reference;
+    let run = claim(&mut s);
+    s.ask_reviewer("reviewer", &r, run.id, &[ask("")]).unwrap();
+    let t = s.review_task(&agent("reviewer"), &r, Verdict::Changes, "wrong", Some(run.id), &[]).unwrap();
+    assert_eq!(t.status, Status::AwaitingHuman);
+    s.end_run(run.id, "exit 0").unwrap();
+    assert_eq!(s.answer(&r, &[this()]).unwrap().status, Status::Todo);
+}
+
+#[test]
+fn an_archive_lists_what_waits_and_stops_the_runs() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let run = claim(&mut s);
+    assert_eq!(s.archive_pending("api").unwrap(), [format!("{r} has an active run")]);
+    s.archive_project("api", true).unwrap();
+    assert_eq!(state(&s, &run), RunState::Cancelled);
+}
+
+#[test]
+fn unlink_is_blocked_while_a_run_is_active() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    claim(&mut s);
+    let err = s.unlink_repo("api", "path:/nowhere").unwrap_err();
+    assert!(err.to_string().contains(&format!("{r} has an active run")), "{err}");
+    s.archive_project("api", true).unwrap();
+    s.unlink_repo("api", "path:/nowhere").unwrap();
+    assert!(s.project("api").unwrap().repos.is_empty());
+    assert!(s.unlink_repo("api", "path:/nowhere").is_err());
+}

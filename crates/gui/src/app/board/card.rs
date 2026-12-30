@@ -259,7 +259,10 @@ pub(super) fn card(
                 div()
                     .id(SharedString::from(format!("card-nosignal-{actions_group}")))
                     .flex_none()
-                    .tooltip(tooltip_text(format!("No signal from {owner} for {}", age(lease, now_ts))))
+                    .tooltip(tooltip_text(format!(
+                        "No signal from {owner} for {}. Open the card and select Release.",
+                        age(lease, now_ts)
+                    )))
                     .child(Icon::new(gpui_kit_assets::IconName::Clock).xsmall().text_color(warning)),
             )
         }
@@ -324,7 +327,7 @@ pub(super) fn card(
         h_flex()
             .flex_none()
             .gap_1()
-            .when(!selected, |d| d.opacity(0.).group_hover(actions_group.clone(), |s| s.opacity(1.)))
+            .when(!selected, |d| d.opacity(0.45).group_hover(actions_group.clone(), |s| s.opacity(1.)))
             .child(
                 Button::new(("approve-card", t.id as u64))
                     .icon(IconName::Check)

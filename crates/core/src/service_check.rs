@@ -1,5 +1,5 @@
 //! The check that Kartaro runs after an author of the workflow moved its card to `review` (P-d20261229-2).
-//! Doc: docs/business-rules/code/review.md
+//! Doc: docs/business-rules/code/check.md
 
 use super::*;
 use crate::check::CheckOutcome;
@@ -90,7 +90,7 @@ pub(super) fn obstacle(conn: &Connection, task: &Task) -> Result<Option<(String,
         (Status::Review, Some(RoundCheck::Pending)) => Some(("waits for the check".into(), false)),
         (Status::Review, Some(check @ RoundCheck::Error(_))) => Some((check.text(), true)),
         (Status::Todo, Some(RoundCheck::Failed(_))) if failures(conn, task.id)? >= MAX_FAILURES => {
-            Some((format!("check failed {MAX_FAILURES} times; move the card to start again"), true))
+            Some((format!("check failed {MAX_FAILURES} times; select Run check again on the card"), true))
         }
         _ => None,
     })
@@ -140,6 +140,30 @@ pub(super) fn failure_log(outcome: &CheckOutcome) -> String {
 }
 
 impl Service {
+    /// The human starts the check again with no agent (P-d20261230-7): on a card in `review` whose check
+    /// could not run, and on a card in `todo` after a failed check.
+    pub fn rerun_check(&mut self, actor: &Actor, reference: &str) -> Result<Task, Error> {
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot start the check again".into()));
+        }
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        match (task.status, &task.check) {
+            (Status::Review, Some(RoundCheck::Error(_))) => {
+                record(&tx, "task.updated", task.project_id, Some(task.id))?;
+            }
+            (Status::Todo, Some(RoundCheck::Failed(_))) => {
+                let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+                update_task_tx(&tx, actor, &task.reference, up)?;
+            }
+            _ => return Err(Error::Invalid(format!("{} has no check to start again", task.reference))),
+        }
+        set_pending(&tx, task.id, true)?;
+        let task = load_task(&tx, task.id)?;
+        tx.commit()?;
+        Ok(task)
+    }
+
     /// The cards of the project that wait for a check, oldest first. A card in the merge queue is not in the
     /// list: the merge runs its own check. A card with an author process that still works waits.
     pub(crate) fn pending_checks(&self, key: &str) -> Result<Vec<PendingCheck>, Error> {

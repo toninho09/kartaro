@@ -1902,7 +1902,7 @@ fn a_failed_check_returns_the_card_and_the_third_one_stops_it() {
         let started = tick.tick(&mut s, &config::Config::default()).started;
         assert_eq!(started.iter().any(|(r, _)| r.task_id == d.task.id && r.rule == RuleKind::Changes), n < 3, "{n}");
     }
-    let stopped = "check failed 3 times; move the card to start again";
+    let stopped = "check failed 3 times; select Run check again on the card";
     let c = candidate(&s);
     assert_eq!((c.blocked.as_deref(), c.at_limit), (Some(stopped), true));
     let id = s.task("api#1").unwrap().id;
@@ -1915,6 +1915,9 @@ fn a_failed_check_returns_the_card_and_the_third_one_stops_it() {
     assert_eq!(candidate(&s).blocked, None);
     assert!(s.stalled_cards().unwrap().is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+    let again = s.rerun_check(&Actor::Human, "api#1").unwrap();
+    assert_eq!((again.status, again.check), (Status::Review, Some(RoundCheck::Pending)));
+    assert!(s.rerun_check(&Actor::Human, "api#1").is_err());
 }
 
 #[test]
@@ -1958,7 +1961,7 @@ fn a_check_after_the_move_with_two_failures_returns_the_card_one_time() {
         assert_eq!(started.iter().any(|(r, _)| r.task_id == d.task.id && r.rule == RuleKind::Changes), n < 3, "{n}");
         if n == 3 {
             let c = candidate(&s);
-            assert_eq!(c.blocked.as_deref(), Some("check failed 3 times; move the card to start again"));
+            assert_eq!(c.blocked.as_deref(), Some("check failed 3 times; select Run check again on the card"));
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
@@ -1991,6 +1994,10 @@ fn a_check_that_cannot_run_keeps_the_card_in_review() {
     let c = candidate(&s);
     assert!(c.at_limit && c.blocked.as_deref().unwrap().starts_with("cannot run the check: "), "{:?}", c.blocked);
     assert!(s.stalled_cards().unwrap().contains_key(&task.id));
+
+    assert!(s.rerun_check(&Actor::Agent("claude".into()), "api#1").is_err());
+    let again = s.rerun_check(&Actor::Human, "api#1").unwrap();
+    assert_eq!((again.status, again.check), (Status::Review, Some(RoundCheck::Pending)));
 
     // A new command starts the check again. No command ends it.
     s.set_check(
@@ -2133,7 +2140,7 @@ fn two_time_limits_return_the_card_one_time() {
             d.logs.iter().filter(|l| l.body.starts_with("check failed\n✗ sleep 30: timed out after ")).count() == n
         );
         // Only the third failure stops the card: the two runs are one failure.
-        let stopped = "check failed 3 times; move the card to start again";
+        let stopped = "check failed 3 times; select Run check again on the card";
         let blocked = candidate(&s).blocked;
         assert_eq!(blocked.as_deref() == Some(stopped), n == 3, "{n}: {blocked:?}");
         // The rule `changes` starts the author again, then the author sends the card a new time.

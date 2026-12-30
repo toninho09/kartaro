@@ -226,6 +226,7 @@ pub(super) fn review_state(conn: &Connection, plan: &Plan) -> Result<PlanReviewS
         Status::Done => return Ok(PlanReviewState::Approved),
         Status::Archived => return Ok(PlanReviewState::NoReview),
         Status::Review => {}
+        Status::AwaitingHuman if service_question::asked_in_review(conn, card.id)? => {}
         Status::Todo => {
             let waiting: bool = conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \

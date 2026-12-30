@@ -176,7 +176,7 @@ impl KartaroApp {
         let choice = self.config.resolve(choice, RunMode::Acp);
         let folder = match self.svc.repo_path(&project) {
             Ok(Some(folder)) => folder,
-            Ok(None) => return self.error("Link the repository folder first", cx),
+            Ok(None) => return self.need_repo(&project, window, cx),
             Err(e) => return self.error(e.to_string(), cx),
         };
         let (home, exe) = match connect::kartaro_exe() {

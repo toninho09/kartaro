@@ -994,6 +994,8 @@ pub struct DecisionOut {
     pub id: String,
     /// `timeout`: the task still waits. `left`: the task left `awaiting_human` without an answer.
     pub outcome: Outcome,
+    /// The status of the task after the wait.
+    pub status: StatusOut,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub answered_by: Option<String>,
@@ -1008,9 +1010,10 @@ pub struct DecisionOut {
 
 impl DecisionOut {
     /// `text` is the text reply of the same `end`.
-    pub fn new(id: String, end: &WaitEnd, text: &str) -> Self {
+    pub fn new(id: String, end: &WaitEnd, text: &str, status: Status) -> Self {
         let mut out = DecisionOut {
             id,
+            status: status.into(),
             outcome: match end {
                 WaitEnd::Answer(..) => Outcome::Answered,
                 WaitEnd::Timeout => Outcome::Timeout,

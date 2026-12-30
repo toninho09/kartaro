@@ -69,7 +69,7 @@ impl KartaroApp {
         };
         let repo = match self.svc.repo_path(&project) {
             Ok(Some(repo)) => repo,
-            Ok(None) => return self.error("Link the repository folder first", cx),
+            Ok(None) => return self.need_repo(&project, window, cx),
             Err(e) => return self.error(e.to_string(), cx),
         };
         let data = kartaro_core::db::home_dir();
@@ -355,9 +355,17 @@ impl KartaroApp {
                 .on_click(show);
             ("running", Some(button))
         } else if s.running {
-            ("open outside Kartaro", None)
+            ("open outside Kartaro: close it there to continue here", None)
         } else if s.session.is_empty() {
-            ("cannot continue: conversation not found", None)
+            // A new conversation starts in the mode of the lost one (G-d20261230-11).
+            let (bin, acp) = (s.agent.clone(), s.acp);
+            let start = cx.listener(move |this, _, window, cx| {
+                let mode = if acp { config::RunMode::Acp } else { config::RunMode::Terminal };
+                this.run_agent(RunTarget::Task(&reference), &bin, mode, window, cx);
+            });
+            let button =
+                can_run(&d.task).then(|| Button::new("agent-new").label("Start a new conversation").on_click(start));
+            ("cannot continue: conversation not found", button)
         } else {
             let go = cx.listener(move |this, _, window, cx| this.continue_agent(&reference, window, cx));
             let tip = "Open the conversation with the agent again, in Kartaro";

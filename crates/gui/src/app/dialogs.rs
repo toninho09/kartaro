@@ -769,6 +769,17 @@ impl KartaroApp {
         self.open_settings_dialog(window, cx);
     }
 
+    /// Shows why an agent cannot start and opens the settings where the human links the folder
+    /// (G-d20261230-11).
+    pub(super) fn need_repo(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let key = project.to_string();
+        if self.in_main(cx, move |app, window, cx| app.need_repo(&key, window, cx)) {
+            return;
+        }
+        self.open_project_settings(project, window, cx);
+        self.error("Link the repository folder first", cx);
+    }
+
     /// Opens the Settings dialog at `settings_page`. A page that the board does not have gives General.
     pub(super) fn open_settings_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.settings_open = true;

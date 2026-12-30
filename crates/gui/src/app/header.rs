@@ -19,12 +19,14 @@ use crate::theme::px;
 
 use super::{KartaroApp, Scope, title_bar};
 
-/// The time a toast stays on the screen.
-// decisions (G-12)
+/// The time an information toast stays on the screen.
+// decisions (G-12, G-d20261230-9)
 pub(super) const TOAST: Duration = Duration::from_secs(6);
+/// The time an error toast stays on the screen.
+const ERROR_TOAST: Duration = Duration::from_secs(20);
 
 impl KartaroApp {
-    /// Shows an error toast. The toast closes after `TOAST`.
+    /// Shows an error toast. The toast closes after `ERROR_TOAST`.
     pub(super) fn error(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.toast(text.into(), true, cx);
     }
@@ -43,7 +45,7 @@ impl KartaroApp {
         let id = self.message_id;
         self.message = Some((text, error));
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOAST).await;
+            cx.background_executor().timer(if error { ERROR_TOAST } else { TOAST }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.message_id == id {
                     this.message = None;
@@ -363,28 +365,32 @@ impl KartaroApp {
             .rounded_full()
             .bg(color.opacity(0.16))
             .child(Icon::new(icon).small().text_color(color));
-        div().absolute().bottom(px(16.)).right(px(16.)).child(
-            h_flex()
-                .max_w(px(440.))
-                .gap_2p5()
-                .pl_2()
-                .pr_1()
-                .py_2()
-                .rounded(theme.radius_lg)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.popover)
-                .shadow(theme::lifted_shadow(cx))
-                .text_sm()
-                .child(icon)
-                .child(div().flex_1().child(text))
-                .child(Button::new("toast-close").icon(IconName::Close).ghost().xsmall().on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.message = None;
-                        cx.notify();
-                    },
-                ))),
+        // A dialog is deferred too: the toast has a higher priority, so it shows above the dialog.
+        deferred(
+            div().absolute().bottom(px(16.)).right(px(16.)).child(
+                h_flex()
+                    .max_w(px(440.))
+                    .gap_2p5()
+                    .pl_2()
+                    .pr_1()
+                    .py_2()
+                    .rounded(theme.radius_lg)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.popover)
+                    .shadow(theme::lifted_shadow(cx))
+                    .text_sm()
+                    .child(icon)
+                    .child(div().flex_1().child(text))
+                    .child(Button::new("toast-close").icon(IconName::Close).ghost().xsmall().on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.message = None;
+                            cx.notify();
+                        },
+                    ))),
+            ),
         )
+        .with_priority(100)
     }
 }
 

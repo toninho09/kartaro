@@ -1007,7 +1007,8 @@ fn delete_and_archive_project() {
     assert!(s.list_tasks(None, "", None).unwrap().is_empty());
     assert_eq!(s.count_tasks(None, "").unwrap(), 0);
     assert_eq!(s.list_tasks(Some(p), "", None).unwrap().len(), 1);
-    assert!(s.next_task("claude", p, "").unwrap().is_none());
+    let err = s.next_task("claude", p, "").unwrap_err();
+    assert!(err.to_string().contains("project 'api' is archived"), "{err}");
     let err = s.create_task(&Actor::Human, "api", NewTask { title: "y".into(), ..Default::default() }).unwrap_err();
     assert!(err.to_string().contains("project 'api' is archived"), "{err}");
 

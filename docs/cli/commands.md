@@ -26,7 +26,8 @@ Index: [cli.md](../cli.md).
 | `kartaro project list` | List projects, open counts, the autonomy when it is not `off`, the check commands with their limits, the check mode when it is `parallel`, the option after a failure when it is `run-all`, the setup command and repos. |
 | `kartaro project agents-can-finish <key> on\|off` | Allow or stop agents moving tasks to `done`/`archived`. |
 | `kartaro project rename <key> <name>` | Change the name of a project. The key does not change. |
-| `kartaro project archive <key> on\|off` | Archive or unarchive a project. The tasks stay. |
+| `kartaro project archive <key> on\|off [--force]` | Archive or unarchive a project. The tasks stay. With open questions, reviews or runs, `on` needs `--force`; the runs stop (P-d20261230-8). |
+| `kartaro project unlink <key> [remote]` | Remove a repository from a project. It fails while a run, a worktree or a merge of that repository is open (P-d20261230-9). |
 | `kartaro project delete <key> [--force]` | Delete a project. It fails when the project has tasks, unless `--force` is given. |
 | `kartaro list [query] [-p <key>\|--all]` | List tasks, one line each. Default query: `is:open`. Use `--all` for all active projects. `-p all` lists the project named `all`, or all active projects if that key does not exist. |
 | `kartaro costs [-p <key>] [--days <n>]` | Print the time, the tokens and the cost of the agents of a project: the total, by source, by agent, by plan, and the 10 cards with the highest cost (P-52). `--days` counts today. Without it, all the time. |
@@ -34,6 +35,8 @@ Index: [cli.md](../cli.md).
 | `kartaro comment <id> <text>` | Add a comment. The text `-` reads the comment from stdin. |
 | `kartaro log <id> <text>` | Add a line to the work log of the task. The text `-` reads the line from stdin. |
 | `kartaro done <id>` | Move a task to `done`. |
+| `kartaro show <id>` | Print a card, its open questions and their options (P-d20261230-10). |
+| `kartaro answer <id> <answer>...` | Answer the open questions, one argument for each. A label selects an option; other text is "other". Use commas for a multi-select (P-d20261230-10). |
 | `kartaro watch [-p <key>] [--json] [--task] [--kind <kind>]` | Print one event per line as the board changes. Stops with Ctrl-C. |
 | `kartaro open <id>` | Open the task dialog in the board GUI. Starts the GUI when it is closed. |
 | `kartaro connect` | Register `kartaro mcp` in Claude Code, Codex, Antigravity CLI, Gemini CLI, Pi (G-99), OpenCode (G-89), Cursor CLI (P-46), Command Code (P-78), Copilot CLI, Junie (P-86) and Grok (P-147). For OpenCode, it adds `mcp.kartaro` to `~/.config/opencode/opencode.json`. For Cursor CLI, it adds `mcpServers.kartaro` to `~/.cursor/mcp.json`. For Junie, it adds the same entry to `~/.junie/mcp/mcp.json`. |

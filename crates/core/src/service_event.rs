@@ -23,6 +23,8 @@ pub(super) fn record_human_move(tx: &Transaction, task: &Task) -> Result<(), Err
          VALUES ('task.moved', ?1, ?2, ?3, 1, (SELECT key FROM projects WHERE id = ?1))",
         params![task.project_id, task.id, now()],
     )?;
+    // The human moved the card: each agent can get it again with `next_task`.
+    tx.execute("UPDATE tasks SET returned_by = '' WHERE id = ?1", [task.id])?;
     Ok(())
 }
 

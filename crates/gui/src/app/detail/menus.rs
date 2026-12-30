@@ -140,7 +140,19 @@ pub(in crate::app) fn fill_task_menu(
         agents.insert(0, (modes, bin, name));
     }
     let run_ref = reference;
-    if !agents.is_empty() {
+    // Without a CLI or for a card that cannot run, an item tells why (G-d20261230-10).
+    let blocked = app.upgrade().filter(|_| !runnable).and_then(|a| a.read(cx).svc.task(&run_ref).or_log("read.task"));
+    if let Some(task) = blocked {
+        let why = if task.human { "the card is for humans only" } else { "the card is finished" };
+        menu = menu.item(PopupMenuItem::new(format!("Run agent: {why}")).disabled(true));
+    } else if agents.is_empty() {
+        let connect_app = app.clone();
+        menu = menu.item(PopupMenuItem::new("Connect an agent…").on_click(move |_, _, cx| {
+            let _ = connect_app.update(cx, |this, cx| {
+                this.in_main(cx, |app, window, cx| app.open_settings_agents(window, cx));
+            });
+        }));
+    } else {
         menu = menu.submenu("Run agent", window, cx, move |mut menu, window, cx| {
             for (modes, bin, name) in &agents {
                 let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
@@ -148,7 +160,7 @@ pub(in crate::app) fn fill_task_menu(
                 menu = menu.submenu(name.clone(), window, cx, move |mut menu, _, _| {
                     for mode in modes.clone() {
                         let (run_app, run_ref, bin) = (run_app.clone(), run_ref.clone(), bin.clone());
-                        let item = PopupMenuItem::new(mode_label(mode)).disabled(!runnable);
+                        let item = PopupMenuItem::new(mode_label(mode));
                         menu = menu.item(item.on_click(move |_, window, cx| {
                             let _ = run_app.update(cx, |this, cx| {
                                 this.run_agent(RunTarget::Task(&run_ref), &bin, mode, window, cx)

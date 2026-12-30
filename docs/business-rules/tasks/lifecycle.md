@@ -38,7 +38,7 @@ That clears the owner.
 
 ## 3. Answer (`answer`)
 
-- Only the human answers (GUI).
+- Only the human answers (GUI, or `kartaro answer`).
   The task must be in `awaiting_human`.
 - The answer has one item for each question: the selected labels and an optional "other" text.
 - Each item needs a selected label or other text.
@@ -47,6 +47,9 @@ That clears the owner.
 - The answer is an `answer` comment (`data` = answers JSON, body = readable text).
   The human cannot answer the same question twice.
 - The answer starts a new lease for the task owner.
+- With no run and no agent that waits, the card goes to `todo` with no owner (P-d20261230-4).
+- A reviewer asks with its `run`. The answer returns the card to `review`, and the round stays (P-d20261230-6).
+- `next_task` does not give an agent a card that it moved to `todo`, until a human acts on it (P-d20261230-5).
 - The task moves to `doing` with the same owner.
 - `ask_human` blocks until the answer (default 120 s, max 300 s, 0 = no limit).
   On timeout, the task stays in `awaiting_human`.

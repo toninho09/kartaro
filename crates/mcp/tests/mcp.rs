@@ -171,10 +171,13 @@ async fn ask_and_wait_roundtrip() {
         {"header": "Compat", "question": "Keep the old API?", "selected": ["Yes"]},
         {"question": "What to change?", "selected": ["API", "Web"], "other": "also mobile"}
     ]);
-    assert_eq!(data, json!({"id": "api#1", "outcome": "answered", "answered_by": "human", "answers": answers}));
+    assert_eq!(
+        data,
+        json!({"id": "api#1", "outcome": "answered", "status": "doing", "answered_by": "human", "answers": answers})
+    );
     assert_eq!(
         out,
-        "api#1 answered by human:\n1. [Compat] Keep the old API? → Yes\n2. What to change? → API, Web; other: also mobile"
+        "api#1 answered by human:\n1. [Compat] Keep the old API? → Yes\n2. What to change? → API, Web; other: also mobile\napi#1 is doing: continue if you are the owner, else end your work"
     );
 
     let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
@@ -204,7 +207,7 @@ async fn ask_and_wait_roundtrip() {
     let args = json!({"id": "api#1", "questions": [{"question": "Ship now?"}], "timeout_s": 1});
     let (e, out, data) = call_full(&client, "ask_human", args).await;
     assert!(!e, "{out}");
-    assert_eq!(data, json!({"id": "api#1", "outcome": "timeout", "message": out}));
+    assert_eq!(data, json!({"id": "api#1", "outcome": "timeout", "status": "awaiting_human", "message": out}));
     assert_eq!(out, "no answer after 1s; api#1 waits in awaiting_human; call wait_for_decision");
     let answer_db = db.clone();
     std::thread::spawn(move || {
@@ -214,14 +217,17 @@ async fn ask_and_wait_roundtrip() {
     });
     let (e, out) = call(&client, "wait_for_decision", json!({"id": "api#1", "timeout_s": 10})).await;
     assert!(!e, "{out}");
-    assert_eq!(out, "api#1 answered by human:\n1. Ship now? → other: yes");
+    assert_eq!(
+        out,
+        "api#1 answered by human:\n1. Ship now? → other: yes\napi#1 is doing: continue if you are the owner, else end your work"
+    );
 
     let (e, out) =
         call(&client, "update_task", json!({"id": "api#1", "status": "review", "comment": "done, see PR"})).await;
     assert!(!e && out.starts_with("api#1 [review]"), "{out}");
 
     let (_, out, data) = call_full(&client, "next_task", json!({"project": "api"})).await;
-    assert_eq!(out, "no task ready in api");
+    assert_eq!(out, "no task ready in api; end your work");
     assert_eq!(data, json!({"message": out}));
 
     let (e, out) = call(
@@ -287,11 +293,11 @@ async fn next_task_with_query() {
 
     // The reply names the query when no task matches.
     let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "tag:nope"})).await;
-    assert!(!e && out == "no task ready in api for tag:nope", "{out}");
+    assert!(!e && out.starts_with("no task ready in api for tag:nope; "), "{out}");
 
     // is:mine is replaced by the agent name: no todo task has an owner.
     let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "is:mine"})).await;
-    assert!(!e && out == "no task ready in api for is:mine", "{out}");
+    assert!(!e && out.starts_with("no task ready in api for is:mine; "), "{out}");
 
     // An invalid query is an error and does not claim.
     let (e, out) = call(&client, "next_task", json!({"project": "api", "query": "foo:bar"})).await;
@@ -529,7 +535,15 @@ async fn wait_for_tasks_status_changes() {
         json!([{"id": "api#1", "from": "todo", "to": "review"}, {"id": "api#2", "from": "todo", "timeout": true}]);
     assert_eq!(data, json!({"tasks": tasks}));
     assert!(!e, "{out}");
-    assert_eq!(out, "api#1 todo→review\napi#2 timeout");
+    assert_eq!(out, "api#1 todo→review\napi#2 timeout, still todo");
+
+    // A finished task ends the wait at once.
+    let up = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+    Service::open(&db).unwrap().update_task(&Actor::Human, "api#1", up).unwrap();
+    let (_, out) = call(&client, "wait_for_tasks", json!({"ids": ["api#1"], "timeout_s": 0})).await;
+    assert_eq!(out, "api#1 is done");
+    let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+    Service::open(&db).unwrap().update_task(&Actor::Human, "api#1", up).unwrap();
 
     // The wait ends when all the targets change status, before the timeout.
     let path = db.clone();
@@ -788,10 +802,17 @@ async fn wait_ends_when_the_card_leaves_awaiting_human() {
         call(&client, "ask_human", json!({"id": "api#1", "questions": [{"question": "Ship now?"}], "timeout_s": 0}))
             .await;
     assert!(!e, "{out}");
-    assert_eq!(out, "api#1 left awaiting_human without an answer");
+    assert_eq!(
+        out,
+        "api#1 left awaiting_human without an answer. api#1 is review: continue if you are its reviewer, else end your work"
+    );
     let (e, out, data) = call_full(&client, "wait_for_decision", json!({"id": "api#1"})).await;
     assert_eq!(data["outcome"], "left");
-    assert!(!e && out == "api#1 left awaiting_human without an answer", "{out}");
+    assert!(
+        !e && out
+            == "api#1 left awaiting_human without an answer. api#1 is review: continue if you are its reviewer, else end your work",
+        "{out}"
+    );
     assert_eq!(svc.task("api#1").unwrap().status, Status::Review);
 
     client.cancel().await.unwrap();

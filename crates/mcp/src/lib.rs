@@ -316,21 +316,26 @@ impl KartaroMcp {
         let path = self.db_path.clone();
         let reference = id.clone();
         let scope = self.scope.clone();
-        let end = tokio::task::spawn_blocking(move || -> Result<WaitEnd, String> {
-            Self::connection(&path, scope.as_deref())?.wait_for_decision(&reference, limit).map_err(err)
+        let (end, task) = tokio::task::spawn_blocking(move || -> Result<(WaitEnd, kartaro_core::Task), String> {
+            let mut svc = Self::connection(&path, scope.as_deref())?;
+            let end = svc.wait_for_decision(&reference, limit).map_err(err)?;
+            let task = svc.task(&reference).map_err(err)?;
+            Ok((end, task))
         })
         .await
         .map_err(|e| format!("error: {e}"))??;
         let text = match &end {
-            WaitEnd::Answer(question, answer) => format::decision(&id, question, answer),
+            WaitEnd::Answer(question, answer) => {
+                format!("{}\n{}", format::decision(&id, question, answer), format::next_step(&task))
+            }
             WaitEnd::NoQuestion => format::no_question(&id),
             WaitEnd::Timeout => format!(
                 "no answer after {}s; {id} waits in awaiting_human; call wait_for_decision",
                 limit.unwrap_or_default().as_secs()
             ),
-            WaitEnd::Left => format::left_awaiting_human(&id),
+            WaitEnd::Left => format!("{}. {}", format::left_awaiting_human(&id), format::next_step(&task)),
         };
-        let data = DecisionOut::new(id, &end, &text);
+        let data = DecisionOut::new(id, &end, &text, task.status);
         Ok(Reply::new(text, data))
     }
 
@@ -351,7 +356,9 @@ impl KartaroMcp {
                     Ok((t, cursor)) => {
                         if !checkpoints.iter().any(|&(id, _)| id == t.id) {
                             checkpoints.push((t.id, cursor));
-                            waiting.push((t.reference, t.status, None));
+                            // A finished task does not change its status, so the wait does not include it.
+                            let new = matches!(t.status, Status::Done | Status::Archived).then_some(t.status);
+                            waiting.push((t.reference, t.status, new));
                         }
                     }
                     Err(Error::NotFound(_)) => return Err(format!("{id} not found")),
@@ -452,8 +459,15 @@ impl KartaroMcp {
             let p = self.project(svc, args.project.as_deref())?;
             match svc.next_task(&agent, p.id, &filter) {
                 Ok(Some(t)) => self.detail(svc, &t.reference, None),
-                Ok(None) if query.is_empty() => Ok(DetailOut::no_task(format!("no task ready in {}", p.key))),
-                Ok(None) => Ok(DetailOut::no_task(format!("no task ready in {} for {query}", p.key))),
+                Ok(None) => {
+                    let what = if query.is_empty() { String::new() } else { format!(" for {query}") };
+                    let own = svc.list_tasks(Some(p.id), &format!("status:doing owner:{agent}"), None)?;
+                    let next = match own.iter().map(|t| t.reference.as_str()).collect::<Vec<_>>() {
+                        own if own.is_empty() => "end your work".to_string(),
+                        own => format!("you have {} in doing: continue", own.join(", ")),
+                    };
+                    Ok(DetailOut::no_task(format!("no task ready in {}{what}; {next}", p.key)))
+                }
                 // A paused project and the WIP limit are replies, not errors, for the agent.
                 Err(e @ (Error::Paused(_) | Error::WipLimit { .. })) => Ok(DetailOut::no_task(e.to_string())),
                 Err(e) => Err(e),
@@ -567,7 +581,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Change a task and add a comment in one call. In a project linked to a repo, status review needs `code`. It can run the check command of the project first: on a failure the task does not move and you get the end of the output. Status todo gives the task back.",
+        description = "Change a task and add a comment in one call. In a project linked to a repo, status review needs `code`. It can run the check command of the project first: on a failure the task does not move and you get the end of the output. Status todo gives the task back. After a timeout, see get_task.",
         output_schema = schema_for_output::<TaskReply>()
     )]
     // decisions (M-18)
@@ -793,7 +807,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Ask the human 1 to 4 questions about a task that you own in doing. Blocks until the answer or timeout_s. After the answer, the task is back in doing. On a timeout, call wait_for_decision.",
+        description = "Ask 1 to 4 questions about your doing task, or one you review (give run). Blocks. On timeout, call wait_for_decision.",
         output_schema = schema_for_output::<DecisionOut>()
     )]
     // decisions (M-07)
@@ -804,7 +818,13 @@ impl KartaroMcp {
     ) -> ToolResult<DecisionOut> {
         let agent = agent_name(&peer)?;
         let questions: Vec<Question> = args.questions.into_iter().map(Question::from).collect();
-        let reference = self.with(|svc| Ok(svc.ask_human(&agent, &args.id, &questions)?.reference))?;
+        let reference = self.with(|svc| {
+            let task = match args.run {
+                Some(run) => svc.ask_reviewer(&agent, &args.id, run, &questions)?,
+                None => svc.ask_human(&agent, &args.id, &questions)?,
+            };
+            Ok(task.reference)
+        })?;
         self.wait(reference, args.timeout_s).await
     }
 

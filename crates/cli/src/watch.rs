@@ -12,6 +12,38 @@ pub(super) struct WatchSpec<'a> {
 }
 
 /// Prints one event per line until the process stops (Ctrl-C).
+/// The kinds of the events that `Service` records.
+const EVENT_KINDS: [&str; 28] = [
+    "check.again",
+    "check.error",
+    "check.failed",
+    "check.passed",
+    "comment.added",
+    "comment.deleted",
+    "comment.updated",
+    "plan.changed",
+    "plan.merge_failed",
+    "project.check",
+    "project.created",
+    "project.deleted",
+    "project.memory",
+    "project.paused",
+    "project.sandbox",
+    "project.setup",
+    "project.team",
+    "project.updated",
+    "project.wip_limit",
+    "project.workflow",
+    "run.changed",
+    "run.start",
+    "task.created",
+    "task.deleted",
+    "task.heartbeat",
+    "task.log",
+    "task.moved",
+    "task.updated",
+];
+
 // decisions (A-11)
 pub(super) fn watch(
     svc: &mut Service,
@@ -20,6 +52,11 @@ pub(super) fn watch(
     with_task: bool,
     kind: Option<&str>,
 ) -> Result<()> {
+    if let Some(kind) = kind
+        && !EVENT_KINDS.contains(&kind)
+    {
+        anyhow::bail!("unknown event kind '{kind}'. The kinds are: {}", EVENT_KINDS.join(", "));
+    }
     let project_id = project.map(|key| svc.project(key).map(|p| p.id)).transpose()?;
     let spec = WatchSpec { project_id, kind, json, with_task };
     let mut watch = svc.watch();

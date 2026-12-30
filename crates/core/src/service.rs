@@ -852,9 +852,11 @@ impl Service {
         let mut filter = self.task_filter(Some(project_id), query)?;
         filter.sql = format!(
             "{} AND p.archived = 0 AND t.status = 'todo' AND t.owner IS NULL AND t.human_only = 0 AND NOT {WAITING_SQL} \
+             AND t.returned_by <> ? \
              AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.task_id = t.id AND (r.state IN {ACTIVE_RUNS} OR r.stopping = 1))",
             filter.sql
         );
+        filter.params.push(agent.to_string().into());
         let sql = format!(
             "SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE {} \
              ORDER BY COALESCE(t.priority, 2), t.position LIMIT 1",
@@ -863,12 +865,17 @@ impl Service {
         let tx = self.write()?;
         // The reads are in the claim transaction, so a pause or a new limit stops the claims
         // that start after them.
-        let (key, paused, wip_limit): (String, bool, i64) = tx
-            .query_row("SELECT key, paused, wip_limit FROM projects WHERE id = ?1", params![project_id], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
+        let (key, paused, wip_limit, archived): (String, bool, i64, bool) = tx
+            .query_row(
+                "SELECT key, paused, wip_limit, archived FROM projects WHERE id = ?1",
+                params![project_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
             .optional()?
             .ok_or_else(|| Error::NotFound(format!("no project with id {project_id}")))?;
+        if archived {
+            return Err(Error::Invalid(format!("project '{key}' is archived")));
+        }
         if paused {
             return Err(Error::Paused(key));
         }

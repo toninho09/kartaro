@@ -29,7 +29,7 @@ impl KartaroApp {
             return self.error("Connect an agent CLI, or show one in Settings > Agents", cx);
         }
         if !matches!(self.svc.repo_path(project), Ok(Some(_))) {
-            return self.error("Link the repository folder first", cx);
+            return self.need_repo(project, window, cx);
         }
         if !self.prepare_dialog(PendingDiscard::PlanGoal(project.to_string()), window, cx) {
             return;

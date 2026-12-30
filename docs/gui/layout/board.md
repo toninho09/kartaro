@@ -65,7 +65,7 @@ Index: [layout.md](../layout.md).
   With 2 or more reviewers, a card in `review` shows the count of approvals there, for example `1/3`; its tooltip has the name, the agent and the state of each reviewer.
   The count and the list in the dialog start with the first review run of the present stay in `review`: a card whose first run waits for a slot shows no `0/3`.
   The badge shows only when all of them approved, and its tooltip has all the names.
-  A card in `review` shows Approve and Request changes (check and comment icons) on hover or when it is the selected card: Approve moves it to Done without opening the dialog; Request changes opens the dialog and puts the focus in the comment box (G-31).
+  A card in `review` shows Approve and Request changes (check and comment icons), pale without a hover or selection: Approve moves it to Done without opening the dialog; Request changes opens the dialog and puts the focus in the comment box (G-31).
   The card of the final review of a plan (P-154) shows no merge, pull request or revert action.
   A card of a plan with a shared branch goes to the merge queue when you approve it, and the target is the plan branch (P-149, P-152).
   A card with an agent change, comment or work log line newer than the last time you opened it shows a small accent dot before the ID, tooltip "Changed by an agent" (G-43).
@@ -79,7 +79,7 @@ Index: [layout.md](../layout.md).
   A right click on a card opens the same menu as the "…" of the task dialog: "Copy reference", "Copy as Markdown", "Open in floating window", "Send to author" or "Send to reviewer" (only when the workflow has the rule for the card; disabled while a run of the card is active, G-145), "Run agent" and "Copy prompt for" (G-63, G-86).
   Nothing moves by itself.
 - **Errors**: a toast at the bottom right with a warning icon in a tinted circle.
-  It closes after 6 s (G-12).
+  An error closes after 20 s and shows above the dialogs. Other toasts close after 6 s (G-12, G-d20261230-9).
   A confirmation shows the same toast with an information icon, for example "Copied" after a copy or "Moved back `api#3` to todo" after Undo (G-68).
 - **Window state**: the position and size of the board window and the last project (`last_view = "project:<key>"`) are in `[gui]` in `config.toml` (G-39, G-159).
   The GUI writes them at quit and uses the bounds at the next start when they cross a display.

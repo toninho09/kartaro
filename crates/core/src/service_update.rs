@@ -509,6 +509,15 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     for (field, old_value, new_value) in &changes {
         record_change(tx, task.id, field, old_value, new_value, actor, ts)?;
     }
+    match actor {
+        Actor::Human => {
+            tx.execute("UPDATE tasks SET returned_by = '' WHERE id = ?1", [task.id])?;
+        }
+        Actor::Agent(me) if status != task.status && status == Status::Todo => {
+            tx.execute("UPDATE tasks SET returned_by = ?1 WHERE id = ?2", params![me, task.id])?;
+        }
+        Actor::Agent(_) => {}
+    }
     if status != task.status && matches!(actor, Actor::Human) {
         record_human_move(tx, &task)?;
     } else {
