@@ -737,7 +737,7 @@ impl KartaroApp {
                 "guide" => this.open_view(Scope::Guide, cx),
                 "overview" => this.open_all_projects(cx),
                 "switcher" => this.open_switcher(window, cx),
-                "plan-page" | "plan-page-graph" | "plan-approval" => {
+                "plan-page" | "plan-page-graph" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone())
                         && let Some(plan) = this
                             .plans
@@ -749,8 +749,6 @@ impl KartaroApp {
                         this.open_plan(plan.id, plan::PlanTab::Card, window, cx);
                         if target == "plan-page-graph" {
                             this.select_draft_mode(plan::DraftMode::Graph, cx);
-                        } else if target == "plan-approval" {
-                            this.confirm_plan_approval(window, cx);
                         }
                     }
                 }

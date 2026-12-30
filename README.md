@@ -88,12 +88,7 @@ The page of the plan shows the draft by stages. A card waits for the cards of th
 - **Ask for changes**: the draft with your changes and your comments goes back to the agent. It sends a new draft.
 - **Create in `Todo`** or in **`Backlog`**: the approval creates all the cards and their dependencies in one step. No agent can claim a card before its dependencies exist.
 
-Set optional cost and token limits before you confirm the approval.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/plan-approval-dark.png">
-  <img src="docs/images/plan-approval-light.png" alt="Plan approval with fields for the cost limit and token limit">
-</picture>
+The bar below the stages has optional fields for a cost limit and a token limit of the plan.
 
 The tab **Plans** lists the drafts, the plans in progress and the plans that are finished, with the cost and the progress of each one:
 

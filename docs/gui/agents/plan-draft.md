@@ -76,7 +76,8 @@ The plan is in the count of "Waiting for me" until you create the cards or disca
   The choice is saved to the plan at once.
   The approval closes all terminals of the plan and removes them from the sidebar.
   The use of the planner then enters the cost of the plan (P-76).
-- **Budget** (G-c147): select "Create cards" to enter optional cost and token limits before you confirm.
+- **Budget** (G-c147): the fields "Cost limit ($)" and "Token limit" are optional and are near "Create cards".
+  The bar goes to a second line when the window is narrow. A value that is not valid shows an error and creates no cards.
   Enter dollars or tokens, for example `0.25` or `250k`.
   On the page of the approved plan, compare known use with each limit.
   Select "Change budget" to change the limits.

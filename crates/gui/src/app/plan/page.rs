@@ -10,7 +10,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FocusHandle, FontWeight, Hsla, ScrollHandle, Subscription, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{InputEvent, InputState, TextareaState};
+use gpui_component::input::{Input, InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::journal::OrLog;
@@ -27,7 +27,7 @@ use super::super::board::pill;
 use super::super::{
     Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, priority_bars, section_label, split_list,
 };
-use super::budget::{Limits, estimate_text};
+use super::budget::{BUDGET_LABELS, BudgetFields, Limits, budget_fields, estimate_text, read_budget};
 use super::graph::{Click as GraphClick, GraphLine, GraphNode};
 use super::list::plan_number;
 use super::{PlansView, cards};
@@ -90,6 +90,8 @@ pub(in crate::app) struct PlanPage {
     /// The decisions for all the cards.
     pub(super) summary: Entity<TextareaState>,
     card_subs: Vec<Subscription>,
+    /// The limits of the plan, for "Create cards" (G-c147).
+    budget: BudgetFields,
     _plan_subs: [Subscription; 2],
     status: Status,
     /// The workflow of the project, for the reviewers of the cards. The renders run no SQL (G-67).
@@ -195,6 +197,7 @@ impl KartaroApp {
             notes,
             summary,
             card_subs: Vec::new(),
+            budget: budget_fields(&plan, window, cx),
             _plan_subs: [notes_sub, summary_sub],
             status: Status::Todo,
             starts_agents: wf.rule(RuleKind::Work).enabled,
@@ -565,14 +568,19 @@ impl KartaroApp {
             self.edit_plan_card(window, cx);
             return self.error(format!("Card {} has no title", i + 1), cx);
         }
-        if let Some(plan) = self.plans.iter().find(|p| p.id == page.id && p.state == PlanState::Ready) {
-            self.open_plan_budget(plan, Some(format!("Create {}", cards(page.draft.selected().len()))), window, cx);
+        let id = page.id;
+        if !self.plans.iter().any(|p| p.id == id && p.state == PlanState::Ready) {
+            return;
+        }
+        match read_budget(&page.budget, cx) {
+            Ok(budget) => self.approve_plan(id, budget, window, cx),
+            Err(hint) => self.error(hint, cx),
         }
     }
 
     /// Creates the cards that are not left out and shows their progress (P-38).
     // decisions (P-76)
-    pub(super) fn approve_plan(&mut self, id: i64, budget: Limits, window: &mut Window, cx: &mut Context<Self>) {
+    fn approve_plan(&mut self, id: i64, budget: Limits, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.plan_page.as_ref().filter(|p| p.id == id) else { return };
         let (items, status) = (page.draft.selected(), page.status);
         let (summary, same_agent) = (page.draft.summary.clone(), page.same_agent);
@@ -580,7 +588,6 @@ impl KartaroApp {
             svc.approve_plan_with_budget(&Actor::Human, id, &summary, &items, (status, same_agent), Some(budget))
         }) {
             Ok(tasks) => {
-                window.close_dialog(cx);
                 if let Some(talk) = self.plan_talk(id, cx) {
                     self.send_talk(talk, AcpRequestKind::Close, cx);
                 }
@@ -1060,18 +1067,26 @@ impl KartaroApp {
             0 => "Ask for changes".to_string(),
             _ => format!("Ask for changes ({comments})"),
         };
-        h_flex()
-            .flex_none()
-            .w_full()
-            .gap_2()
-            .px_4()
-            .py_2()
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .child(div().flex_none().child(section_label("Create in", cx)))
-            .child(targets.flex_none())
+        let budget =
+            h_flex().flex_none().gap_2().children(page.budget.iter().zip(BUDGET_LABELS).map(|(field, label)| {
+                v_flex()
+                    .gap_1()
+                    .child(section_label(label, cx))
+                    .child(div().w(px(100.)).child(Input::new(field).small()))
+            }));
+        // The fields wrap. The hint and the buttons stay together in the last row.
+        let fields = h_flex()
+            .flex_wrap()
+            .items_end()
+            .gap_x_4()
+            .gap_y_2()
+            .child(h_flex().flex_none().gap_2().child(section_label("Create in", cx)).child(targets))
             .child(same_agent)
             .child(self.plan_waits_menu(plan, cx))
+            .child(budget)
+            .children(final_review);
+        let actions = h_flex()
+            .gap_2()
             .child(
                 div()
                     .flex_1()
@@ -1097,7 +1112,6 @@ impl KartaroApp {
                     })
                     .on_click(cx.listener(|this, _, window, cx| this.ask_plan_changes(window, cx))),
             )
-            .children(final_review)
             .child(
                 Button::new("plan-approve")
                     .label(format!("Create {}", cards(count)))
@@ -1105,7 +1119,17 @@ impl KartaroApp {
                     .small()
                     .disabled(count == 0)
                     .on_click(cx.listener(|this, _, window, cx| this.confirm_plan_approval(window, cx))),
-            )
+            );
+        v_flex()
+            .flex_none()
+            .w_full()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(fields)
+            .child(actions)
             .into_any_element()
     }
 
