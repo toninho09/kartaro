@@ -49,6 +49,10 @@ api#2 answered by human:
   For other branches, `base` is required.
 - `{"none": true}`: the task has no code (docs, research).
 
+`code` can also be text with one of these JSON objects (M-c159).
+The text uses the same rules, also without unknown fields.
+A text that is not a valid code object gives an error with an example.
+
 `next_task` and `get_task` show the branch of the card and its base when the branch exists: `branch: kartaro/api-12 (base feat/y)`, and `branch` in the structured content.
 A card of a plan with one agent does not show it.
 
