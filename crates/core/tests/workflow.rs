@@ -1311,6 +1311,7 @@ fn a_card_that_shares_its_folder_or_branch_has_its_check_before_the_move() {
             "api",
             &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 60 }],
             kartaro_core::CheckMode::Sequential,
+            kartaro_core::CheckOnFailure::Stop,
         )
         .unwrap();
         let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
@@ -1868,6 +1869,7 @@ fn the_moves_of_a_run_follow_the_settings() {
         "api",
         &[kartaro_core::CheckItem { command: ("make check").to_string(), timeout_s: 30 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     s.set_agents_can_finish("api", true).unwrap();
@@ -1880,6 +1882,7 @@ fn the_moves_of_a_run_follow_the_settings() {
         "api",
         &[kartaro_core::CheckItem { command: ("").to_string(), timeout_s: 30 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     s.set_agents_can_finish("api", false).unwrap();
@@ -1947,6 +1950,7 @@ fn the_moves_of_the_reviewer_name_the_passed_check() {
         "api",
         &[kartaro_core::CheckItem { command: ("make check").to_string(), timeout_s: 30 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     mv(&mut s, &author, &r, Status::Doing);

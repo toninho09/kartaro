@@ -295,6 +295,7 @@ fn try_merge(
     if !preview.conflicts.is_empty() {
         return Ok(End::Conflict(preview));
     }
+    let project = svc.project(&job.project)?;
     let request = Request {
         home: home.into(),
         repo: repo.clone(),
@@ -304,7 +305,8 @@ fn try_merge(
         kind: job.order.kind,
         message: job.order.message.clone(),
         check: job.check.clone(),
-        check_mode: svc.project(&job.project)?.check_mode,
+        check_mode: project.check_mode,
+        check_on_failure: project.check_on_failure,
         setup: svc.setup_for(&job.project)?,
         sandbox: svc.project_sandbox(&job.project)?,
         passed: job.passed.clone(),

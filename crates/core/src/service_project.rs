@@ -40,7 +40,7 @@ pub(super) const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_fini
      p.archived, p.paused, p.wip_limit, p.icon, p.color, \
      (SELECT json_group_array(json_object('command', command, 'timeout_s', timeout_s)) \
       FROM (SELECT command, timeout_s FROM project_checks WHERE project_id = p.id ORDER BY position)), \
-     p.setup_command, p.setup_timeout_s, p.instructions, p.sandbox, p.check_mode";
+     p.setup_command, p.setup_timeout_s, p.instructions, p.sandbox, p.check_mode, p.check_on_failure";
 
 pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -68,6 +68,10 @@ pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
         check_mode: match r.get::<_, String>(16)?.as_str() {
             "parallel" => CheckMode::Parallel,
             _ => CheckMode::Sequential,
+        },
+        check_on_failure: match r.get::<_, String>(17)?.as_str() {
+            "run-all" => CheckOnFailure::RunAll,
+            _ => CheckOnFailure::Stop,
         },
     })
 }
@@ -285,14 +289,15 @@ impl Service {
         Ok(())
     }
 
-    /// Replaces the ordered check commands of the project and their mode. An empty list removes the check.
-    /// Only a human can do it (P-c160, P-c165).
+    /// Replaces the ordered check commands of the project, their mode and their option for a failure.
+    /// An empty list removes the check. Only a human can do it (P-c160, P-c165, P-c166).
     pub fn set_check(
         &mut self,
         actor: &Actor,
         key: &str,
         commands: &[CheckItem],
         mode: CheckMode,
+        on_failure: CheckOnFailure,
     ) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
@@ -311,7 +316,10 @@ impl Service {
                 (!command.is_empty()).then(|| CheckItem { command: command.into(), timeout_s: item.timeout_s })
             })
             .collect();
-        tx.execute("UPDATE projects SET check_mode = ?1 WHERE id = ?2", params![mode.as_str(), p.id])?;
+        tx.execute(
+            "UPDATE projects SET check_mode = ?1, check_on_failure = ?2 WHERE id = ?3",
+            params![mode.as_str(), on_failure.as_str(), p.id],
+        )?;
         tx.execute("DELETE FROM project_checks WHERE project_id = ?1", [p.id])?;
         for (position, item) in new.iter().enumerate() {
             tx.execute(

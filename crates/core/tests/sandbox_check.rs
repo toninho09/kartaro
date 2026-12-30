@@ -96,6 +96,7 @@ fn the_commands_of_a_project_run_in_its_sandbox() {
         message: "m".into(),
         check: Some(vec![CheckItem { command: command.into(), timeout_s: 30 }]),
         check_mode: kartaro_core::CheckMode::Sequential,
+        check_on_failure: kartaro_core::CheckOnFailure::Stop,
         setup: Some((setup.clone(), Duration::from_secs(30))),
         sandbox: Some(sandbox.clone()),
         passed: None,

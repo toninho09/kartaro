@@ -23,7 +23,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - `finish_merge` saves the merge and moves the card to `done` in one transaction.
   When the code is already in the target, there is no new commit, and the card only goes to `done`.
   Thus the human can approve again after a crash.
-- **Check** (P-42): when the project has a check list, the commands run in the mode of the project on the merged code before the target moves (P-c160, P-c165).
+- **Check** (P-42): when the project has a check list, the commands run in the mode and the option for a failure of the project on the merged code before the target moves (P-c160, P-c165, P-c166).
   `crates/core/src/merge_check.rs` has the steps:
   1. Git makes the merge commit in no branch.
   2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch.

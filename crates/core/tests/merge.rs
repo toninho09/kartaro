@@ -276,6 +276,7 @@ fn request(dir: &Path, repo: &Path, folder: Option<PathBuf>, command: &str) -> m
         message: "m".into(),
         check: Some(vec![CheckItem { command: command.into(), timeout_s: 20 }]),
         check_mode: kartaro_core::CheckMode::Sequential,
+        check_on_failure: kartaro_core::CheckOnFailure::Stop,
         setup: None,
         sandbox: None,
         passed: None,
@@ -460,6 +461,7 @@ fn a_commit_that_passed_on_the_way_to_review_is_not_checked_again() {
         "api",
         &[kartaro_core::CheckItem { command: ("false").to_string(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     commit(&folder, "one", "1");
@@ -490,6 +492,7 @@ fn a_change_of_the_check_commands_makes_the_merge_run_the_new_list() {
         "api",
         &[CheckItem { command: "false".into(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     commit(&folder, "one", "1");
@@ -507,6 +510,7 @@ fn a_change_of_the_check_commands_makes_the_merge_run_the_new_list() {
         "api",
         &[CheckItem { command: "true".into(), timeout_s: 60 }, CheckItem { command: "exit 7".into(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let task = s.task("api#1").unwrap();
@@ -539,6 +543,7 @@ fn the_same_commands_and_a_time_limit_keep_the_passed_check() {
         "api",
         &[CheckItem { command: command.clone(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     commit(&folder, "one", "1");
@@ -550,8 +555,14 @@ fn the_same_commands_and_a_time_limit_keep_the_passed_check() {
     s.settle_runs(|_| false).unwrap();
 
     // A save with the same commands changes nothing.
-    s.set_check(&Actor::Human, "api", &[CheckItem { command, timeout_s: 60 }], kartaro_core::CheckMode::Sequential)
-        .unwrap();
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[CheckItem { command, timeout_s: 60 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     assert_eq!(s.task_detail("api#1").unwrap().rounds.last().unwrap().check_secs, Some(3));
     assert_eq!(s.check_for_merge("api#1").unwrap().1, Some(tip.clone()));
     // A change of only the time limit changes nothing.
@@ -560,12 +571,30 @@ fn the_same_commands_and_a_time_limit_keep_the_passed_check() {
         "api",
         &[CheckItem { command: "false".into(), timeout_s: 120 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     assert_eq!(s.task_detail("api#1").unwrap().rounds.last().unwrap().check_secs, Some(3));
+    // A change of only the option for a failure keeps the passed check too.
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[CheckItem { command: "false".into(), timeout_s: 120 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::RunAll,
+    )
+    .unwrap();
+    assert_eq!(s.project("api").unwrap().check_on_failure, CheckOnFailure::RunAll);
+    assert_eq!(s.task_detail("api#1").unwrap().rounds.last().unwrap().check_secs, Some(3));
     // A change of only the mode keeps the passed check too.
-    s.set_check(&Actor::Human, "api", &[CheckItem { command: "false".into(), timeout_s: 120 }], CheckMode::Parallel)
-        .unwrap();
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[CheckItem { command: "false".into(), timeout_s: 120 }],
+        CheckMode::Parallel,
+        CheckOnFailure::RunAll,
+    )
+    .unwrap();
     assert_eq!(s.project("api").unwrap().check_mode, CheckMode::Parallel);
     assert_eq!(s.task_detail("api#1").unwrap().rounds.last().unwrap().check_secs, Some(3));
     let (check, passed) = s.check_for_merge("api#1").unwrap();
@@ -592,6 +621,7 @@ fn a_change_of_the_check_commands_during_the_check_after_the_move_runs_the_new_l
         "api",
         &[CheckItem { command: old_cmd.clone(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     all_rules(&mut s);
@@ -613,6 +643,7 @@ fn a_change_of_the_check_commands_during_the_check_after_the_move_runs_the_new_l
             "api",
             &[CheckItem { command: new_cmd.clone(), timeout_s: 60 }],
             kartaro_core::CheckMode::Sequential,
+            kartaro_core::CheckOnFailure::Stop,
         )
         .unwrap();
         std::fs::write(&release, "go").unwrap();
@@ -639,6 +670,7 @@ fn a_finished_card_keeps_the_passed_check_after_the_commands_change() {
         "api",
         &[CheckItem { command: "false".into(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     commit(&folder, "one", "1");
@@ -654,6 +686,7 @@ fn a_finished_card_keeps_the_passed_check_after_the_commands_change() {
         "api",
         &[CheckItem { command: "true".into(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let d = s.task_detail("api#1").unwrap();
@@ -807,6 +840,7 @@ fn the_queue_merges_the_cards_in_order() {
             timeout_s: 20,
         }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let agent = Actor::Agent("claude".into());
@@ -849,7 +883,7 @@ fn the_queue_merge_uses_the_parallel_mode() {
             timeout_s: 10,
         },
     ];
-    s.set_check(&Actor::Human, "api", &commands, CheckMode::Parallel).unwrap();
+    s.set_check(&Actor::Human, "api", &commands, CheckMode::Parallel, kartaro_core::CheckOnFailure::Stop).unwrap();
     s.queue_merge(&Actor::Human, "api#1", &order(&repo, 1)).unwrap();
     dispatch::exec_merges(&mut s, &dir, "api").unwrap();
     assert_eq!(status(&s, 1), Status::Done);
@@ -873,6 +907,7 @@ fn the_queue_logs_each_check_run_with_all_commands() {
             CheckItem { command: "echo after".into(), timeout_s: 20 },
         ],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     for i in 1..=2 {
@@ -909,6 +944,7 @@ fn a_passed_check_before_the_merge_does_not_log_again() {
         "api",
         &[CheckItem { command: "exit 7".into(), timeout_s: 20 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     commit(&folder, "one", "1");
@@ -950,8 +986,14 @@ fn a_passed_check_before_a_refused_merge_is_logged() {
         old,
         branch
     );
-    s.set_check(&Actor::Human, "api", &[CheckItem { command, timeout_s: 20 }], kartaro_core::CheckMode::Sequential)
-        .unwrap();
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[CheckItem { command, timeout_s: 20 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     s.queue_merge(&Actor::Human, "api#1", &order(&repo, 1)).unwrap();
     dispatch::exec_merges(&mut s, &dir, "api").unwrap();
     assert_eq!(status(&s, 1), Status::Review);
@@ -1006,6 +1048,7 @@ fn a_removal_a_second_process_and_a_crash_of_the_queue() {
         "api",
         &[kartaro_core::CheckItem { command: format!("touch '{}'; sleep 30", began.display()), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     s.queue_merge(&Actor::Human, "api#1", &order(&repo, 1)).unwrap();
@@ -1400,6 +1443,7 @@ fn the_check_of_a_card_of_a_plan_with_many_agents_names_both_branches() {
         "api",
         &[kartaro_core::CheckItem { command: ("echo failed-check; exit 7").to_string(), timeout_s: 20 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
@@ -1600,6 +1644,7 @@ fn a_plan_merge_logs_the_check_on_each_card() {
             CheckItem { command: "echo plan-ok".into(), timeout_s: 20 },
         ],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let plan_branch = format!("kartaro/api-plan{id}");
@@ -1785,6 +1830,7 @@ fn the_check_runs_after_the_move_and_before_the_reviewer() {
         "api",
         &[kartaro_core::CheckItem { command: ("test -f one").to_string(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     all_rules(&mut s);
@@ -1828,6 +1874,7 @@ fn a_failed_check_returns_the_card_and_the_third_one_stops_it() {
         "api",
         &[kartaro_core::CheckItem { command: ("echo broken; exit 3").to_string(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     all_rules(&mut s);
@@ -1871,6 +1918,53 @@ fn a_failed_check_returns_the_card_and_the_third_one_stops_it() {
 }
 
 #[test]
+fn a_check_after_the_move_with_two_failures_returns_the_card_one_time() {
+    let (dir, repo) = repo("later-two-fails");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[
+            CheckItem { command: "echo first-fail; exit 2".into(), timeout_s: 60 },
+            CheckItem { command: "echo second-fail; exit 3".into(), timeout_s: 60 },
+        ],
+        CheckMode::Sequential,
+        CheckOnFailure::RunAll,
+    )
+    .unwrap();
+    all_rules(&mut s);
+    for n in 1..=3 {
+        send(&mut s, &folder, &format!("f{n}"));
+        s.settle_runs(|_| false).unwrap();
+        dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+        let d = s.task_detail("api#1").unwrap();
+        assert_eq!(d.task.status, Status::Todo);
+        assert_eq!(d.comment_list.len(), n, "{:?}", d.comment_list);
+        assert_eq!(d.logs.len(), n, "{:?}", d.logs);
+        let comment = &d.comment_list.last().unwrap().body;
+        assert!(comment.contains("✗ echo first-fail; exit 2: failed (exit 2, "), "{comment}");
+        assert!(comment.contains("✗ echo second-fail; exit 3: failed (exit 3, "), "{comment}");
+        assert!(comment.contains("\necho first-fail; exit 2\nfirst-fail"), "{comment}");
+        assert!(comment.contains("\necho second-fail; exit 3\nsecond-fail"), "{comment}");
+        let log = &d.logs.last().unwrap().body;
+        assert!(log.contains("✗ echo first-fail; exit 2: failed (exit 2, "), "{log}");
+        assert!(log.contains("✗ echo second-fail; exit 3: failed (exit 3, "), "{log}");
+        assert!(log.contains("first-fail") && log.contains("second-fail"), "{log}");
+        if n < 3 {
+            assert!(s.stalled_cards().unwrap().is_empty(), "{n}: {:?}", s.stalled_cards());
+        }
+        let mut tick = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+        let started = tick.tick(&mut s, &config::Config::default()).started;
+        assert_eq!(started.iter().any(|(r, _)| r.task_id == d.task.id && r.rule == RuleKind::Changes), n < 3, "{n}");
+        if n == 3 {
+            let c = candidate(&s);
+            assert_eq!(c.blocked.as_deref(), Some("check failed 3 times; move the card to start again"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 // Windows has no signals.
 #[cfg_attr(windows, ignore = "the test stops the check with a signal")]
 fn a_check_that_cannot_run_keeps_the_card_in_review() {
@@ -1881,6 +1975,7 @@ fn a_check_that_cannot_run_keeps_the_card_in_review() {
         "api",
         &[kartaro_core::CheckItem { command: ("kill -9 $$").to_string(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     all_rules(&mut s);
@@ -1903,6 +1998,7 @@ fn a_check_that_cannot_run_keeps_the_card_in_review() {
         "api",
         &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
@@ -1917,6 +2013,7 @@ fn a_check_that_cannot_run_keeps_the_card_in_review() {
         "api",
         &[kartaro_core::CheckItem { command: ("").to_string(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     assert_eq!(s.task("api#1").unwrap().check, None);
@@ -1936,6 +2033,7 @@ fn an_approval_new_code_and_a_merge_stop_the_check() {
         "api",
         &[kartaro_core::CheckItem { command, timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     send(&mut s, &folder, "one");
@@ -1991,6 +2089,7 @@ fn a_check_that_passes_the_time_limit_runs_one_more_time() {
         "api",
         &[kartaro_core::CheckItem { command: slow_once(&dir, "ran"), timeout_s: 1 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     all_rules(&mut s);
@@ -2014,6 +2113,7 @@ fn two_time_limits_return_the_card_one_time() {
         "api",
         &[kartaro_core::CheckItem { command: ("sleep 30").to_string(), timeout_s: 1 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     all_rules(&mut s);
@@ -2058,6 +2158,7 @@ fn the_result_of_the_second_run_counts() {
         "api",
         &[kartaro_core::CheckItem { command, timeout_s: 1 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     all_rules(&mut s);
@@ -2086,6 +2187,7 @@ fn a_check_that_fails_does_not_run_again() {
             timeout_s: 1,
         }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     all_rules(&mut s);

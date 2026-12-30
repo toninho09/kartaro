@@ -53,39 +53,39 @@ Index: [code.md](../code.md).
 - A project has an ordered list of check commands (`CheckList`), and each item has a command and a time limit in seconds (`CheckItem`) (P-c160).
   An empty list means no check.
   The default time limit is 300 seconds.
-- A project has a check mode (`CheckMode`): `sequential` (default) or `parallel` (P-c165).
-  It applies to all commands.
-- Only a human sets the list and the mode with `set_check(actor, key, commands, mode)`.
+- A project has `CheckMode` (`sequential` default or `parallel`, P-c165) and `CheckOnFailure` (`stop` default or `run-all`, P-c166) for all commands.
+- Only a human sets list, mode and option with `set_check(actor, key, commands, mode, on_failure)`.
   The function trims each command and ignores empty commands.
   An agent gives `agents cannot change the check command`.
   A time limit out of 1 to 3600 gives `the check time limit must be 1 to 3600 seconds`.
-  The write replaces the full list and its mode in one `IMMEDIATE` transaction with the event `project.check`.
+  The write replaces list, mode and option in one `IMMEDIATE` transaction (event `project.check`).
 - When `set_check` changes the list (a new, removed, different or moved command), the passed checks of unfinished cards stop being valid (P-c164).
   The latest code round of each unfinished card loses `check_secs` in the same transaction.
   The card stays in its column, and its reviews and approval stay.
   No check starts at the change.
   A merge, a merge queue merge and a request run the new list.
-  The same list or a change of only a time limit or the mode keeps the passed checks.
+  The same list or only timeout, mode or failure option change keeps passed checks.
   Finished cards and older code rounds do not change.
-- A check that runs when the list changes does not count as a pass with the old list (P-c164).
+- A check that runs when the list changes does not count as a pass with the old list.
   Before the move, the move can continue, but the round does not keep a valid passed check.
   After the move, the card keeps `check pending` and the dispatcher runs the new list.
 - In `sequential` mode, the list runs in order in the same folder and sandbox, and each command has its own time limit.
-  The check stops at the first command that does not pass, and the next commands are `not run` (P-c160).
-- `parallel` starts all commands together in the same folder and sandbox (P-c165).
+  With `stop`, the check stops at the first failure; the next commands are `not run` (P-c160). With `run-all`, all commands run.
+- `parallel` starts all commands together in the same folder and sandbox.
   Each command has its own process tree, output and time limit.
-  The first failure stops the other commands and sets their state to `stopped`; a `passed` command stays `passed`.
+  With `stop`, the first failure stops the other commands and sets their state to `stopped`; a `passed` command stays `passed`.
+  With `run-all`, all commands run and no failure stops another.
   A stop by the human or a merge stops all commands.
   The function returns after all process trees end.
-- `check::run_commands` runs the list in the project mode, and `CheckOutcome` keeps the results in `commands`, in list order.
+- `check::run_commands` runs the list in the project mode and option, and `CheckOutcome` keeps the results in `commands`, in list order.
   A stop between or during commands gives `None`.
   Its seconds are the sum for sequential and the elapsed time for parallel.
-  The exit code, time-limit flag and output come from the command that did not pass.
+  Exit code and time-limit flag come from the first failed or timed-out command, else the first that cannot run.
 - `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`.
   For a card of the workflow with its own branch, Kartaro runs the check after the move (see below).
   The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`).
   The server does not hold the database lock while the check runs.
-- With the sandbox of the project on (rule 28), each run of a check command and of the setup command is in a sandbox (A-41): the checks of a move to `review`, the setup of a worktree, and the checks and the setup of a merge, of the merge queue and of a pull or merge request.
+- With the sandbox of the project on (rule 28), each check or setup command runs in a sandbox (A-41): review moves, worktrees, merges, merge queues and requests.
   A revert runs no command.
     - The command can write in its folder, in the common git folder, in the caches of the toolchains and in the extra folders of the human.
       It has no state folder of an agent CLI and no MCP socket.
@@ -99,11 +99,11 @@ Index: [code.md](../code.md).
   - `– <command>: not run`
   - `– <command>: stopped (<n> s)` (P-c165)
   A command with many lines shows its first line, shortened to one line.
-  A failure also has the last 40 lines of the output of the command that did not pass.
-  The text has at most 16 KiB. A longer output loses its start. The command lines stay.
+  Each failure shows its last 40 lines; with several failures, each output starts with its command line, in order.
+  The text has at most 16 KiB; a longer output loses its start and keeps its end; outputs share the room. Command lines stay.
 - Fail (exit code not 0, or the time limit): the card does not move.
   The work log gets one entry from the agent with this text.
-  The reply to the agent is `error: ` and the same text.
+  The agent reply is `error: ` and the same text.
 - Pass: the update continues.
   The work log gets one entry from the agent with this text.
   The latest code round of the task keeps the run time (`check_secs`).
@@ -118,7 +118,7 @@ Index: [code.md](../code.md).
 `crates/core/src/dispatch/checks.rs` is the process `kartaro check-exec <key>`.
 
 - It applies when the card has an active run of `work` or `changes`, has its own worktree and branch, and is not in a plan with one agent.
-  The other cards have the check before the move, because they share a folder or a branch with other work.
+  Other cards check before the move, because they share a folder or branch.
 - The move goes through at once, and the latest code round waits for its check (`check pending`).
   No reviewer starts before the check passes.
 - The dispatcher starts the process.

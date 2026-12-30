@@ -72,10 +72,11 @@ Send `code` in the same call as `status: review`, or before it.
 ### Check (P-29)
 
 When the project has a check list (`kartaro project check`), a move to `review` with `update_task` runs the commands first, unless `code` is `{"none": true}` or Kartaro runs the check after the move.
-The server runs each command as `sh -c <command>` in its folder, without the service lock, in order, up to its time limit, and stops at the first command that fails.
+The server runs each command as `sh -c <command>` in its folder, without the service lock, in order, up to its time limit. With the `stop` option (the default), it stops at the first command that fails. With `run-all`, each command runs to its end (P-c166).
 
 - Fail: the card does not move.
   The work log gets one entry, and the reply is `error: ` and the same text: `check failed`, one line for each command (`✓`, `✗` or `–`), and the last 40 lines of the output of the command that did not pass.
+  With more than one failed command, each output has a line with its command before it, in list order (P-c166).
   Fix the code, then move again.
 - Pass: the move continues.
   The work log gets one entry with `check passed` and one line for each command.

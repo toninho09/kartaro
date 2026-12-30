@@ -21,11 +21,12 @@ Index: [settings.md](../settings.md).
       "Add command" adds a row with the limit 300.
       The first row does not move up and the last row does not move down.
       "Mode" selects "Sequential" or "Parallel" (P-c165).
+      "After a failure" selects "Stop" or "Run all" (P-c166).
       In parallel, all commands start together in the same folder, so they must not write the same files.
-      "Save" sends the full list and the mode in one call.
+      "Save" sends the full list, the mode and the option for a failure in one call.
       An empty command is ignored; no commands = no check.
       A time limit that is not a number from 1 to 3600 shows the error text and saves nothing.
-      The detection of unsaved changes includes the mode.
+      The detection of unsaved changes includes the mode and the option for a failure.
     - the "Instructions" text with "Save" (P-69): it goes in the prompts at `{project_instructions}`; empty = no instructions, maximum 8 KiB.
     An error keeps the typed text in the field.
   - **Repositories**: the linked repositories and "Link repository folder…".

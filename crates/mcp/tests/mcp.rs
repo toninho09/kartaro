@@ -1028,6 +1028,7 @@ async fn subtasks_and_the_check() {
         "api",
         &[kartaro_core::CheckItem { command: ("echo broken; exit 1").to_string(), timeout_s: 30 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "doing"})).await;
@@ -1052,6 +1053,7 @@ async fn subtasks_and_the_check() {
             kartaro_core::CheckItem { command: "echo second; exit 1".into(), timeout_s: 30 },
         ],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let before = svc.task_detail("api#2").unwrap().logs.len();
@@ -1063,12 +1065,36 @@ async fn subtasks_and_the_check() {
     assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
     assert_eq!(svc.task_detail("api#2").unwrap().logs.len(), before + 1);
 
+    // With Run all, the reply and the work log have the output of both failures (P-c166).
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[
+            kartaro_core::CheckItem { command: "echo one; exit 1".into(), timeout_s: 30 },
+            kartaro_core::CheckItem { command: "echo two; exit 2".into(), timeout_s: 30 },
+        ],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::RunAll,
+    )
+    .unwrap();
+    let before = svc.task_detail("api#2").unwrap().logs.len();
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
+    assert!(e, "{out}");
+    assert!(out.starts_with("error: check failed\n✗ echo one; exit 1: failed (exit 1, "), "{out}");
+    assert!(out.contains("\n✗ echo two; exit 2: failed (exit 2, "), "{out}");
+    assert!(out.contains("\necho one; exit 1\none") && out.contains("\necho two; exit 2\ntwo"), "{out}");
+    let logs = svc.task_detail("api#2").unwrap().logs;
+    assert_eq!(logs.len(), before + 1);
+    assert_eq!(logs.last().unwrap().body, out.strip_prefix("error: ").unwrap());
+    assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
+
     // A check that passes moves the card and adds one entry.
     svc.set_check(
         &Actor::Human,
         "api",
         &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 30 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     let before = svc.task_detail("api#2").unwrap().logs.len();
@@ -1112,6 +1138,7 @@ async fn a_change_of_the_check_list_during_the_check_before_the_move() {
         "api",
         &[kartaro_core::CheckItem { command: old_cmd, timeout_s: 30 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
 
@@ -1138,6 +1165,7 @@ async fn a_change_of_the_check_list_during_the_check_before_the_move() {
                 "api",
                 &[kartaro_core::CheckItem { command: new_cmd, timeout_s: 30 }],
                 kartaro_core::CheckMode::Sequential,
+                kartaro_core::CheckOnFailure::Stop,
             )
             .unwrap();
             std::fs::write(&release, "go").unwrap();
@@ -2240,6 +2268,7 @@ async fn the_check_of_a_move_to_review_runs_in_the_sandbox() {
         "api",
         &[kartaro_core::CheckItem { command: check.to_string(), timeout_s: 30 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
 

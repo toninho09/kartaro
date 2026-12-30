@@ -153,6 +153,21 @@ fn project_link_list_rename_archive_and_delete() {
     assert!(home.ok(&["project", "list"]).contains("  check:\"make check\" (60 s)  "));
     assert!(home.error(&["project", "check", "api", "x", "--mode", "fast"]).contains("unknown check mode"));
     assert!(home.error(&["project", "check", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
+    // The option after a failure (P-c166). With no --on-failure, the project keeps its value.
+    home.ok(&["project", "check", "api", "make check", "--timeout", "60", "--on-failure", "run-all"]);
+    let list = home.ok(&["project", "list"]);
+    assert!(list.contains("  on-failure:run-all  "), "{list}");
+    home.ok(&["project", "check", "api", "make check", "--timeout", "60", "--mode", "sequential"]);
+    let list = home.ok(&["project", "list"]);
+    assert!(list.contains("  on-failure:run-all  "), "{list}");
+    assert!(!list.contains("check-mode:"), "{list}");
+    home.ok(&["project", "check", "api", "make check", "--timeout", "60", "--on-failure", "stop"]);
+    let list = home.ok(&["project", "list"]);
+    assert!(!list.contains("on-failure:"), "{list}");
+    assert!(
+        home.error(&["project", "check", "api", "x", "--on-failure", "fast"])
+            .contains("unknown check on-failure option")
+    );
     home.ok(&["project", "check", "api", ""]);
     assert!(!home.ok(&["project", "list"]).contains("check:"));
     // The setup of the worktrees (P-64).
@@ -568,6 +583,7 @@ fn work_checks_the_code_before_the_reviewer() {
         "api",
         &[kartaro_core::CheckItem { command: ("test -f fixed").to_string(), timeout_s: 60 }],
         kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
     )
     .unwrap();
     home.ok(&["add", "First", "-p", "api"]);

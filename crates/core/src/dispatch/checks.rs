@@ -62,6 +62,7 @@ fn run_check(svc: &Service, home: &Path, check: &PendingCheck) -> Result<Option<
         message: String::new(),
         check: Some(check.checks.clone()),
         check_mode: check.check_mode,
+        check_on_failure: check.check_on_failure,
         setup: svc.setup_for(&check.project)?,
         sandbox: svc.project_sandbox(&check.project)?,
         passed: None,

@@ -28,6 +28,8 @@ pub(crate) struct PendingCheck {
     pub checks: CheckList,
     /// The mode of the check list (P-c165).
     pub check_mode: CheckMode,
+    /// The option for a failed check command (P-c166).
+    pub check_on_failure: CheckOnFailure,
 }
 
 /// `true` when Kartaro runs the check of the card after the move to `review`: an author of the workflow
@@ -183,6 +185,7 @@ impl Service {
                 card,
                 checks: checks.clone(),
                 check_mode: project.check_mode,
+                check_on_failure: project.check_on_failure,
             });
         }
         Ok(found)

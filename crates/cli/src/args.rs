@@ -300,6 +300,9 @@ pub(super) enum ProjectCmd {
         /// The order of the commands: sequential or parallel. With no option, the project keeps its mode.
         #[arg(long, value_name = "MODE", value_parser = CheckMode::parse)]
         mode: Option<CheckMode>,
+        /// What to do after a failure: stop or run-all. With no option, the project keeps its value.
+        #[arg(long, value_name = "OPTION", value_parser = CheckOnFailure::parse)]
+        on_failure: Option<CheckOnFailure>,
     },
     /// Set the command that prepares each new worktree. An empty command removes it.
     Setup {
