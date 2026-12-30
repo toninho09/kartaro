@@ -37,7 +37,7 @@ fn open_task_states_reads_only_the_open_tasks() {
     assert_eq!(states.len(), 1);
     assert_eq!(states[0].reference, t.reference);
     assert_eq!(states[0].status, Status::Doing);
-    // An agent that moves a task to doing is its owner (P-15).
+    // An agent that moves a task to doing is its owner.
     assert_eq!(states[0].owner.as_deref(), Some("claude"));
     assert!(states[0].lease_at.is_some());
 
@@ -1253,7 +1253,7 @@ fn pause_project_is_human_only_and_records_event() {
     assert!(!s.project("api").unwrap().paused);
     assert!(s.set_paused(&Actor::Human, "nope", true).is_err());
 
-    // A paused project gives no task to next_task (P-14).
+    // A paused project gives no task to next_task.
     let api = s.project("api").unwrap();
     s.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
     s.set_paused(&Actor::Human, "api", true).unwrap();

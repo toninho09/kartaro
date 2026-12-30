@@ -11,7 +11,7 @@ use crate::model::{Status, now, parse_date, parse_priority, parse_reference};
 use crate::workflow::RunState;
 
 /// SQL for a plan `l` that holds the plans that wait for it: the human did not approve it yet, or one
-/// of its cards is not finished (P-85). A macro, because a `const` needs it in `concat!`.
+/// of its cards is not finished. A macro, because a `const` needs it in `concat!`.
 macro_rules! open_plan_sql {
     () => {
         "(l.state <> 'discarded' AND (l.state <> 'approved' OR EXISTS (SELECT 1 FROM tasks pc \
@@ -20,8 +20,8 @@ macro_rules! open_plan_sql {
 }
 pub(crate) use open_plan_sql;
 
-/// SQL that blocks a task while a task it waits on, one of its subtasks (P-30) or a plan that its plan
-/// waits for (P-85) is not finished.
+/// SQL that blocks a task while a task it waits on, one of its subtasks or a plan that its plan
+/// waits for is not finished.
 pub const WAITING_SQL: &str = concat!(
     "(EXISTS (SELECT 1 FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \
      WHERE d.task_id = t.id AND w.status NOT IN ('done', 'archived')) \
@@ -32,7 +32,7 @@ pub const WAITING_SQL: &str = concat!(
        AND c.reference = p.key || '#' || t.number))"
 );
 
-/// The word between two terms that makes one of them sufficient (P-54).
+/// The word between two terms that makes one of them sufficient.
 const OR: &str = "OR";
 
 /// The cost of the runs and "Run agent" of a card, in 1/10000 of a dollar. NULL: not known.
@@ -58,7 +58,7 @@ pub struct Order {
 
 /// A parsed filter: a SQL condition, its parameters and an optional order.
 #[derive(Debug, Default)]
-// decisions (P-07)
+// decisions
 pub struct Filter {
     pub sql: String,
     pub params: Vec<Value>,
@@ -186,7 +186,7 @@ fn member_group(group: &str) -> Option<Vec<String>> {
     names.collect::<Option<_>>().filter(|_| joined)
 }
 
-/// The members that the member groups of a query name, each one time. The menu "Member" marks them (G-189).
+/// The members that the member groups of a query name, each one time. The menu "Member" marks them.
 pub fn selected_members(query: &str) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for name in groups(query).iter().filter_map(|g| member_group(g)).flatten() {
@@ -197,7 +197,7 @@ pub fn selected_members(query: &str) -> Vec<String> {
     names
 }
 
-/// Adds the member to the selection of the query, or removes it (G-189).
+/// Adds the member to the selection of the query, or removes it.
 pub fn toggle_member(query: &str, name: &str) -> String {
     let mut names = selected_members(query);
     match names.iter().position(|n| n == name) {
@@ -207,7 +207,7 @@ pub fn toggle_member(query: &str, name: &str) -> String {
     with_members(query, &names)
 }
 
-/// Removes the member groups of the query (G-189).
+/// Removes the member groups of the query.
 pub fn clear_members(query: &str) -> String {
     with_members(query, &[])
 }
@@ -241,7 +241,7 @@ fn tokenize(query: &str) -> Vec<(String, bool, bool)> {
 
 /// Splits `a..b` into its two sides. An open side is `None`: `..3` gives `(None, Some("3"))`.
 /// `None` when `value` has no `..`.
-// decisions (P-18)
+// decisions
 fn split_range(value: &str) -> Option<(Option<&str>, Option<&str>)> {
     let (a, b) = value.split_once("..")?;
     Some(((!a.is_empty()).then_some(a), (!b.is_empty()).then_some(b)))
@@ -281,7 +281,7 @@ fn parse_age(v: &str) -> Option<i64> {
     number.parse::<u32>().ok().map(|n| i64::from(n) * secs)
 }
 
-/// The SQL of an age on `column` (P-54): `<7d` or `7d` is less than 7 days ago, `>7d` is more, and
+/// The SQL of an age on `column`: `<7d` or `7d` is less than 7 days ago, `>7d` is more, and
 /// `1d..7d` is between them. `None` when `value` has no age.
 fn age_sql(column: &str, value: &str, params: &mut Vec<Value>) -> Option<String> {
     let now = now();
@@ -343,7 +343,7 @@ fn has_cond(value: &str) -> Option<&'static str> {
     })
 }
 
-// decisions (P-23)
+// decisions
 fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, Error> {
     let qualifier = token.split_once(':').filter(|(key, value)| {
         !literal && !value.starts_with("//") && key.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
@@ -452,7 +452,7 @@ fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, E
             format!("t.owner = {p}")
         }
         "member" => {
-            // The cards of a member (P-140): assigned, with a run of the member or with its "Run agent". No
+            // The cards of a member: assigned, with a run of the member or with its "Run agent". No
             // state of a run and no project of the member counts, so archived members match too.
             let p = push(params, Value::Text(value.to_string()));
             format!(
@@ -462,7 +462,7 @@ fn term(token: &str, literal: bool, params: &mut Vec<Value>) -> Result<String, E
             )
         }
         "parent" => {
-            // The subtasks of one task (P-30), for example parent:api#3.
+            // The subtasks of one task, for example parent:api#3.
             let (key, num) = parse_reference(value).map_err(|_| bad("use parent:api#3"))?;
             let pn = push(params, Value::Integer(num));
             let pk = push(params, Value::Text(key.trim().to_lowercase()));

@@ -1,4 +1,4 @@
-//! The conflicts between the branches of the cards at work (P-59). It changes no branch and no folder.
+//! The conflicts between the branches of the cards at work. It changes no branch and no folder.
 //! Doc: docs/business-rules/workflow/runs.md
 
 use std::collections::{BTreeSet, HashMap};
@@ -68,7 +68,7 @@ impl Detector {
             // A card with no branch in git has no changes.
             let mut cards = Vec::new();
             for (task, card) in branches {
-                // The cards of a plan with one branch start there, not at the base of the project (P-152).
+                // The cards of a plan with one branch start there, not at the base of the project.
                 let plan = svc.shared_plan(task.id)?.map(|plan| worktree::branch(&plan));
                 let base = svc.card_base(task.id)?;
                 let base = if base.is_empty() { "HEAD" } else { &base };
@@ -79,7 +79,7 @@ impl Detector {
                 cards.push((task, card.branch, commit, saved, open));
             }
             for (i, a) in cards.iter().enumerate() {
-                // The cards of a plan with one agent have the same branch (P-73).
+                // The cards of a plan with one agent have the same branch.
                 for b in cards[i + 1..].iter().filter(|b| b.1 != a.1) {
                     let mut files = Vec::new();
                     if !a.3.is_disjoint(&b.3) {

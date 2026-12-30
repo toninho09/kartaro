@@ -1,4 +1,4 @@
-//! The rules of the workflow (P-32, P-33).
+//! The rules of the workflow.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
@@ -69,7 +69,7 @@ fn state(s: &Service, run: &Run) -> RunState {
     s.run(run.id).unwrap().state
 }
 
-/// Saves an ended conversation that the headless run can continue (P-c158).
+/// Saves an ended conversation that the headless run can continue.
 fn saved_session(s: &mut Service, run: &Run, dir: &Path) -> String {
     let owner = SessionOwner::Run(run.id);
     session::prepare(s, owner, "claude", "claude {prompt}", RunMode::Headless, dir, false, None).unwrap();
@@ -551,7 +551,7 @@ fn author_and_reviewer_work_in_rounds() {
     assert_eq!(review.rule, RuleKind::Review);
     let t = s.review_task(&reviewer, &r, Verdict::Changes, "src/a.rs:1 is wrong", None, &[]).unwrap();
     assert_eq!((t.status, t.owner), (Status::Todo, None));
-    // The slot is free when the process ends (P-51), and its exit code does not change the result.
+    // The slot is free when the process ends, and its exit code does not change the result.
     assert_eq!(state(&s, &review), RunState::Running);
     s.end_run(review.id, "exit 0").unwrap();
     assert_eq!(state(&s, &review), RunState::Done);
@@ -576,7 +576,7 @@ fn author_and_reviewer_work_in_rounds() {
 }
 
 /// The author is `claude`, the reviewer is `codex`, and the escalation agent `pi` comes after two rounds
-/// with `changes` (P-c142).
+/// with `changes`.
 #[test]
 fn the_changes_escalate_to_another_agent_after_some_rounds() {
     let rule = |agent: &str| Rule {
@@ -720,7 +720,7 @@ fn the_board_shows_the_approval_of_the_reviewer() {
     // No verdict: no approval.
     assert_eq!(approval(&s, task.id), None);
 
-    // The verdict counts at once, also while the run still runs (P-51), and after its end.
+    // The verdict counts at once, also while the run still runs, and after its end.
     s.review_task(&reviewer, &r, Verdict::Approve, "ok", None, &[]).unwrap();
     assert_eq!(approval(&s, task.id).as_deref(), Some("codex"));
     s.end_run(review.id, "exit 0").unwrap();
@@ -1052,7 +1052,7 @@ fn a_human_move_or_stop_cancels_the_run() {
     mv(&mut s, &Actor::Human, &r, Status::Backlog);
     s.settle_runs(|_| true).unwrap();
     assert_eq!(state(&s, &run), RunState::Cancelled);
-    // The slot is free after the end of the process (P-97).
+    // The slot is free after the end of the process.
     s.settle_runs(|_| false).unwrap();
     mv(&mut s, &Actor::Human, &r, Status::Todo);
     let run = claim(&mut s);
@@ -1098,7 +1098,7 @@ fn the_settings_are_checked() {
     let mut wf = all_on();
     wf.work.choice.effort = "very high".into();
     assert!(s.set_workflow(&Actor::Human, "api", wf).is_err());
-    // The escalation agent is off by default, with 2 rounds (P-c142).
+    // The escalation agent is off by default, with 2 rounds.
     let saved = s.workflow("api").unwrap();
     assert_eq!((saved.escalation.agent.as_str(), saved.escalation_rounds), ("", 2));
     assert!(serde_json::from_str::<Workflow>("{}").unwrap().escalation.agent.is_empty());
@@ -1201,7 +1201,7 @@ fn head(dir: &Path, reference: &str) -> String {
 }
 
 /// A project in worktrees, with `main` as base, one run at a time, and a plan with `items`. `shared`:
-/// the plan has many agents and shares one branch (P-152). `false`: one agent.
+/// the plan has many agents and shares one branch. `false`: one agent.
 fn plan_project(dir: &Path, repo: &Path, items: &[PlanItem], shared: bool) -> Service {
     plan_project_with(dir, repo, items, !shared, false)
 }
@@ -1281,7 +1281,7 @@ fn the_cards_of_a_plan_share_one_branch() {
     put(&repo, "kartaro/api-1", "kartaro/api-plan1");
     mv(&mut s, &Actor::Human, "api#1", Status::Done);
 
-    // The plan started, so its branch with its own commits is not old work (P-100). The second card
+    // The plan started, so its branch with its own commits is not old work. The second card
     // starts there, with the code of the first.
     let started = tick(&dir, &mut s);
     assert_eq!(started.len(), 1);
@@ -1293,7 +1293,7 @@ fn the_cards_of_a_plan_share_one_branch() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Kartaro runs the check later only for a card with its own branch (P-d20261229-2).
+/// Kartaro runs the check later only for a card with its own branch.
 #[test]
 fn a_card_that_shares_its_folder_or_branch_has_its_check_before_the_move() {
     for (concurrency, same_agent, later) in [
@@ -1327,7 +1327,7 @@ fn a_card_that_shares_its_folder_or_branch_has_its_check_before_the_move() {
     }
 }
 
-/// "Run agent" on a card of the plan counts as a start of the plan (P-149, P-152).
+/// "Run agent" on a card of the plan counts as a start of the plan.
 #[test]
 fn a_run_agent_start_counts_as_the_start_of_the_plan() {
     let dir = temp("plan-agent-start");
@@ -1461,7 +1461,7 @@ fn a_card_of_the_plan_waits_for_a_merge_into_the_plan_branch() {
     assert!(tick(&dir, &mut s).is_empty());
     assert_eq!(why(&s, "api#2").as_deref(), Some("merge kartaro/api-3 first"));
     git(&repo, &["merge", "-q", "kartaro/api-3"]);
-    // The base is not in the branch of the plan: the card waits for that merge (P-73).
+    // The base is not in the branch of the plan: the card waits for that merge.
     assert_eq!(why(&s, "api#2").as_deref(), Some("merge main into kartaro/api-plan1 first"));
     assert_eq!(next(&s), None);
     // The dispatcher merges the base into the plan branch, and the card starts.
@@ -1683,7 +1683,7 @@ fn the_cards_of_a_plan_wait_when_the_project_leaves_worktrees() {
 }
 
 /// With no base branch, no card waits on a merge. A card of a plan with its branch stays the next card
-/// (P-70, P-152).
+///.
 #[test]
 fn a_card_of_the_plan_stays_the_next_card_with_no_base_branch() {
     let dir = temp("plan-no-base");
@@ -1762,7 +1762,7 @@ fn the_cards_of_a_plan_are_compared_with_the_plan_branch() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// "Run agent" on a card uses the same worktree as the workflow (P-149).
+/// "Run agent" on a card uses the same worktree as the workflow.
 #[test]
 fn run_agent_works_in_the_worktree_of_the_card() {
     let dir = temp("run-agent-worktree");
@@ -1848,7 +1848,7 @@ fn dispatcher(dir: &Path, exe: &str, terminals: bool) -> dispatch::Dispatcher {
     dispatch::Dispatcher::new(dir.to_path_buf(), exe.into(), terminals, None)
 }
 
-/// `{moves}` says what the agent can do with the settings of the project (M-37).
+/// `{moves}` says what the agent can do with the settings of the project.
 #[test]
 fn the_moves_of_a_run_follow_the_settings() {
     let mut s = setup(Workflow { review_rounds: 1, max_runs: 9, ..all_on() });
@@ -1912,7 +1912,7 @@ fn the_moves_of_a_run_follow_the_settings() {
 }
 
 /// The moves of the reviewer name the check that passed on the latest code round, and only that check
-/// (P-c154).
+///.
 #[test]
 fn the_moves_of_the_reviewer_name_the_passed_check() {
     let mut s = setup(all_on());
@@ -1972,7 +1972,7 @@ fn the_moves_of_the_reviewer_name_the_passed_check() {
     assert!(!s.run_moves(&review).unwrap().contains(LINE), "{}", s.run_moves(&review).unwrap());
 }
 
-/// When the card has open steps, the moves of the author ask to mark them (P-c154).
+/// When the card has open steps, the moves of the author ask to mark them.
 #[test]
 fn the_moves_of_the_author_ask_for_the_open_steps() {
     let mut s = setup(all_on());
@@ -2188,7 +2188,7 @@ fn a_worktree_uses_the_branch_that_exists() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The base of the branch of a card comes from Kartaro (P-155).
+/// The base of the branch of a card comes from Kartaro.
 #[test]
 fn the_code_of_a_card_has_the_base_of_its_branch() {
     let dir = temp("code-base");
@@ -2501,7 +2501,7 @@ fn a_fresh_start_uses_the_present_model_and_effort_of_the_card() {
     assert!(!script().contains("--model"), "{}", script());
     s.end_run(run.id, "x").unwrap();
 
-    // The human selects another model and an effort on the card (P-151).
+    // The human selects another model and an effort on the card.
     let own = AgentChoice { model: "opus".into(), effort: "high".into(), ..AgentChoice::of("claude") };
     let up = TaskUpdate { agent: Some(Some(own.clone())), ..Default::default() };
     s.update_task(&Actor::Human, "api#1", up).unwrap();
@@ -2581,7 +2581,7 @@ fn a_fresh_start_uses_the_new_cli_of_the_card_its_mode_and_no_old_owner() {
     mv(&mut s, &agent("claude"), "api#1", Status::Doing);
     assert_eq!(s.task("api#1").unwrap().owner.as_deref(), Some("claude"));
     s.end_run(run.id, "x").unwrap();
-    // A usage limit for each CLI. "Start over" deletes only the limit of the new agent (P-56).
+    // A usage limit for each CLI. "Start over" deletes only the limit of the new agent.
     let conn = rusqlite::Connection::open(dir.join("kartaro.db")).unwrap();
     for agent in ["pi", "claude"] {
         conn.execute("INSERT INTO agent_limits (agent, until) VALUES (?1, ?2)", (agent, now() + 3600)).unwrap();
@@ -2716,7 +2716,7 @@ fn run_agent_keeps_the_conversation_of_the_task() {
     session::finish(&mut s, &stores, &first, None).unwrap();
     let open = s.task_detail("api#1").unwrap().conversation.unwrap();
     assert_eq!((open.id, open.owner, open.running), (first.id, owner, false));
-    // "Run agent" is a part of the use of the agents (P-52).
+    // "Run agent" is a part of the use of the agents.
     assert_eq!(s.agent_usage(None, 0).unwrap()[0].cards, 1);
     assert_eq!(s.card_costs().unwrap()[&task].sessions, 1);
 
@@ -2843,7 +2843,7 @@ fn nothing() -> String {
     platform::posix_program("true").display().to_string()
 }
 
-/// A project whose author is the CLI `claude`, and whose `changes` rule has the agent `pi` (P-61).
+/// A project whose author is the CLI `claude`, and whose `changes` rule has the agent `pi`.
 struct Kept {
     dir: PathBuf,
     s: Service,
@@ -2879,7 +2879,7 @@ impl Kept {
     }
 
     /// The review is by `claude`, and the escalation agent `agent` does the `changes` after `rounds`
-    /// requests (P-c142).
+    /// requests.
     fn escalate(mut self, agent: &str, rounds: i64) -> Self {
         let review = Rule { enabled: true, choice: AgentChoice::of("claude"), ..Default::default() };
         let wf = Workflow {
@@ -3035,7 +3035,7 @@ fn the_changes_get_a_new_conversation_when_the_old_one_does_not_fit() {
     let run = k.tick().unwrap();
     let talk = k.session(SessionOwner::Run(run.id));
     k.back();
-    // The terminal of the author is open (P-104).
+    // The terminal of the author is open.
     assert_eq!(k.blocked().as_deref(), Some("waits for the terminal of claude to close"));
     k.finish(&talk, 1);
     assert_eq!(k.blocked(), None);
@@ -3058,7 +3058,7 @@ fn the_changes_get_a_new_conversation_when_the_old_one_does_not_fit() {
         let _ = std::fs::remove_dir_all(&k.dir);
     };
 
-    // The CLI has no file of the conversation. The agent of `work` does the changes (P-63).
+    // The CLI has no file of the conversation. The agent of `work` does the changes.
     let (mut k, talk) = start("kept-lost");
     session::finish(&mut k.s, &k.stores, &talk, None).unwrap();
     k.back();
@@ -3081,7 +3081,7 @@ fn the_changes_get_a_new_conversation_when_the_old_one_does_not_fit() {
     k.s.link_repo("api", "path:/nowhere", Some(&other)).unwrap();
     new(&mut k, "claude");
 
-    // The command of the human selects a conversation itself. The open terminal still holds the folder (P-104).
+    // The command of the human selects a conversation itself. The open terminal still holds the folder.
     let (mut k, talk) = start("kept-command");
     k.back();
     k.config.agent_commands.get_mut("claude").unwrap().terminal = "/no/claude -c {prompt}".into();
@@ -3156,7 +3156,7 @@ fn an_error_of_a_project_does_not_stop_the_others() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The setup command prepares a worktree one time, before the agent (P-64).
+/// The setup command prepares a worktree one time, before the agent.
 #[cfg(unix)]
 #[test]
 fn the_setup_runs_before_the_agent_in_a_new_worktree() {
@@ -3226,7 +3226,7 @@ fn the_setup_runs_before_the_agent_in_a_new_worktree() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The approved cards show how good each agent and model is (P-66).
+/// The approved cards show how good each agent and model is.
 #[test]
 fn the_quality_of_an_agent_comes_from_its_approved_cards() {
     let dir = temp("quality");
@@ -3307,7 +3307,7 @@ fn spend_run(dir: &Path, run: i64, secs: Option<i64>, cost: Option<f64>) {
     .unwrap();
 }
 
-/// Each row of the quality has only the cost and the time of its own agent and model (P-d20261229).
+/// Each row of the quality has only the cost and the time of its own agent and model.
 #[test]
 fn the_quality_has_the_cost_of_each_agent_and_model() {
     let dir = temp("quality-cost");
@@ -3479,7 +3479,7 @@ fn the_next_card_skips_a_card_whose_dependency_has_no_merge() {
     let (folder, _) = worktree::ensure(&repo, &dir.join("trees"), &format!("api-{}", a.number), "main").unwrap();
     git(&folder, &["commit", "-q", "--allow-empty", "-m", "two"]);
     mv(&mut s, &Actor::Human, &a.reference, Status::Done);
-    // "Run agent" warns about it (P-150).
+    // "Run agent" warns about it.
     assert!(warning(&s).unwrap().ends_with("merge kartaro/api-1 first"));
     assert_eq!(dispatch::missing_code(&s, &c.reference).unwrap(), None);
 
@@ -3500,7 +3500,7 @@ fn the_next_card_skips_a_card_whose_dependency_has_no_merge() {
 #[test]
 fn the_next_card_checks_a_merge_with_the_default_base_branch() {
     // The empty base branch is the default and is valid: it is the `HEAD` of the repository. The
-    // check of the dependencies also runs with it (P-70).
+    // check of the dependencies also runs with it.
     let dir = temp("next-merge-head");
     let repo = dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -3654,7 +3654,7 @@ fn a_card_from_review_sends_changes() {
     assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Work));
     mv(&mut s, &Actor::Human, &r, Status::Todo);
 
-    // The reviewer asks changes: the card in `todo` sends `changes`, like `candidates` (P-71).
+    // The reviewer asks changes: the card in `todo` sends `changes`, like `candidates`.
     let author = agent("claude");
     let work = claim(&mut s);
     mv(&mut s, &author, &r, Status::Doing);
@@ -3710,7 +3710,7 @@ fn a_send_passes_the_limits_of_a_start_by_a_rule() {
     let a = add(&mut s, "a");
     let r = a.reference.clone();
     // One run of the card is over, and the card is over its budget: a start by a rule waits at
-    // the run limit (P-70). The author gave the card back, so the entry is new and it is a
+    // the run limit. The author gave the card back, so the entry is new and it is a
     // candidate again.
     let past = claim(&mut s);
     mv(&mut s, &agent("claude"), &r, Status::Doing);
@@ -3721,7 +3721,7 @@ fn a_send_passes_the_limits_of_a_start_by_a_rule() {
         s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).expect("the card is a candidate");
     assert_eq!(before.blocked.as_deref(), Some("run limit (1/1); move the card to start again"));
 
-    // The run limit and the budget of a start by a rule do not count for a send (P-70).
+    // The run limit and the budget of a start by a rule do not count for a send.
     s.send_to_agent(&Actor::Human, &r, RuleKind::Work, &config::Config::default()).unwrap();
     let c = s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).expect("the card is a candidate");
     assert_eq!(c.blocked, None);
@@ -3737,7 +3737,7 @@ fn a_send_passes_the_limits_of_a_start_by_a_rule() {
     assert_eq!(first(&s).unwrap().2.as_deref(), Some("waits for a free slot"));
     s.settle_runs(|_| false).unwrap();
 
-    // The usage limit of the CLI stops the run, and the send does not delete it (P-56).
+    // The usage limit of the CLI stops the run, and the send does not delete it.
     let key = match c.choice.agent.as_str() {
         "claude" | "codex" => c.choice.agent.clone(),
         _ => format!("{} {}", c.choice.agent, c.choice.model).trim_end().into(),
@@ -3770,7 +3770,7 @@ fn a_send_checks_the_actor_the_run_and_the_rule() {
     mv(&mut s, &Actor::Human, &r, Status::Review);
     assert!(s.send_to_agent(&Actor::Human, &r, RuleKind::Work, &cfg).is_err());
     assert_eq!(s.send_rule(&r).unwrap(), Some(RuleKind::Review));
-    // A run that waits for the human is also a run at work (P-71): no second run.
+    // A run that waits for the human is also a run at work: no second run.
     let b = add(&mut s, "b").reference;
     let wait = claim_ref(&mut s, &b);
     mv(&mut s, &Actor::Human, &b, Status::AwaitingHuman);
@@ -3900,7 +3900,7 @@ fn the_second_review_of_a_reviewer_reads_only_the_changes() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Approves a plan with one agent (P-72) and gives the references of its cards.
+/// Approves a plan with one agent and gives the references of its cards.
 fn one_agent_plan(s: &mut Service, titles: &[&str]) -> Vec<String> {
     let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("pi")).unwrap().id;
     let items: Vec<_> = titles.iter().map(|t| PlanItem { title: (*t).into(), ..Default::default() }).collect();
@@ -3960,7 +3960,7 @@ fn the_cards_of_a_plan_go_to_one_conversation() {
     mv(&mut k.s, &Actor::Human, &r[2], Status::Review);
     k.s.settle_runs(|_| false).unwrap();
 
-    // A send is always a new conversation (P-71), with the agent of the plan.
+    // A send is always a new conversation, with the agent of the plan.
     mv(&mut k.s, &Actor::Human, &r[3], Status::Doing);
     k.s.send_to_agent(&Actor::Human, &r[3], RuleKind::Work, &k.config).unwrap();
     let sent = k.tick().unwrap();

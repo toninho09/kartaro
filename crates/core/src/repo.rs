@@ -16,7 +16,7 @@ use crate::model::{
 use crate::platform;
 use crate::service::guess_mime;
 
-/// The limit of the patch of one code round: 2 MB (M-21).
+/// The limit of the patch of one code round: 2 MB.
 pub const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024;
 /// A file with more changed lines than this shows only its counts.
 pub const MAX_FILE_LINES: u32 = 5_000;
@@ -137,12 +137,12 @@ const DIFF: &[&str] = &[
     "--dst-prefix=b/",
 ];
 
-/// Reads the code of `spec` from the repository at `dir` (M-21).
+/// Reads the code of `spec` from the repository at `dir`.
 ///
 /// A list of commits gives only those commits, also on a branch with other work. A branch gives
 /// the commits after the merge base with `base`. A binary file, a file with more than
 /// [`MAX_FILE_LINES`] changed lines, a lock file and the files after [`MAX_PATCH_BYTES`] keep only
-/// their counts. An image file also gives a copy of its new version in `images` (M-22).
+/// their counts. An image file also gives a copy of its new version in `images`.
 pub fn snapshot(dir: &Path, spec: &CodeSpec) -> Result<CodeSnapshot, Error> {
     run(dir, &["rev-parse", "--git-dir"])
         .map_err(|_| Error::Invalid(format!("{} is not a git repository", dir.display())))?;
@@ -221,7 +221,7 @@ pub fn snapshot(dir: &Path, spec: &CodeSpec) -> Result<CodeSnapshot, Error> {
     };
     limit_size(&mut files, &sources);
 
-    // The images: a copy of the new version of each image file, in the limits (M-22). The first
+    // The images: a copy of the new version of each image file, in the limits. The first
     // revision that has the file wins: the end of the range or the last commit. A deleted image
     // gives the version before the range.
     let mut revs: Vec<String> = match &range {
@@ -298,7 +298,7 @@ fn shown_only(files: &[CodeFile], patch: &str) -> String {
     diff::chunks(patch).into_iter().filter(|(path, _)| shown(path)).map(|(_, text)| text).collect()
 }
 
-/// The changes of the round `snap` since the round with the range `last` (P-58, P-c153).
+/// The changes of the round `snap` since the round with the range `last`.
 ///
 /// After a rebase, git makes the last round again on the new base, so the changes of other cards
 /// do not show. A conflict gives a tree with conflict markers: the changes show how the author

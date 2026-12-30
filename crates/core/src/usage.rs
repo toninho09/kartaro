@@ -1,4 +1,4 @@
-//! The time, the tokens and the cost of the agents (P-40). The numbers come from the files of the
+//! The time, the tokens and the cost of the agents. The numbers come from the files of the
 //! CLIs, which Kartaro only reads. A file that Kartaro cannot read gives no numbers.
 //! Doc: docs/business-rules/workflow/chats.md
 
@@ -102,7 +102,7 @@ impl Spent {
         self.cost.map(|c| format!("${c:.2}{}", if self.with_cost < self.sessions { "+" } else { "" }))
     }
 
-    /// The part of the budget in use when it is used up (P-55), for example `$5.10/$5.00`. 0 = no limit.
+    /// The part of the budget in use when it is used up, for example `$5.10/$5.00`. 0 = no limit.
     pub(crate) fn over(&self, cents: i64, tokens: i64) -> Option<String> {
         let cost = self.cost.unwrap_or(0.);
         let used = self.input + self.output;
@@ -130,7 +130,7 @@ pub struct AgentUsage {
     pub spent: Spent,
 }
 
-/// How good the work of one agent with one model is, and its cost (P-66, P-d20261229). Only the cards that
+/// How good the work of one agent with one model is, and its cost. Only the cards that
 /// the human or an agent moved from `review` to `done` count.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct AgentQuality {
@@ -194,7 +194,7 @@ impl AgentQuality {
     }
 }
 
-/// What started a conversation (P-52).
+/// What started a conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CostKind {
     Workflow,
@@ -202,7 +202,7 @@ pub enum CostKind {
     /// "Run agent".
     Task,
     Schedule,
-    /// A conversation of a project with no card (P-89).
+    /// A conversation of a project with no card.
     Chat,
 }
 
@@ -248,7 +248,7 @@ pub struct CardCost {
     pub spent: Spent,
 }
 
-/// The use of all the agents of a project (P-52).
+/// The use of all the agents of a project.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ProjectCosts {
     pub total: Spent,
@@ -266,10 +266,10 @@ pub struct ProjectCosts {
 /// The number of cards in `ProjectCosts::cards`.
 pub const TOP_CARDS: usize = 10;
 
-/// The minimum number of cards with data that gives an estimate (P-c146).
+/// The minimum number of cards with data that gives an estimate.
 pub const MIN_ESTIMATE_CARDS: usize = 5;
 
-/// The estimate of the cost and the tokens of a draft plan (P-c146).
+/// The estimate of the cost and the tokens of a draft plan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub struct DraftEstimate {
     /// US dollars. `None`: fewer than 5 cards have cost data.

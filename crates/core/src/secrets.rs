@@ -1,4 +1,4 @@
-//! The secrets of the integrations in `secrets.toml` of the data folder (P-116). Only the user can read
+//! The secrets of the integrations in `secrets.toml` of the data folder. Only the user can read
 //! the file. No error and no `Debug` text has a value of the file.
 //! Doc: docs/architecture/config.md
 

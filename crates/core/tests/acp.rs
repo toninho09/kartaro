@@ -1,4 +1,4 @@
-//! The ACP conversations (P-80), with a small agent in a shell script.
+//! The ACP conversations, with a small agent in a shell script.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 

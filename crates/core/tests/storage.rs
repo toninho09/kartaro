@@ -1,4 +1,4 @@
-//! The cleanup of old content (P-53) and the wait for a change (A-24).
+//! The cleanup of old content and the wait for a change (A-24).
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
@@ -85,7 +85,7 @@ fn deletes_only_old_archived_cards() {
         now() - 100 * 86_400,
         home.0.display()
     ));
-    // The plan 2 waits for the plan 1, so the cleanup keeps the card of the plan 1 (P-85).
+    // The plan 2 waits for the plan 1, so the cleanup keeps the card of the plan 1.
     let planned = card(&mut svc, "planned", None, Status::Archived);
     home.sql(
         "INSERT INTO plans (id, project_id, goal, agent, state, created_at, updated_at)
@@ -123,7 +123,7 @@ fn deletes_free_files_and_the_files_of_ended_agents() {
     let free = home.old_file("files/free.png");
     let ended = [home.old_file("runs/run-1.log"), home.old_file("runs/run-1.sh"), home.old_file("runs/session-3.pid")];
     let waiting = home.old_file("runs/run-7.log");
-    // The human deletes the conversations of a project (P-89).
+    // The human deletes the conversations of a project.
     home.sql(
         "INSERT INTO agent_sessions (id, project_id, kind, agent, session, folder, closed, created_at, started_at, ended_at, acp)
          SELECT 5, id, 'chat', 'claude', 'a', '', 0, 0, 0, 1, 1 FROM projects;

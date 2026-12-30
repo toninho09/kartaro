@@ -139,7 +139,7 @@ fn an_empty_choice_gets_the_defaults() {
         (choice("", "", "", ""), Headless, choice("opencode", "build", "m", "high")),
         // The terminal of OpenCode takes no effort.
         (choice("", "", "", ""), Kartaro, choice("opencode", "build", "m", "")),
-        // The default effort is for the default model (P-148).
+        // The default effort is for the default model.
         (choice("", "", "x", ""), Headless, choice("opencode", "", "x", "")),
         (choice("", "", "m", ""), Headless, choice("opencode", "", "m", "high")),
         (choice("", "review", "", ""), Headless, choice("opencode", "review", "", "")),
