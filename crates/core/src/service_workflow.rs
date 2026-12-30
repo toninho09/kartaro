@@ -1812,6 +1812,21 @@ impl Service {
                 lines.push(format!("- All {count} reviewers must approve. Your approve is 1 of {count}.{after}"));
             }
             lines.push(run_number_line(run.id));
+            // The check that passed on the latest code round (P-c154). The reviewer does not run it again.
+            let secs: Option<u32> = self.conn.query_row(
+                "SELECT (SELECT check_secs FROM code_rounds WHERE task_id = ?1 ORDER BY round DESC LIMIT 1)",
+                [run.task_id],
+                |r| r.get(0),
+            )?;
+            if !project.check_command.is_empty()
+                && let Some(secs) = secs
+            {
+                lines.push(format!(
+                    "- The check `{}` passed on the latest code round ({secs} s). Do not run that command again. \
+                     Run only a specific test that helps you to confirm a defect.",
+                    project.check_command
+                ));
+            }
             lines.push("- Only review_task moves the card. Do not change its status with update_task.".into());
             lines.push(if changes_return(&self.conn, &wf, &runs, run.task_id, (run.entry, run.round))? {
                 let wait = if parallel && count > 1 { " after the other reviewers at work end" } else { "" };
@@ -1844,8 +1859,8 @@ impl Service {
                 )
             };
         }
-        let choice = load_task(&self.conn, run.task_id)?.reviewers;
-        let agent = round_of(&self.conn, &wf, project.id, choice.as_ref())?.on;
+        let task = load_task(&self.conn, run.task_id)?;
+        let agent = round_of(&self.conn, &wf, project.id, task.reviewers.as_ref())?.on;
         review += if agent { " Then an agent reviews the code." } else { " Then the human reviews the code." };
         lines.push(review);
         lines.push(if project.agents_can_finish {
@@ -1855,6 +1870,14 @@ impl Service {
         });
         lines.push("- todo and backlog: they stop your work. Do not use them.".into());
         lines.push("- awaiting_human: only ask_human sets it.".into());
+        // The open steps are only text: the move to `review` does not need them (P-c154).
+        let open = task.steps.iter().filter(|step| !step.done).count();
+        if open > 0 {
+            lines.push(format!(
+                "- This card has {open} open steps. Mark each step as done with `update_task` when you finish \
+                 it, and before the move to `review`. `steps` replaces the full list: send all the steps."
+            ));
+        }
         Ok(lines.join("\n"))
     }
 

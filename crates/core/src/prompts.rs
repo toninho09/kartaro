@@ -140,8 +140,10 @@ impl PromptKind {
                      review of a plan, the latest code round is the whole plan branch against its base, and \
                      the moves give the goal and the decisions of the plan. Check that the code does all that \
                      the task asks and nothing else, has no bugs, has tests, follows the rules of the \
-                     repository, and solves each point of the reviews before. Run the tests if you can, but do \
-                     not change files. Report only problems that you confirmed in the code. Then call \
+                     repository, and solves each point of the reviews before. Read the whole change and send all \
+                     the defects in the same review, not only the first. Run the tests if you can, but do not change \
+                     files. When the moves say that the check passed, do not run that command again. Report only \
+                     problems that you confirmed in the code. Then call \
                      review_task with the id {ref}: use changes only when something must change before the \
                      merge, else approve. ",
                     review_points!(),
@@ -212,6 +214,15 @@ fn review_prompt_names_review_task_and_the_moves() {
     let text = PromptKind::Review.builtin();
     assert!(text.contains("review_task"), "the review prompt names review_task");
     assert!(text.contains("{moves}"), "the review prompt says what each verdict does");
+}
+
+/// The reviewer reads all the change and sends all the defects at one time; it does not run the check that
+/// the moves say that passed (P-c154).
+#[test]
+fn review_prompt_reads_the_whole_change_and_does_not_repeat_the_check() {
+    let text = PromptKind::Review.builtin();
+    assert!(text.contains("Read the whole change and send all the defects in the same review, not only the first"));
+    assert!(text.contains("When the moves say that the check passed, do not run that command again"));
 }
 
 /// Agents called get_task with `task` in place of `id` (M-35, M-37).
