@@ -45,13 +45,17 @@ Index: [agents.md](../agents.md).
   Only a card in Backlog or Todo shows the cards and plans that it waits for.
   A click opens the card.
   The page opens after "Create cards" too.
+  The goal shows at most 2 lines (G-d20261229).
+  "Show details" opens the full goal and the decisions for all the cards, in an area with its own scroll.
+  The details are closed each time a plan opens.
+  The row below the goal has the badges, the branch and the buttons.
   A plan with one agent has the badge "Same agent".
-  The top row has "Archive" or "Unarchive", as in the list.
+  The row has "Archive" or "Unarchive", as in the list.
   After an archive, the list shows.
   An archived plan keeps "Merge" when its branch can merge.
   It gets no new card: "Ask the agent to fix" shows the error `plan <n> is archived`.
   An archived plan has the badge "Archived" in place of "Finished", also when you open it from the tab "Costs".
-  A plan with a shared branch (P-149, P-152) shows its branch in the top row.
+  A plan with a shared branch (P-149, P-152) shows its branch in this row.
   A card of this plan in Review with a branch goes to the merge queue when you approve it.
   It uses the plan branch as the target and a merge commit (P-149, P-152).
   The merge and pull request dialogs do not open for this card.

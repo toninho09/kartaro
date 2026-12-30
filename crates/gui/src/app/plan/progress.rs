@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, div};
+use gpui::{AnyElement, Context, FontWeight, div, relative};
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
 use kartaro_core::plan_graph::PlanGraph;
@@ -192,11 +192,12 @@ impl KartaroApp {
             }
             section.into_any_element()
         });
-        let top_max = if self.plan_changes.contains_key(&p.plan.id) { px(720.) } else { px(260.) };
+        let details = self.plans_view.is_some_and(|v| v.details);
         let top = v_flex()
             .id("plan-progress-top")
             .flex_none()
-            .max_h(top_max)
+            // In a low window, a proposal and the open details can need more than the page.
+            .max_h(relative(0.8))
             .overflow_y_scroll()
             .gap_2()
             .px_4()
@@ -216,7 +217,12 @@ impl KartaroApp {
                             .on_click(cx.listener(|this, _, _, cx| this.show_plans(None, cx))),
                     )
                     .child(plan_number(p.plan.id, cx))
-                    .child(div().flex_1().min_w_0().text_sm().child(p.plan.goal.clone()))
+                    .child(div().flex_1().min_w_0().text_sm().line_clamp(2).text_ellipsis().child(p.plan.goal.clone())),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
                     .when(p.plan.archived, |d| d.child(badge("Archived", muted, cx)))
                     .when(!p.plan.archived && p.finished(), |d| {
                         d.child(badge("Finished", theme::hex(theme::GREEN), cx))
@@ -290,7 +296,7 @@ impl KartaroApp {
                 )
             })
             .children(review)
-            .child(progress_bar(p, cx))
+            .child(div().flex_none().child(progress_bar(p, cx)))
             .child(
                 h_flex()
                     .gap_4()
@@ -302,11 +308,40 @@ impl KartaroApp {
             )
             .children(self.render_plan_change(p, cx))
             .child(budget)
-            .when(!summary.is_empty(), |d| {
-                d.child(section_label("Decisions for all the cards", cx)).child(
-                    div().text_sm().child(
-                        crate::app::detail::markdown(("plan-summary", p.plan.id as u64), summary).selectable(true),
-                    ),
+            .child(
+                h_flex().child(
+                    Button::new("plan-details")
+                        .label(if details { "Hide details" } else { "Show details" })
+                        .icon(if details { IconName::ChevronDown } else { IconName::ChevronRight })
+                        .ghost()
+                        .xsmall()
+                        .tooltip("The full goal and the decisions for all the cards")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(view) = &mut this.plans_view {
+                                view.details = !view.details;
+                            }
+                            cx.notify();
+                        })),
+                ),
+            )
+            .when(details, |d| {
+                d.child(
+                    v_flex()
+                        .id("plan-progress-details")
+                        .flex_none()
+                        .max_h(px(260.))
+                        .overflow_y_scroll()
+                        .gap_2()
+                        .child(section_label("Goal", cx))
+                        .child(div().text_sm().child(p.plan.goal.clone()))
+                        .when(!summary.is_empty(), |d| {
+                            d.child(section_label("Decisions for all the cards", cx)).child(
+                                div().text_sm().child(
+                                    crate::app::detail::markdown(("plan-summary", p.plan.id as u64), summary)
+                                        .selectable(true),
+                                ),
+                            )
+                        }),
                 )
             });
         let needs: Vec<(&Task, &str)> =

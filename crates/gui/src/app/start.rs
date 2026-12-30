@@ -759,8 +759,12 @@ impl KartaroApp {
                     }
                 }
                 "plan-progress" | "plan-timeline" | "plan-graph" => {
+                    // A plan with a proposal has its own target, `plan-change`.
                     let in_progress = |p: &kartaro_core::PlanProgress| {
-                        p.plan.state == kartaro_core::PlanState::Approved && !p.plan.archived && !p.finished()
+                        p.plan.state == kartaro_core::PlanState::Approved
+                            && !p.plan.archived
+                            && !p.finished()
+                            && !this.plan_changes.contains_key(&p.plan.id)
                     };
                     if let Some(plan) = this.project_plans.iter().find(|p| in_progress(p)) {
                         this.show_plans(Some(plan.plan.id), cx);

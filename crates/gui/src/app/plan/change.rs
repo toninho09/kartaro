@@ -192,8 +192,16 @@ impl KartaroApp {
             .border_1()
             .border_color(border)
             .child(div().text_xs().text_color(theme::question_color()).child(author))
-            .child(div().text_sm().child(change.reason.clone()))
-            .children(diff)
+            .child(
+                v_flex()
+                    .id(("plan-change-diff", id as u64))
+                    .flex_none()
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .gap_2()
+                    .child(div().text_sm().child(change.reason.clone()))
+                    .children(diff),
+            )
             .child(
                 h_flex()
                     .gap_2()
@@ -234,7 +242,14 @@ impl KartaroApp {
                             .gap_0p5()
                             .flex_1()
                             .child(div().text_sm().child("The agent prepares the change to this plan."))
-                            .child(div().text_xs().text_color(muted).child(request.text.clone())),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .child(request.text.clone()),
+                            ),
                     )
                     .into_any_element()
             }
@@ -286,6 +301,8 @@ impl KartaroApp {
                         div()
                             .text_xs()
                             .text_color(muted)
+                            .line_clamp(2)
+                            .text_ellipsis()
                             .child(format!("You refused the last proposal: {comment}"))
                             .into_any_element(),
                     );

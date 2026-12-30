@@ -186,6 +186,15 @@ def insert_plan(project, goal, items, agent, state, created, updated, *, summary
 PLAN_A = insert_plan(P, PLAN_A_GOAL, PLAN_A_ITEMS, "claude", "approved", ago(days=2, hours=3), ago(days=2, hours=3), summary=PLAN_A_SUMMARY, revision=2)
 PLAN_B = insert_plan(P, PLAN_B_GOAL, PLAN_B_ITEMS, "codex", "ready", ago(hours=5), ago(hours=4, minutes=50), revision=2, edits=PLAN_B_EDITS, previous=PLAN_B_PREVIOUS)
 PLAN_C = insert_plan(P, PLAN_C_GOAL, PLAN_C_ITEMS, "claude", "approved", ago(days=12), ago(days=12), summary="- The limit is per API key, not per IP.\n- Free keys: 60 requests a minute. Paid keys: 600.")
+# The plan with the change proposal. Its ID is before the ID of plan D: `plan-change` opens the first proposal and
+# `plan-change-error` the last one.
+PLAN_F_ITEMS = [
+    item("Show the tip button", tags=["payments"]),
+    item("Charge the tip with the intent", [1], ["payments"]),
+    item("Show the tips in the monthly report", [2], ["payments"]),
+]
+PLAN_F = insert_plan(P, "Add tips to the checkout page", PLAN_F_ITEMS, "claude", "approved", ago(days=1), ago(hours=2),
+                     summary="- The tip joins the intent total.")
 PLAN_D = insert_plan(project_id("web"), PLAN_D_GOAL, PLAN_D_ITEMS, "pi", "approved", ago(days=5), ago(days=5))
 PLAN_E = insert_plan(project_id("api"), PLAN_E_GOAL, PLAN_E_ITEMS, "pi", "ready", ago(hours=1, minutes=20), ago(hours=1, minutes=10), summary="- Subscriptions use the `graphql-transport-ws` protocol only.\n- A subscription ends after 1 hour. The client connects again.")
 
@@ -279,27 +288,27 @@ for i, it in enumerate(PLAN_D_ITEMS, 1):
          status_at=ago(days=4, hours=3 * i) if status == "done" else None)
 
 # The change proposals of the approved plans (P-c150). One waits in checkout; the one in web changes a done card.
-checkout8 = PLAN_A_ITEMS[7]
-checkout12 = PLAN_A_ITEMS[11]
-before_a = {
-    "checkout#8": change_card(checkout8["title"], ["checkout#3"], checkout8["tags"], checkout8["priority"], checkout8["steps"], checkout8["description"]),
-    "checkout#12": change_card(checkout12["title"], ["checkout#10", "checkout#11"], checkout12["tags"], checkout12["priority"], checkout12["steps"], checkout12["description"]),
+F = {i: card(P, 32 + i, it["title"], "backlog", tags=it["tags"], plan=(PLAN_F, i), created=ago(days=1)) for i, it in enumerate(PLAN_F_ITEMS, 1)}
+cur.executemany("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", [(F[2], F[1]), (F[3], F[2])])
+before_f = {
+    "checkout#34": change_card(PLAN_F_ITEMS[1]["title"], ["checkout#33"], ["payments"]),
+    "checkout#35": change_card(PLAN_F_ITEMS[2]["title"], ["checkout#34"], ["payments"]),
 }
-ops_a = [
-    {"op": "create", "card": change_card("Reconcile the refunds at midnight", ["checkout#7"], ["payments"], None,
-                                          ["Match each refund with its intent", "Report the differences"],
-                                          "The nightly job compares each refund with its intent and reports the differences.")},
-    {"op": "change", "reference": "checkout#8", "card": change_card("Delete expired intents in the nightly job", ["checkout#3"], ["payments", "infra"], 1,
-                                                                      ["Write the query", "Run it once at night", "Log the deleted intents"],
-                                                                      "The job deletes the intents with status `requires_payment_method` after 24 hours.")},
-    {"op": "remove", "reference": "checkout#12"},
+ops_f = [
+    {"op": "create", "card": change_card("Refund the tip with the payment", ["checkout#34"], ["payments"], None,
+                                          ["Add the tip to the refund total", "Test a partial refund"],
+                                          "A full refund includes the tip. A partial refund keeps it.")},
+    {"op": "change", "reference": "checkout#34", "card": change_card("Charge the tip in the same intent", ["checkout#33"], ["payments"], 1,
+                                                                       ["Add the tip to the total", "Store the tip in its own column"],
+                                                                       "The customer sees one charge on the bank statement.")},
+    {"op": "remove", "reference": "checkout#35"},
 ]
 cur.execute("INSERT INTO plan_changes (plan_id, revision, author, source_id, source, reason, operations, before, state, comment) "
             "VALUES (?, 1, 'claude-code', NULL, NULL, ?, ?, ?, 'pending', '')",
-            (PLAN_A, "The refund needs its own nightly reconciliation, and the rollout card leaves this plan.",
-             json.dumps(ops_a), json.dumps(before_a)))
-cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'checkout#8', 0), (?, ?, 'checkout#12', 0)",
-            (PLAN_A, T[8], PLAN_A, T[12]))
+            (PLAN_F, "A refund must include the tip, and the monthly report leaves this plan.",
+             json.dumps(ops_f), json.dumps(before_f)))
+cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'checkout#34', 0), (?, ?, 'checkout#35', 0)",
+            (PLAN_F, F[2], PLAN_F, F[3]))
 # A request in progress in plan C.
 cur.execute("INSERT INTO plan_change_requests (plan_id, text, refusal, state, error, claimed_at) VALUES (?, ?, '', 'running', '', ?)",
             (PLAN_C, "The settlement report needs a card for the monthly close.", ago(minutes=3)))
@@ -315,16 +324,6 @@ cur.execute("INSERT INTO plan_changes (plan_id, revision, author, source_id, sou
             (PLAN_D, "The customers also need the wishlist at the checkout.", json.dumps(ops_d), json.dumps(before_d)))
 cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'web#6', 0)",
             (PLAN_D, web6_id))
-# A clean approved plan, without a proposal or a request, for the request dialog capture (P-c150).
-PLAN_F = insert_plan(P, "Add tips to the checkout page",
-                     [item("Show the tip button", tags=["payments"]),
-                      item("Charge the tip with the intent", [1], ["payments"])],
-                     "claude", "approved", ago(days=1), ago(hours=2),
-                     summary="- The tip joins the intent total.")
-f1 = card(P, 33, "Show the tip button", "backlog", tags=["payments"], plan=(PLAN_F, 1))
-f2 = card(P, 34, "Charge the tip with the intent", "backlog", tags=["payments"], plan=(PLAN_F, 2))
-cur.execute("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", (f2, f1))
-
 # The cards that are not from a plan.
 T[13] = card(P, 13, "Fix the race in the cart merge", "review", owner="claude-code", created_by="support", priority=1, tags=["cart", "bug"],
              description="Two tabs that add the same item at the same time make a cart with the item two times.\n\nThe support team sees it on `cart.merge` of the web client.", status_at=ago(minutes=41))

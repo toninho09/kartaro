@@ -37,6 +37,8 @@ pub(in crate::app) struct PlansView {
     pub open: Option<i64>,
     /// The view of the progress page.
     pub mode: PlansMode,
+    /// The progress page shows the full goal and the decisions.
+    pub details: bool,
 }
 
 impl KartaroApp {
@@ -56,7 +58,7 @@ impl KartaroApp {
         self.leave_schedules();
         self.leave_costs();
         self.leave_chats();
-        self.plans_view = Some(PlansView { project, open, mode: PlansMode::Stages });
+        self.plans_view = Some(PlansView { project, open, mode: PlansMode::Stages, details: false });
         self.load_plan_timelines();
         self.plan_zoom.go_to_end();
         self.plan_zoom.unhover();

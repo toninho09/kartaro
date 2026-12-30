@@ -90,6 +90,7 @@ The plan is in the count of "Waiting for me" until you create the cards or disca
   If the agent stops without a proposal, the section shows the error and "Try again" sends the same request.
   A pending proposal shows its author and reason, then the new cards, the removed cards and the changed cards.
   A changed card shows its reference and title, then a difference with only the changed lines.
+  A long proposal scrolls above its two buttons, which stay in view (G-d20261229).
   "Approve all changes" and "Refuse…" open dialogs for a comment.
   The approval starts with the text "Approved.".
   If the approval does not pass, for example when a card already started, the section keeps the card reference and the reason from Service.

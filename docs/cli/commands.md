@@ -56,7 +56,7 @@ Index: [cli.md](../cli.md).
 - `plan-page` (the draft that is `ready`).
 - `plan-page-graph` (its graph "Graph").
 - `plan-approval` (the budget dialog before approval).
-- `plan-progress` (the first plan `approved` that is not finished).
+- `plan-progress` (the first plan `approved` that is not finished and has no change proposal).
 - `plan-timeline` (the chart "Timeline" of that plan).
 - `plan-graph` (the graph "Graph" of that plan).
 - `plan-change` (the change proposal of an approved plan with one).
