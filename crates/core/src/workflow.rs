@@ -712,6 +712,9 @@ pub struct Run {
     pub sandbox: bool,
     /// The escalation agent did the run (P-c142).
     pub escalation: bool,
+    /// The run used its one automatic retry (P-c158).
+    #[serde(skip)]
+    pub retried: bool,
 }
 
 /// The seconds from the end of a run to the close of its terminal (G-140). The agent can still
@@ -898,6 +901,7 @@ mod tests {
             can_continue: false,
             escalation: false,
             sandbox: false,
+            retried: false,
         };
         let done = run(RunState::Done, Some(100));
         assert!(!done.terminal_finished(100 + TERMINAL_GRACE_S - 1));

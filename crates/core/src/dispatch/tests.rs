@@ -60,6 +60,7 @@ fn a_run_waits_for_the_usage_limit_of_its_agent() {
     let waiting = svc.run(run.id).unwrap();
     assert_eq!((waiting.state, waiting.resume_at), (RunState::Queued, Some(until)));
     assert!(waiting.reason.starts_with("claude: usage limit until "), "{}", waiting.reason);
+    assert!(!waiting.retried, "a usage limit does not spend the automatic retry (P-c158)");
     // The shared folder can have changes, so the slot is not free.
     assert_eq!(reasons(&svc), [waiting.reason.as_str(), "waits for a free slot", "waits for a free slot"]);
     // With more slots, the cards of the same agent wait too. The other agent starts.

@@ -118,6 +118,32 @@ impl Bench {
         self.tick();
         dispatch::exec_merges(&mut self.s, &self.dir, "api").unwrap();
     }
+
+    /// All rules are headless and use claude.
+    fn headless_claude(&mut self) {
+        let mut wf = self.s.workflow("api").unwrap();
+        for kind in RuleKind::ALL {
+            let rule = wf.rule_mut(kind);
+            rule.choice = AgentChoice::of("claude");
+            rule.mode = Some(RunMode::Headless);
+        }
+        self.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    }
+
+    /// Saves an ended conversation that the headless run can continue.
+    fn conversation(&mut self, run: &Run) -> String {
+        let folder = self.dir.join("sessions");
+        std::fs::create_dir_all(folder.join("projects/-api")).unwrap();
+        let owner = SessionOwner::Run(run.id);
+        session::prepare(&mut self.s, owner, "claude", "claude {prompt}", RunMode::Headless, &folder, false, None)
+            .unwrap();
+        let open = self.s.last_session(owner).unwrap().unwrap();
+        std::fs::write(folder.join(format!("projects/-api/{}.jsonl", open.session)), "").unwrap();
+        let mut stores = session::Stores::from_env();
+        stores.claude = folder.join("projects");
+        session::finish(&mut self.s, &stores, &open, None).unwrap();
+        open.session
+    }
 }
 
 #[test]
@@ -174,6 +200,73 @@ fn an_approval_merges_the_card() {
     assert_eq!(done.actor_name, "codex");
     let digest = b.s.digest(now() - 60, now() + 60).unwrap();
     assert_eq!(digest.finished.len(), 1);
+}
+
+#[test]
+fn a_failed_headless_reviewer_retries_in_its_conversation_and_gives_one_verdict() {
+    let mut b = Bench::new("retry-review", Autonomy::Automatic);
+    b.headless_claude();
+    let r = b.card("a");
+    b.work(&r, "f", "x\n");
+    let c = b.s.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()).unwrap();
+    assert_eq!(c.rule, RuleKind::Review);
+    let failed = b.s.claim_run(&c, &config()).unwrap().unwrap();
+    assert!(b.s.begin_run(failed.id).unwrap());
+    let session = b.conversation(&failed);
+    b.s.end_run(failed.id, "the agent ended (exit 3) and did not finish the card").unwrap();
+    let queued = b.s.run(failed.id).unwrap();
+    assert_eq!(
+        (queued.state, queued.reason.as_str(), queued.can_continue),
+        (RunState::Queued, "the agent stopped; one automatic retry", true)
+    );
+    let c = b.s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).unwrap();
+    assert_eq!((c.resume, c.blocked.as_deref()), (Some(failed.id), None));
+    let again = b.s.claim_run(&c, &config()).unwrap().unwrap();
+    assert_eq!((again.id, again.reviewer, again.rule), (failed.id, 0, RuleKind::Review));
+    assert!(b.s.begin_run(again.id).unwrap());
+    assert_eq!(b.s.last_session(SessionOwner::Run(again.id)).unwrap().unwrap().session, session);
+    b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Approve, "text", None, &[]).unwrap();
+    b.s.end_run(again.id, "exit 0").unwrap();
+    assert_eq!(b.s.run(again.id).unwrap().state, RunState::Done);
+    assert_eq!(
+        b.s.runs(b.s.task(&r).unwrap().id).unwrap().iter().filter(|r| r.verdict == Some(Verdict::Approve)).count(),
+        1
+    );
+    b.merge();
+    assert_eq!(b.status(&r), Status::Done);
+}
+
+#[test]
+fn a_budget_blocks_the_automatic_retry_of_a_headless_run() {
+    let mut b = Bench::new("retry-budget", Autonomy::Automatic);
+    b.headless_claude();
+    let r = b.card("a");
+    let c = b.s.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()).unwrap();
+    let run = b.s.claim_run(&c, &config()).unwrap().unwrap();
+    assert!(b.s.begin_run(run.id).unwrap());
+    b.conversation(&run);
+    let conn = rusqlite::Connection::open(b.dir.join("kartaro.db")).unwrap();
+    conn.execute("UPDATE agent_sessions SET cost = 5.10 WHERE run_id = ?1", [run.id]).unwrap();
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.card_cost_cents = 500;
+    b.s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    b.s.end_run(run.id, "the agent ended (exit 3) and did not finish the card").unwrap();
+    assert_eq!(b.s.run(run.id).unwrap().state, RunState::Queued);
+    let blocked =
+        |b: &Bench| b.s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).unwrap().blocked;
+    assert_eq!(blocked(&b).as_deref(), Some("card budget ($5.10/$5.00); move the card to start again"));
+    b.tick();
+    assert_eq!(b.s.run(run.id).unwrap().state, RunState::Queued);
+    assert_eq!(b.s.runs(b.s.task(&r).unwrap().id).unwrap().len(), 1);
+
+    wf.card_cost_cents = 0;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    assert_eq!(blocked(&b), None);
+    assert_eq!(b.s.run_candidates("api").unwrap()[0].resume, Some(run.id));
+    b.tick();
+    let started = b.s.run(run.id).unwrap();
+    assert_eq!((started.id, started.state), (run.id, RunState::Starting));
+    assert_eq!(b.s.runs(b.s.task(&r).unwrap().id).unwrap().len(), 1);
 }
 
 #[test]
