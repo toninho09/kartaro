@@ -1,4 +1,4 @@
-//! The merge dialog of a card in review () and of a plan with one agent.
+//! The merge dialog of a card in review and of a plan with one agent.
 //! Doc: docs/gui/task-dialog/other.md
 
 use std::path::PathBuf;

@@ -544,7 +544,7 @@ impl KartaroApp {
             app.scope = app.projects_by_key(key, cx);
         }
         let projects = app.svc.list_projects().or_log("read.list_projects");
-        // The last project opens. `--project` and `--open` win over it ().
+        // The last project opens. `--project` and `--open` win over it.
         if opts.project.is_none()
             && opts.open.is_none()
             && let Some(id) =

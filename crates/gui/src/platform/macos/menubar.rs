@@ -41,7 +41,7 @@ pub struct WaitingCard {
 /// the user, and the format of the counters.
 type Shown = (Vec<WaitingCard>, Vec<(Status, usize)>, Vec<(u64, String)>, Look);
 
-/// How the item and the Dock show the counts ().
+/// How the item and the Dock show the counts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Look {
     pub format: MenuBarFormat,

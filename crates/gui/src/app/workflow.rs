@@ -1,4 +1,4 @@
-//! The workflow in the board (): the dispatcher, the mark of a card and the runs in
+//! The workflow in the board: the dispatcher, the mark of a card and the runs in
 //! the task dialog.
 //! Doc: docs/gui/agents/workflow.md
 

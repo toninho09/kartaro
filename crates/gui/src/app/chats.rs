@@ -1,4 +1,4 @@
-//! The page "Conversations" of a project (): the conversations with the agents that need no card.
+//! The page "Conversations" of a project: the conversations with the agents that need no card.
 //! The list is on the left. The right side has the selected conversation, or the fields of a new one.
 //! Doc: docs/gui/agents/conversations.md
 

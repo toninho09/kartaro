@@ -217,7 +217,7 @@ impl KartaroApp {
             .collect()
     }
 
-    /// Moves the confirmed cards of Done to Archived ().
+    /// Moves the confirmed cards of Done to Archived.
     pub(super) fn archive_done(&mut self, references: Vec<String>, cx: &mut Context<Self>) {
         let references = self.still_in(references, Status::Done);
         if references.is_empty() {
@@ -442,7 +442,7 @@ impl KartaroApp {
     }
 }
 
-/// The reference of the card before which `reference` goes in `column`. `Err()` when the
+/// The reference of the card before which `reference` goes in `column`. `Err(())` when the
 /// drop target is the card itself.
 pub(super) fn anchor_before(
     column: &[Task],

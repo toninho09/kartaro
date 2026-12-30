@@ -1,4 +1,4 @@
-//! The pull request or the merge request of a card or a plan (): the dialog that opens it, its
+//! The pull request or the merge request of a card or a plan: the dialog that opens it, its
 //! mark on the card and its section in the task dialog.
 //! Doc: docs/gui/task-dialog/other.md
 

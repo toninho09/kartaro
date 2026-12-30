@@ -143,7 +143,7 @@ pub fn run(svc: Service, opts: RunOptions) {
                 // The main window of this moment: it is not always the first one.
                 let Some(main) = app::windows::main_board(cx) else { return std::future::ready(()) };
                 if !screenshot {
-                    // `window.bounds` is not the inverse of the open on Windows: the window moved up each time.
+                    // `window.bounds()` is not the inverse of the open on Windows: the window moved up each time.
                     let bounds = main.window.update(cx, |_, window, _| window.window_bounds().get_bounds()).ok();
                     let _ = main.app.update(cx, |app, _| app.save_window_state(bounds));
                 }

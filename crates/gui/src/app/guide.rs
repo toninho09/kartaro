@@ -63,7 +63,7 @@ fn steps(agent: bool, linked: bool, plan: FirstPlan) -> [bool; STEPS] {
     [agent, linked, plan == FirstPlan::Created]
 }
 
-/// `true` when the guide opens by itself at the start: the user has no project ().
+/// `true` when the guide opens by itself at the start: the user has no project.
 pub(super) fn opens_by_itself(projects: usize) -> bool {
     projects == 0
 }

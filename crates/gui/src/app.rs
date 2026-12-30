@@ -701,7 +701,7 @@ impl Render for KartaroApp {
             self.plan_search_project = id;
             self.plan_search.update(cx, |input, cx| input.set_value("", window, cx));
         }
-        // An open terminal or an open plan takes the place of the board ().
+        // An open terminal or an open plan takes the place of the board.
         let main = self.render_terminal_main(cx).or_else(|| self.render_plan_page(window, cx));
         let main = main.or_else(|| self.render_plans(cx)).or_else(|| self.render_schedules(window, cx));
         let main = main.or_else(|| self.render_chats(cx));

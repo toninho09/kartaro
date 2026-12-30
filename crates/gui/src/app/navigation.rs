@@ -224,7 +224,7 @@ impl KartaroApp {
         self.project().is_none_or(|p| p.key == key)
     }
 
-    /// Saves the window bounds and the last project in `config.toml` ().
+    /// Saves the window bounds and the last project in `config.toml`.
     pub(crate) fn save_window_state(&mut self, bounds: Option<Bounds<Pixels>>) {
         if let Some(b) = bounds {
             self.config.gui.window_x = Some(f32::from(b.origin.x));
@@ -360,7 +360,7 @@ impl KartaroApp {
     }
 }
 
-/// The view and the project that a window shows ().
+/// The view and the project that a window shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Place {
     /// `None` = "All projects".

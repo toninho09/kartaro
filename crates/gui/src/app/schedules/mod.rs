@@ -1,4 +1,4 @@
-//! The tab "Schedules" of a project, the dialog of a schedule, and its rows in "Agents" ().
+//! The tab "Schedules" of a project, the dialog of a schedule, and its rows in "Agents".
 //! `form` is the dialog. `calendar` shows the starts by month and by week.
 //! Doc: docs/gui/agents/views.md
 

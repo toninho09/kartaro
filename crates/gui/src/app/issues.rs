@@ -1,4 +1,4 @@
-//! The dialog "Import issues" ().
+//! The dialog "Import issues".
 //! Doc: docs/gui/settings/dialogs.md
 
 use std::collections::{BTreeMap, HashMap};

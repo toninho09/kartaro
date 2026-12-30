@@ -86,7 +86,7 @@ impl KartaroApp {
                             })
                             .children(attention)
                             .when(!views.is_empty(), |d| d.child(section("FILTERS")).children(views))
-                            // The terminals of the project ().
+                            // The terminals of the project.
                             .child(section("TERMINALS"))
                             .children(terminals)
                             .child(div().pt_0p5().child(new_terminal)),
@@ -255,7 +255,7 @@ pub(super) fn plain_item(
         .child(label)
 }
 
-/// The mark of a project: its icon or first letter on a gradient of its color ().
+/// The mark of a project: its icon or first letter on a gradient of its color.
 /// A paused project shows the pause icon.
 pub(super) fn project_mark(p: &kartaro_core::Project, size: f32) -> gpui::Div {
     let letter = p.key.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();

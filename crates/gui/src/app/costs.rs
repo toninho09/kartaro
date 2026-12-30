@@ -1,4 +1,4 @@
-//! The tab "Costs" of a project (): the use of all its agents.
+//! The tab "Costs" of a project: the use of all its agents.
 //! Doc: docs/gui/agents/views.md
 
 use super::widgets::{PARTIAL_COST, cost_label};
