@@ -318,8 +318,12 @@ impl KartaroApp {
             return Some(t.read(cx).id);
         }
         let s = journal::found("read.session", self.svc.session(session)).filter(|s| s.acp)?;
+        let owner = self.talk_owner(&s);
         let id = self.add_talk(s, cx);
-        // The new view must show before `reload_talks`, because that removes the ended ones.
+        // `show_terminal` needs the project before `reload_talks`, which removes an ended view that does not show.
+        if let Some(talk) = self.talk(id, cx) {
+            talk.update(cx, |t, _| (t.reference, t.project, t.status) = owner);
+        }
         Some(id)
     }
 
