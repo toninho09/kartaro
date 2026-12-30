@@ -15,7 +15,7 @@ Migration 10 added this table.
 
 Columns: `id`, `task_id`, `rule`, `entry`, `agent`, `model`, `effort`, `profile`, `mode`, `prompt`, `state`, `reason`,
 `folder` NULL, `branch` NULL, `verdict` NULL, `created_at`, `started_at`, `ended_at` NULL, `auto_approve`, `sandbox`,
-`code_round`, `escalation`
+`code_round`, `escalation`, `retried`
 
 The agents that the workflow started (P-32).
 `entry` is the ID of the status change in `task_changes` that started the run; 0 = the card did not move.
@@ -30,6 +30,7 @@ Migration 64 added `reviewer`, the ID of the reviewer of a review run (0 = the f
 Migration 59 added `sandbox` = 1 when the last start of the agent was in the sandbox (G-174).
 Migration 78 added `code_round`, the ID of the code round that a review run read last; `review_task` sets it with the verdict, 0 = no verdict (P-c141).
 Migration 79 added `escalation` = 1 when the escalation agent did the run (P-c142).
+Migration 84 added `retried` = 1 when the run used its one automatic retry (P-c158).
 
 ### `agent_limits`
 

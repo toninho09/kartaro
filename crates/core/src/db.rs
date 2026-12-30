@@ -904,6 +904,8 @@ CREATE INDEX plan_change_requests_message ON plan_change_requests(message_id) WH
     // A passed check is in `check_secs`.
     "ALTER TABLE code_rounds ADD COLUMN check_state TEXT NOT NULL DEFAULT '';
      ALTER TABLE code_rounds ADD COLUMN check_note TEXT NOT NULL DEFAULT '';",
+    // 84: one automatic retry of a failed headless workflow run (kartaro#158, P-c158).
+    "ALTER TABLE runs ADD COLUMN retried INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The version of the schema that this program writes.
