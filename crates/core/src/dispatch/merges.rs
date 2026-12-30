@@ -6,7 +6,7 @@ use super::*;
 use crate::merge::{MergeKind, Preview};
 use crate::merge_check::{Outcome, Request};
 use crate::service::PlanMerge;
-use crate::{CardBranch, CheckCommand, MergeOrder, QueuedMerge, check::CheckOutcome};
+use crate::{CardBranch, CheckList, MergeOrder, QueuedMerge, check::CheckOutcome};
 
 /// The name of the lock file of the queue.
 pub(crate) fn merge_stem(key: &str) -> String {
@@ -194,7 +194,7 @@ struct Job {
     reference: String,
     order: MergeOrder,
     card: CardBranch,
-    check: Option<CheckCommand>,
+    check: Option<CheckList>,
     passed: Option<String>,
 }
 

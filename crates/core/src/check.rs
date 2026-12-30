@@ -74,6 +74,32 @@ impl PipeReader {
 const TWICE: &str =
     "\n\nThe check passed the time limit two times. Kartaro ran it again after the first time, with the same result.";
 
+/// The result of one check command (P-c160).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandState {
+    /// The command ends with exit code 0 in its time limit.
+    Passed,
+    /// The command ends with this exit code.
+    Failed(i32),
+    /// The time limit stopped the command.
+    TimedOut,
+    /// The command did not start.
+    CouldNotStart,
+    /// A signal ended the command.
+    Signal,
+    /// The check stopped before this command.
+    NotRun,
+}
+
+/// The result of one command of a check list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandResult {
+    pub command: String,
+    pub state: CommandState,
+    /// The run time, in seconds.
+    pub secs: u32,
+}
+
 /// The result of one run of the check command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckOutcome {
@@ -91,6 +117,8 @@ pub struct CheckOutcome {
     pub secs: u32,
     /// The last `TAIL_LINES` lines of stdout and stderr together.
     pub tail: String,
+    /// The result of each command, in order (P-c160).
+    pub commands: Vec<CommandResult>,
 }
 
 impl CheckOutcome {
@@ -122,7 +150,7 @@ impl CheckOutcome {
 /// Runs `command` with the shell in `dir`. The command has its own process tree. At the time limit,
 /// the function kills the whole tree. Stdout and stderr go to one pipe.
 pub fn run(dir: &Path, command: &str, timeout: Duration) -> CheckOutcome {
-    run_until(dir, command, timeout, || false).unwrap_or_else(|| error_outcome("stopped".into()))
+    run_until(dir, command, timeout, || false).unwrap_or_else(|| error_outcome("stopped".into(), command))
 }
 
 /// The same as `run`, but the command ends when `stop` gives `true`. Then the result is `None`.
@@ -140,13 +168,66 @@ pub fn run_with(
     timeout: Duration,
     stop: impl Fn() -> bool,
 ) -> Option<CheckOutcome> {
+    run_one(dir, command, env, sandbox, timeout, stop, "check")
+}
+
+/// Runs the check list in order in one folder. It stops at the first command that does not pass and
+/// marks the next commands `NotRun`. `None` when `stop` gives `true` between or during commands.
+pub fn run_commands(
+    dir: &Path,
+    commands: &[crate::CheckItem],
+    sandbox: Option<&Policy>,
+    stop: impl Fn() -> bool,
+) -> Option<CheckOutcome> {
+    let mut results = Vec::with_capacity(commands.len());
+    let mut total_secs = 0u32;
+    let mut failure = None;
+    for (i, item) in commands.iter().enumerate() {
+        if stop() {
+            return None;
+        }
+        let timeout = Duration::from_secs(item.timeout_s.max(1) as u64);
+        let out = run_one(dir, &item.command, &[], sandbox, timeout, &stop, "check")?;
+        total_secs = total_secs.saturating_add(out.secs);
+        let state = out.commands.first().map_or(CommandState::CouldNotStart, |c| c.state);
+        results.push(CommandResult { command: item.command.clone(), state, secs: out.secs });
+        if !out.passed {
+            for rest in &commands[i + 1..] {
+                results.push(CommandResult { command: rest.command.clone(), state: CommandState::NotRun, secs: 0 });
+            }
+            failure = Some(out);
+            break;
+        }
+    }
+    Some(match failure {
+        Some(out) => CheckOutcome { secs: total_secs, commands: results, ..out },
+        None => CheckOutcome {
+            name: "check",
+            passed: true,
+            exit: Some(0),
+            secs: total_secs,
+            commands: results,
+            ..Default::default()
+        },
+    })
+}
+
+fn run_one(
+    dir: &Path,
+    command: &str,
+    env: &[(&str, &OsStr)],
+    sandbox: Option<&Policy>,
+    timeout: Duration,
+    stop: impl Fn() -> bool,
+    name: &'static str,
+) -> Option<CheckOutcome> {
     let start = Instant::now();
     if let Err(e) = platform::shell_ready() {
-        return Some(error_outcome(format!("cannot start the check: {e}")));
+        return Some(error_outcome(format!("cannot start the check: {e}"), command));
     }
     let (reader, writer) = match std::io::pipe() {
         Ok(pipe) => pipe,
-        Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),
+        Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"), command)),
     };
     let spawned = writer.try_clone().and_then(|stderr| {
         let mut shell = match sandbox {
@@ -159,7 +240,7 @@ pub fn run_with(
     });
     let mut child = match spawned {
         Ok(child) => child,
-        Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"))),
+        Err(e) => return Some(error_outcome(format!("cannot start the check: {e}"), command)),
     };
     // The `Command` holds the write ends until it drops. The read ends when all the writers close.
     let output = PipeReader::last(reader, TAIL_BYTES);
@@ -189,18 +270,29 @@ pub fn run_with(
         return None;
     }
     let exit = if timed_out { None } else { status.and_then(|s| s.code()) };
+    let secs = start.elapsed().as_secs() as u32;
+    let state = if timed_out {
+        CommandState::TimedOut
+    } else {
+        match exit {
+            Some(0) => CommandState::Passed,
+            Some(code) => CommandState::Failed(code),
+            None => CommandState::Signal,
+        }
+    };
     Some(CheckOutcome {
-        name: "check",
+        name,
         passed: exit == Some(0),
         exit,
         timed_out,
         timed_out_again: false,
-        secs: start.elapsed().as_secs() as u32,
+        secs,
         tail: tail(&String::from_utf8_lossy(&bytes), TAIL_LINES),
+        commands: vec![CommandResult { command: command.to_string(), state, secs }],
     })
 }
 
-fn error_outcome(text: String) -> CheckOutcome {
+fn error_outcome(text: String, command: &str) -> CheckOutcome {
     CheckOutcome {
         name: "check",
         passed: false,
@@ -209,6 +301,7 @@ fn error_outcome(text: String) -> CheckOutcome {
         timed_out_again: false,
         secs: 0,
         tail: text,
+        commands: vec![CommandResult { command: command.to_string(), state: CommandState::CouldNotStart, secs: 0 }],
     }
 }
 
@@ -290,6 +383,89 @@ mod tests {
         assert!(out.passed, "{out:?}");
         assert!(out.tail.contains("done"), "{out:?}");
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    fn list_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("kartaro-check-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn item(command: &str, timeout_s: i64) -> crate::CheckItem {
+        crate::CheckItem { command: command.into(), timeout_s }
+    }
+
+    #[test]
+    fn the_check_list_runs_in_order_and_stops_at_the_first_failure() {
+        let dir = list_dir("list-fail");
+        let marker = dir.join("third");
+        let commands = [
+            item("echo one >> order", 10),
+            item("echo two >> order; echo bad; exit 2", 10),
+            item(&format!("touch '{}'", marker.display()), 10),
+        ];
+        let out = run_commands(&dir, &commands, None, || false).unwrap();
+        assert!(!out.passed);
+        assert_eq!(out.exit, Some(2));
+        assert_eq!(out.tail, "bad");
+        assert_eq!(
+            out.commands.iter().map(|c| (c.command.as_str(), c.state)).collect::<Vec<_>>(),
+            [
+                ("echo one >> order", CommandState::Passed),
+                ("echo two >> order; echo bad; exit 2", CommandState::Failed(2)),
+                (commands[2].command.as_str(), CommandState::NotRun),
+            ]
+        );
+        assert_eq!(std::fs::read_to_string(dir.join("order")).unwrap(), "one\ntwo\n");
+        assert!(!marker.exists());
+
+        let commands = [item("true", 10), item("echo ok >> order", 10)];
+        let out = run_commands(&dir, &commands, None, || false).unwrap();
+        assert!(out.passed);
+        assert_eq!(out.exit, Some(0));
+        assert_eq!(out.commands.iter().map(|c| c.state).collect::<Vec<_>>(), [CommandState::Passed; 2]);
+        assert_eq!(std::fs::read_to_string(dir.join("order")).unwrap(), "one\ntwo\nok\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn each_command_has_its_own_time_limit() {
+        let dir = list_dir("list-timeout");
+        let commands = [item("true", 10), item("sleep 30", 1), item("true", 10)];
+        let start = Instant::now();
+        let out = run_commands(&dir, &commands, None, || false).unwrap();
+        assert!(!out.passed && out.timed_out);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            out.commands.iter().map(|c| c.state).collect::<Vec<_>>(),
+            [CommandState::Passed, CommandState::TimedOut, CommandState::NotRun]
+        );
+        assert!(out.summary().starts_with("check timed out after"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stop_between_the_commands_gives_none() {
+        let dir = list_dir("list-stop");
+        let marker = dir.join("ran");
+        let stop = || marker.exists();
+        let commands = [item(&format!("touch '{}'", marker.display()), 10), item("echo no > second", 10)];
+        assert_eq!(run_commands(&dir, &commands, None, stop), None);
+        assert!(!dir.join("second").exists());
+
+        let running = std::sync::atomic::AtomicBool::new(false);
+        let commands = [item("sleep 30", 20)];
+        let start = Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(200));
+                running.store(true, Ordering::Relaxed);
+            });
+            assert_eq!(run_commands(&dir, &commands, None, || running.load(Ordering::Relaxed)), None);
+        });
+        assert!(start.elapsed() < Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

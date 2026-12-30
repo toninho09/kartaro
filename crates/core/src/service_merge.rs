@@ -298,7 +298,7 @@ impl Service {
     }
 
     /// `check_for_merge` of a plan: the commit comes from the last code round of all its cards.
-    pub fn check_for_plan_merge(&self, plan_id: i64) -> Result<(Option<CheckCommand>, Option<String>), Error> {
+    pub fn check_for_plan_merge(&self, plan_id: i64) -> Result<(Option<CheckList>, Option<String>), Error> {
         let project = find_project(&self.conn, &self.plan(plan_id)?.project)?;
         self.merge_checks(&project, "t.plan_id = ?1", plan_id)
     }
@@ -332,7 +332,7 @@ impl Service {
 
     /// The check command of the project with its time limit, and the commit of the card that passed
     /// it on the way to review (P-42).
-    pub fn check_for_merge(&self, reference: &str) -> Result<(Option<CheckCommand>, Option<String>), Error> {
+    pub fn check_for_merge(&self, reference: &str) -> Result<(Option<CheckList>, Option<String>), Error> {
         let task = find_task(&self.conn, reference)?;
         let project = find_project(&self.conn, &task.project)?;
         self.merge_checks(&project, "t.id = ?1", task.id)
@@ -343,9 +343,8 @@ impl Service {
         project: &Project,
         filter: &str,
         id: i64,
-    ) -> Result<(Option<CheckCommand>, Option<String>), Error> {
-        let limit = Duration::from_secs(project.check_timeout_s.max(1) as u64);
-        let check = Some(project.check_command.clone()).filter(|c| !c.is_empty()).map(|c| (c, limit));
+    ) -> Result<(Option<CheckList>, Option<String>), Error> {
+        let check = (!project.checks.is_empty()).then(|| project.checks.clone());
         let passed = self.conn.query_row(
             &format!(
                 "SELECT c.sha FROM code_commits c JOIN code_rounds r ON r.id = c.round_id \

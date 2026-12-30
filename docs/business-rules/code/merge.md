@@ -23,7 +23,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 - `finish_merge` saves the merge and moves the card to `done` in one transaction.
   When the code is already in the target, there is no new commit, and the card only goes to `done`.
   Thus the human can approve again after a crash.
-- **Check** (P-42): when the project has a check command, it runs on the merged code before the target moves.
+- **Check** (P-42): when the project has a check list, the commands run in order on the merged code before the target moves (P-c160).
   `crates/core/src/merge_check.rs` has the steps:
   1. Git makes the merge commit in no branch.
   2. The worktree of the card gets this commit, the command runs, and the worktree goes back to its branch.
@@ -104,5 +104,5 @@ Each card keeps its own worktree and branch `kartaro/<key>-<number>`, which star
   The merge of a plan with a target does not change the last target of the project.
 - The branch of the plan can take the code of the base branch (P-153).
   `Service::update_plan_branch` makes one merge commit of the base branch into the branch of the plan in the repository folder, with `merge::merge` (P-149).
-  It does not run the check command.
+  It does not run the check list.
   A conflict or an error leaves the branch as it was.

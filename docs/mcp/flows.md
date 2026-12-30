@@ -71,8 +71,8 @@ Send `code` in the same call as `status: review`, or before it.
 
 ### Check (P-29)
 
-When the project has a check command (`kartaro project check`), a move to `review` with `update_task` runs the check first, unless `code` is `{"none": true}` or Kartaro runs the check after the move.
-The server runs `sh -c <command>` in its folder, without the service lock, up to the time limit of the project.
+When the project has a check list (`kartaro project check`), a move to `review` with `update_task` runs the commands first, unless `code` is `{"none": true}` or Kartaro runs the check after the move.
+The server runs each command as `sh -c <command>` in its folder, without the service lock, in order, up to its time limit, and stops at the first command that fails.
 
 - Fail: the card does not move.
   The work log gets one line, and the reply is `error: check failed (exit 2, 30 s):` and the last 40 lines of the output (or `error: check timed out after <n> s`).

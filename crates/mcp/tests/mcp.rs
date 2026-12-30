@@ -1023,7 +1023,12 @@ async fn subtasks_and_the_check() {
     assert!(!e && !out.contains("parent:"), "{out}");
 
     // The check (P-29): a failure does not move the card and adds a work log line.
-    svc.set_check(&Actor::Human, "api", "echo broken; exit 1", 30).unwrap();
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("echo broken; exit 1").to_string(), timeout_s: 30 }],
+    )
+    .unwrap();
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "doing"})).await;
     assert!(!e, "{out}");
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
@@ -1034,8 +1039,25 @@ async fn subtasks_and_the_check() {
     let logs = svc.task_detail("api#2").unwrap().logs;
     assert!(logs.last().unwrap().body.starts_with("check failed"), "{logs:?}");
 
+    // The check list stops at the second command, and the card stays in doing.
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[
+            kartaro_core::CheckItem { command: "true".into(), timeout_s: 30 },
+            kartaro_core::CheckItem { command: "echo second; exit 1".into(), timeout_s: 30 },
+        ],
+    )
+    .unwrap();
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
+    assert!(e, "{out}");
+    assert!(out.starts_with("error: check failed (exit 1, "), "{out}");
+    assert!(out.ends_with("second"), "{out}");
+    assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
+
     // A check that passes moves the card.
-    svc.set_check(&Actor::Human, "api", "true", 30).unwrap();
+    svc.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 30 }])
+        .unwrap();
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
     assert!(!e, "{out}");
     assert_eq!(svc.task("api#2").unwrap().status, Status::Review);
@@ -2119,7 +2141,8 @@ async fn the_check_of_a_move_to_review_runs_in_the_sandbox() {
     svc.set_sandbox(&Actor::Human, "api", &change).unwrap();
     let out = root.join("out");
     let check = format!("if echo x > '{}'; then echo escaped; exit 1; fi; echo built > built", out.display());
-    svc.set_check(&Actor::Human, "api", &check, 30).unwrap();
+    svc.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: check.to_string(), timeout_s: 30 }])
+        .unwrap();
 
     let server = KartaroMcp::new(db, root.join("work")).unwrap();
     let (a, b) = tokio::io::duplex(64 * 1024);

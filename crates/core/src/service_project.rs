@@ -37,7 +37,9 @@ pub(super) fn has_git(folder: Option<&Path>) -> bool {
 pub(super) const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
      (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
      (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','archived')), \
-     p.archived, p.paused, p.wip_limit, p.icon, p.color, p.check_command, p.check_timeout_s, \
+     p.archived, p.paused, p.wip_limit, p.icon, p.color, \
+     (SELECT json_group_array(json_object('command', command, 'timeout_s', timeout_s)) \
+      FROM (SELECT command, timeout_s FROM project_checks WHERE project_id = p.id ORDER BY position)), \
      p.setup_command, p.setup_timeout_s, p.instructions, p.sandbox";
 
 pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
@@ -56,14 +58,13 @@ pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
         wip_limit: r.get(8)?,
         icon: r.get(9)?,
         color: r.get(10)?,
-        check_command: r.get(11)?,
-        check_timeout_s: r.get(12)?,
-        setup_command: r.get(13)?,
-        setup_timeout_s: r.get(14)?,
-        instructions: r.get(15)?,
+        checks: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
+        setup_command: r.get(12)?,
+        setup_timeout_s: r.get(13)?,
+        instructions: r.get(14)?,
         // A text that is not valid must not turn the sandbox off with no error.
-        sandbox: serde_json::from_str(&r.get::<_, String>(16)?)
-            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(16, rusqlite::types::Type::Text, Box::new(e)))?,
+        sandbox: serde_json::from_str(&r.get::<_, String>(15)?)
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(15, rusqlite::types::Type::Text, Box::new(e)))?,
     })
 }
 
@@ -87,6 +88,14 @@ pub(super) fn list_projects(conn: &Connection, include_archived: bool) -> Result
         projects.retain(|p| p.key == own);
     }
     Ok(projects)
+}
+
+/// The ordered check commands of a project.
+pub(super) fn project_checks(conn: &Connection, project_id: i64) -> Result<CheckList, Error> {
+    let mut stmt =
+        conn.prepare_cached("SELECT command, timeout_s FROM project_checks WHERE project_id = ?1 ORDER BY position")?;
+    let rows = stmt.query_map([project_id], |r| Ok(CheckItem { command: r.get(0)?, timeout_s: r.get(1)? }))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// `true` when the project links to at least one repository.
@@ -272,23 +281,32 @@ impl Service {
         Ok(())
     }
 
-    /// Sets the check of the project: the command that an agent move to review must pass, and its
-    /// time limit in seconds. An empty command removes the check. Only a human can do it (P-29).
-    pub fn set_check(&mut self, actor: &Actor, key: &str, command: &str, timeout_s: i64) -> Result<(), Error> {
+    /// Replaces the ordered check commands of the project. An empty list removes the check.
+    /// Only a human can do it (P-c160).
+    pub fn set_check(&mut self, actor: &Actor, key: &str, commands: &[CheckItem]) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
             return Err(Error::Forbidden("agents cannot change the check command".into()));
         }
-        if !(1..=3600).contains(&timeout_s) {
+        if commands.iter().any(|c| !(1..=3600).contains(&c.timeout_s)) {
             return Err(Error::Invalid("the check time limit must be 1 to 3600 seconds".into()));
         }
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
-        tx.execute(
-            "UPDATE projects SET check_command = ?1, check_timeout_s = ?2 WHERE id = ?3",
-            params![command.trim(), timeout_s, p.id],
-        )?;
-        service_check::restart_checks(&tx, p.id, command.trim().is_empty())?;
+        tx.execute("DELETE FROM project_checks WHERE project_id = ?1", [p.id])?;
+        let mut position = 0;
+        for item in commands {
+            let command = item.command.trim();
+            if command.is_empty() {
+                continue;
+            }
+            tx.execute(
+                "INSERT INTO project_checks (project_id, position, command, timeout_s) VALUES (?1, ?2, ?3, ?4)",
+                params![p.id, position, command, item.timeout_s],
+            )?;
+            position += 1;
+        }
+        service_check::restart_checks(&tx, p.id, position == 0)?;
         record(&tx, "project.check", p.id, None)?;
         tx.commit()?;
         Ok(())
@@ -383,19 +401,14 @@ impl Service {
         Ok(Some(p.setup_command).filter(|c| !c.is_empty()).map(|c| (c, limit)))
     }
 
-    /// The check that this update must pass before it writes (P-29): the command and the time limit.
+    /// The check that this update must pass before it writes (P-c160): the ordered list of commands.
     /// `None` when the actor is a human, the update does not move the task into `review`, the
     /// project has no check command, or the update sends `none: true`. Also `None` when Kartaro runs the
     /// check after the move (P-d20261229-2).
-    pub fn check_for(
-        &self,
-        actor: &Actor,
-        reference: &str,
-        up: &TaskUpdate,
-    ) -> Result<Option<(String, Duration)>, Error> {
+    pub fn check_for(&self, actor: &Actor, reference: &str, up: &TaskUpdate) -> Result<Option<CheckList>, Error> {
         let task = find_task(&self.conn, reference)?;
         Ok(match needed_check(&self.conn, actor, &task, up)? {
-            NeededCheck::Now(command, limit) => Some((command, limit)),
+            NeededCheck::Now(commands) => Some(commands),
             NeededCheck::No | NeededCheck::Later => None,
         })
     }

@@ -21,7 +21,7 @@ Index: [code.md](../code.md).
   A note body has the comment limit.
 - In the GUI, a line note saves at "Add note" (G-81).
   "Request changes" needs a comment, or a line note of the human with `created_at >= status_at` of the task (added since the task entered `review`).
-- In a project with a check command, an agent move to `review` also needs a passed check (rule 17).
+- In a project with a check list, an agent move to `review` also needs a passed check (rule 17).
 - **Changes since the last round** (P-58): Kartaro calculates them when the round comes, because the old commits can go away after a rebase.
   After a rebase, git makes the last round again on the new base, so the changes of other cards do not show.
   There are none when the commits are not one chain, when an old commit is not there, when git fails or is older than 2.40, or when the last round is from before P-58.
@@ -48,18 +48,26 @@ Index: [code.md](../code.md).
   Rounds sent before M-22 have no copy.
   `delete_task` and `delete_project` also remove these files.
 
-## 17. Check command
+## 17. Check commands
 
-- A project has `check_command` (empty = no check) and `check_timeout_s` (default 300) (P-29).
-- Only a human sets them with `set_check(actor, key, command, timeout_s)`.
+- A project has an ordered list of check commands (`CheckList`), and each item has a command and a time limit in seconds (`CheckItem`) (P-c160).
+  An empty list means no check.
+  The default time limit is 300 seconds.
+- Only a human sets the list with `set_check(actor, key, commands)`.
+  The function trims each command and ignores empty commands.
   An agent gives `agents cannot change the check command`.
   A time limit out of 1 to 3600 gives `the check time limit must be 1 to 3600 seconds`.
-  The write is one `IMMEDIATE` transaction with the event `project.check`.
+  The write replaces the full list in one `IMMEDIATE` transaction with the event `project.check`.
+- The list runs in order in the same folder and sandbox, and each command has its own time limit.
+  The check stops at the first command that does not pass, and the next commands are `not run` (P-c160).
+  `check::run_commands` runs the list, and `CheckOutcome` keeps the result of each command in `commands`.
+  A stop between or during commands gives `None`.
+  The full outcome uses the total seconds of the commands, and its exit code, time-limit flag and output come from the command that did not pass.
 - `kartaro mcp` runs the check when an agent moves a task into `review` with `update_task`, and the update does not send `code` with `none: true`.
   For a card of the workflow with its own branch, Kartaro runs the check after the move (see below).
   The command runs as `sh -c <command>` in the folder of the agent (the folder of `kartaro mcp`).
   The server does not hold the database lock while the check runs.
-- With the sandbox of the project on (rule 28), each run of the check command and of the setup command is in a sandbox (A-41): the check of a move to `review`, the setup of a worktree, and the check and the setup of a merge, of the merge queue and of a pull or merge request.
+- With the sandbox of the project on (rule 28), each run of a check command and of the setup command is in a sandbox (A-41): the checks of a move to `review`, the setup of a worktree, and the checks and the setup of a merge, of the merge queue and of a pull or merge request.
   A revert runs no command.
     - The command can write in its folder, in the common git folder, in the caches of the toolchains and in the extra folders of the human.
       It has no state folder of an agent CLI and no MCP socket.
@@ -109,4 +117,4 @@ Index: [code.md](../code.md).
   A merge runs its own check.
 - After a crash of the process, the dispatcher starts the check again.
   With no dispatcher, the check waits.
-- A project with no check command has no check that waits.
+- A project with no check list has no check that waits.

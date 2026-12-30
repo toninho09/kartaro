@@ -475,18 +475,53 @@ fn agent_move_to_review_needs_a_passed_check() {
     let dir = repo("check");
     let (mut s, t) = setup(true);
     let human = Actor::Human;
-    // Only a human sets the check (P-29).
-    assert!(matches!(s.set_check(&agent(), "api", "make check", 60), Err(Error::Forbidden(_))));
-    assert!(matches!(s.set_check(&human, "api", "make check", 0), Err(Error::Invalid(_))));
-    s.set_check(&human, "api", " make check ", 60).unwrap();
+    // Only a human sets the check (P-c160). Each item has a time limit.
+    assert!(matches!(
+        s.set_check(&agent(), "api", &[CheckItem { command: "make check".into(), timeout_s: 60 }]),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        s.set_check(&human, "api", &[CheckItem { command: "make check".into(), timeout_s: 0 }]),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        s.set_check(
+            &human,
+            "api",
+            &[
+                CheckItem { command: "make fmt".into(), timeout_s: 60 },
+                CheckItem { command: "make test".into(), timeout_s: 3601 },
+            ]
+        ),
+        Err(Error::Invalid(_))
+    ));
+    // The list replaces the old list. Empty commands go away.
+    s.set_check(
+        &human,
+        "api",
+        &[
+            CheckItem { command: " make fmt ".into(), timeout_s: 30 },
+            CheckItem { command: "  ".into(), timeout_s: 60 },
+            CheckItem { command: "make test".into(), timeout_s: 120 },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        s.project("api").unwrap().checks,
+        [
+            CheckItem { command: "make fmt".into(), timeout_s: 30 },
+            CheckItem { command: "make test".into(), timeout_s: 120 },
+        ]
+    );
+    s.set_check(&human, "api", &[CheckItem { command: "make check".into(), timeout_s: 60 }]).unwrap();
     let p = s.project("api").unwrap();
-    assert_eq!((p.check_command.as_str(), p.check_timeout_s), ("make check", 60));
+    assert_eq!(p.checks, [CheckItem { command: "make check".into(), timeout_s: 60 }]);
 
     let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
     let up = to_review(Some(CodeChange::Round(snap)));
     assert_eq!(
         s.check_for(&agent(), &t.reference, &up).unwrap(),
-        Some(("make check".into(), std::time::Duration::from_secs(60)))
+        Some(vec![CheckItem { command: "make check".into(), timeout_s: 60 }])
     );
     // A human move and `none: true` skip the check.
     assert_eq!(s.check_for(&human, &t.reference, &up).unwrap(), None);

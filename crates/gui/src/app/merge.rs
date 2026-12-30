@@ -19,7 +19,7 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::{
-    Actor, CardBranch, CheckCommand, Concurrency, MergeOrder, PlanReviewState, RequestOf, RuleKind, Service, Status,
+    Actor, CardBranch, CheckList, Concurrency, MergeOrder, PlanReviewState, RequestOf, RuleKind, Service, Status,
     TaskUpdate, db,
 };
 
@@ -64,7 +64,7 @@ fn checks_of(
     svc: &Service,
     of: MergeOf,
     reference: &str,
-) -> Result<(Option<CheckCommand>, Option<String>), kartaro_core::Error> {
+) -> Result<(Option<CheckList>, Option<String>), kartaro_core::Error> {
     match of {
         MergeOf::Card(_) => svc.check_for_merge(reference),
         MergeOf::Plan(id) => svc.check_for_plan_merge(id),

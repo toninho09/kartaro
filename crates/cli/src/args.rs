@@ -288,12 +288,13 @@ pub(super) enum ProjectCmd {
     AgentsCanFinish { key: String, value: OnOff },
     /// Change the name of a project. The key does not change.
     Rename { key: String, name: String },
-    /// Set the check that an agent move to review must pass. An empty command removes it.
+    /// Set the ordered checks that an agent move to review must pass. An empty command removes the check.
     Check {
         key: String,
-        /// The shell command, for example "make check". It runs in the folder of the agent.
-        command: String,
-        /// The time limit, in seconds.
+        /// The shell commands, for example "make fmt" "make test". They run in order in the folder of the agent.
+        #[arg(required = true, num_args = 1..)]
+        command: Vec<String>,
+        /// The time limit of each command, in seconds.
         #[arg(long, default_value_t = 300)]
         timeout: i64,
     },

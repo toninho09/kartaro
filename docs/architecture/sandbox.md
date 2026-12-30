@@ -74,8 +74,8 @@ The streams, the terminal, the process group and the exit code stay.
   This applies to the list of attachments and to the paths in the texts, for example in a description or an answer.
   Linux shows the folder at `/dev/kartaro-files`, read only. macOS denies the folders of the other sandboxes.
   The folder is removed with the server.
-- The check command and the setup command get a policy from `ProjectSandbox::policy` with no agent CLI and no MCP socket (A-41).
-  `check::run_with` runs them with `platform::sandbox_command`.
+- A check command and the setup command get a policy from `ProjectSandbox::policy` with no agent CLI and no MCP socket (A-41).
+  `check::run_commands` runs each check command, and `check::run_with` runs one command, with `platform::sandbox_command`.
 - `sandbox_ready` makes a real sandbox to check that the system permits it.
   Windows has no sandbox.
 
