@@ -786,18 +786,15 @@ impl KartaroApp {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
         if let Some(p) = self.edited_project() {
-            let first = p.checks.first();
-            let (limit, command) = (p.wip_limit.to_string(), first.map(|c| c.command.clone()).unwrap_or_default());
-            let timeout = first.map(|c| c.timeout_s).unwrap_or(300).to_string();
+            let limit = p.wip_limit.to_string();
             let (setup, setup_timeout) = (p.setup_command.clone(), p.setup_timeout_s.to_string());
             let instructions = p.instructions.clone();
             self.instructions_input.update(cx, |s, cx| s.set_value(instructions, window, cx));
             self.setup_command_input.update(cx, |s, cx| s.set_value(setup, window, cx));
             self.setup_timeout_input.update(cx, |s, cx| s.set_value(setup_timeout, window, cx));
             self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));
-            self.check_command_input.update(cx, |s, cx| s.set_value(command, window, cx));
-            self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));
         }
+        self.refresh_check_inputs(window, cx);
         self.refresh_alert_inputs(window, cx);
         self.reset_connections(window, cx);
         if self.settings_page == super::settings::SettingsPage::Integrations {

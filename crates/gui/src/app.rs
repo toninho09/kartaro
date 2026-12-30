@@ -314,11 +314,10 @@ pub struct KartaroApp {
     /// The logins of `gh` and `glab`. `None`: the check runs.
     git_logins: Option<Vec<(kartaro_core::forge::ForgeKind, kartaro_core::forge::CliLogin)>>,
     wip_limit_input: Entity<InputState>,
-    /// The check command of the project and its time limit in Settings (P-29).
-    check_command_input: Entity<InputState>,
+    /// The check commands of the project in Settings (P-c160).
+    check_form: settings::CheckForm,
     setup_command_input: Entity<InputState>,
     setup_timeout_input: Entity<InputState>,
-    check_timeout_input: Entity<InputState>,
     /// The instructions of the project in Settings (P-69).
     instructions_input: Entity<TextareaState>,
     /// The page Workflow of the project settings (G-103).

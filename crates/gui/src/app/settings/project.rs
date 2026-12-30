@@ -2,10 +2,10 @@
 //! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, div};
+use gpui::{AnyElement, App, Context, Entity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Input, Textarea};
+use gpui_component::input::{Input, InputState, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
@@ -16,6 +16,99 @@ use crate::app::KartaroApp;
 use crate::app::projects::Section;
 use crate::theme;
 use crate::theme::px;
+
+/// The time limit of a new check command row, in seconds (P-c160).
+const CHECK_TIMEOUT: i64 = 300;
+/// The error text of a time limit that is not a number from 1 to 3600.
+const CHECK_TIMEOUT_ERROR: &str = "the check time limit must be 1 to 3600 seconds";
+
+/// One row of the check commands in Settings: the command and its time limit.
+struct CheckInput {
+    command: Entity<InputState>,
+    timeout: Entity<InputState>,
+}
+
+/// The text of one row of the check commands, for the tests and the change check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CheckDraft {
+    command: String,
+    timeout: String,
+}
+
+/// The check commands that Settings edits (P-c160).
+#[derive(Default)]
+pub(in crate::app) struct CheckForm {
+    rows: Vec<CheckInput>,
+}
+
+impl CheckForm {
+    /// Replaces the rows with the saved check commands. The inputs show the saved text.
+    pub(super) fn set(&mut self, checks: &[CheckItem], window: &mut Window, cx: &mut App) {
+        self.rows =
+            checks.iter().map(|item| new_check_input(&item.command, &item.timeout_s.to_string(), window, cx)).collect();
+    }
+
+    /// Adds an empty row with the default time limit.
+    fn add(&mut self, window: &mut Window, cx: &mut App) {
+        self.rows.push(new_check_input("", &CHECK_TIMEOUT.to_string(), window, cx));
+    }
+
+    fn remove(&mut self, index: usize) {
+        if index < self.rows.len() {
+            self.rows.remove(index);
+        }
+    }
+
+    /// Swaps the row at `index` with the row at the new place. A place after the ends does nothing.
+    fn move_row(&mut self, index: usize, by: isize) {
+        let Some(to) = index.checked_add_signed(by).filter(|to| *to < self.rows.len()) else { return };
+        self.rows.swap(index, to);
+    }
+
+    fn texts(&self, cx: &App) -> Vec<CheckDraft> {
+        self.rows
+            .iter()
+            .map(|row| CheckDraft {
+                command: row.command.read(cx).value().to_string(),
+                timeout: row.timeout.read(cx).value().to_string(),
+            })
+            .collect()
+    }
+
+    /// `true` when a row is new, removed, moved or has a text that is not saved.
+    pub(super) fn has_changes(&self, saved: &[CheckItem], cx: &App) -> bool {
+        let rows = self.texts(cx);
+        rows.len() != saved.len()
+            || rows.iter().zip(saved).any(|(row, item)| {
+                row.command.trim() != item.command.trim() || row.timeout.trim() != item.timeout_s.to_string()
+            })
+    }
+
+    /// The rows as the items for `Service::set_check`. A bad time limit gives the error text.
+    fn items(&self, cx: &App) -> Result<Vec<CheckItem>, &'static str> {
+        self.texts(cx)
+            .into_iter()
+            .map(|row| {
+                let timeout_s = row
+                    .timeout
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|timeout| (1..=3600).contains(timeout))
+                    .ok_or(CHECK_TIMEOUT_ERROR)?;
+                Ok(CheckItem { command: row.command.trim().to_string(), timeout_s })
+            })
+            .collect()
+    }
+}
+
+fn new_check_input(command: &str, timeout: &str, window: &mut Window, cx: &mut App) -> CheckInput {
+    let command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
+    command_input.update(cx, |input, cx| input.set_value(command, window, cx));
+    let timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
+    timeout_input.update(cx, |input, cx| input.set_value(timeout, window, cx));
+    CheckInput { command: command_input, timeout: timeout_input }
+}
 
 impl KartaroApp {
     // decisions (G-73)
@@ -173,21 +266,62 @@ impl KartaroApp {
                     cx,
                 ),
                 setting_block(
-                    "Check command",
+                    "Check commands",
                     Some(
-                        "An agent move to Review runs this command in the folder of the agent first. A failure stops the move. Empty = no check. The number is the time limit in seconds.",
+                        "The commands run in this order for an agent move to Review and before a merge. The first failure stops the check. No commands = no check. The number is the time limit of each command in seconds.",
                     ),
-                    h_flex()
-                        .gap_2()
-                        .child(div().flex_1().child(Input::new(&self.check_command_input)))
-                        .child(div().w(px(64.)).child(Input::new(&self.check_timeout_input)))
-                        .child(div().text_xs().text_color(muted).child("s"))
-                        .child(Button::new("save-check").label("Save").outline().small().on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                let key = check_key.clone();
-                                this.save_check(&key, cx);
-                            },
-                        ))),
+                    v_flex()
+                        .gap_1p5()
+                        .children(self.check_form.rows.iter().enumerate().map(|(i, row)| {
+                            let last = self.check_form.rows.len().saturating_sub(1);
+                            let up = Button::new(("check-up", i))
+                                .icon(IconName::ArrowUp)
+                                .ghost()
+                                .xsmall()
+                                .tooltip("Move up")
+                                .disabled(i == 0)
+                                .on_click(cx.listener(move |this, _, _, cx| this.move_check(i, -1, cx)));
+                            let down = Button::new(("check-down", i))
+                                .icon(IconName::ArrowDown)
+                                .ghost()
+                                .xsmall()
+                                .tooltip("Move down")
+                                .disabled(i == last)
+                                .on_click(cx.listener(move |this, _, _, cx| this.move_check(i, 1, cx)));
+                            let remove = Button::new(("check-remove", i))
+                                .icon(IconName::Close)
+                                .ghost()
+                                .xsmall()
+                                .tooltip("Remove")
+                                .on_click(cx.listener(move |this, _, _, cx| this.remove_check(i, cx)));
+                            h_flex()
+                                .gap_2()
+                                .py_1()
+                                .child(div().flex_1().child(Input::new(&row.command)))
+                                .child(div().w(px(64.)).child(Input::new(&row.timeout)))
+                                .child(div().text_xs().text_color(muted).child("s"))
+                                .child(up)
+                                .child(down)
+                                .child(remove)
+                        }))
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    Button::new("add-check")
+                                        .icon(IconName::Plus)
+                                        .label("Add command")
+                                        .outline()
+                                        .small()
+                                        .on_click(cx.listener(|this, _, window, cx| this.add_check(window, cx))),
+                                )
+                                .child(Button::new("save-check").label("Save").outline().small().on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        let key = check_key.clone();
+                                        this.save_check(&key, window, cx);
+                                    }),
+                                )),
+                        ),
                     cx,
                 ),
                 setting_block(
@@ -387,19 +521,38 @@ impl KartaroApp {
         page([settings_group(Icon::new(gpui_kit_assets::IconName::Archive), "Archived projects", rows(items, cx), cx)])
     }
 
-    /// Saves the first check command of the project and its time limit (P-c160). It keeps the
-    /// other commands until the Settings list shows all of them.
-    fn save_check(&mut self, key: &str, cx: &mut Context<Self>) {
-        let command = self.check_command_input.read(cx).value().trim().to_string();
-        let Ok(timeout) = self.check_timeout_input.read(cx).value().trim().parse::<i64>() else {
-            return self.error("the check time limit must be 1 to 3600 seconds", cx);
+    /// Loads the check commands of the open project into the fields of Settings.
+    pub(in crate::app) fn refresh_check_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let checks = self.edited_project().map(|p| p.checks.clone()).unwrap_or_default();
+        self.check_form.set(&checks, window, cx);
+    }
+
+    fn add_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.check_form.add(window, cx);
+        cx.notify();
+    }
+
+    fn remove_check(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.check_form.remove(index);
+        cx.notify();
+    }
+
+    fn move_check(&mut self, index: usize, by: isize, cx: &mut Context<Self>) {
+        self.check_form.move_row(index, by);
+        cx.notify();
+    }
+
+    /// Saves the list of check commands of the project (P-c160). An empty command is ignored.
+    /// A bad time limit saves nothing and shows the error text.
+    fn save_check(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let commands = match self.check_form.items(cx) {
+            Ok(commands) => commands,
+            Err(text) => return self.error(text, cx),
         };
-        let mut commands = vec![CheckItem { command, timeout_s: timeout }];
-        if let Ok(p) = self.svc.project(key) {
-            commands.extend(p.checks.into_iter().skip(1));
-        }
         if self.write(cx, |svc| svc.set_check(&Actor::Human, key, &commands)) {
-            self.notice("Saved the check command", cx);
+            let saved = self.svc.project(key).map(|p| p.checks).unwrap_or_default();
+            self.check_form.set(&saved, window, cx);
+            self.notice("Saved the check commands", cx);
         }
     }
 
@@ -445,5 +598,157 @@ impl KartaroApp {
     /// Saves the color of the project. An empty value gives the color from the key (G-62).
     pub(in crate::app) fn save_project_color(&mut self, key: &str, color: &str, cx: &mut Context<Self>) {
         self.write(cx, |svc| svc.set_project_color(key, color));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+    use kartaro_core::Service;
+
+    fn check(command: &str, timeout_s: i64) -> CheckItem {
+        CheckItem { command: command.into(), timeout_s }
+    }
+
+    fn texts(form: &CheckForm, cx: &App) -> Vec<(String, String)> {
+        form.texts(cx).into_iter().map(|row| (row.command, row.timeout)).collect()
+    }
+
+    #[gpui::test]
+    fn the_check_rows_add_move_remove_and_save(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let mut form = CheckForm::default();
+        cx.update(|window, cx| {
+            form.set(&[check("make fmt", 120)], window, cx);
+            assert_eq!(form.rows.len(), 1);
+            assert_eq!(texts(&form, cx), [("make fmt".into(), "120".into())]);
+
+            form.add(window, cx);
+            form.add(window, cx);
+            assert_eq!(texts(&form, cx)[1], (String::new(), "300".into()));
+            form.rows[1].command.update(cx, |input, cx| input.set_value("make test", window, cx));
+            form.rows[1].timeout.update(cx, |input, cx| input.set_value("600", window, cx));
+            form.rows[2].command.update(cx, |input, cx| input.set_value("make deny", window, cx));
+
+            form.move_row(2, -1);
+            assert_eq!(
+                texts(&form, cx),
+                [
+                    ("make fmt".into(), "120".into()),
+                    ("make deny".into(), "300".into()),
+                    ("make test".into(), "600".into()),
+                ]
+            );
+            form.move_row(0, -1);
+            assert_eq!(texts(&form, cx)[0].0, "make fmt");
+            form.move_row(2, 1);
+            assert_eq!(texts(&form, cx)[2].0, "make test");
+            form.remove(1);
+            assert_eq!(texts(&form, cx), [("make fmt".into(), "120".into()), ("make test".into(), "600".into())]);
+            assert_eq!(form.items(cx), Ok(vec![check("make fmt", 120), check("make test", 600)]));
+        });
+
+        // Save replaces the rows with the saved list.
+        let mut svc = Service::open_in_memory().unwrap();
+        svc.create_project("api", "API").unwrap();
+        let items = cx.update(|_, cx| form.items(cx)).unwrap();
+        svc.set_check(&Actor::Human, "api", &items).unwrap();
+        let saved = svc.project("api").unwrap().checks;
+        cx.update(|window, cx| {
+            form.set(&saved, window, cx);
+            assert_eq!(form.items(cx), Ok(items));
+            assert!(!form.has_changes(&saved, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn an_empty_list_saves_and_removes_the_check(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let mut svc = Service::open_in_memory().unwrap();
+        svc.create_project("api", "API").unwrap();
+        svc.set_check(&Actor::Human, "api", &[check("make check", 300)]).unwrap();
+        let mut form = CheckForm::default();
+        let saved = svc.project("api").unwrap().checks;
+        cx.update(|window, cx| {
+            form.set(&saved, window, cx);
+            form.remove(0);
+            assert_eq!(form.items(cx), Ok(vec![]));
+        });
+        let items = cx.update(|_, cx| form.items(cx)).unwrap();
+        svc.set_check(&Actor::Human, "api", &items).unwrap();
+        let saved = svc.project("api").unwrap().checks;
+        cx.update(|window, cx| {
+            form.set(&saved, window, cx);
+            assert!(form.rows.is_empty());
+            assert!(!form.has_changes(&saved, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn a_bad_limit_saves_nothing(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let mut svc = Service::open_in_memory().unwrap();
+        svc.create_project("api", "API").unwrap();
+        let before = [check("make check", 300)];
+        svc.set_check(&Actor::Human, "api", &before).unwrap();
+        let mut form = CheckForm::default();
+        let before = svc.project("api").unwrap().checks;
+        cx.update(|window, cx| {
+            form.set(&before, window, cx);
+            for bad in ["0", "3601", "x", ""] {
+                form.rows[0].timeout.update(cx, |input, cx| input.set_value(bad, window, cx));
+                assert_eq!(form.items(cx), Err(CHECK_TIMEOUT_ERROR));
+            }
+        });
+        // The save calls Service only with a valid list.
+        assert_eq!(svc.project("api").unwrap().checks, before);
+    }
+
+    #[gpui::test]
+    fn the_changes_detection_sees_a_new_removed_or_moved_row(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let saved = [check("make fmt", 300), check("make test", 600)];
+        let mut form = CheckForm::default();
+        cx.update(|window, cx| {
+            form.set(&saved, window, cx);
+            assert!(!form.has_changes(&saved, cx));
+
+            form.rows[0].command.update(cx, |input, cx| input.set_value("make fmt-check", window, cx));
+            assert!(form.has_changes(&saved, cx));
+            form.set(&saved, window, cx);
+
+            form.move_row(1, -1);
+            assert!(form.has_changes(&saved, cx));
+            form.set(&saved, window, cx);
+
+            form.add(window, cx);
+            assert!(form.has_changes(&saved, cx));
+            form.set(&saved, window, cx);
+
+            form.remove(0);
+            assert!(form.has_changes(&saved, cx));
+            form.set(&saved, window, cx);
+            assert!(!form.has_changes(&saved, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn a_change_of_project_shows_the_list_of_the_new_project(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let mut form = CheckForm::default();
+        let web = [check("npm test", 300), check("npm run lint", 60)];
+        cx.update(|window, cx| {
+            form.set(&[check("make check", 120)], window, cx);
+            assert_eq!(texts(&form, cx), [("make check".into(), "120".into())]);
+            form.set(&web, window, cx);
+            assert_eq!(texts(&form, cx), [("npm test".into(), "300".into()), ("npm run lint".into(), "60".into())]);
+            assert!(!form.has_changes(&web, cx));
+        });
     }
 }
