@@ -6,9 +6,9 @@
 //! Doc: docs/mcp/replies.md
 
 use kartaro_core::{
-    Answer, ChangesSince, Comment, CommentKind, DependencyResult, MAX_CHANGES_BYTES, Member, MemberNote, Note, Plan,
-    Project, Question, ReviewHistory, RoundCheck, Status, Step, TalkAnswer, Task, TaskChange, TaskDetail, WaitEnd,
-    WorkLogEntry, Workflow, now,
+    Answer, ChangesSince, Comment, CommentKind, DependencyComment, DependencyResult, MAX_CHANGES_BYTES, Member,
+    MemberNote, Note, Plan, Project, Question, ReviewHistory, RoundCheck, Status, Step, TalkAnswer, Task, TaskChange,
+    TaskDetail, WaitEnd, WorkLogEntry, Workflow, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -233,7 +233,7 @@ pub struct PlanContextOut {
     #[schemars(with = "i64")]
     pub total: usize,
     pub goal: String,
-    /// `true` when `goal` is cut. `get_plan` has the full text.
+    /// `true` when `goal` is cut. Then `message` says how to read the full goal.
     #[serde(skip_serializing_if = "is_false")]
     pub goal_cut: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -476,11 +476,20 @@ impl From<&WorkLogEntry> for LogOut {
 pub struct DependencyOut {
     pub id: String,
     pub title: String,
+    /// The summary of the work: the last comment of the author at or before its first code round.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
-    pub comment: Option<String>,
+    pub work_summary: Option<String>,
+    /// `true` when `work_summary` is cut at 1 KiB.
     #[serde(skip_serializing_if = "is_false")]
-    pub comment_cut: bool,
+    pub work_summary_cut: bool,
+    /// The last comment of the author, when it is not `work_summary`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub last_comment: Option<String>,
+    /// `true` when `last_comment` is cut at 1 KiB.
+    #[serde(skip_serializing_if = "is_false")]
+    pub last_comment_cut: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub commits: Vec<DependencyCommitOut>,
     #[serde(skip_serializing_if = "is_zero")]
@@ -495,15 +504,24 @@ pub struct DependencyCommitOut {
 
 impl From<DependencyResult> for DependencyOut {
     fn from(dep: DependencyResult) -> Self {
+        let (work_summary, work_summary_cut) = body_and_cut(dep.work_summary);
+        let (last_comment, last_comment_cut) = body_and_cut(dep.last_comment);
         Self {
             id: dep.reference,
             title: dep.title,
-            comment: dep.comment,
-            comment_cut: dep.comment_cut,
+            work_summary,
+            work_summary_cut,
+            last_comment,
+            last_comment_cut,
             commits: dep.commits.into_iter().map(|(sha, subject)| DependencyCommitOut { sha, subject }).collect(),
             commits_more: dep.commits_more,
         }
     }
+}
+
+/// The body of a comment of a dependency and `true` when it is cut.
+fn body_and_cut(c: Option<DependencyComment>) -> (Option<String>, bool) {
+    c.map(|c| (Some(c.body), c.cut)).unwrap_or((None, false))
 }
 
 /// A full task. An absent field is empty. The times are ISO 8601 in UTC.

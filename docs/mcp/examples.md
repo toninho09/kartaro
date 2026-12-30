@@ -10,6 +10,9 @@ The replies below come from a real server, with a project `checkout` that has a 
 
 The first read of a task in a project ends with the memory.
 A task of a plan has its position in the plan, the goal and the decisions.
+The reply shows the first 1000 characters of the goal.
+When the goal is longer, `plan goal` ends with `… (…)` and `goal_cut` is `true`.
+The text in parentheses and the end of `message` are the same: read the full goal with `get_plan` and the number of the plan, before the agent starts (P-c155).
 When the plan has one branch (P-73), the line `plan branch` gives it and asks for `code` with `commits`.
 The structured content has `branch`.
 
@@ -28,16 +31,23 @@ The answer uses `review_task`.
 Reviewers see the same block.
 Open dependencies stay in `waits_on` as references only.
 
-Each result gives the reference, title, and last comment from the owner agent, if there is one.
-Review comments, questions and Kartaro comments do not count.
-The reply cuts a comment at 1 KiB and marks the cut.
-It lists up to 10 commits from the last code round, with short SHAs and subjects.
-It shows the number of commits it does not list.
+Each result gives the reference, the title and up to two comments of the author of the card.
+`Work summary` is the last comment of the author before its first code round.
+`Last comment` comes after it, when the author wrote another comment later.
+The rule is in [lifecycle.md](../business-rules/tasks/lifecycle.md#6-dependencies-waits_on) (P-c155).
 
-The structured content has `task.dependency_results`.
-Each result has `id`, `title`, optional `comment` and `comment_cut`, and `commits` when there are commits.
-Each commit has `sha` and `subject`.
-`commits_more` gives the number of commits not listed, when greater than zero.
+```
+finished dependencies:
+- checkout#3 Add the intents table
+  Work summary: The table has a unique index on the idempotency key.
+  Last comment: The review found a race condition. The index is now partial.
+  a12b345 Add the intents table
+```
+
+A comment that is cut at 1 KiB ends with `… (comment cut)`.
+The result lists up to 10 commits of the last code round, with short SHAs and subjects, then `… <n> more commits`.
+
+The structured content has `task.dependency_results` with the fields of [replies.md](replies.md#structured-output).
 
 The task of a plan with one branch:
 
@@ -55,7 +65,7 @@ blocks: checkout#11 (backlog)
 
 finished dependencies:
 - checkout#3 Add the intents table
-  Author comment: The table has a unique index on the idempotency key.
+  Work summary: The table has a unique index on the idempotency key.
   a12b345 Add the intents table
 - checkout#4 Add the intents endpoint
   b23c456 Add the intents endpoint
