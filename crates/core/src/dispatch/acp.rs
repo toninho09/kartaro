@@ -129,6 +129,7 @@ fn write_files(
         setup: false,
         sandbox: sandbox.as_ref(),
         member: s.member,
+        profile: ToolProfile::of(svc, s.owner)?,
     };
     run::write_script(&request, &platform::new_script_path(&runs, &stem), None).map_err(io)
 }

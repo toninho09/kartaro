@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use kartaro_core::ToolProfile;
 use kartaro_core::acp::TalkTools;
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_OPTIONS, MAX_PLAN_ITEMS,
@@ -79,6 +80,7 @@ pub struct KartaroMcp {
     svc: Arc<Mutex<Service>>,
     /// The projects whose memory this connection got already (P-43).
     remembered: Arc<Mutex<HashSet<i64>>>,
+    profile: ToolProfile,
     chat: Option<Talk>,
     /// The member of the team of the agent, and the tools with `my_memory` (M-44).
     member: Option<(i64, Arc<ToolRouter<KartaroMcp>>)>,
@@ -171,6 +173,7 @@ impl KartaroMcp {
             cwd,
             svc: Arc::new(Mutex::new(svc)),
             remembered: Arc::default(),
+            profile: ToolProfile::All,
             chat: None,
             member: None,
             remote: false,
@@ -179,13 +182,18 @@ impl KartaroMcp {
         })
     }
 
+    /// The same server with the board tools of `profile`. Call it before `with_chat` and `with_member`.
+    pub fn with_profile(self, profile: ToolProfile) -> KartaroMcp {
+        KartaroMcp { profile, ..self }
+    }
+
     /// The same server with the tools of a conversation.
     pub fn with_chat(self, chat: Option<Chat>) -> Result<KartaroMcp, Error> {
         let Some(chat) = chat else { return Ok(self) };
         let (Chat::Only(id) | Chat::Also(id)) = chat;
         let session = self.svc.lock().unwrap_or_else(std::sync::PoisonError::into_inner).session(id)?;
         let tools = TalkTools::of(&session);
-        let router = Arc::new(schema::talk_router(matches!(chat, Chat::Also(_)), tools));
+        let router = Arc::new(schema::talk_router(matches!(chat, Chat::Also(_)).then_some(self.profile), tools));
         Ok(KartaroMcp { chat: Some(Talk { chat, tools, router }), ..self })
     }
 
@@ -234,7 +242,7 @@ impl KartaroMcp {
     }
 
     fn router(&self) -> &ToolRouter<KartaroMcp> {
-        let tools = self.chat.as_ref().map_or(&*schema::ROUTER, |talk| &talk.router);
+        let tools = self.chat.as_ref().map_or_else(|| schema::router(self.profile), |talk| &talk.router);
         self.member.as_ref().map_or(tools, |(_, router)| router)
     }
 
@@ -932,6 +940,11 @@ impl KartaroMcp {
     }
 }
 
+/// The profile that `KARTARO_TOOLS` names. `All` when the variable is absent or not known.
+pub fn profile_from_env() -> ToolProfile {
+    std::env::var("KARTARO_TOOLS").ok().and_then(|name| ToolProfile::parse(&name)).unwrap_or_default()
+}
+
 /// The member of the team that `KARTARO_MEMBER` names.
 pub fn member_from_env() -> Option<i64> {
     std::env::var("KARTARO_MEMBER").ok()?.parse().ok()
@@ -946,9 +959,84 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
     }
 }
 
-/// What the client tells the model about the server.
+// What the client tells the model about the server. Each profile takes the sentences of its tools.
+macro_rules! intro {
+    () => {
+        "Kartaro is the task board you share with humans."
+    };
+}
+macro_rules! progress {
+    () => {
+        " If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task."
+    };
+}
+macro_rules! ask {
+    () => {
+        " If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices."
+    };
+}
+macro_rules! done {
+    () => {
+        " When done, set status review (humans approve) and send code: the commits of the task, or the branch of the task, or none: true when there is no code. Each new code replaces the one that the task shows: always send all the commits of the task, also those of earlier rounds (after a rebase or amend, their new SHAs), never only the new ones. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. If the reply says `check pending`, end your work: Kartaro runs the check, and a failure sends the card back to todo. Never take tasks marked human."
+    };
+}
+macro_rules! memory {
+    () => {
+        " The first task of a project shows its memory: follow it."
+    };
+}
+macro_rules! note {
+    () => {
+        " Suggest a new note with remember when the human decides something that later tasks need."
+    };
+}
+macro_rules! project {
+    () => {
+        " The project comes from the current git repo; pass project only to override."
+    };
+}
+macro_rules! open {
+    () => {
+        " To open a task in the board for the human, print `kartaro open <id>`."
+    };
+}
 // decisions (M-45)
-const INSTRUCTIONS: &str = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or the branch of the task, or none: true when there is no code. Each new code replaces the one that the task shows: always send all the commits of the task, also those of earlier rounds (after a rebase or amend, their new SHAs), never only the new ones. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. If the reply says `check pending`, end your work: Kartaro runs the check, and a failure sends the card back to todo. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.";
+const INSTRUCTIONS: &str = concat!(
+    intro!(),
+    " Work loop: next_task claims a task (status doing).",
+    progress!(),
+    ask!(),
+    done!(),
+    memory!(),
+    note!(),
+    project!(),
+    open!(),
+    " Call focus to know the task the human has open in the board."
+);
+// decisions (M-d20261230-2)
+const WORK_INSTRUCTIONS: &str = concat!(
+    intro!(),
+    " Read your card with get_task and move it to doing with update_task.",
+    progress!(),
+    ask!(),
+    done!(),
+    memory!(),
+    note!()
+);
+const REVIEW_INSTRUCTIONS: &str = concat!(
+    intro!(),
+    " You review a card. Read it with get_task. Decide only with review_task, and do not change the status of the card.",
+    ask!(),
+    memory!(),
+    note!()
+);
+const PLAN_PROFILE_INSTRUCTIONS: &str = concat!(
+    intro!(),
+    " You make a plan. Read the project memory with get_memory and read the repository. Send the plan with propose_plan; \
+     for a change to an approved plan, use propose_plan_change. Do not create cards: the human approves the plan first.",
+    note!(),
+    project!()
+);
 const CHAT_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. When you need an answer from them to continue, call ask_in_chat, and do not end your turn with a question.";
 /// The agent gets `propose_plan` from the MCP server in its own settings.
 const NO_PROPOSE_PLAN: &str =
@@ -961,7 +1049,12 @@ impl rmcp::ServerHandler for KartaroMcp {
     fn get_info(&self) -> ServerConfig {
         let mut parts = Vec::new();
         if !matches!(&self.chat, Some(Talk { chat: Chat::Only(_), .. })) {
-            parts.push(INSTRUCTIONS);
+            parts.push(match self.profile {
+                ToolProfile::All => INSTRUCTIONS,
+                ToolProfile::Work => WORK_INSTRUCTIONS,
+                ToolProfile::Review => REVIEW_INSTRUCTIONS,
+                ToolProfile::Plan => PLAN_PROFILE_INSTRUCTIONS,
+            });
         } else if self.chat.as_ref().is_some_and(|t| t.tools.questions) {
             parts.push(CHAT_INSTRUCTIONS);
         }
@@ -1024,9 +1117,14 @@ fn call_target(args: Option<&JsonObject>) -> (String, String) {
 
 /// Runs the MCP server on stdin/stdout until the client closes it.
 // decisions (M-01)
-pub fn serve_stdio(db_path: PathBuf, chat: Option<Chat>, member: Option<i64>) -> anyhow::Result<()> {
+pub fn serve_stdio(
+    db_path: PathBuf,
+    profile: ToolProfile,
+    chat: Option<Chat>,
+    member: Option<i64>,
+) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
-    let server = KartaroMcp::new(db_path, cwd)?.with_chat(chat)?.with_member(member);
+    let server = KartaroMcp::new(db_path, cwd)?.with_profile(profile).with_chat(chat)?.with_member(member);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let result = rt.block_on(async move {
         let running = server.serve(rmcp::transport::stdio()).await?;

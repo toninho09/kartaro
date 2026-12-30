@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::workflow::member_text;
+use kartaro_core::ToolProfile;
 
 /// The text of a start, with the warning after it.
 fn with_warning(text: String, warning: Option<String>) -> String {
@@ -144,6 +145,10 @@ impl KartaroApp {
                 }
             }
         };
+        let profile = match task.map(SessionOwner::Task).map(|owner| ToolProfile::of(&self.svc, owner)).transpose() {
+            Ok(profile) => profile.unwrap_or_default(),
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         let setup = saved.as_ref().is_some_and(|s| s.branch.is_some());
         let saved = saved.map(|s| s.id);
         let request = run::RunRequest {
@@ -160,6 +165,7 @@ impl KartaroApp {
             setup,
             sandbox: sandbox.as_ref(),
             member: choice.member,
+            profile,
         };
         match run::start(&request) {
             Ok(started) if mode == config::RunMode::Kartaro => {
@@ -293,6 +299,7 @@ impl KartaroApp {
             setup: s.branch.is_some(),
             sandbox: sandbox.as_ref(),
             member: s.member,
+            profile: ToolProfile::of(&self.svc, s.owner)?,
         };
         let started = run::start(&request).inspect_err(|_| {
             session::end(&mut self.svc, s.id).or_log("conversation.end");

@@ -62,9 +62,9 @@ fn main() -> Result<()> {
         return kartaro_mcp::serve_sandbox(db, identity, std::io::stdout(), first_use);
     }
     // In a sandbox, the database is outside: `mcp` only relays its messages.
-    if let Some(Cmd::Mcp { talk }) = &cli.command
+    if let Some(Cmd::Mcp { talk, tools }) = &cli.command
         && let Some(socket) = kartaro_mcp::socket_path()
-        && kartaro_mcp::relay(&socket, talk.is_some())?
+        && kartaro_mcp::relay(&socket, talk.is_some(), *tools)?
     {
         return Ok(());
     }
@@ -179,7 +179,7 @@ fn start(cli: Cli, started: Instant) -> Result<()> {
             }
             kartaro_gui::run(svc, opts)
         }
-        Some(Cmd::Mcp { talk }) => {
+        Some(Cmd::Mcp { talk, tools }) => {
             // The event table stays small also when only agents use the database (rule 7).
             let mut svc = Service::open(&path).context(OPEN_HELP)?;
             svc.prune_events().or_log("events.prune");
@@ -187,7 +187,8 @@ fn start(cli: Cli, started: Instant) -> Result<()> {
             // Pi gets no server from ACP. Its own server knows the conversation from the variable.
             let env = || std::env::var("KARTARO_TALK").ok()?.parse().ok().map(kartaro_mcp::Chat::Also);
             let chat = talk.map(kartaro_mcp::Chat::Only).or_else(env);
-            kartaro_mcp::serve_stdio(path, chat, kartaro_mcp::member_from_env())?
+            let profile = tools.unwrap_or_else(kartaro_mcp::profile_from_env);
+            kartaro_mcp::serve_stdio(path, profile, chat, kartaro_mcp::member_from_env())?
         }
         // The restore does not open the database first: the database can be damaged.
         Some(Cmd::Restore { name }) => restore(&path, name.as_deref())?,

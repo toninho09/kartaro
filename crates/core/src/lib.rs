@@ -53,6 +53,7 @@ pub use plan::{
     Draft, DraftItem, FinishedPlan, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanReviewState,
     PlanState, PlanWait,
 };
+pub use run::ToolProfile;
 pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
 pub use service::ProjectSandbox;
 pub use service::{

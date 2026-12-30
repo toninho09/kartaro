@@ -12,6 +12,44 @@ use crate::Error;
 use crate::config::{RunMode, TerminalApp};
 use crate::platform::{self, quote, script_text};
 use crate::sandbox::Policy;
+use crate::{RuleKind, Service, SessionOwner};
+
+/// The set of board tools that the MCP server gives an agent (M-d20261230-2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolProfile {
+    #[default]
+    All,
+    Work,
+    Review,
+    Plan,
+}
+
+impl ToolProfile {
+    pub const VALUES: [Self; 4] = [Self::All, Self::Work, Self::Review, Self::Plan];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Work => "work",
+            Self::Review => "review",
+            Self::Plan => "plan",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::VALUES.into_iter().find(|p| p.as_str() == name)
+    }
+
+    /// The profile of the agent that Kartaro starts for `owner`.
+    pub fn of(svc: &Service, owner: SessionOwner) -> Result<Self, Error> {
+        Ok(match owner {
+            SessionOwner::Run(id) if svc.run(id)?.rule == RuleKind::Review => Self::Review,
+            SessionOwner::Run(_) | SessionOwner::Task(_) => Self::Work,
+            SessionOwner::Plan(_) => Self::Plan,
+            SessionOwner::Schedule(_) | SessionOwner::Chat(_) => Self::All,
+        })
+    }
+}
 
 /// One start of an agent.
 #[derive(Clone, Copy)]
@@ -40,6 +78,8 @@ pub struct RunRequest<'a> {
     pub sandbox: Option<&'a Policy>,
     /// The member of the team of the agent. The script sets `KARTARO_MEMBER`, else it removes it (P-133).
     pub member: Option<i64>,
+    /// The script sets `KARTARO_TOOLS`, else (`All`) it removes it.
+    pub profile: ToolProfile,
 }
 
 /// The files of a start.
@@ -342,7 +382,26 @@ mod tests {
             setup: false,
             sandbox: None,
             member: None,
+            profile: ToolProfile::All,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_script_sets_or_removes_the_profile() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("run-1.sh");
+        let mut req = request(RunMode::Headless, &dir, &dir);
+        for (profile, line) in
+            [(ToolProfile::All, "unset KARTARO_TOOLS"), (ToolProfile::Review, "export KARTARO_TOOLS=review")]
+        {
+            req.profile = profile;
+            write_script(&req, &script, None).unwrap();
+            let text = std::fs::read_to_string(&script).unwrap();
+            assert!(text.contains(line), "{text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

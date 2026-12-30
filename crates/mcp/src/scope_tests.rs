@@ -93,7 +93,7 @@ async fn each_tool_stays_in_the_project_of_the_agent() {
         (result.is_error == Some(true), text)
     };
 
-    let all = schema::talk_router(true, TalkTools { questions: true, plan: true }).list_all();
+    let all = schema::talk_router(Some(Default::default()), TalkTools { questions: true, plan: true }).list_all();
     let all: BTreeSet<String> = all.iter().map(|t| t.name.to_string()).collect();
     let cases = cases(plan);
     let covered: BTreeSet<String> = cases.iter().map(|(tool, _)| tool.to_string()).collect();

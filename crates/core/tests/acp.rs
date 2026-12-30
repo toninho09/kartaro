@@ -1418,7 +1418,7 @@ fn member_run(mode: RunMode) {
     let ana = member(&mut b, "claude");
     let dir = b.dir.clone();
     let cli = dir.join("cli.sh");
-    let script = "d=${0%/*}\necho \"${KARTARO_MEMBER-none}\" >> \"$d/member\"\nprintf '%s' \"$1\" >> \"$d/prompts\"\n";
+    let script = "d=${0%/*}\necho \"${KARTARO_MEMBER-none}\" >> \"$d/member\"\necho \"${KARTARO_TOOLS-none}\" >> \"$d/tools\"\nprintf '%s' \"$1\" >> \"$d/prompts\"\n";
     std::fs::write(&cli, script).unwrap();
     let command = format!("/bin/sh {} {{prompt}}", cli.display());
     let commands = config::AgentCommands {
@@ -1443,6 +1443,7 @@ fn member_run(mode: RunMode) {
     let (env, prompts) = b.seen();
     assert_eq!((env, has_context(&prompts)), (format!("{ana}\n"), 1), "{prompts}");
     assert!(prompts.ends_with("do it"), "{prompts}");
+    assert_eq!(std::fs::read_to_string(dir.join("tools")).unwrap(), "work\n");
     assert_eq!(b.svc.last_session(SessionOwner::Run(run)).unwrap().unwrap().member, Some(ana));
 }
 

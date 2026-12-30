@@ -15,7 +15,7 @@ use crate::check::CheckOutcome;
 use crate::config::{self, Config, RunMode};
 use crate::journal::{self, OrLog};
 use crate::prompts::PromptKind;
-use crate::run::{self, RunRequest};
+use crate::run::{self, RunRequest, ToolProfile};
 use crate::service::check_message;
 use crate::session::{self, SessionOwner, Stores};
 use crate::workflow::open_text;
@@ -227,6 +227,7 @@ impl Dispatcher {
             setup: false,
             sandbox: sandbox.as_ref(),
             member: s.member,
+            profile: ToolProfile::of(svc, owner)?,
         };
         let result = svc.start_plan_change_request(request, &s).and_then(|()| run::start(&run).map(|_| ()));
         if let Err(e) = &result {
@@ -451,6 +452,7 @@ impl Dispatcher {
             setup: false,
             sandbox: sandbox.as_ref(),
             member,
+            profile: ToolProfile::of(svc, owner)?,
         };
         run::write_script(&request, &platform::new_script_path(&runs, &run_stem(run.id)), None).map_err(io)?;
         if run.in_background() {
@@ -514,6 +516,7 @@ impl Dispatcher {
             setup: false,
             sandbox: sandbox.as_ref(),
             member,
+            profile: ToolProfile::of(svc, owner)?,
         };
         run::write_script(&request, &platform::new_script_path(&runs, &schedule_stem(run.id)), None).map_err(io)?;
         self.spawn(&args).map_err(io)

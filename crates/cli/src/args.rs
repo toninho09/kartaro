@@ -2,6 +2,7 @@
 //! Doc: docs/cli/commands.md
 
 use super::*;
+use kartaro_core::ToolProfile;
 
 #[derive(Parser)]
 #[command(
@@ -61,6 +62,9 @@ pub(super) enum Cmd {
     Doctor,
     /// Run the MCP server on stdio (agents start this).
     Mcp {
+        /// The set of board tools: all, work, review or plan. Default: `KARTARO_TOOLS`, else all.
+        #[arg(long, value_name = "PROFILE", value_parser = tool_profile)]
+        tools: Option<ToolProfile>,
         /// The ACP conversation of the agent. The server then has only its question tools (P-83).
         #[arg(long, hide = true)]
         talk: Option<i64>,
@@ -443,4 +447,9 @@ pub(super) enum OnOff {
 pub(super) enum DevCmd {
     /// Create a `seed` project with N tasks, for performance tests.
     Seed { count: usize },
+}
+
+fn tool_profile(name: &str) -> Result<ToolProfile, String> {
+    let names = || ToolProfile::VALUES.map(ToolProfile::as_str).join(", ");
+    ToolProfile::parse(name).ok_or_else(|| format!("write one of: {}", names()))
 }

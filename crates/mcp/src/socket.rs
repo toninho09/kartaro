@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, anyhow, bail};
 use kartaro_core::platform::ipc::{self, Stream};
 use kartaro_core::sandbox::OUTSIDE_MARK;
-use kartaro_core::{Service, backup, db, journal, platform};
+use kartaro_core::{Service, ToolProfile, backup, db, journal, platform};
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -43,15 +43,15 @@ pub fn socket_path() -> Option<PathBuf> {
 }
 
 /// Relays stdio to the socket `path`, until the client closes stdin. `talk` asks for the tools of the
-/// conversation only (`kartaro mcp --talk`). `false`: `KARTARO_HOME` is not the data folder of the server,
+/// conversation only (`kartaro mcp --talk`). `profile` is the value of `--tools`. `false`: `KARTARO_HOME` is not the data folder of the server,
 /// so the caller serves its own database.
-pub fn relay(path: &Path, talk: bool) -> anyhow::Result<bool> {
+pub fn relay(path: &Path, talk: bool, profile: Option<ToolProfile>) -> anyhow::Result<bool> {
     let stream = Stream::connect(path)
         .with_context(|| format!("cannot connect to Kartaro outside the sandbox ({})", path.display()))?;
     // Only a folder that the user or a test chose: a CLI can remove all the variables.
     let chosen = std::env::var_os("KARTARO_HOME").is_some_and(|home| !home.is_empty());
     let home = chosen.then(|| real(&db::home_dir()));
-    relay_on(stream, talk, home.as_deref(), BufReader::new(io::stdin()), io::stdout(), io::stdout())
+    relay_on(stream, talk, profile, home.as_deref(), BufReader::new(io::stdin()), io::stdout(), io::stdout())
 }
 
 /// The real path of a data folder, as text.
@@ -69,13 +69,19 @@ enum Event {
 fn relay_on(
     mut stream: Stream,
     talk: bool,
+    profile: Option<ToolProfile>,
     home: Option<&str>,
     input: impl BufRead + Send + 'static,
     mut output: impl Write + Send + 'static,
     mut errors: impl Write,
 ) -> anyhow::Result<bool> {
     let lost = || anyhow!("the connection to Kartaro outside the sandbox closed");
-    writeln!(stream, "{}\t{}", if talk { "talk" } else { "board" }, home.unwrap_or_default())?;
+    let tools = match profile {
+        _ if talk => "talk".to_string(),
+        Some(profile) => format!("board:{}", profile.as_str()),
+        None => "board".to_string(),
+    };
+    writeln!(stream, "{tools}\t{}", home.unwrap_or_default())?;
     let mut replies = BufReader::new(stream.try_clone()?);
     let mut answer = String::new();
     replies.read_line(&mut answer)?;
@@ -171,6 +177,7 @@ pub(crate) fn decode(text: &str) -> Option<Vec<u8>> {
 /// What the server knows from outside the sandbox. Nothing of this comes from the agent.
 #[derive(Clone)]
 struct Identity {
+    profile: ToolProfile,
     db: PathBuf,
     /// The folder of the run: it gives the project.
     cwd: PathBuf,
@@ -232,7 +239,8 @@ fn serve_in(
     let also = std::env::var("KARTARO_TALK").ok().and_then(|id| id.parse().ok());
     let Sandbox { pid, talk, project } = sandbox;
     let (member, cwd) = (crate::member_from_env(), std::env::current_dir()?);
-    let identity = Identity { db, cwd, talk, also, member, project, copies: (copies, shown) };
+    let profile = crate::profile_from_env();
+    let identity = Identity { db, cwd, profile, talk, also, member, project, copies: (copies, shown) };
     writeln!(ready, "{}", socket.display())?;
     ready.flush()?;
 
@@ -282,6 +290,11 @@ fn serve_connection(mut stream: Stream, identity: &Identity) -> anyhow::Result<(
     let mut hello = String::new();
     input.by_ref().take(8 * 1024).read_line(&mut hello)?;
     let (tools, home) = hello.strip_suffix('\n').and_then(|hello| hello.split_once('\t')).unwrap_or_default();
+    // With no `--tools`, the profile of the agent of this server.
+    let (tools, profile) = match tools.split_once(':') {
+        Some((tools, name)) => (tools, ToolProfile::parse(name).unwrap_or_default()),
+        None => (tools, identity.profile),
+    };
     let chat = match tools {
         "board" => identity.also.map(Chat::Also),
         "talk" => Some(Chat::Only(identity.talk.context("this agent has no conversation")?)),
@@ -294,6 +307,7 @@ fn serve_connection(mut stream: Stream, identity: &Identity) -> anyhow::Result<(
     }
     stream.write_all(b"ok\n")?;
     let server = KartaroMcp::new(identity.db.clone(), identity.cwd.clone())?
+        .with_profile(profile)
         .with_chat(chat)?
         .sandboxed(identity.project.as_deref())?
         // After the limit: a member of another project is not valid.

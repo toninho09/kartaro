@@ -35,8 +35,8 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
 use kartaro_core::{
-    AcpRequestKind, Actor, Plan, PlanChange, PlanChangeOp, PlanChangeState, PlanState, SessionOwner, connect, db,
-    dispatch, run,
+    AcpRequestKind, Actor, Plan, PlanChange, PlanChangeOp, PlanChangeState, PlanState, SessionOwner, ToolProfile,
+    connect, db, dispatch, run,
 };
 
 use super::KartaroApp;
@@ -171,6 +171,7 @@ impl KartaroApp {
             setup: false,
             sandbox: sandbox.as_ref(),
             member,
+            profile: ToolProfile::of(&self.svc, owner).map_err(|e| e.to_string())?,
         };
         let started = run::start(&request).map_err(|e| e.to_string())?;
         let program = kartaro_core::platform::script_program(&started.script);

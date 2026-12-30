@@ -929,3 +929,10 @@ fn unlink_archive_and_watch_say_the_next_step() {
     let err = home.error(&["watch", "--kind", "nope"]);
     assert!(err.contains("task.moved"), "{err}");
 }
+
+#[test]
+fn mcp_refuses_a_profile_that_it_does_not_know() {
+    let out = Command::new(env!("CARGO_BIN_EXE_kartaro")).args(["mcp", "--tools", "boss"]).output().unwrap();
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && error.contains("write one of: all, work, review, plan"), "{error}");
+}

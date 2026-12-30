@@ -7,6 +7,7 @@ use kartaro_core::config::RunMode;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use kartaro_core::ToolProfile;
 use kartaro_core::{
     Actor, AgentChoice, Answer, CardReviewers, CodeChange, CodeFile, CodeSnapshot, LineNote, LineRef, MemberDraft,
     NewTask, Rule, Service, Side, Status, Step, TaskUpdate, Verdict, Workflow,
@@ -2477,4 +2478,88 @@ async fn a_plan_draft_names_the_reviewers_of_each_task() {
     svc.archive_member(&Actor::Human, ana).unwrap();
     let (_, _, data) = call_full(&client, "get_plan", json!({"plan": plan})).await;
     assert_eq!(data["tasks"][0]["reviewers"], json!(["Reviewer"]));
+}
+
+/// The tools and the instructions of a server with `profile`.
+async fn profile_server(
+    db: &std::path::Path,
+    profile: ToolProfile,
+    chat: Option<Chat>,
+    member: Option<i64>,
+) -> (Vec<String>, String) {
+    let server = KartaroMcp::new(db.to_path_buf(), std::env::temp_dir()).unwrap().with_profile(profile);
+    let server = server.with_chat(chat).unwrap().with_member(member);
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+    let client = info.serve(b).await.unwrap();
+    let mut names: Vec<String> =
+        client.list_all_tools().await.unwrap().into_iter().map(|t| t.name.to_string()).collect();
+    names.sort();
+    let about = client.peer_info().unwrap().instructions.clone().unwrap_or_default();
+    client.cancel().await.unwrap();
+    (names, about)
+}
+
+/// The tools of `all` that `text` names and `names` does not have.
+fn absent<'a>(all: &'a [String], names: &[String], text: &str) -> Vec<&'a String> {
+    let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').collect();
+    // `log` is also a word of the git commands, so only the tools with `_` and `focus` are certain.
+    all.iter()
+        .filter(|t| (t.contains('_') || *t == "focus") && words.contains(&t.as_str()) && !names.contains(t))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_profile_gives_only_the_tools_of_its_moment() {
+    use kartaro_core::prompts::PromptKind;
+    let db = temp_db("profiles");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let draft = MemberDraft { name: "Ana".into(), choice: AgentChoice::of("claude"), ..Default::default() };
+    let ana = svc.create_member(&Actor::Human, "api", draft).unwrap();
+    let (all, about) = profile_server(&db, ToolProfile::All, None, None).await;
+    assert_eq!(all.len(), 17);
+    assert!(about.contains("next_task") && about.contains("Call focus"), "{about}");
+
+    let expected: [(ToolProfile, &[&str], &[PromptKind]); 3] = [
+        (
+            ToolProfile::Work,
+            &[
+                "ask_human",
+                "get_plan",
+                "get_task",
+                "list_tasks",
+                "log",
+                "propose_plan_change",
+                "remember",
+                "update_task",
+                "wait_for_decision",
+                "wait_for_tasks",
+            ],
+            &[PromptKind::Task, PromptKind::Work, PromptKind::Changes, PromptKind::Resume],
+        ),
+        (
+            ToolProfile::Review,
+            &["ask_human", "get_task", "remember", "review_task", "wait_for_decision"],
+            &[PromptKind::Review],
+        ),
+        (
+            ToolProfile::Plan,
+            &["get_memory", "get_plan", "get_task", "list_tasks", "propose_plan", "propose_plan_change", "remember"],
+            &[PromptKind::Plan, PromptKind::PlanChanges, PromptKind::PlanContinue],
+        ),
+    ];
+    for (profile, tools, prompts) in expected {
+        let (names, about) = profile_server(&db, profile, None, None).await;
+        assert_eq!(names, tools, "{profile:?}");
+        assert!(absent(&all, &names, &about).is_empty(), "{profile:?}: {about}");
+        for kind in prompts {
+            let wrong = absent(&all, &names, kind.builtin());
+            assert!(wrong.is_empty(), "{kind:?}: {wrong:?}");
+        }
+        // The tools of a member come on top of each profile.
+        let (with_member, _) = profile_server(&db, profile, None, Some(ana)).await;
+        assert_eq!(with_member.len(), names.len() + 1, "{profile:?}");
+    }
 }

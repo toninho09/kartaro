@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, LazyLock};
 
+use kartaro_core::ToolProfile;
 use kartaro_core::acp::TalkTools;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::model::JsonObject;
@@ -13,13 +14,51 @@ use crate::KartaroMcp;
 /// A longer text limit is not in the schema. The core still checks it.
 const MAX_SHOWN_CHARS: u64 = 1000;
 
-/// The tools with their small schemas.
-pub static ROUTER: LazyLock<ToolRouter<KartaroMcp>> = LazyLock::new(|| small_tools(KartaroMcp::tool_router()));
+/// The tools of each profile with their small schemas, in the order of `ToolProfile`.
+static ROUTERS: LazyLock<[ToolRouter<KartaroMcp>; 4]> =
+    LazyLock::new(|| ToolProfile::VALUES.map(|profile| small_tools(board_router(profile))));
 
-/// The tools of a conversation, with the tools of the board when `board` is `true` (M-40).
+/// The tools of the board of `profile`, with their small schemas.
+pub fn router(profile: ToolProfile) -> &'static ToolRouter<KartaroMcp> {
+    &ROUTERS[profile as usize]
+}
+
+/// The names of the tools of the board of `profile`; `None`: all of them.
+// decisions (M-d20261230-2)
+fn names(profile: ToolProfile) -> Option<&'static [&'static str]> {
+    Some(match profile {
+        ToolProfile::All => return None,
+        ToolProfile::Work => &[
+            "get_task",
+            "update_task",
+            "log",
+            "ask_human",
+            "wait_for_decision",
+            "remember",
+            "propose_plan_change",
+            "get_plan",
+            "list_tasks",
+            "wait_for_tasks",
+        ],
+        ToolProfile::Review => &["get_task", "review_task", "ask_human", "wait_for_decision", "remember"],
+        ToolProfile::Plan => {
+            &["get_memory", "get_plan", "propose_plan", "propose_plan_change", "list_tasks", "get_task", "remember"]
+        }
+    })
+}
+
+fn board_router(profile: ToolProfile) -> ToolRouter<KartaroMcp> {
+    let mut router = KartaroMcp::tool_router();
+    if let Some(names) = names(profile) {
+        router.map.retain(|name, _| names.contains(&name.as_ref()));
+    }
+    router
+}
+
+/// The tools of a conversation, with the tools of the board when `board` has a profile (M-40).
 // decisions (M-39)
-pub fn talk_router(board: bool, tools: TalkTools) -> ToolRouter<KartaroMcp> {
-    let mut router = if board { KartaroMcp::tool_router() } else { ToolRouter::new() };
+pub fn talk_router(board: Option<ToolProfile>, tools: TalkTools) -> ToolRouter<KartaroMcp> {
+    let mut router = board.map_or_else(ToolRouter::new, board_router);
     if tools.questions {
         router += KartaroMcp::chat_router();
     }

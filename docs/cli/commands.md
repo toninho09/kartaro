@@ -12,7 +12,7 @@ Index: [cli.md](../cli.md).
 | `kartaro --project <key>` | Open the GUI on the board of this project. |
 | `kartaro --theme light\|dark\|system` | Use this theme for this run only. The saved choice in `config.toml` does not change. |
 | `kartaro --screenshot <path> [--open <id>] [--select <ids>] [--group <group>] [--filter <text>] [--activity]` | Save a PNG of the window, then quit. See [`--screenshot`](#--screenshot). |
-| `kartaro mcp` | Run the MCP server on stdio. Agents start this. At start, it removes the events above the limit of 5,000, as the GUI does. |
+| `kartaro mcp` | Run the MCP server on stdio. Agents start this. `--tools <all\|work\|review\|plan>` selects the board tools ([profiles](../mcp/server.md#tool-profiles)). At start, it removes the events above the limit of 5,000, as the GUI does. |
 | `kartaro add <title> [options]` | Add a task as the human. |
 | `kartaro project add <key> [--name <name>] [--no-link] [--autonomy off\|assisted\|auto]` | Create a project and link the current repo in one transaction. `--no-link` does not link the repo. `--autonomy` selects how much the agents do (P-84), default `off`. |
 | `kartaro project autonomy <key> off\|assisted\|auto` | Change how much the agents do (P-84). The agents, the prompts and the budgets stay. |

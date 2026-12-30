@@ -4,6 +4,7 @@ Index: [mcp.md](../mcp.md).
 
 ## Tools
 
+The profile of the server selects the board tools ([Tool profiles](server.md#tool-profiles)).
 The tools that take the `id` of a card also accept the name `task` (M-38).
 The tool `review_task` also accepts `decision` for `verdict` (M-c159).
 The schemas show only the correct names.
