@@ -37,7 +37,7 @@ A full task adds the parts of the full text: `created_by`, `created_at`, `status
 
 Each result in `dependency_results` has `id`, `title`, `work_summary?`, `work_summary_cut?`, `last_comment?`, `last_comment_cut?`, `commits?` and `commits_more?`.
 `work_summary` is the last comment of the author before the first code round of the card.
-`last_comment` is the last comment of the author, when it is another comment.
+`last_comment` is the last comment of the author, when it is another comment, or when there is no `work_summary`.
 A `*_cut` field is `true` when its comment is cut at 1 KiB.
 Each commit has `sha` and `subject`.
 `commits_more` gives the number of commits not listed, when greater than zero.

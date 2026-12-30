@@ -125,11 +125,13 @@ impl Service {
             let round: Option<i64> = row.get(6)?;
             let author = author.as_deref();
             // The summary of the work is the last comment before the first code round.
-            // A card without code gives its last comment.
+            // A card without code gives its last comment as the work summary.
             let work_summary = comment(id, &kind, author, first_round.unwrap_or(i64::MAX))?;
             let last = comment(id, &kind, author, i64::MAX)?;
-            // The last comment is in the result only when it is another comment.
+            // The last comment is in the result when it is another comment.
+            // Without a work summary, the last comment is the only comment in the result.
             let last_comment = match (&work_summary, last) {
+                (None, Some((_, c))) => Some(c),
                 (Some((summary, _)), Some((id, c))) if summary != &id => Some(c),
                 _ => None,
             };

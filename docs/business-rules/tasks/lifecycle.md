@@ -95,8 +95,10 @@ That clears the owner.
   An open dependency and an indirect dependency give no result.
 - The author of a card is the actor of its first code round. A card without a code round has the owner (P-c155).
 - The work summary is the last comment of the author at or before the first code round.
-  A card without code gives its last comment.
+  A card without code gives its last comment as the work summary.
   The result also gives the last comment of the author, when it is another comment.
+  When the author has no comment at or before the first code round, the result gives no work summary
+  and gives the last comment as `last_comment`.
 - A comment of the author is a `note` without a path.
   A comment that starts with `Review: approve` or `Review: changes` is a review comment and does not count, also when the reviewer has the name of the author.
   Questions and answers do not count.

@@ -245,10 +245,10 @@ fn dependency_results_give_the_work_summary_and_the_last_comment() {
     };
     // The body has 1024 bytes: the cut removes `é` and the rest.
     let long = format!("{}é not shown", "a".repeat(1023));
-    let cards: Vec<Task> = ["One round", "Three rounds", "No code", "No owner"]
+    let cards: Vec<Task> = ["One round", "Three rounds", "No code", "No owner", "Comment after code"]
         .map(|title| add(&mut s, title, |n| n.status = Some(Status::Doing)))
         .into();
-    let [one, three, no_code, no_owner] = &cards[..] else { unreachable!() };
+    let [one, three, no_code, no_owner, after] = &cards[..] else { unreachable!() };
     // One round: one comment.
     back(&mut s, &one.reference);
     send(&mut s, &one.reference, &long);
@@ -277,12 +277,20 @@ fn dependency_results_give_the_work_summary_and_the_last_comment() {
     send(&mut s, &no_owner.reference, "No owner");
     verdict(&mut s, &no_owner.reference, Verdict::Approve);
     done(&mut s, &no_owner.reference);
+    // A code round with no comment, then one comment after the round.
+    let up = TaskUpdate { status: Some(Status::Review), code: Some(empty_round()), ..Default::default() };
+    s.update_task(&pi, &after.reference, up).unwrap();
+    common::next_second();
+    let up = TaskUpdate { comment: Some("Only comment".into()), ..Default::default() };
+    s.update_task(&pi, &after.reference, up).unwrap();
+    verdict(&mut s, &after.reference, Verdict::Approve);
+    done(&mut s, &after.reference);
 
     let waits: Vec<String> = cards.iter().map(|t| t.reference.clone()).collect();
     let task = add(&mut s, "Use all", |n| n.waits_on = waits);
     let results = s.dependency_results(task.id).unwrap();
     let titles: Vec<&str> = results.iter().map(|r| r.title.as_str()).collect();
-    assert_eq!(titles, ["One round", "Three rounds", "No code", "No owner"]);
+    assert_eq!(titles, ["One round", "Three rounds", "No code", "No owner", "Comment after code"]);
     // One round: the comment is cut at 1 KiB. The review comment of `pi` does not count.
     let cut = "a".repeat(1023);
     assert_eq!(comment_text(&results[0].work_summary), Some((cut.as_str(), true)));
@@ -296,6 +304,9 @@ fn dependency_results_give_the_work_summary_and_the_last_comment() {
     // No owner: the author of the code round.
     assert_eq!(comment_text(&results[3].work_summary), Some(("No owner", false)));
     assert_eq!(comment_text(&results[3].last_comment), None);
+    // Comment after code: no work summary, and the only comment is the last comment.
+    assert_eq!(comment_text(&results[4].work_summary), None);
+    assert_eq!(comment_text(&results[4].last_comment), Some(("Only comment", false)));
     for r in &results {
         assert!(r.commits.is_empty() && r.commits_more == 0);
     }
