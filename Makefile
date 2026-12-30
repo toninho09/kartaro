@@ -11,13 +11,13 @@ KHOME ?= /tmp/kartaro-dev-$(notdir $(CURDIR))
 N ?= 5000
 
 CARGO_SHORT := --quiet --message-format short
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions docs-check docs-for
+.PHONY: help check fmt fmt-check platform-check migration-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions docs-check docs-for
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
 # decisions (T-05)
-check: fmt-check platform-check docs-check lint test ## Run all checks (format, platform code, docs, clippy, tests). Run before you finish.
+check: fmt-check platform-check migration-check docs-check lint test ## Run all checks (format, platform code, migrations, docs, clippy, tests). Run before you finish.
 	@echo "check: ok"
 
 fmt: ## Format the code
@@ -28,6 +28,9 @@ fmt-check: ## Fail if the code is not formatted (prints the file names)
 
 platform-check: ## Fail if code for one system is outside the `platform` folders
 	@scripts/platform-check.sh
+
+migration-check: ## Fail if a migration of `main` changes its text or its position
+	@scripts/migration-check.sh
 
 docs-check: ## Fail on a broken doc link, a missing or wrong `//! Doc:` line, or a large reference doc or line
 	@scripts/docs-check.sh

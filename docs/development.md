@@ -30,7 +30,7 @@ A full debug build needs about 5 GB of disk. A release build needs more.
 `make docs-for` lists the docs that your changed modules name, and shows if each doc changed.
 With commits on a branch, use `make docs-for BASE=main`.
 
-Run `make check` before a commit. It runs `scripts/platform-check.sh`, `scripts/docs-check.sh` (links, a `//! Doc:` line in each module, size of the reference docs and of their lines) and these three commands with short output:
+Run `make check` before a commit. It runs `scripts/platform-check.sh`, `scripts/migration-check.sh`, `scripts/docs-check.sh` (links, a `//! Doc:` line in each module, size of the reference docs and of their lines) and these three commands with short output:
 
 ```sh
 cargo fmt --all --check
@@ -119,7 +119,7 @@ kartaro                 # GUI
 ## Add a migration
 
 1. Append a SQL string to `MIGRATIONS` in `crates/core/src/db.rs`.
-2. Do not edit the old strings.
+2. Do not edit the old strings, and do not move them. `make migration-check` fails when a migration of `main` changes (T-d20261230).
 3. Add a test that opens a database and uses the new schema.
 
 ## Add an MCP tool
