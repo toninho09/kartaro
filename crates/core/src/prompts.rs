@@ -20,14 +20,17 @@ macro_rules! resolve_notes {
 }
 pub const RESOLVE_NOTES: &str = resolve_notes!();
 
-/// The review of a card that the same reviewer reviewed before (P-c141). Kartaro adds it to the prompt of the
-/// review. `{ref}` is the task and `{run}` the number of the run of the reviewer.
+/// The review of a card that the same reviewer reviewed before (P-c141, P-c153). Kartaro adds it to the
+/// prompt of the review. `{ref}` is the task and `{run}` the number of the run of the reviewer.
 macro_rules! review_again {
     () => {
         "You reviewed this card before. Now do a short review. \
          1. Read each point of your last review in the comments of the task. Check that the code solves each point. \
          2. Call get_task with the id of the task and your run: {\"id\": \"{ref}\", \"run\": {run}}. The reply has \
          the changes since the code round that you read last. Read only these changes. \
+         Removed lines with conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`) show how the author solved a \
+         conflict. Check that the solution keeps the two sides. \
+         When the reply shows no new code, check only the points of your last review and give the verdict. \
          3. Read other code only when a change affects it. \
          When the reply does not show the changes, do as the reply says. \
          Then call review_task as the moves of the card say."
@@ -137,8 +140,10 @@ impl PromptKind {
                      review of a plan, the latest code round is the whole plan branch against its base, and \
                      the moves give the goal and the decisions of the plan. Check that the code does all that \
                      the task asks and nothing else, has no bugs, has tests, follows the rules of the \
-                     repository, and solves each point of the reviews before. Run the tests if you can, but do \
-                     not change files. Report only problems that you confirmed in the code. Then call \
+                     repository, and solves each point of the reviews before. Read the whole change and send all \
+                     the defects in the same review, not only the first. Run the tests if you can, but do not change \
+                     files. When the moves say that the check passed, do not run that command again. Report only \
+                     problems that you confirmed in the code. Then call \
                      review_task with the id {ref}: use changes only when something must change before the \
                      merge, else approve. ",
                     review_points!(),
@@ -209,6 +214,15 @@ fn review_prompt_names_review_task_and_the_moves() {
     let text = PromptKind::Review.builtin();
     assert!(text.contains("review_task"), "the review prompt names review_task");
     assert!(text.contains("{moves}"), "the review prompt says what each verdict does");
+}
+
+/// The reviewer reads all the change and sends all the defects at one time; it does not run the check that
+/// the moves say that passed (P-c154).
+#[test]
+fn review_prompt_reads_the_whole_change_and_does_not_repeat_the_check() {
+    let text = PromptKind::Review.builtin();
+    assert!(text.contains("Read the whole change and send all the defects in the same review, not only the first"));
+    assert!(text.contains("When the moves say that the check passed, do not run that command again"));
 }
 
 /// Agents called get_task with `task` in place of `id` (M-35, M-37).

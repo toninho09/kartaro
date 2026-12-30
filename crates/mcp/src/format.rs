@@ -179,7 +179,7 @@ pub const PLAN_BRANCH_SHARED: &str = "The card starts from it. After approval, t
 /// What the final review card of a plan checks (P-154).
 pub const PLAN_REVIEW: &str = "The diff is the whole plan. Send the answer with `review_task`.";
 
-/// The plan context that an agent reads in the structured message.
+/// The plan context that an agent reads in the structured message. A cut goal says how to read the full one.
 pub fn plan_message(p: &PlanContext) -> String {
     let mut message = PLAN_CONTEXT.to_string();
     if p.plan_review {
@@ -189,12 +189,26 @@ pub fn plan_message(p: &PlanContext) -> String {
         message.push(' ');
         message.push_str(if p.shared_branch { PLAN_BRANCH_SHARED } else { PLAN_BRANCH });
     }
+    if goal_is_cut(&p.goal) {
+        message.push(' ');
+        message.push_str(&goal_cut_text(p.id));
+    }
     message
+}
+
+/// `true` when the goal of a plan does not fit in `GOAL_CHARS`.
+fn goal_is_cut(goal: &str) -> bool {
+    goal.chars().count() > GOAL_CHARS
+}
+
+/// How an agent reads the full goal of a cut plan. The text and the structured message give the same text (M-29).
+pub fn goal_cut_text(id: i64) -> String {
+    format!("The goal is cut. Read the full goal with `get_plan {id}` before you start.")
 }
 
 /// The start of the goal of a plan, and `true` when it is cut.
 pub fn goal_start(goal: &str) -> (String, bool) {
-    (goal.chars().take(GOAL_CHARS).collect(), goal.chars().count() > GOAL_CHARS)
+    (goal.chars().take(GOAL_CHARS).collect(), goal_is_cut(goal))
 }
 
 /// The owner and its last signal, when the lease is expired. Only for a task in `doing` (P-15).
@@ -236,7 +250,7 @@ pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String 
         let (goal, cut) = goal_start(&p.goal);
         let _ = write!(s, "\nplan goal: {goal}");
         if cut {
-            let _ = write!(s, "… (get_plan {} has the full text)", p.id);
+            let _ = write!(s, "… ({})", goal_cut_text(p.id));
         }
         if let Some(branch) = &p.branch {
             if p.plan_review {
@@ -274,10 +288,12 @@ pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String 
         s.push_str("\n\nfinished dependencies:");
         for dep in dependencies {
             let _ = write!(s, "\n- {} {}", dep.reference, dep.title);
-            if let Some(comment) = &dep.comment {
-                let _ = write!(s, "\n  Author comment: {comment}");
-                if dep.comment_cut {
-                    s.push_str("… (comment cut)");
+            for (label, comment) in [("Work summary", &dep.work_summary), ("Last comment", &dep.last_comment)] {
+                if let Some(c) = comment {
+                    let _ = write!(s, "\n  {label}: {}", c.body);
+                    if c.cut {
+                        s.push_str("… (comment cut)");
+                    }
                 }
             }
             for (sha, subject) in &dep.commits {

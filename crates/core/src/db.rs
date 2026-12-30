@@ -904,7 +904,9 @@ CREATE INDEX plan_change_requests_message ON plan_change_requests(message_id) WH
     // A passed check is in `check_secs`.
     "ALTER TABLE code_rounds ADD COLUMN check_state TEXT NOT NULL DEFAULT '';
      ALTER TABLE code_rounds ADD COLUMN check_note TEXT NOT NULL DEFAULT '';",
-    // The branch that takes the place of the base branch for a plan (P-d20261230). Empty: the base branch.
+    // 84: one automatic retry of a failed headless workflow run (kartaro#158, P-c158).
+    "ALTER TABLE runs ADD COLUMN retried INTEGER NOT NULL DEFAULT 0;",
+    // 85: the branch that takes the place of the base branch for a plan (P-d20261230). Empty: the base branch.
     "ALTER TABLE plans ADD COLUMN target_branch TEXT NOT NULL DEFAULT '';",
 ];
 

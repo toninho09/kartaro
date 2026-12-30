@@ -22,12 +22,27 @@ Only the human sends: there is no MCP tool, CLI command or GUI shortcut for it (
 | State | Meaning |
 |---|---|
 | `starting` | The run has a slot. The process has 30 s to start. |
-| `running` | The process runs. A headless agent that continues after the process of its run was killed also counts. |
-| `waiting` | The process ended and the card is in `awaiting_human`. The run keeps its slot, because the folder can have unfinished changes. |
-| `queued` | The human answered, or clicked "Continue", "Start over" or "Try again", or sent the card to an agent again (P-71), or the run waits for a usage limit (P-56). The same run starts again when a slot is free. In a shared folder, a run that started and has its card in `doing` keeps its slot, so no other card starts on its unfinished changes (P-99). Such runs do not wait for each other in the queue: the first one starts. A card for a human keeps no slot. |
+| `running` | The process runs. A headless agent that continues after the process of its run was killed also counts. With worktrees, the run has no slot while its card is in `awaiting_human` (P-c157). |
+| `waiting` | The process ended and the card is in `awaiting_human`. In a shared folder the run keeps its slot, because the folder can have unfinished changes. With worktrees the slot is free (P-c157). |
+| `queued` | The human answered, or clicked "Continue", "Start over" or "Try again", or sent the card to an agent (P-71), or the run waits for a usage limit (P-56). The run starts again when a slot is free. In a shared folder, a run that started keeps its slot while its card is in `doing`, so no other card starts on its changes (P-99). In a worktree, the run waits for a free slot (P-c157). Such runs do not wait for each other in the queue: the first one starts. A card for a human has no slot. |
 | `done` | The card went to `review`, `done` or `archived`, or the reviewer gave its verdict. For a headless run, the process ended too: until then the run stays `running` and keeps its slot (P-51). For a terminal run and a conversation, the slot is free, also when the CLI stays open. The board then closes the terminal (G-140). |
-| `failed` | The process ended before that. The run does not start again alone. Only a human starts it again. |
+| `failed` | The process ended before that. A headless run can start again alone one time in its saved conversation (P-c158). Else only a human starts it again. |
 | `cancelled` | The human stopped the run or moved the card out of its column. A headless process gets `SIGTERM`. When a process of its group still works after `stop_grace_s` (1 to 300 seconds, default 10), Kartaro sends `SIGKILL` (P-50). A headless run or a conversation keeps its slot until its process ends, and its card does not start before (P-97). A terminal stays open, and its slot is free at the cancel. |
+
+### Automatic retry
+
+**Automatic retry** (P-c158).
+A headless run of the workflow that fails goes to `queued` one time.
+It keeps the same run and continues its saved conversation.
+Kartaro writes the failure in the work log of the card.
+A time limit, a setup failure, a process that did not start, a human stop or move, or a run without a saved conversation does not retry.
+A usage limit with a known time goes to `queued` (P-56) and does not use the retry.
+A run that used its retry does not retry again.
+A human "Continue" or "Try again" does not grant another retry.
+The automatic start follows the card, day and plan budgets.
+The same run does not count again in `max_runs`.
+A shared folder keeps the slot while the card is `doing` (P-99).
+A failure alert appears only when the run stays in `failed`.
 
 ### Budget
 

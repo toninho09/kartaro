@@ -116,6 +116,7 @@ impl Dispatcher {
         for s in tick.check("conversations", "", svc.unfinished_sessions()).unwrap_or_default() {
             tick.check("conversation", &s.id.to_string(), settle_session(svc, &self.home, &s));
         }
+        tick.check("retries", "", svc.retry_stopped_runs());
         merge_check::recover(&self.home);
         tick.check("stashes", "", self.drop_stashes(svc, config));
         self.clean_worktrees(svc, &mut tick);

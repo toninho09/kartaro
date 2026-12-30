@@ -70,6 +70,10 @@ impl PipeReader {
     }
 }
 
+/// The end of the report of a check that passed the time limit two times.
+const TWICE: &str =
+    "\n\nThe check passed the time limit two times. Kartaro ran it again after the first time, with the same result.";
+
 /// The result of one run of the check command.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckOutcome {
@@ -81,6 +85,8 @@ pub struct CheckOutcome {
     pub exit: Option<i32>,
     /// `true` when the time limit stopped the command.
     pub timed_out: bool,
+    /// `true` when the time limit stopped also the second run of the command (P-c156).
+    pub timed_out_again: bool,
     /// The run time, in seconds.
     pub secs: u32,
     /// The last `TAIL_LINES` lines of stdout and stderr together.
@@ -104,7 +110,12 @@ impl CheckOutcome {
 
     /// The summary and the tail, for the work log and the reply to the agent.
     pub fn report(&self) -> String {
-        if self.tail.is_empty() { self.summary() } else { format!("{}:\n{}", self.summary(), self.tail) }
+        let mut text =
+            if self.tail.is_empty() { self.summary() } else { format!("{}:\n{}", self.summary(), self.tail) };
+        if self.timed_out_again {
+            text.push_str(TWICE);
+        }
+        text
     }
 }
 
@@ -183,13 +194,22 @@ pub fn run_with(
         passed: exit == Some(0),
         exit,
         timed_out,
+        timed_out_again: false,
         secs: start.elapsed().as_secs() as u32,
         tail: tail(&String::from_utf8_lossy(&bytes), TAIL_LINES),
     })
 }
 
 fn error_outcome(text: String) -> CheckOutcome {
-    CheckOutcome { name: "check", passed: false, exit: None, timed_out: false, secs: 0, tail: text }
+    CheckOutcome {
+        name: "check",
+        passed: false,
+        exit: None,
+        timed_out: false,
+        timed_out_again: false,
+        secs: 0,
+        tail: text,
+    }
 }
 
 /// The last `n` lines of `text`, without the empty lines at the end.

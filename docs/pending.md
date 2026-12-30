@@ -55,7 +55,6 @@ Open points of the first sandbox (A-35, A-37, A-39).
 - A hooks folder in the work tree (`core.hooksPath`) and the `.git` file of a submodule in the work tree stay writable.
 - `~/.cargo/credentials.toml` and `~/.npmrc` can have tokens. They are not in the list of secrets.
 - A real card did not reach the review in the sandbox with Codex on Linux, Antigravity CLI, Command Code and Copilot CLI (table in `architecture.md`, "Sandbox"). Test Codex and Antigravity CLI with "Skip permissions", and the other two with an account that works. On the Mac, the account of Cursor CLI and Copilot CLI does not permit the use, and Gemini CLI does not answer in ACP, also with no sandbox. Pi and OpenCode start and work, but their cards did not end.
-- OpenCode can send `code` of `update_task` as text, and the MCP server refuses it (2026-12-28). It is not a problem of the sandbox.
 - The warning about the session D-Bus reads the default agent and the workflow. A card or a schedule with its own `agy`, `copilot` or `junie` gives no warning.
 
 ## Missing

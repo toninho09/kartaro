@@ -38,6 +38,10 @@ A card in `review` with a branch of the workflow can merge when a human approves
      The human can send the card to `todo` with the output in a comment, or merge anyway.
      The history of the card shows `check passed` or `check failed`.
   - The check does not run again when the code of the merge is the code that passed on the way to `review`, or when the target already has the code.
+  - When the time limit stops the check, the dispatcher runs it one more time on the same commit (P-c156).
+    Only the result of the second run counts.
+    Before the second run, the dispatcher tests again if the merge is still valid: the card is in the queue, it can merge and its branch has the approved commit.
+    When it is not, the second run does not start: a card out of the queue ends the merge with no result, and a card in the queue keeps the reason of the cause.
   - The human can stop the check.
     While it works, no agent starts for the card and the worktree stays.
   - `merges/<key>-<number>.lock` has the folder to restore.

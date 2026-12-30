@@ -296,6 +296,7 @@ impl KartaroApp {
             sandbox,
             passed,
             force,
+            again: false,
         };
         form.busy = true;
         form.failed = None;

@@ -577,20 +577,11 @@ fn the_changes_since_the_last_round() {
     git(&dir, &["rebase", "-q", "main"]);
     let text = since(&dir, &first, "main").unwrap();
     assert!(text.contains("+second") && !text.contains("ONE") && !text.contains("first"), "{text}");
-    // No change gives an empty patch.
+    // A rebase with no conflict and no change gives an empty patch.
     let second = repo::snapshot(&dir, &spec).unwrap();
     assert_eq!(since(&dir, &second, "main").as_deref(), Some(""));
 
-    // The last round has a conflict with the new base.
-    git(&dir, &["checkout", "-q", "main"]);
-    write(&dir, "b.txt", "different\n");
-    commit(&dir, "Conflict");
-    git(&dir, &["branch", "-q", "-D", "work"]);
-    git(&dir, &["checkout", "-q", "-b", "work"]);
-    write(&dir, "b.txt", "both\n");
-    commit(&dir, "Round 3");
-    assert_eq!(since(&dir, &first, "main"), None);
-    // A commit that is not there.
+    // A commit that is not there: git fails, so the changes are not known.
     let gone = ("1".repeat(40), "2".repeat(40));
     assert_eq!(repo::since(&dir, &gone, &repo::snapshot(&dir, &spec).unwrap()), None);
 
@@ -603,6 +594,67 @@ fn the_changes_since_the_last_round() {
     let saved = s.task_detail(&t.reference).unwrap().rounds.remove(0);
     assert!(saved.since);
     assert_eq!(s.code_patches(saved.id).unwrap().since.as_deref(), Some("diff"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A repository with a conflict in `b.txt`: the branch `work` has `Round 1` and `Fix` on `main`,
+/// then `main` gets `Other card` and `Conflict`. Returns the folder and the round of `work`.
+fn conflict_repo(name: &str) -> (PathBuf, CodeSnapshot) {
+    let dir = repo(name);
+    git(&dir, &["checkout", "-q", "-b", "work"]);
+    write(&dir, "b.txt", "first\n");
+    commit(&dir, "Round 1");
+    write(&dir, "c.txt", "second\n");
+    commit(&dir, "Fix");
+    let spec = CodeSpec::Branch { branch: "work".into(), base: "main".into() };
+    let round = repo::snapshot(&dir, &spec).unwrap();
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "a.txt", "ONE\n");
+    commit(&dir, "Other card");
+    write(&dir, "b.txt", "different\n");
+    commit(&dir, "Conflict");
+    git(&dir, &["checkout", "-q", "work"]);
+    (dir, round)
+}
+
+/// Runs git and gives its exit code. `git` needs a code 0.
+fn git_code(dir: &Path, args: &[&str]) -> i32 {
+    Command::new("git").arg("-C").arg(dir).args(args).output().unwrap().status.code().unwrap()
+}
+
+/// Solves the conflict in `b.txt` with `both`.
+fn solve(dir: &Path) {
+    write(dir, "b.txt", "both\n");
+    git(dir, &["add", "b.txt"]);
+}
+
+/// `true` when `text` shows only the solution of the conflict: the lines with the markers go and
+/// `both` comes. The change of the other card and the old code of the author do not show.
+fn only_the_solution(text: &str) -> bool {
+    let lines = ["-<<<<<<<", "-different", "-=======", "-first", "->>>>>>>", "+both"];
+    lines.iter().all(|l| text.contains(l)) && !text.contains("ONE") && !text.contains("+second")
+}
+
+#[test]
+fn the_changes_since_the_last_round_show_the_solution_of_a_conflict() {
+    // The author rebases `work` on `main` and solves the conflict. A new commit comes after it.
+    let (dir, round) = conflict_repo("since-rebase");
+    assert_eq!(git_code(&dir, &["rebase", "-q", "main"]), 1);
+    solve(&dir);
+    git(&dir, &["-c", "core.editor=true", "rebase", "--continue"]);
+    write(&dir, "d.txt", "third\n");
+    commit(&dir, "Fix 2");
+    let text = since(&dir, &round, "main").unwrap();
+    assert!(only_the_solution(&text) && text.contains("+third"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // The author merges `main` into `work` and solves the conflict: the same changes.
+    let (dir, round) = conflict_repo("since-merge");
+    assert_eq!(git_code(&dir, &["merge", "-q", "--no-edit", "main"]), 1);
+    solve(&dir);
+    git(&dir, &["commit", "-q", "-m", "Merge main"]);
+    let text = since(&dir, &round, "main").unwrap();
+    assert!(only_the_solution(&text), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -21,8 +21,11 @@ const RUN_COLUMNS: &str = "r.id, r.task_id, p.key, t.number, r.rule, r.entry, r.
      r.reason, r.folder, r.branch, r.verdict, r.created_at, r.started_at, r.ended_at, \
      EXISTS (SELECT 1 FROM agent_sessions s WHERE s.run_id = r.id AND s.closed = 0 AND s.session <> '' \
      AND s.ended_at IS NOT NULL), r.model, r.effort, r.profile, r.resume_at, r.sandbox, \
-     r.reviewer, r.round, r.member_id, r.code_round, r.escalation \
+     r.reviewer, r.round, r.member_id, r.code_round, r.escalation, r.retried \
      FROM runs r JOIN tasks t ON t.id = r.task_id JOIN projects p ON p.id = t.project_id";
+
+/// The reason of a headless run in the queue for its one automatic retry (P-c158).
+const AUTO_RETRY_REASON: &str = "the agent stopped; one automatic retry";
 
 fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
     let bad = |e: Error| rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e));
@@ -58,6 +61,7 @@ fn run_from_row(r: &Row) -> rusqlite::Result<Run> {
         resume_at: r.get(21)?,
         sandbox: r.get(22)?,
         escalation: r.get(27)?,
+        retried: r.get(28)?,
     })
 }
 
@@ -362,12 +366,14 @@ pub(super) fn used_slots(conn: &Connection, project_id: i64) -> Result<i64, Erro
 }
 
 /// The runs that work or wait for the human. A stopped run has its slot until its process ends (P-97).
+/// In a worktree, a run that waits for the human does not have a slot (P-c157).
 /// The agents of the schedules use the same slots (P-47).
 fn busy_slots(conn: &Connection, project_id: i64) -> Result<i64, Error> {
     Ok(conn.query_row(
         "SELECT (SELECT count(*) FROM runs r JOIN tasks t ON t.id = r.task_id \
          WHERE t.project_id = ?1 AND (r.state IN ('starting', 'running', 'waiting') \
-         OR r.stopping = 1)) \
+         OR r.stopping = 1) AND NOT (r.branch IS NOT NULL \
+         AND t.status = 'awaiting_human' AND r.stopping = 0)) \
          + (SELECT count(*) FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id \
          WHERE s.project_id = ?1 AND (r.state IN ('starting', 'running') OR r.stopping = 1))",
         [project_id],
@@ -540,7 +546,7 @@ fn candidates(
             let author = kind != RuleKind::Review;
             let check = service_check::obstacle(conn, &task)?;
             // The limits do not stop a run that the human started again.
-            let own_start = resume.is_none_or(|r| r.resume_at.is_some());
+            let own_start = resume.is_none_or(|r| r.resume_at.is_some() || automatic_retry(r));
             // The card and plan budgets hold the card in the queue of the next card (P-70).
             // The day budget stops all the cards of the project together.
             let card_budget = if own_start { service_session::card_budget(conn, task.id, human, wf)? } else { None };
@@ -1088,6 +1094,42 @@ fn next_state(conn: &Connection, run: &Run, alive: bool, exit: &str) -> Result<O
     end(RunState::Failed, exit)
 }
 
+/// `true` when a queued run waits for its one automatic retry (P-c158).
+fn automatic_retry(run: &Run) -> bool {
+    run.state == RunState::Queued && run.retried && run.reason == AUTO_RETRY_REASON
+}
+
+/// `true` when a failed headless run starts again one time (P-c158). A timeout, a setup failure,
+/// a process that did not start, a run without a saved conversation, or a used retry does not start.
+fn one_retry(run: &Run, reason: &str) -> bool {
+    if !run.headless() || !matches!(run.state, RunState::Running | RunState::Failed) || run.retried || !run.can_continue
+    {
+        return false;
+    }
+    if reason.contains("(time limit)")
+        || reason.starts_with("setup ")
+        || reason == "the setup was stopped"
+        || reason.starts_with("cannot run the agent")
+        || reason.starts_with("cannot start the agent")
+    {
+        return false;
+    }
+    true
+}
+
+/// The state of a failed run: `queued` for the one automatic retry, or `failed` (P-c158).
+fn failed_state(tx: &Transaction, run: &Run, reason: &str) -> Result<(RunState, String), Error> {
+    if !one_retry(run, reason) {
+        return Ok((RunState::Failed, reason.to_string()));
+    }
+    tx.execute("UPDATE runs SET retried = 1 WHERE id = ?1", [run.id])?;
+    let line = format!("one automatic retry: {reason}");
+    service_comment::insert_log(tx, run.task_id, ("agent", "kartaro"), &line, now())?;
+    let project: i64 = tx.query_row("SELECT project_id FROM tasks WHERE id = ?1", [run.task_id], |r| r.get(0))?;
+    record(tx, "task.log", project, Some(run.task_id))?;
+    Ok((RunState::Queued, AUTO_RETRY_REASON.to_string()))
+}
+
 fn check_review_points(points: &[ReviewPoint]) -> Result<(), Error> {
     if points.len() > MAX_NOTES {
         return Err(Error::Invalid(format!("too many line notes; the limit is {MAX_NOTES}")));
@@ -1603,6 +1645,8 @@ impl Service {
             && run.state != RunState::Queued
             && let Some((state, reason)) = next_state(&tx, &run, false, reason)?
         {
+            let (state, reason) =
+                if state == RunState::Failed { failed_state(&tx, &run, &reason)? } else { (state, reason) };
             set_state(&tx, &run, state, &reason)?;
             close_round(&tx, run.task_id, None)?;
             changed = true;
@@ -1666,6 +1710,8 @@ impl Service {
                 && current.started_at == run.started_at
                 && let Some((state, reason)) = next_state(&tx, &current, process, "the agent process stopped")?
             {
+                let (state, reason) =
+                    if state == RunState::Failed { failed_state(&tx, &current, &reason)? } else { (state, reason) };
                 set_state(&tx, &current, state, &reason)?;
                 if process && state == RunState::Cancelled {
                     keep_slot(&tx, &current)?;
@@ -1681,6 +1727,36 @@ impl Service {
                 free_slot(&tx, &run)?;
                 tx.commit()?;
             }
+        }
+        Ok(())
+    }
+
+    /// Moves a failed headless run in the queue for its one automatic retry after the end of its
+    /// conversation (P-c158). A conversation that is not saved stays failed.
+    pub(crate) fn retry_stopped_runs(&mut self) -> Result<(), Error> {
+        let stopped = load_runs(
+            &self.conn,
+            "WHERE r.id > ?1 AND r.state = 'failed' AND r.retried = 0 AND r.mode = 'headless' \
+             AND r.reason = 'the agent process stopped'",
+            0,
+        )?;
+        for run in stopped {
+            let tx = self.write()?;
+            let current = find_run(&tx, run.id)?;
+            if current.state != RunState::Failed || current.retried || !current.can_continue {
+                continue;
+            }
+            let Some((state, reason)) = next_state(&tx, &current, false, &current.reason)? else { continue };
+            if state != RunState::Failed {
+                continue;
+            }
+            let (state, reason) = failed_state(&tx, &current, &reason)?;
+            if state != RunState::Queued {
+                continue;
+            }
+            set_state(&tx, &current, state, &reason)?;
+            close_round(&tx, current.task_id, None)?;
+            tx.commit()?;
         }
         Ok(())
     }
@@ -1811,6 +1887,21 @@ impl Service {
                 lines.push(format!("- All {count} reviewers must approve. Your approve is 1 of {count}.{after}"));
             }
             lines.push(run_number_line(run.id));
+            // The check that passed on the latest code round (P-c154). The reviewer does not run it again.
+            let secs: Option<u32> = self.conn.query_row(
+                "SELECT (SELECT check_secs FROM code_rounds WHERE task_id = ?1 ORDER BY round DESC LIMIT 1)",
+                [run.task_id],
+                |r| r.get(0),
+            )?;
+            if !project.check_command.is_empty()
+                && let Some(secs) = secs
+            {
+                lines.push(format!(
+                    "- The check `{}` passed on the latest code round ({secs} s). Do not run that command again. \
+                     Run only a specific test that helps you to confirm a defect.",
+                    project.check_command
+                ));
+            }
             lines.push("- Only review_task moves the card. Do not change its status with update_task.".into());
             lines.push(if changes_return(&self.conn, &wf, &runs, run.task_id, (run.entry, run.round))? {
                 let wait = if parallel && count > 1 { " after the other reviewers at work end" } else { "" };
@@ -1843,8 +1934,8 @@ impl Service {
                 )
             };
         }
-        let choice = load_task(&self.conn, run.task_id)?.reviewers;
-        let agent = round_of(&self.conn, &wf, project.id, choice.as_ref())?.on;
+        let task = load_task(&self.conn, run.task_id)?;
+        let agent = round_of(&self.conn, &wf, project.id, task.reviewers.as_ref())?.on;
         review += if agent { " Then an agent reviews the code." } else { " Then the human reviews the code." };
         lines.push(review);
         lines.push(if project.agents_can_finish {
@@ -1854,6 +1945,14 @@ impl Service {
         });
         lines.push("- todo and backlog: they stop your work. Do not use them.".into());
         lines.push("- awaiting_human: only ask_human sets it.".into());
+        // The open steps are only text: the move to `review` does not need them (P-c154).
+        let open = task.steps.iter().filter(|step| !step.done).count();
+        if open > 0 {
+            lines.push(format!(
+                "- This card has {open} open steps. Mark each step as done with `update_task` when you finish \
+                 it, and before the move to `review`. `steps` replaces the full list: send all the steps."
+            ));
+        }
         Ok(lines.join("\n"))
     }
 
