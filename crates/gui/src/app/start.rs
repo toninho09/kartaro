@@ -48,8 +48,6 @@ impl KartaroApp {
         let terminal_font_input = cx.new(|cx| InputState::new(window, cx).placeholder("13"));
         let terminal_idle_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let code_font_input = cx.new(|cx| InputState::new(window, cx).placeholder("13"));
-        let check_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
-        let check_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
         let setup_command_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("For example cp \"$KARTARO_REPO/.env\" . && npm ci"));
         let setup_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("600"));
@@ -335,10 +333,9 @@ impl KartaroApp {
             project_name_input,
             my_tasks_input,
             wip_limit_input,
-            check_command_input,
+            check_form: settings::CheckForm::default(),
             setup_command_input,
             setup_timeout_input,
-            check_timeout_input,
             instructions_input,
             workflow_form,
             board_runs: HashMap::new(),
@@ -624,10 +621,11 @@ impl KartaroApp {
                     this.settings_page = settings::SettingsPage::Log;
                     this.open_settings(window, cx);
                 }
-                "workflow" | "budget" | "git-server" | "sandbox" => {
+                "project" | "workflow" | "budget" | "git-server" | "sandbox" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_project_settings(&key, window, cx);
                         this.settings_page = match target.as_str() {
+                            "project" => settings::SettingsPage::Project,
                             "budget" => settings::SettingsPage::Budget,
                             "git-server" => settings::SettingsPage::Server,
                             "sandbox" => settings::SettingsPage::Sandbox,

@@ -34,6 +34,7 @@ use kartaro_core::journal::OrLog;
 
 pub(in crate::app) use agents::{AgentRow, CommandInputs};
 pub(in crate::app) use log::LogView;
+pub(in crate::app) use project::CheckForm;
 pub(in crate::app) use sandbox::SandboxForm;
 pub(in crate::app) use server::ServerForm;
 pub(in crate::app) use storage::StorageView;
@@ -259,12 +260,9 @@ impl KartaroApp {
     /// The texts of the pages of a project.
     fn project_has_changes(&self, cx: &gpui::App) -> bool {
         let Some(p) = self.project_edit_key.as_ref().and(self.edited_project()) else { return false };
-        let check_command = p.checks.first().map_or("", |c| c.command.as_str());
-        let check_timeout = p.checks.first().map_or(300, |c| c.timeout_s).to_string();
         differs(&self.project_name_input, &p.name, cx)
             || differs(&self.wip_limit_input, &p.wip_limit.to_string(), cx)
-            || differs(&self.check_command_input, check_command, cx)
-            || differs(&self.check_timeout_input, &check_timeout, cx)
+            || self.check_form.has_changes(&p.checks, cx)
             || differs(&self.setup_command_input, &p.setup_command, cx)
             || differs(&self.setup_timeout_input, &p.setup_timeout_s.to_string(), cx)
             || self.instructions_input.read(cx).value().trim() != p.instructions.trim()

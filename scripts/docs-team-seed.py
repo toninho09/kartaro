@@ -45,10 +45,11 @@ def choice(agent, model="", effort="high"):
 # The project is the first one, so the screenshot targets that take "the first project" use it.
 cur.execute("UPDATE projects SET position = position + 1")
 cur.execute(
-    "INSERT INTO projects (key, name, position, agents_can_finish, next_number, workflow, check_command, icon, color) \
-     VALUES ('checkout', 'Checkout', 0, 0, 40, '{}', 'cargo test', 'credit-card', 'green')"
+    "INSERT INTO projects (key, name, position, agents_can_finish, next_number, workflow, icon, color) \
+     VALUES ('checkout', 'Checkout', 0, 0, 40, '{}', 'credit-card', 'green')"
 )
 P = project_id("checkout")
+cur.execute("INSERT INTO project_checks (project_id, position, command, timeout_s) VALUES (?, 0, 'cargo test', 300)", (P,))
 remote = git("remote", "get-url", "origin").strip()
 cur.execute("INSERT INTO project_repos (project_id, remote, path) VALUES (?, ?, ?)", (P, remote, str(REPO)))
 
