@@ -83,4 +83,12 @@ The text changes no rule.
 It says:
 
 - For the author: the check command and if it runs before or after the move to `review` ([rule 17](../code.md)), who reviews next (an agent or the human), and if the project permits `done` and `archived`.
+- For the author, when the card has open steps (P-c154): a line with the number of the open steps.
+  It asks to mark each step as done with `update_task` (`steps`) when the step is finished, and before the move to `review`.
+  The line is only text: the move to `review` does not need the steps done.
 - For the reviewer: if `changes` sends the card back to `todo` (the rule "Changes" is on and the card has review rounds left), and if `approve` can merge the code.
+- For the reviewer, when the project has a check command and the latest code round has a passed check (P-c154): a line with the command and the time of the check.
+  The line says not to run that command again, and to run only a specific test that helps to confirm a defect.
+  The line is only text: Kartaro does not prohibit the command.
+  A passed check on an old code round gives no line.
+  The final review of a plan gets no line, because it reads the whole branch of the plan.

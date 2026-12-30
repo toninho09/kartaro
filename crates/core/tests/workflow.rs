@@ -1544,6 +1544,84 @@ fn the_moves_of_a_run_follow_the_settings() {
     assert!(s.run_moves(&last).unwrap().contains("stays in review with your comment"));
 }
 
+/// The moves of the reviewer name the check that passed on the latest code round, and only that check
+/// (P-c154).
+#[test]
+fn the_moves_of_the_reviewer_name_the_passed_check() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let author = agent("claude");
+    // A move to `review` with a new code round. `check`: the seconds of the passed check, when there was one.
+    let send = |s: &mut Service, check: Option<u32>| {
+        s.update_task(
+            &author,
+            &r,
+            TaskUpdate { status: Some(Status::Review), code: Some(round()), check, ..Default::default() },
+        )
+        .unwrap();
+    };
+    // The card goes back to `todo` and its review run ends.
+    let back = |s: &mut Service| {
+        mv(s, &Actor::Human, &r, Status::Todo);
+        s.settle_runs(|_| false).unwrap();
+    };
+    const LINE: &str = "Do not run that command again";
+
+    // No check command: the check of the move is not saved, so the moves name no check.
+    claim(&mut s);
+    mv(&mut s, &author, &r, Status::Doing);
+    send(&mut s, Some(42));
+    s.settle_runs(|_| false).unwrap();
+    let review = claim(&mut s);
+    assert_eq!(review.rule, RuleKind::Review);
+    assert!(!s.run_moves(&review).unwrap().contains(LINE), "{}", s.run_moves(&review).unwrap());
+
+    // The check passed on the latest code round: the moves give its command and its time.
+    back(&mut s);
+    s.set_check(&Actor::Human, "api", "make check", 30).unwrap();
+    mv(&mut s, &author, &r, Status::Doing);
+    send(&mut s, Some(42));
+    let review = claim(&mut s);
+    assert_eq!(review.rule, RuleKind::Review);
+    let text = s.run_moves(&review).unwrap();
+    assert!(text.contains("The check `make check` passed on the latest code round (42 s)"), "{text}");
+    assert!(text.contains(LINE) && text.contains("Run only a specific test"), "{text}");
+
+    // A check of an old round: the author sent new code, so the moves name no check.
+    back(&mut s);
+    s.update_task(&author, &r, TaskUpdate { code: Some(round()), ..Default::default() }).unwrap();
+    let checks: Vec<_> = s.task_detail(&r).unwrap().rounds.into_iter().map(|round| round.check_secs).collect();
+    assert_eq!(checks, [None, Some(42), None]);
+    mv(&mut s, &Actor::Human, &r, Status::Review);
+    let review = claim(&mut s);
+    assert_eq!(review.rule, RuleKind::Review);
+    assert!(!s.run_moves(&review).unwrap().contains(LINE), "{}", s.run_moves(&review).unwrap());
+}
+
+/// When the card has open steps, the moves of the author ask to mark them (P-c154).
+#[test]
+fn the_moves_of_the_author_ask_for_the_open_steps() {
+    let mut s = setup(all_on());
+    let r = add(&mut s, "a").reference;
+    let step = |done| Step { text: "s".into(), done };
+    let set = |s: &mut Service, steps: Vec<Step>| {
+        s.update_task(&Actor::Human, &r, TaskUpdate { steps: Some(steps), ..Default::default() }).unwrap();
+    };
+    let text = |s: &Service, run: &Run| s.run_moves(run).unwrap();
+
+    let work = claim(&mut s);
+    assert!(!text(&s, &work).contains("open steps"), "{}", text(&s, &work));
+
+    // Two open steps: the line counts them.
+    set(&mut s, vec![step(false), step(false)]);
+    let moves = text(&s, &work);
+    assert!(moves.contains("This card has 2 open steps. Mark each step as done with `update_task`"), "{moves}");
+
+    // All the steps done: no line.
+    set(&mut s, vec![step(true), step(true)]);
+    assert!(!text(&s, &work).contains("open steps"), "{}", text(&s, &work));
+}
+
 #[test]
 fn a_run_gets_its_moves_and_the_call_of_get_task() {
     let (dir, mut s, config) = with_agent("moves", "exit 0\n", true);
