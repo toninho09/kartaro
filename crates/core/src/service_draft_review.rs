@@ -10,7 +10,7 @@ use super::service_session::close_sessions;
 use super::service_workflow::load_workflow;
 use super::*;
 use crate::AcpRequestKind;
-use crate::plan::{DraftItem, Plan, PlanItem, PlanState};
+use crate::plan::{Plan, PlanItem, PlanState};
 use crate::session::{AgentSession, SessionOwner};
 use crate::workflow::{CardReviewers, DRAFT_ROUNDS_RANGE, Reviewer, Verdict};
 
@@ -71,8 +71,6 @@ pub struct DraftReview {
     pub plan: i64,
     pub revision: i64,
     pub round: i64,
-    /// The human asked for this review: the planner does not answer by itself.
-    pub manual: bool,
     pub reviewer: CardReviewers,
     pub state: DraftReviewState,
     pub verdict: Option<Verdict>,
@@ -80,6 +78,12 @@ pub struct DraftReview {
     pub points: Vec<CardPoint>,
     pub replies: Vec<CardPoint>,
     pub error: String,
+    /// The last conversation of the round: of the reviewer, then of the planner.
+    pub session: Option<i64>,
+    /// The start of the agent that works now.
+    pub started_at: i64,
+    /// A round that waits, for example for a usage limit, starts after this time.
+    pub resume_at: i64,
 }
 
 /// One change of `revise_draft`.
@@ -110,8 +114,8 @@ pub struct PlanQuestion {
     pub answers: Option<Vec<Answer>>,
 }
 
-const COLUMNS: &str = "r.id, r.plan_id, r.revision, r.round, r.manual, r.reviewer, r.state, r.verdict, \
-    r.comment, r.points, r.replies, r.error";
+const COLUMNS: &str = "r.id, r.plan_id, r.revision, r.round, r.reviewer, r.state, r.verdict, \
+    r.comment, r.points, r.replies, r.error, r.session_id, r.claimed_at, r.resume_at";
 
 fn json_of<T: serde::de::DeserializeOwned>(r: &rusqlite::Row, i: usize) -> rusqlite::Result<T> {
     serde_json::from_str(&r.get::<_, String>(i)?)
@@ -124,14 +128,16 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<DraftReview> {
         plan: r.get(1)?,
         revision: r.get(2)?,
         round: r.get(3)?,
-        manual: r.get(4)?,
-        reviewer: json_of(r, 5)?,
-        state: DraftReviewState::parse(&r.get::<_, String>(6)?),
-        verdict: r.get::<_, Option<String>>(7)?.and_then(|v| Verdict::parse(&v).ok()),
-        comment: r.get(8)?,
-        points: json_of(r, 9)?,
-        replies: json_of(r, 10)?,
-        error: r.get(11)?,
+        reviewer: json_of(r, 4)?,
+        state: DraftReviewState::parse(&r.get::<_, String>(5)?),
+        verdict: r.get::<_, Option<String>>(6)?.and_then(|v| Verdict::parse(&v).ok()),
+        comment: r.get(7)?,
+        points: json_of(r, 8)?,
+        replies: json_of(r, 9)?,
+        error: r.get(10)?,
+        session: r.get(11)?,
+        started_at: r.get(12)?,
+        resume_at: r.get(13)?,
     })
 }
 
@@ -147,6 +153,14 @@ fn record_plan(tx: &Transaction, plan: i64) -> Result<(), Error> {
 fn settings(conn: &Connection, plan: i64) -> Result<Option<DraftReviewSettings>, Error> {
     let stored: String = conn.query_row("SELECT draft_review FROM plans WHERE id = ?1", [plan], |r| r.get(0))?;
     Ok(serde_json::from_str(&stored).ok())
+}
+
+/// The rounds of the loop. A plan with no automatic review uses the value of the project.
+fn rounds(conn: &Connection, plan: &Plan) -> Result<i64, Error> {
+    Ok(match settings(conn, plan.id)? {
+        Some(s) => s.rounds,
+        None => load_workflow(conn, find_project(conn, &plan.project)?.id)?.draft_review_rounds,
+    })
 }
 
 fn check_settings(conn: &Connection, project: i64, s: &DraftReviewSettings) -> Result<(), Error> {
@@ -190,39 +204,34 @@ fn number_cards(tx: &Transaction, plan: &Plan) -> Result<(), Error> {
     let mut items = plan.items.clone();
     crate::plan::assign_ids(&mut items, &[], &[]);
     tx.execute("UPDATE plans SET items = ?2 WHERE id = ?1", params![plan.id, text(&items)?])?;
-    if let Some(mut draft) = plan.edits.clone() {
+    for (column, draft) in [("edits", &plan.edits), ("asked", &plan.asked)] {
+        let Some(mut draft) = draft.clone() else { continue };
         let mut cards: Vec<PlanItem> = draft.items.iter().map(|d| d.item.clone()).collect();
         for (card, d) in cards.iter_mut().zip(&draft.items) {
             card.id = d.origin.and_then(|n| items.get(n.wrapping_sub(1))).map_or(0, |i| i.id);
         }
         crate::plan::assign_ids(&mut cards, &items, &[]);
         draft.items.iter_mut().zip(cards).for_each(|(d, card)| d.item.id = card.id);
-        tx.execute("UPDATE plans SET edits = ?2 WHERE id = ?1", params![plan.id, text(&draft)?])?;
+        let sql = format!("UPDATE plans SET {column} = ?2 WHERE id = ?1");
+        tx.execute(&sql, params![plan.id, text(&draft)?])?;
     }
     Ok(())
 }
 
-fn insert(
-    tx: &Transaction,
-    plan: i64,
-    revision: i64,
-    round: i64,
-    manual: bool,
-    reviewer: &CardReviewers,
-) -> Result<i64, Error> {
+fn insert(tx: &Transaction, plan: i64, revision: i64, round: i64, reviewer: &CardReviewers) -> Result<i64, Error> {
     tx.execute(
-        "INSERT INTO draft_reviews (plan_id, revision, round, manual, reviewer) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![plan, revision, round, manual, text(reviewer)?],
+        "INSERT INTO draft_reviews (plan_id, revision, round, reviewer) VALUES (?1, ?2, ?3, ?4)",
+        params![plan, revision, round, text(reviewer)?],
     )?;
     let id = tx.last_insert_rowid();
     record_plan(tx, plan)?;
     Ok(id)
 }
 
-/// Starts the loop after the first draft, when the plan asks for it.
+/// Starts the loop after the first draft or the answer to "Ask for changes", when the plan asks for it.
 pub(super) fn open_loop(tx: &Transaction, plan: &Plan) -> Result<(), Error> {
     if let Some(s) = settings(tx, plan.id)? {
-        insert(tx, plan.id, plan.revision + 1, 1, false, &s.reviewer)?;
+        insert(tx, plan.id, plan.revision + 1, 1, &s.reviewer)?;
     }
     Ok(())
 }
@@ -269,12 +278,6 @@ fn check_points(plan: &Plan, points: &[CardPoint]) -> Result<(), Error> {
     Ok(())
 }
 
-fn add_text(to: &mut String, text: &str) {
-    if !text.is_empty() {
-        *to = format!("{to}\n{text}").trim().to_string();
-    }
-}
-
 impl Service {
     /// The choice of the review of the plan. `None`: no automatic review.
     pub fn draft_review_settings(&self, plan: i64) -> Result<Option<DraftReviewSettings>, Error> {
@@ -312,6 +315,18 @@ impl Service {
         Ok(stmt.query_map([plan], row)?.collect::<Result<_, _>>()?)
     }
 
+    pub fn draft_review_rounds(&self, plan: i64) -> Result<i64, Error> {
+        rounds(&self.conn, &load_plan(&self.conn, plan)?)
+    }
+
+    /// `true` when the plan has a review, automatic or on request. Its planner works with no terminal, thus
+    /// the dispatcher can start it again.
+    pub fn plan_reviewed(&self, plan: i64) -> Result<bool, Error> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM plans WHERE id = ?1 AND draft_review <> '')
+                   OR EXISTS (SELECT 1 FROM draft_reviews WHERE plan_id = ?1)";
+        Ok(self.conn.query_row(sql, [plan], |r| r.get(0))?)
+    }
+
     pub fn draft_review_running(&self, plan: i64) -> Result<bool, Error> {
         Ok(active(&self.conn, plan)?.is_some())
     }
@@ -324,7 +339,7 @@ impl Service {
         list.into_iter().next().ok_or_else(|| Error::Invalid("the reviewer of the plan does not exist".into()))
     }
 
-    /// The human asks for one review. `reviewer` replaces the reviewer of the plan.
+    /// The human starts the loop on this draft. `reviewer` replaces the reviewer of the plan.
     pub fn request_draft_review(
         &mut self,
         actor: &Actor,
@@ -345,7 +360,7 @@ impl Service {
         };
         check_one_reviewer(&tx, project, &reviewer)?;
         number_cards(&tx, &plan)?;
-        insert(&tx, plan.id, plan.revision, 1, true, &reviewer)?;
+        insert(&tx, plan.id, plan.revision, 1, &reviewer)?;
         tx.commit()?;
         Ok(())
     }
@@ -382,22 +397,18 @@ impl Service {
         if verdict == Verdict::Changes && comment.is_empty() && points.is_empty() {
             return Err(Error::Invalid("`changes` needs a comment".into()));
         }
-        let rounds = settings(&tx, plan.id)?.map_or(1, |s| s.rounds);
-        let next =
-            if verdict == Verdict::Changes && !review.manual && review.round < rounds { "revise" } else { "done" };
+        let revise = verdict == Verdict::Changes && review.round < rounds(&tx, &plan)?;
+        let next = if revise { "revise" } else { "done" };
         tx.execute(
             "UPDATE draft_reviews SET state = ?2, verdict = ?3, comment = ?4, points = ?5 WHERE id = ?1",
             params![review.id, next, verdict.as_str(), comment, text(&points)?],
         )?;
-        if review.manual {
-            let mut draft = plan.draft();
-            add_text(&mut draft.notes, comment);
-            for p in points {
-                if let Some(d) = draft.items.iter_mut().find(|d: &&mut DraftItem| d.item.id == p.card) {
-                    add_text(&mut d.comment, p.comment.trim());
-                }
-            }
-            tx.execute("UPDATE plans SET edits = ?2 WHERE id = ?1", params![plan.id, text(&draft)?])?;
+        // The planner answers the draft that the reviewer read, with the changes of the human.
+        if let Some(sent) = Some(plan.with_news_sent()).filter(|sent| revise && sent.asked != plan.asked) {
+            tx.execute(
+                "UPDATE plans SET asked = ?2, edits = ?3 WHERE id = ?1",
+                params![plan.id, text(&sent.asked)?, text(&sent.edits)?],
+            )?;
         }
         record_plan(&tx, plan.id)?;
         tx.commit()?;
@@ -426,7 +437,7 @@ impl Service {
             "UPDATE draft_reviews SET state = 'done', replies = ?2 WHERE id = ?1",
             params![review.id, text(&replies)?],
         )?;
-        insert(&tx, plan.id, plan.revision + 1, review.round + 1, false, &review.reviewer)?;
+        insert(&tx, plan.id, plan.revision + 1, review.round + 1, &review.reviewer)?;
         let plan = load_plan(&tx, plan.id)?;
         tx.commit()?;
         Ok(plan)
@@ -594,11 +605,11 @@ impl Service {
     pub(crate) fn running_draft_reviews(&self, project: &str) -> Result<Vec<(DraftReview, i64, i64)>, Error> {
         let project = find_project(&self.conn, project)?.id;
         let sql = format!(
-            "SELECT {COLUMNS}, r.session_id, r.claimed_at FROM draft_reviews r JOIN plans l ON l.id = r.plan_id
+            "SELECT {COLUMNS} FROM draft_reviews r JOIN plans l ON l.id = r.plan_id
              WHERE l.project_id = ?1 AND r.state IN ('reviewing', 'revising')"
         );
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        Ok(stmt.query_map([project], |r| Ok((row(r)?, r.get(12)?, r.get(13)?)))?.collect::<Result<_, _>>()?)
+        Ok(stmt.query_map([project], |r| Ok((row(r)?, r.get(11)?, r.get(12)?)))?.collect::<Result<_, _>>()?)
     }
 
     /// The planner asks the human about the plan.
@@ -650,6 +661,20 @@ impl Service {
         open_question(&self.conn, plan)
     }
 
+    /// The open questions in the conversations of the planner and of the reviewer, oldest first. A chat of the
+    /// project that started the plan keeps its own questions.
+    pub fn plan_talk_questions(&self, plan: i64) -> Result<Vec<(SessionOwner, AcpRequest)>, Error> {
+        let mut found = Vec::new();
+        for s in self.open_talks()? {
+            if matches!(s.owner, SessionOwner::Plan(id) | SessionOwner::DraftReview(id) if id == plan) {
+                let requests = self.acp_requests(s.id)?.into_iter();
+                found
+                    .extend(requests.filter(|r| r.kind == AcpRequestKind::Question && r.waits()).map(|r| (s.owner, r)));
+            }
+        }
+        Ok(found)
+    }
+
     /// Blocks until the human answers the last question of the plan. `None`: the time ended.
     pub fn wait_for_plan_answer(
         &mut self,
@@ -693,12 +718,13 @@ fn open_question(conn: &Connection, plan: i64) -> Result<Option<PlanQuestion>, E
 
 /// The cards of the draft after the changes of `ops`. The dependencies go by card number, then by position.
 fn apply(plan: &Plan, ops: &[PlanOp]) -> Result<Vec<PlanItem>, Error> {
-    let mut items: Vec<(PlanItem, Vec<i64>)> = plan
-        .items
+    // The human can have sent changes, with cards that the agent does not have.
+    let base = plan.base();
+    let mut items: Vec<(PlanItem, Vec<i64>)> = base
         .iter()
-        .map(|i| (i.clone(), i.waits_on.iter().filter_map(|n| plan.items.get(n - 1)).map(|w| w.id).collect()))
+        .map(|i| (i.clone(), i.waits_on.iter().filter_map(|n| base.get(n - 1)).map(|w| w.id).collect()))
         .collect();
-    let mut next = plan.items.iter().map(|i| i.id).max().unwrap_or(0);
+    let mut next = base.iter().map(|i| i.id).max().unwrap_or(0);
     let news: Vec<i64> = ops
         .iter()
         .filter(|o| o.card.is_none())
@@ -750,7 +776,6 @@ fn apply(plan: &Plan, ops: &[PlanOp]) -> Result<Vec<PlanItem>, Error> {
         }
     }
     let ids: Vec<i64> = items.iter().map(|(i, _)| i.id).collect();
-    let base = plan.base();
     items
         .into_iter()
         .map(|(mut item, waits)| {

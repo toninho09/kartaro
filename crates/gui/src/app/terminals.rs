@@ -187,6 +187,16 @@ impl KartaroApp {
             .collect()
     }
 
+    /// The bells of "Waiting for me". The item of a plan already shows the question of its agent.
+    pub(super) fn listed_bells(&self, cx: &gpui::App) -> Vec<Bell> {
+        let mut bells = self.bell_terminals(cx);
+        bells.retain(|b| {
+            let plan = self.talk(b.id, cx).and_then(|t| t.read(cx).plan_of_question());
+            plan.is_none_or(|id| !self.plan_asks.contains_key(&id))
+        });
+        bells
+    }
+
     /// `true` when the sidebar and "Waiting for me" list a terminal of the project `home` (G-159).
     fn lists_terminal(&self, home: Option<&str>) -> bool {
         self.project().is_none_or(|p| Some(p.key.as_str()) == home)
@@ -651,7 +661,7 @@ impl KartaroApp {
     pub(super) fn render_bell_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
         let (muted, border, card) = (theme.muted_foreground, theme.border, theme.background);
-        self.bell_terminals(cx)
+        self.listed_bells(cx)
             .into_iter()
             .filter(|b| self.lists_terminal(b.home.as_deref()))
             .map(|Bell { id, title, .. }| {

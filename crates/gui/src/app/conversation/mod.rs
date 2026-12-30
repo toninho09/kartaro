@@ -28,6 +28,7 @@ use super::question::AnswerForm;
 use super::terminals::TerminalState;
 use crate::theme::px;
 use events::Log;
+pub(super) use events::Step;
 
 /// The time between two reads of the event file of a conversation that shows.
 const READ: Duration = Duration::from_millis(150);
@@ -151,6 +152,11 @@ impl Conversation {
         }
     }
 
+    /// The steps of the agent after the last message to it, oldest first.
+    pub(super) fn steps(&self) -> Vec<Step> {
+        events::steps(&self.log.items)
+    }
+
     pub fn running(&self) -> bool {
         self.session.running
     }
@@ -194,6 +200,18 @@ impl Conversation {
     pub fn plan(&self) -> Option<i64> {
         match self.session.owner {
             SessionOwner::Plan(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// The plan whose planner or reviewer waits only for the answer to a question in this conversation.
+    pub fn plan_of_question(&self) -> Option<i64> {
+        let mut waiting = self.requests.iter().filter(|r| r.waits()).peekable();
+        waiting.peek()?;
+        match self.session.owner {
+            SessionOwner::Plan(id) | SessionOwner::DraftReview(id) => {
+                waiting.all(|r| r.kind == AcpRequestKind::Question).then_some(id)
+            }
             _ => None,
         }
     }
@@ -372,10 +390,12 @@ impl KartaroApp {
     }
 
     pub(super) fn sync_talks_visible(&self, main: Option<u64>, dialog: Option<u64>, cx: &mut Context<Self>) {
+        // The page of a plan shows the steps of the agent of the review.
+        let review = self.plan_page.as_ref().and_then(|p| p.review.working_session());
         for t in &self.talks {
             t.update(cx, |t, _| {
                 let id = Some(t.id);
-                t.set_visible(main == id || dialog == id);
+                t.set_visible(main == id || dialog == id || review == Some(t.session.id));
             });
         }
     }

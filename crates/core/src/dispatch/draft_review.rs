@@ -82,8 +82,12 @@ impl Dispatcher {
             return acp::resume_chat_for(svc, &self.home, &self.exe, config, s, &prompt, started);
         }
         let owner = SessionOwner::Plan(plan.id);
-        if svc.last_session(owner)?.is_some_and(|s| s.running) {
-            // The planner still ends its last turn.
+        if let Some(s) = svc.last_session(owner)?.filter(|s| s.running) {
+            // The planner still ends its last turn, or its conversation waits for the human. This one closes,
+            // so that the planner does one turn. An error: it ended in this moment.
+            if s.acp && s.turn == "idle" {
+                let _ = svc.send_acp(s.id, crate::AcpRequestKind::Close, "");
+            }
             return svc.delay_draft_review(review.id);
         }
         self.start_agent(svc, config, Agent { owner, choice: &plan.choice, plan: &plan, prompt }, started)

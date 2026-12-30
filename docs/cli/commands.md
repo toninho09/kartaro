@@ -58,6 +58,7 @@ Index: [cli.md](../cli.md).
 - `plan` (the dialog of the goal).
 - `plan-page` (the draft that is `ready`).
 - `plan-page-graph` (its graph "Graph").
+- `plan-page-review`, `plan-page-options`, `plan-page-agent` (its tabs "Review", "Options" and "Agent").
 - `plan-progress` (the first plan `approved` that is not finished and has no change proposal).
 - `plan-timeline` (the chart "Timeline" of that plan).
 - `plan-graph` (the graph "Graph" of that plan).

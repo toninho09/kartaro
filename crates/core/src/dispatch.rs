@@ -768,7 +768,7 @@ fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<()
         }
         // A chat always uses ACP.
         SessionOwner::Plan(plan) => {
-            let reviewed = svc.draft_review_settings(plan)?.is_some();
+            let reviewed = svc.plan_reviewed(plan)?;
             if (reviewed || svc.plan_change_session(s.id)?) && !run::session_alive(runs, s.id, s.started_at) {
                 session::finish(svc, &Stores::from_env(), s, None)?;
                 svc.end_draft_review_agent(s.id, "the agent ended", None)?;

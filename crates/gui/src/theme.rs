@@ -109,7 +109,8 @@ gpui_kit_assets::icon_assets!(
         Download,
         Send,
         BellRing,
-        Users
+        Users,
+        SlidersHorizontal
     ]
 );
 

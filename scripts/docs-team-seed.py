@@ -128,6 +128,9 @@ PLAN_B_ITEMS = [
     item("Load test the login endpoint", [3, 5], tags=["tests"], description="500 logins a second for 10 minutes, with 50 000 tenants.", was=8),
     item("Write the runbook for the migration", [3, 5], tags=["docs"], description="The steps of the migration night, with the rollback."),
 ]
+# The numbers of the cards: the comments of the reviewer use them.
+for n, it in enumerate(PLAN_B_ITEMS, 1):
+    it["id"] = n
 PLAN_B_PREVIOUS = [previous_of(it) for it in PLAN_B_ITEMS[:8]]
 PLAN_B_HUMAN_CARD = item("Tell the support team about the change", tags=["docs"], priority=1, description="A short page in the support guide: what changes for the user, and what to do when a session ends.")
 PLAN_B_EDITS = {
@@ -187,6 +190,15 @@ def insert_plan(project, goal, items, agent, state, created, updated, *, summary
 PLAN_A = insert_plan(P, PLAN_A_GOAL, PLAN_A_ITEMS, "claude", "approved", ago(days=2, hours=3), ago(days=2, hours=3), summary=PLAN_A_SUMMARY, revision=2)
 PLAN_B = insert_plan(P, PLAN_B_GOAL, PLAN_B_ITEMS, "codex", "ready", ago(hours=5), ago(hours=4, minutes=50), revision=2, edits=PLAN_B_EDITS, previous=PLAN_B_PREVIOUS)
 PLAN_C = insert_plan(P, PLAN_C_GOAL, PLAN_C_ITEMS, "claude", "approved", ago(days=12), ago(days=12), summary="- The limit is per API key, not per IP.\n- Free keys: 60 requests a minute. Paid keys: 600.")
+# An agent reviewed the draft of plan B and asks for changes.
+PLAN_B_POINTS = [
+    {"card": 1, "comment": "The backfill needs an index on `tokens.owner_id`. Without it, the job reads the full table."},
+    {"card": 4, "comment": "Tell what the job does with a session that ends during the backfill."},
+]
+cur.execute("INSERT INTO draft_reviews (plan_id, revision, round, manual, reviewer, state, verdict, comment, points) \
+             VALUES (?, 2, 1, 0, ?, 'done', 'changes', ?, ?)",
+            (PLAN_B, json.dumps({"project": [0], "members": []}),
+             "The order of the cards is right. Two cards do not have all that an agent needs.", json.dumps(PLAN_B_POINTS)))
 # The plan with the change proposal. Its ID is before the ID of plan D: `plan-change` opens the first proposal and
 # `plan-change-error` the last one.
 PLAN_F_ITEMS = [

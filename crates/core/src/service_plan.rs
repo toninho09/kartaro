@@ -542,7 +542,11 @@ impl Service {
         let plan = load_plan(&tx, id)?;
         service_draft_review::check_idle(&tx, id)?;
         save_proposal(&tx, &plan, summary, items)?;
-        if plan.state == PlanState::Planning && plan.revision == 0 {
+        let first = plan.state == PlanState::Planning && plan.revision == 0;
+        let next = load_plan(&tx, id)?;
+        // When the human changed the draft after the request, they first select one of the two drafts.
+        let one_draft = next.edits.as_ref().is_none_or(|d| d.revision == next.revision);
+        if first || plan.asked.is_some() && one_draft {
             service_draft_review::open_loop(&tx, &plan)?;
         }
         let plan = load_plan(&tx, id)?;

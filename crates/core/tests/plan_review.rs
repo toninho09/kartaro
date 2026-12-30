@@ -119,9 +119,12 @@ fn a_headless_agent_that_ends_with_no_result_stops_the_loop() {
     let (dir, mut s, config, plan) = board("plan-ends", "exit 0 #{prompt}");
     let items = [PlanItem { title: "a".into(), ..Default::default() }];
     s.propose_plan(&Actor::Agent("claude".into()), plan, None, &items).unwrap();
-    for _ in 0..3 {
+    // The process of the agent needs some time to end.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while s.draft_reviews(plan).unwrap().pop().unwrap().state != DraftReviewState::Failed {
+        assert!(std::time::Instant::now() < end, "{:?}", s.draft_reviews(plan));
         dispatcher(&dir).tick(&mut s, &config);
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    assert_eq!(s.draft_reviews(plan).unwrap().pop().unwrap().state, DraftReviewState::Failed);
     let _ = std::fs::remove_dir_all(&dir);
 }

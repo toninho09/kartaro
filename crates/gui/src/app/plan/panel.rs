@@ -11,18 +11,23 @@ use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::{Change, DraftItem, can_wait, remove_item, swap_items};
-use kartaro_core::{Actor, CardReviewers, Plan, PlanItem, PlanState, Workflow};
+use kartaro_core::{Actor, CardReviewers, Plan, PlanItem, Workflow};
 
 use super::super::board::pill;
 use super::super::members::warning_line;
 use super::super::reviewer_picker::{choice_line, missing_reviewers, summary, warning_text};
 use super::super::{KartaroApp, Scope, priority_bars, section_label};
-use super::budget::BUDGET_LABELS;
 use super::page::{ItemInputs, PlanTab};
 use crate::theme;
 use crate::theme::px;
 
-const TABS: [(PlanTab, &str); 3] = [(PlanTab::Card, "Card"), (PlanTab::Plan, "Plan"), (PlanTab::Agent, "Agent")];
+const TABS: [(PlanTab, &str); 5] = [
+    (PlanTab::Card, "Card"),
+    (PlanTab::Plan, "Plan"),
+    (PlanTab::Review, "Review"),
+    (PlanTab::Options, "Options"),
+    (PlanTab::Agent, "Agent"),
+];
 
 impl KartaroApp {
     pub(super) fn render_plan_panel(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
@@ -32,7 +37,12 @@ impl KartaroApp {
             .underline()
             .small()
             .selected_index(TABS.iter().position(|(tab, _)| *tab == page.tab).unwrap_or(0))
-            .children(TABS.map(|(_, label)| Tab::new().label(label)))
+            .children(TABS.map(|(tab, label)| {
+                Tab::new().label(match tab {
+                    PlanTab::Review => page.review.tab_label(page.draft.revision),
+                    _ => label.to_string(),
+                })
+            }))
             .on_click(move |ix: &usize, window, cx| {
                 let Some((tab, _)) = TABS.get(*ix) else { return };
                 let _ = app.update(cx, |this, cx| this.select_plan_tab(*tab, window, cx));
@@ -43,6 +53,8 @@ impl KartaroApp {
         let body = match page.tab {
             PlanTab::Card => scroll("plan-panel-card", self.render_plan_card_tab(plan, cx)),
             PlanTab::Plan => scroll("plan-panel-plan", self.render_plan_whole_tab(plan, cx)),
+            PlanTab::Review => scroll("plan-panel-review", self.render_plan_review_tab(plan, cx)),
+            PlanTab::Options => scroll("plan-panel-options", self.render_plan_options_tab(plan, cx)),
             PlanTab::Agent => self.render_plan_terminal(plan.id, cx),
         };
         v_flex()
@@ -177,6 +189,7 @@ impl KartaroApp {
             .child(top)
             .child(content)
             .children(changed)
+            .children(self.render_card_review(d.item.id, cx))
             .children(sent_comment(plan.asked.as_ref().map_or("", |asked| asked.comment_on(d)), cx))
             .child(section("Comment for the agent", Textarea::new(&page.comment).into_any_element(), cx))
             .into_any_element()
@@ -458,21 +471,6 @@ impl KartaroApp {
                     .child(item.description.clone()),
             )
         }));
-        let ready = plan.state == PlanState::Ready;
-        let limits = ready.then(|| {
-            h_flex().flex_wrap().gap_2().children(page.budget.iter().zip(BUDGET_LABELS).map(|(field, label)| {
-                v_flex()
-                    .gap_1()
-                    .child(section_label(label, cx))
-                    .child(div().w(px(100.)).child(Input::new(field).small()))
-            }))
-        });
-        // The plan runs a final review when the cards have different conversations on their own branch.
-        let final_review = (ready && !page.same_agent && page.worktrees).then(|| {
-            let reviewers =
-                self.render_plan_final_reviewers(&plan.project, &page.workflow, plan.reviewers.as_ref(), cx);
-            section("Final review", reviewers.into_any_element(), cx)
-        });
         v_flex()
             .gap_4()
             .child(section("Goal", div().text_sm().child(plan.goal.clone()).into_any_element(), cx))
@@ -480,8 +478,6 @@ impl KartaroApp {
             .children(sent_comment(plan.asked.as_ref().map_or("", |asked| asked.notes.trim()), cx))
             .child(section("Comment on the whole plan", Textarea::new(&page.notes).into_any_element(), cx))
             .when(!removed.is_empty(), |d| d.child(section("Removed in the last draft", gone.into_any_element(), cx)))
-            .children(limits)
-            .children(final_review)
             .into_any_element()
     }
 }

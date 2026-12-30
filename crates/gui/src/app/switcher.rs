@@ -48,7 +48,7 @@ impl KartaroApp {
             let questions = self.attention.get(&p.id).map_or(0, |a| a.questions);
             waiting.insert(p.key.clone(), questions);
         }
-        let bells = self.bell_terminals(cx).into_iter().map(|b| b.home.unwrap_or_default());
+        let bells = self.listed_bells(cx).into_iter().map(|b| b.home.unwrap_or_default());
         let plans = self.waiting_plans().map(|p| p.project.clone());
         let notes = self.memory_form.pending.iter().map(|n| n.project.clone());
         for key in bells.chain(plans).chain(notes) {

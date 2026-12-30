@@ -82,6 +82,8 @@ run_captures() {
         capture workflow --open workflow
         capture plan-goal --open plan
         capture plan --project checkout --open plan-page
+        capture plan-review --project checkout --open plan-page-review
+        capture plan-options --project checkout --open plan-page-options
         capture plans --project checkout --open plans
         capture plans-timeline --project checkout --open plans-timeline
         capture plan-progress --project checkout --open plan-progress

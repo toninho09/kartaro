@@ -1595,6 +1595,35 @@ fn a_reviewer_in_acp_does_one_turn_and_needs_a_verdict() {
 }
 
 #[test]
+fn an_idle_planner_closes_and_starts_again_with_the_review() {
+    let mut b = Board::new("review-idle");
+    let dir = b.dir.clone();
+    b.svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let agent = Actor::Agent("fake".into());
+    let plan = b.svc.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("fake")).unwrap();
+    let (owner, exe) = (SessionOwner::Plan(plan.id), Path::new("true"));
+    let id = dispatch::start_talk(&mut b.svc, &dir, exe, &b.config, owner, &plan.choice, &dir, "hi", false).unwrap();
+    let process = b.exec(id);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    draft(&mut b, plan.id);
+
+    b.svc.request_draft_review(&Actor::Human, plan.id, None).unwrap();
+    step(&mut b);
+    b.svc.review_plan(&agent, plan.id, Verdict::Changes, "Split it", &[]).unwrap();
+    step(&mut b);
+    process.join().unwrap();
+    assert!(!b.svc.session(id).unwrap().running);
+    // The round waits 5 seconds after a planner that did not end.
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while b.svc.draft_reviews(plan.id).unwrap().pop().unwrap().state != DraftReviewState::Revising {
+        assert!(std::time::Instant::now() < end, "{:?}", b.svc.draft_reviews(plan.id));
+        std::thread::sleep(Duration::from_millis(200));
+        step(&mut b);
+    }
+    assert!(b.svc.last_session(owner).unwrap().unwrap().running);
+}
+
+#[test]
 fn a_plan_of_a_conversation_gets_the_review_in_the_conversation() {
     let mut b = review_board("review-chat");
     let agent = Actor::Agent("fake".into());

@@ -845,7 +845,11 @@ impl KartaroMcp {
     // decisions (M-25)
     async fn get_plan(&self, Parameters(args): Parameters<GetPlanArgs>) -> ToolResult<PlanOut> {
         self.with(|svc| {
-            let plan = svc.plan(args.plan)?;
+            let mut plan = svc.plan(args.plan)?;
+            // The reviewer reads the draft that the human sees.
+            if svc.draft_review_running(plan.id)? {
+                plan = plan.with_news_sent();
+            }
             let team = svc.team(&plan.project)?;
             let wf = svc.workflow(&plan.project)?;
             let targets = svc.plan_change_targets(plan.id)?;

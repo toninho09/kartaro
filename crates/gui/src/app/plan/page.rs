@@ -9,7 +9,6 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, Entity, FocusHandle, FontWeight, Hsla, ScrollHandle, Subscription, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
@@ -19,20 +18,17 @@ use kartaro_core::plan_graph::PlanGraph;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::usage::DraftEstimate;
 use kartaro_core::{
-    AcpRequestKind, Actor, Concurrency, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind, Status,
-    Workflow,
+    AcpRequestKind, Actor, Concurrency, Draft, DraftItem, MAX_PLAN_ITEMS, Plan, PlanItem, PlanState, RuleKind,
+    SessionOwner, Status, Workflow,
 };
 
 use super::super::board::pill;
-use super::super::{
-    Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, priority_bars, section_label, split_list,
-};
-use super::budget::{BudgetFields, Limits, budget_fields, estimate_text, read_budget};
+use super::super::{Down, Help, KartaroApp, Left, OpenDetail, Right, Scope, SelectCard, Up, priority_bars, split_list};
+use super::budget::{BudgetFields, Limits, budget_fields, read_budget};
 use super::graph::{Click as GraphClick, GraphLine, GraphNode};
 use super::list::plan_number;
 use super::review::ReviewPanel;
 use super::{PlansView, cards};
-use crate::app::widgets::tooltip_text;
 use crate::theme;
 use crate::theme::px;
 
@@ -46,6 +42,10 @@ pub(in crate::app) enum PlanTab {
     Card,
     /// The goal, the comment on the whole plan and the cards that are gone.
     Plan,
+    /// The review of the draft by an agent.
+    Review,
+    /// How Kartaro creates and runs the cards.
+    Options,
     /// The terminal of the agent.
     Agent,
 }
@@ -94,7 +94,7 @@ pub(in crate::app) struct PlanPage {
     /// The limits of the plan, for "Create cards" (G-c147).
     pub(super) budget: BudgetFields,
     _plan_subs: [Subscription; 2],
-    status: Status,
+    pub(super) status: Status,
     /// The workflow of the project, for the reviewers of the cards. The renders run no SQL (G-67).
     pub(super) workflow: Workflow,
     /// `true` when the workflow starts an agent for a card in Todo.
@@ -110,7 +110,7 @@ pub(in crate::app) struct PlanPage {
     /// The scroll position of each stage.
     pub(super) scrolls: Vec<ScrollHandle>,
     /// The review of the draft by an agent.
-    pub(super) review: ReviewPanel,
+    pub(in crate::app) review: ReviewPanel,
 }
 
 impl PlanPage {
@@ -296,7 +296,8 @@ impl KartaroApp {
         if let Some(chat) = self.chat_of_plan(id) {
             return self.talks.iter().map(|t| t.read(cx)).any(|t| t.session.id == chat && t.running());
         }
-        self.plan_talk(id, cx).is_some()
+        self.plan_page.as_ref().is_some_and(|p| p.id == id && p.review.planner_runs)
+            || self.plan_talk(id, cx).is_some()
             || self.terminals.iter().any(|t| t.read(cx).plan == Some(id) && t.read(cx).running())
     }
 
@@ -305,10 +306,15 @@ impl KartaroApp {
         page.tab = tab;
         let id = page.id;
         // The view of an ended conversation goes away when it does not show.
-        if tab == PlanTab::Agent
-            && let Some(chat) = self.chat_of_plan(id)
-        {
-            self.talk_of_session(chat, cx);
+        if tab == PlanTab::Agent {
+            // With a review, the conversation of the planner ends after each draft.
+            let ended = || self.svc.last_session(SessionOwner::Plan(id)).or_log("read.last_session").flatten();
+            let session = self
+                .chat_of_plan(id)
+                .or_else(|| self.terminal_of_plan(id, cx).is_none().then(ended).flatten().map(|s| s.id));
+            if let Some(session) = session {
+                self.talk_of_session(session, cx);
+            }
         }
         self.sync_terminal_visible(cx);
         let session = self.plan_terminal(cx).and_then(|id| self.terminal(id, cx));
@@ -538,7 +544,18 @@ impl KartaroApp {
 
     /// Sends the changes and the comments to the agent.
     fn ask_plan_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((id, draft)) = self.plan_page.as_ref().map(|p| (p.id, p.draft.clone())) else { return };
+        let Some(draft) = self.plan_page.as_ref().map(|p| p.draft.clone()) else { return };
+        self.send_plan_changes(draft, window, cx);
+    }
+
+    /// Sends `draft` to the agent of the open plan.
+    pub(super) fn send_plan_changes(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.plan_page.as_ref().map(|p| p.id) else { return };
+        // A headless planner takes no message while it works.
+        let headless = self.plan_talk(id, cx).is_none() && self.terminal_of_plan(id, cx).is_none();
+        if headless && self.chat_of_plan(id).is_none() && self.plan_agent_runs(id, cx) {
+            return self.error("The planner works now. Ask again after it ends", cx);
+        }
         let plan = match self.try_write(cx, |svc| svc.ask_plan_changes(&Actor::Human, id, &draft)) {
             Ok(plan) => plan,
             Err(e) => return self.error(e.to_string(), cx),
@@ -580,7 +597,10 @@ impl KartaroApp {
         }
         match read_budget(&page.budget, cx) {
             Ok(budget) => self.approve_plan(id, budget, window, cx),
-            Err(hint) => self.error(hint, cx),
+            Err(hint) => {
+                self.select_plan_tab(PlanTab::Options, window, cx);
+                self.error(hint, cx)
+            }
         }
     }
 
@@ -697,6 +717,9 @@ impl KartaroApp {
             let mark = match page.change_of(plan, index) {
                 Some(Change::New) => Some(badge("New", green, cx).into_any_element()),
                 Some(Change::Changed(_)) => Some(badge("Changed", question, cx).into_any_element()),
+                _ if !page.review.comments_on(page.draft.revision, item.item.id).is_empty() => {
+                    Some(badge("Reviewer", cx.theme().warning, cx).into_any_element())
+                }
                 _ => None,
             };
             let title = if item.item.title.trim().is_empty() {
@@ -810,11 +833,6 @@ impl KartaroApp {
         if ready {
             notes.extend(self.render_plan_notes(&plan, cx));
         }
-        let estimate = self
-            .plan_page
-            .as_ref()
-            .filter(|_| ready)
-            .and_then(|page| estimate_text(page.estimate, page.draft.items.iter().filter(|d| !d.skip).count()));
         let footer = ready.then(|| self.render_plan_footer(&plan, cx));
         let focus = self.plan_page.as_ref()?.focus.clone();
         Some(
@@ -840,10 +858,6 @@ impl KartaroApp {
                 .child(intro)
                 .children(notes)
                 .child(div().flex_1().min_h_0().w_full().child(body))
-                .children(
-                    estimate
-                        .map(|text| div().px_4().py_1().text_xs().text_color(cx.theme().muted_foreground).child(text)),
-                )
                 .children(footer)
                 .into_any_element(),
         )
@@ -858,6 +872,7 @@ impl KartaroApp {
             PlanState::Planning => ("The agent makes the plan".to_string(), accent),
             PlanState::Failed => ("Failed".to_string(), cx.theme().danger),
             _ if plan.asked.is_some() && runs => ("The agent changes the draft".to_string(), accent),
+            _ if self.plan_page.as_ref().is_some_and(|p| p.review.running()) => ("In review".to_string(), accent),
             _ => (format!("Draft {}", self.plan_page.as_ref().map_or(plan.revision, |p| p.draft.revision)), question),
         };
         let row = h_flex()
@@ -1032,55 +1047,11 @@ impl KartaroApp {
         } else if starts {
             hints.push(format!("The workflow can start agents for the {} of stage 1.", cards(first)));
         }
-        let targets =
-            h_flex().gap_1p5().children([Status::Todo, Status::Backlog].into_iter().enumerate().map(|(i, status)| {
-                let picked = page.status == status;
-                Button::new(("plan-status", i))
-                    .label(status.label())
-                    .small()
-                    .when(picked, |b| b.primary())
-                    .when(!picked, |b| b.outline())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(page) = &mut this.plan_page {
-                            page.status = status;
-                            cx.notify();
-                        }
-                    }))
-            }));
-        let mut same_text = String::from(if page.worktrees {
-            "The cards start one at a time and continue one conversation. They share one branch, which merges when all of them are done"
-        } else {
-            "The cards start one at a time and continue one conversation"
-        });
-        if page.draft.items.iter().any(|d| !d.skip && self.active_member(d.item.member).is_some()) {
-            same_text += ". With different members, each member continues its own conversation in its cards";
-        }
-        let same_agent = div().id("plan-same-agent-row").flex_none().tooltip(tooltip_text(same_text)).child(
-            Checkbox::new("plan-same-agent").label("Same agent for all the cards").checked(page.same_agent).on_click(
-                cx.listener(|this, on: &bool, _, cx| {
-                    if let Some(page) = &mut this.plan_page {
-                        page.same_agent = *on;
-                        cx.notify();
-                    }
-                }),
-            ),
-        );
         let ask = match comments {
             _ if stopped && !news => "Ask again".to_string(),
             0 => "Ask for changes".to_string(),
             _ => format!("Ask for changes ({comments})"),
         };
-        // The fields wrap. The hint and the buttons stay together in the last row.
-        let fields = h_flex()
-            .flex_wrap()
-            .items_end()
-            .gap_x_4()
-            .gap_y_2()
-            .child(h_flex().flex_none().gap_2().child(section_label("Create in", cx)).child(targets))
-            .child(same_agent)
-            .children(page.worktrees.then(|| self.plan_target_menu(plan, &page.workflow.base_branch, cx)))
-            .child(self.plan_waits_menu(plan, cx))
-            .children(self.render_review_request(plan, cx));
         let actions = h_flex()
             .gap_2()
             .child(
@@ -1092,6 +1063,7 @@ impl KartaroApp {
                     .text_color(theme::text_color(theme::question_color(), cx))
                     .child(hints.join(" ")),
             )
+            .children(self.review_button("plan-review-draft", plan, cx))
             .child(
                 Button::new("plan-ask")
                     .label(ask)
@@ -1124,7 +1096,7 @@ impl KartaroApp {
             .py_2()
             .border_t_1()
             .border_color(cx.theme().border)
-            .child(fields)
+            .child(self.render_plan_summary(plan, cx))
             .child(actions)
             .into_any_element()
     }

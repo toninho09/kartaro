@@ -75,19 +75,95 @@ fn the_last_round_ends_the_loop_with_changes() {
 }
 
 #[test]
-fn the_human_stops_the_loop_and_asks_for_one_review() {
+fn a_review_on_request_is_a_loop_with_the_changes_of_the_human() {
     let (mut s, plan) = reviewed(2);
     s.stop_draft_review(&Actor::Human, plan).unwrap();
-    assert!(!s.draft_review_running(plan).unwrap());
+    let mut mine = s.plan(plan).unwrap().draft();
+    mine.items[0].item.title = "a2".into();
+    mine.items[0].comment = "Mine".into();
+    mine.items.push(crate::plan::DraftItem { item: item("human"), ..Default::default() });
+    let mine = s.save_draft(&Actor::Human, plan, Some(&mine)).unwrap().draft();
+    let added = mine.items[2].item.id;
 
     s.request_draft_review(&Actor::Human, plan, None).unwrap();
     start(&mut s);
     changes(&mut s, plan);
-    // One review only: the comments wait for the human.
+    // The planner gets the changes and the comment of the human with the review.
+    let sent = s.plan(plan).unwrap();
+    assert_eq!(sent.asked.as_ref().unwrap().items[0].comment, "Mine");
+    assert_eq!(sent.draft().comments(), 0);
+    start(&mut s);
+    let op = PlanOp { card: Some(added), description: Some("More".into()), ..Default::default() };
+    let next = s.revise_draft(&agent(), plan, &[op], &[], None).unwrap();
+    assert_eq!(next.items.iter().map(|i| i.title.as_str()).collect::<Vec<_>>(), ["a2", "b", "human"]);
+    assert_eq!((next.items[2].description.as_str(), next.edits, next.asked), ("More", None, None));
+
+    // The last round leaves the comments in the review.
+    assert_eq!(start(&mut s).0.round, 2);
+    changes(&mut s, plan);
     assert!(!s.draft_review_running(plan).unwrap());
+    assert_eq!(s.plan(plan).unwrap().draft().comments(), 0);
+}
+
+#[test]
+fn an_approved_draft_keeps_the_comments_of_the_human_for_them() {
+    let (mut s, plan) = reviewed(2);
+    s.stop_draft_review(&Actor::Human, plan).unwrap();
+    let mut mine = s.plan(plan).unwrap().draft();
+    mine.notes = "Mine".into();
+    s.save_draft(&Actor::Human, plan, Some(&mine)).unwrap();
+    s.request_draft_review(&Actor::Human, plan, None).unwrap();
+    start(&mut s);
+    s.review_plan(&agent(), plan, Verdict::Approve, "", &[]).unwrap();
+    let plan = s.plan(plan).unwrap();
+    assert_eq!((plan.draft().notes.as_str(), plan.asked), ("Mine", None));
+}
+
+#[test]
+fn a_plan_with_no_automatic_review_uses_the_rounds_of_the_project_on_request() {
+    let mut s = Service::open_in_memory().unwrap();
+    s.create_project("api", "API").unwrap();
+    let plan = s.start_plan(&Actor::Human, "api", "Login", AgentChoice::of("claude")).unwrap().id;
+    s.propose_plan(&agent(), plan, None, &[item("a")]).unwrap();
+    assert!(!s.plan_reviewed(plan).unwrap());
+    let one = CardReviewers { project: Some(vec![0]), members: vec![] };
+    s.request_draft_review(&Actor::Human, plan, Some(&one)).unwrap();
+    assert!(s.plan_reviewed(plan).unwrap());
+    assert_eq!(s.draft_review_rounds(plan).unwrap(), 2);
+    start(&mut s);
+    changes(&mut s, plan);
+    assert_eq!(s.draft_reviews(plan).unwrap()[0].state, DraftReviewState::Revise);
+
+    // "Ask for changes" starts no review here.
+    s.stop_draft_review(&Actor::Human, plan).unwrap();
     let draft = s.plan(plan).unwrap().draft();
-    assert!(draft.notes.contains("Split it"), "{}", draft.notes);
-    assert!(draft.items[0].comment.contains("Too large"));
+    s.ask_plan_changes(&Actor::Human, plan, &draft).unwrap();
+    s.propose_plan(&agent(), plan, None, &[item("a3")]).unwrap();
+    assert!(!s.draft_review_running(plan).unwrap());
+}
+
+#[test]
+fn the_answer_to_ask_for_changes_starts_the_loop_again() {
+    let (mut s, plan) = reviewed(2);
+    s.stop_draft_review(&Actor::Human, plan).unwrap();
+    let ask = |s: &mut Service| {
+        let mut draft = s.plan(plan).unwrap().draft();
+        draft.notes = "Smaller".into();
+        s.ask_plan_changes(&Actor::Human, plan, &draft).unwrap();
+    };
+    ask(&mut s);
+    s.propose_plan(&agent(), plan, None, &[item("a"), item("c")]).unwrap();
+    let last = s.draft_reviews(plan).unwrap().pop().unwrap();
+    assert_eq!((last.round, last.revision, last.state), (1, 2, DraftReviewState::Queued));
+
+    // The human changed the draft after the request: they select a draft first.
+    s.stop_draft_review(&Actor::Human, plan).unwrap();
+    ask(&mut s);
+    let mut mine = s.plan(plan).unwrap().draft();
+    mine.items[0].item.title = "mine".into();
+    s.save_draft(&Actor::Human, plan, Some(&mine)).unwrap();
+    s.propose_plan(&agent(), plan, None, &[item("a"), item("d")]).unwrap();
+    assert!(!s.draft_review_running(plan).unwrap());
 }
 
 #[test]
@@ -231,4 +307,25 @@ fn one_review_keeps_the_changes_of_the_human() {
     let draft = s.plan(plan).unwrap().draft();
     assert_eq!(draft.items.iter().map(|d| d.item.id).collect::<Vec<_>>(), [1, 2]);
     assert_eq!(draft.items[1].comment, "Mine");
+}
+
+#[test]
+fn the_questions_of_the_conversations_of_a_plan_wait_until_the_answer() {
+    let (mut s, plan) = reviewed(2);
+    let other = s.start_plan(&Actor::Human, "api", "Logout", AgentChoice::of("claude")).unwrap().id;
+    let (_, session) = start(&mut s);
+    s.conn.execute("UPDATE agent_sessions SET acp = 1, turn = 'working' WHERE id = ?1", [session]).unwrap();
+    let ask = crate::TalkQuestion::new(vec![Question { question: "Which one?".into(), ..Default::default() }]);
+
+    let first = s.ask_question(session, &ask).unwrap();
+    let found = s.plan_talk_questions(plan).unwrap();
+    assert_eq!(found.iter().map(|(o, r)| (*o, r.id)).collect::<Vec<_>>(), [(SessionOwner::DraftReview(plan), first)]);
+    assert_eq!(found[0].1.question(), Some(ask.clone()));
+    assert!(s.plan_talk_questions(other).unwrap().is_empty());
+    s.answer_question(first, &[Answer { selected: vec![], other: Some("The first".into()) }]).unwrap();
+    assert!(s.plan_talk_questions(plan).unwrap().is_empty());
+
+    let second = s.ask_question(session, &ask).unwrap();
+    s.decline_question(second).unwrap();
+    assert!(s.plan_talk_questions(plan).unwrap().is_empty());
 }

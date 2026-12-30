@@ -129,6 +129,9 @@ impl KartaroApp {
             Some(Change::Changed(_)) => badges.push(badge("Changed", question, cx)),
             _ => {}
         }
+        if !page.review.comments_on(page.draft.revision, d.item.id).is_empty() {
+            badges.push(badge("Reviewer", theme.warning, cx));
+        }
         if d.origin.is_none() {
             badges.push(badge("Yours", muted, cx));
         } else if page.draft.edited(plan, i) {

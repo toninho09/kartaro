@@ -374,6 +374,8 @@ pub struct KartaroApp {
     plans: Vec<kartaro_core::Plan>,
     /// The revision of each open plan at the last read. A higher revision sends a notification.
     plan_revisions: Option<HashMap<i64, i64>>,
+    /// The open plans whose planner or reviewer asks a question, with the text for "Waiting for me".
+    plan_asks: HashMap<i64, &'static str>,
     goal_form: Option<plan::GoalForm>,
     /// The plan that the main area shows in place of the board (G-113).
     plan_page: Option<plan::PlanPage>,

@@ -11,6 +11,7 @@ mod change;
 mod goal;
 mod graph;
 mod list;
+mod options;
 mod page;
 mod panel;
 mod progress;
@@ -91,7 +92,7 @@ impl KartaroApp {
             return self.ask_plan_chat(plan, chat, prompt, window, cx);
         }
         // With a review, the planner works with no terminal, thus Kartaro can start it again.
-        if self.svc.draft_review_settings(plan.id).or_log("read.draft_review").flatten().is_some() {
+        if self.svc.plan_reviewed(plan.id).or_log("read.draft_review").unwrap_or_default() {
             if let Err(e) = self.start_reviewed_planner(plan, prompt) {
                 self.end_plan(plan.id, &e, cx);
                 return self.error(e, cx);
@@ -255,7 +256,7 @@ impl KartaroApp {
         // (P-40). The wait reads the use of the agent before this fails the plan.
         running.extend(self.plan_finishing.iter().copied());
         // The dispatcher ends the planner of a plan with a review: it has no terminal.
-        let reviewed = |p: &&Plan| self.svc.draft_review_settings(p.id).or_log("read.draft_review").flatten().is_some();
+        let reviewed = |p: &&Plan| self.svc.plan_reviewed(p.id).or_log("read.draft_review").unwrap_or_default();
         running.extend(self.plans.iter().filter(reviewed).map(|p| p.id));
         // The process of an ACP conversation works without the GUI. The dispatcher ends a dead one.
         let Some(talks) = self.svc.open_talks().or_log("read.open_talks") else { return };
@@ -317,6 +318,7 @@ impl KartaroApp {
         let key = self.project().map(|p| p.key.clone());
         self.current_workflow =
             key.and_then(|key| self.svc.workflow(&key).or_log("read.workflow").map(|workflow| (key, workflow)));
+        self.plan_asks = self.plans.iter().filter_map(|p| Some((p.id, self.plan_asker(p.id)?))).collect();
         self.load_plan_review();
         self.project_plans = match self.current {
             Some(id) => self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default(),
@@ -381,9 +383,9 @@ impl KartaroApp {
         self.plan_timelines = lines.unwrap_or_default();
     }
 
-    /// The plans of all the projects that wait for the user.
+    /// The plans of all the projects that wait for the user: a draft, a plan that failed or a question.
     pub(in crate::app) fn waiting_plans(&self) -> impl Iterator<Item = &Plan> {
-        self.plans.iter().filter(|p| p.state != PlanState::Planning)
+        self.plans.iter().filter(|p| p.state != PlanState::Planning || self.plan_asks.contains_key(&p.id))
     }
 
     /// Opens the progress page of the plan `id` of the project `key`.
@@ -414,14 +416,16 @@ impl KartaroApp {
             plans
                 .map(|p| {
                     let id = p.id;
-                    let ready = p.state == PlanState::Ready;
+                    let ready = p.state != PlanState::Failed;
+                    let asks = self.plan_asks.get(&id);
                     let (icon, color, text) = if ready {
                         (
                             Lucide::ListOrdered,
                             theme::question_color(),
-                            match &p.asked {
-                                Some(_) => "You asked the agent for changes.".to_string(),
-                                None => format!("A draft of {} waits for you.", cards(p.items.len())),
+                            match (asks, &p.asked) {
+                                (Some(text), _) => text.to_string(),
+                                (None, Some(_)) => "You asked the agent for changes.".to_string(),
+                                (None, None) => format!("A draft of {} waits for you.", cards(p.items.len())),
                             },
                         )
                     } else {

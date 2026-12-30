@@ -21,7 +21,8 @@ Index: [code.md](../code.md). The review of the code of a plan is a different st
 3. With `changes`, the planner calls `revise_draft`: it changes cards, or keeps them and replies.
 4. Steps 2 and 3 repeat until `approve` or the last round.
 
-- The loop runs for the first draft only. "Ask for changes" does not start it again.
+- The loop starts for the first draft, and again for each draft that answers "Ask for changes".
+  When the human changed the draft after the request, it does not start: the human selects a draft first.
 - `approve` ends the loop. Its comments stay for the human.
 - At the last round with `changes`, the draft shows that the reviewer did not approve it. The human can approve it.
 - Each card of a draft has a number that stays the same between drafts. The comments use it.
@@ -31,18 +32,24 @@ Index: [code.md](../code.md). The review of the code of a plan is a different st
 ## The human during the loop
 
 - The human only reads. "Create cards" and "Ask for changes" work after "Stop review".
-- A stopped loop does not continue. "Review draft" asks for one more review.
+- A stopped loop does not continue. "Review draft" starts a new one.
 - "Discard" cancels the loop.
 
-## One review ("Review draft")
+## A review on request ("Review draft")
 
-- The reviewer of the plan reads the draft one time. The human can select a different reviewer.
-- Its comments go to the cards and to the notes. The human selects them and uses "Ask for changes".
+- It starts the same loop on the draft of now, at round 1. The human can select a different reviewer.
+- A plan with no automatic review uses the number of rounds of the project.
+- The reviewer reads the draft with the changes and the comments that the human did not send.
+  With `changes`, the planner gets them too, as with "Ask for changes". With `approve`, they stay for the human.
+- The planner works with no terminal. The request closes its terminal, and its idle conversation closes before its turn.
+- The comments of the last round stay in the review. The human selects them and sends them to the planner, as with "Ask for changes".
 
-## Questions of the planner
+## Questions of the planner and of the reviewer
 
-- Only the planner asks, with `ask_human` and `plan`. The loop waits for the answer.
-- The human answers on the page of the plan or with `kartaro answer plan:<number> …`.
+- Only the planner asks with `ask_human` and `plan`. The loop waits for the answer.
+- In ACP, the planner and the reviewer can also ask in their conversation. The agent waits in its turn.
+  The page of the plan shows these questions too. The human can skip them. A chat of the project keeps its own questions.
+- The human answers a question of `ask_human` on the page of the plan or with `kartaro answer plan:<number> …`.
 - A planner that ended starts again with the answer.
 
 ## Failures

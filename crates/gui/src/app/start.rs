@@ -368,6 +368,7 @@ impl KartaroApp {
             sandbox_form: settings::SandboxForm::new(window, cx),
             plans: Vec::new(),
             plan_revisions: None,
+            plan_asks: HashMap::new(),
             goal_form: None,
             plan_page: None,
             guide: Default::default(),
@@ -739,7 +740,7 @@ impl KartaroApp {
                 "guide" => this.open_view(Scope::Guide, cx),
                 "overview" => this.open_all_projects(cx),
                 "switcher" => this.open_switcher(window, cx),
-                "plan-page" | "plan-page-graph" => {
+                "plan-page" | "plan-page-graph" | "plan-page-review" | "plan-page-options" | "plan-page-agent" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone())
                         && let Some(plan) = this
                             .plans
@@ -748,7 +749,13 @@ impl KartaroApp {
                             .find(|p| p.state == kartaro_core::PlanState::Ready)
                             .or_else(|| this.plans.iter().find(|p| p.project == key))
                     {
-                        this.open_plan(plan.id, plan::PlanTab::Card, window, cx);
+                        let tab = match target.as_str() {
+                            "plan-page-review" => plan::PlanTab::Review,
+                            "plan-page-options" => plan::PlanTab::Options,
+                            "plan-page-agent" => plan::PlanTab::Agent,
+                            _ => plan::PlanTab::Card,
+                        };
+                        this.open_plan(plan.id, tab, window, cx);
                         if target == "plan-page-graph" {
                             this.select_draft_mode(plan::DraftMode::Graph, cx);
                         }

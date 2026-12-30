@@ -163,7 +163,7 @@ impl KartaroApp {
         for row in working {
             all.entry(row.project.clone()).or_default().agents.push(row);
         }
-        for bell in self.bell_terminals(cx) {
+        for bell in self.listed_bells(cx) {
             let ids = [format!("agent-terminal-{}", bell.id), format!("agent-talk-{}", bell.id)];
             let card = self.talk(bell.id, cx).and_then(|t| t.read(cx).reference.clone());
             if ids.iter().any(|id| shown.contains(id.as_str())) || card.is_some_and(|r| cards.contains(&r)) {
@@ -179,7 +179,7 @@ impl KartaroApp {
             let id = p.id;
             let open = Button::new(("overview-plan", id as u64))
                 .on_click(cx.listener(move |this, _, window, cx| this.open_plan(id, PlanTab::Card, window, cx)));
-            let failed = p.state != PlanState::Ready;
+            let failed = p.state == PlanState::Failed;
             let row = waiting_row(
                 format!("overview-plan-row-{id}"),
                 Lucide::ListOrdered,
@@ -187,9 +187,10 @@ impl KartaroApp {
                 &p.project,
                 open,
             );
-            let detail = match failed {
-                true => format!("The plan failed: {}", p.reason),
-                false => format!("A draft of a plan, {} cards", p.items.len()),
+            let detail = match (failed, self.plan_asks.get(&id)) {
+                (true, _) => format!("The plan failed: {}", p.reason),
+                (false, Some(text)) => text.to_string(),
+                (false, None) => format!("A draft of a plan, {} cards", p.items.len()),
             };
             let row = Row { detail: Some(detail), danger: failed, ..row };
             all.entry(p.project.clone()).or_default().items.push(Item { row, question: None });

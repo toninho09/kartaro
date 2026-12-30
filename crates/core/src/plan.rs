@@ -395,6 +395,19 @@ impl Plan {
         }
     }
 
+    /// This plan after the human sends the changes that the agent does not have. A review reads this draft.
+    pub fn with_news_sent(&self) -> Plan {
+        let mut plan = self.clone();
+        if let Some(mut request) = self.edits.clone().filter(|d| self.has_news(d)) {
+            plan.edits = Some(request.without_comments());
+            if let Some(sent) = &self.asked {
+                request.add_comments(sent);
+            }
+            plan.asked = Some(request);
+        }
+        plan
+    }
+
     /// The cards that `was` of the next draft counts: the request of the human, else the last draft.
     pub fn base(&self) -> Vec<PlanItem> {
         match &self.asked {
