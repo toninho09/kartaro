@@ -908,6 +908,24 @@ CREATE INDEX plan_change_requests_message ON plan_change_requests(message_id) WH
     "ALTER TABLE runs ADD COLUMN retried INTEGER NOT NULL DEFAULT 0;",
     // 85: the branch that takes the place of the base branch for a plan (P-d20261230). Empty: the base branch.
     "ALTER TABLE plans ADD COLUMN target_branch TEXT NOT NULL DEFAULT '';",
+    // 86: the ordered check commands of a project (P-c160).
+    r#"
+CREATE TABLE project_checks (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    position   INTEGER NOT NULL,
+    command    TEXT NOT NULL,
+    timeout_s  INTEGER NOT NULL,
+    PRIMARY KEY (project_id, position)
+) WITHOUT ROWID;
+INSERT INTO project_checks (project_id, position, command, timeout_s)
+SELECT id, 0, check_command, check_timeout_s FROM projects WHERE check_command <> '';
+ALTER TABLE projects DROP COLUMN check_command;
+ALTER TABLE projects DROP COLUMN check_timeout_s;
+"#,
+    // 87: the mode of the check list of a project (P-c165).
+    "ALTER TABLE projects ADD COLUMN check_mode TEXT NOT NULL DEFAULT 'sequential';",
+    // 88: the option for a failed check command of a project (P-c166).
+    "ALTER TABLE projects ADD COLUMN check_on_failure TEXT NOT NULL DEFAULT 'stop';",
 ];
 
 /// The version of the schema that this program writes.

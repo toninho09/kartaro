@@ -139,11 +139,37 @@ fn project_link_list_rename_archive_and_delete() {
     home.ok(&["project", "archive", "api", "off"]);
     assert_eq!(home.ok(&["list", "--all"]), "api#1 [todo] Fix login");
 
-    // The check of the project (P-29). An empty command removes it.
+    // The checks of the project (P-c160). Many commands, then one command. An empty command removes them.
+    home.ok(&["project", "check", "api", "make fmt", "make test", "--timeout", "60"]);
+    assert!(home.ok(&["project", "list"]).contains("  check:\"make fmt\" (60 s) \"make test\" (60 s)  "));
+    assert!(!home.ok(&["project", "list"]).contains("check-mode:"));
+    home.ok(&["project", "check", "api", "make fmt", "make test", "--timeout", "60", "--mode", "parallel"]);
+    assert!(home.ok(&["project", "list"]).contains("  check-mode:parallel  "));
+    // With no --mode, the project keeps its mode.
     home.ok(&["project", "check", "api", "make check", "--timeout", "60"]);
+    let list = home.ok(&["project", "list"]);
+    assert!(list.contains("  check:\"make check\" (60 s)  check-mode:parallel  "), "{list}");
+    home.ok(&["project", "check", "api", "make check", "--timeout", "60", "--mode", "sequential"]);
     assert!(home.ok(&["project", "list"]).contains("  check:\"make check\" (60 s)  "));
+    assert!(home.error(&["project", "check", "api", "x", "--mode", "fast"]).contains("unknown check mode"));
     assert!(home.error(&["project", "check", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
+    // The option after a failure (P-c166). With no --on-failure, the project keeps its value.
+    home.ok(&["project", "check", "api", "make check", "--timeout", "60", "--on-failure", "run-all"]);
+    let list = home.ok(&["project", "list"]);
+    assert!(list.contains("  on-failure:run-all  "), "{list}");
+    home.ok(&["project", "check", "api", "make check", "--timeout", "60", "--mode", "sequential"]);
+    let list = home.ok(&["project", "list"]);
+    assert!(list.contains("  on-failure:run-all  "), "{list}");
+    assert!(!list.contains("check-mode:"), "{list}");
+    home.ok(&["project", "check", "api", "make check", "--timeout", "60", "--on-failure", "stop"]);
+    let list = home.ok(&["project", "list"]);
+    assert!(!list.contains("on-failure:"), "{list}");
+    assert!(
+        home.error(&["project", "check", "api", "x", "--on-failure", "fast"])
+            .contains("unknown check on-failure option")
+    );
     home.ok(&["project", "check", "api", ""]);
+    assert!(!home.ok(&["project", "list"]).contains("check:"));
     // The setup of the worktrees (P-64).
     home.ok(&["project", "setup", "api", "npm ci", "--timeout", "90"]);
     assert!(home.ok(&["project", "list"]).contains("  setup:\"npm ci\" (90 s)  "));
@@ -552,7 +578,14 @@ fn work_checks_the_code_before_the_reviewer() {
         ..Default::default()
     };
     svc.set_workflow(&Actor::Human, "api", wf).unwrap();
-    svc.set_check(&Actor::Human, "api", "test -f fixed", 60).unwrap();
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("test -f fixed").to_string(), timeout_s: 60 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     home.ok(&["add", "First", "-p", "api"]);
 
     let mut work = Command::new(env!("CARGO_BIN_EXE_kartaro"))

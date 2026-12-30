@@ -240,7 +240,7 @@ impl Service {
     }
 
     /// The check command, and the commit that passed it.
-    pub fn check_for_request(&self, of: RequestOf) -> Result<(Option<CheckCommand>, Option<String>), Error> {
+    pub fn check_for_request(&self, of: RequestOf) -> Result<(Option<CheckList>, Option<String>), Error> {
         match of {
             RequestOf::Card(id) => self.check_for_merge(&load_task(&self.conn, id)?.reference),
             RequestOf::Plan(id) => self.check_for_plan_merge(id),

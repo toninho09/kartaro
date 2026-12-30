@@ -15,9 +15,9 @@ use kartaro_core::gui_client::{Reply, request};
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::sandbox::{Policy, SECRETS};
 use kartaro_core::{
-    Actor, AgentChoice, Autonomy, AutonomySetup, CodeChange, CodeSpec, Event, MemberDraft, NewTask, Project,
-    ProjectCosts, SandboxChange, Service, Spent, Status, TaskUpdate, backup, civil_time, config, connect, db, dispatch,
-    doctor, parse_priority, repo, schedule, usage,
+    Actor, AgentChoice, Autonomy, AutonomySetup, CheckItem, CheckMode, CheckOnFailure, CodeChange, CodeSpec, Event,
+    MemberDraft, NewTask, Project, ProjectCosts, SandboxChange, Service, Spent, Status, TaskUpdate, backup, civil_time,
+    config, connect, db, dispatch, doctor, parse_priority, repo, schedule, usage,
 };
 
 /// Prints one line to stdout. A closed pipe (for example `kartaro watch | head -1`) ends the
@@ -529,18 +529,22 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
                     Some(Autonomy::Off) => String::new(),
                     mode => format!("  autonomy:{}", mode.map_or("custom", Autonomy::as_str)),
                 };
-                let check = if p.check_command.is_empty() {
+                let check = if p.checks.is_empty() {
                     String::new()
                 } else {
-                    format!("  check:\"{}\" ({} s)", p.check_command, p.check_timeout_s)
+                    let list: Vec<String> =
+                        p.checks.iter().map(|c| format!("\"{}\" ({} s)", c.command, c.timeout_s)).collect();
+                    format!("  check:{}", list.join(" "))
                 };
+                let check_mode = if p.check_mode == CheckMode::Parallel { "  check-mode:parallel" } else { "" };
+                let on_failure = if p.check_on_failure == CheckOnFailure::RunAll { "  on-failure:run-all" } else { "" };
                 let setup = if p.setup_command.is_empty() {
                     String::new()
                 } else {
                     format!("  setup:\"{}\" ({} s)", p.setup_command, p.setup_timeout_s)
                 };
                 out!(
-                    "{}  \"{}\"  open:{}{mode}{finish}{check}{setup}  {}",
+                    "{}  \"{}\"  open:{}{mode}{finish}{check}{check_mode}{on_failure}{setup}  {}",
                     p.key,
                     p.name,
                     p.open_tasks,
@@ -552,8 +556,13 @@ fn project(cmd: ProjectCmd, svc: &mut Service) -> Result<()> {
             svc.set_agents_can_finish(&key, matches!(value, OnOff::On))?;
             out!("ok");
         }
-        ProjectCmd::Check { key, command, timeout } => {
-            svc.set_check(&Actor::Human, &key, &command, timeout)?;
+        ProjectCmd::Check { key, command, timeout, mode, on_failure } => {
+            let commands: Vec<CheckItem> =
+                command.into_iter().map(|command| CheckItem { command, timeout_s: timeout }).collect();
+            let p = svc.project(&key)?;
+            let mode = mode.unwrap_or(p.check_mode);
+            let on_failure = on_failure.unwrap_or(p.check_on_failure);
+            svc.set_check(&Actor::Human, &key, &commands, mode, on_failure)?;
             out!("ok");
         }
         ProjectCmd::Setup { key, command, timeout } => {

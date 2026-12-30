@@ -12,7 +12,7 @@ use std::time::Duration;
 use kartaro_core::merge::MergeKind;
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::platform::sandbox_ready;
-use kartaro_core::{Actor, CardBranch, SandboxChange, Service, check, secrets};
+use kartaro_core::{Actor, CardBranch, CheckItem, SandboxChange, Service, check, secrets};
 
 fn git(dir: &Path, args: &[&str]) {
     let mut git = Command::new("git");
@@ -94,7 +94,9 @@ fn the_commands_of_a_project_run_in_its_sandbox() {
         target: "main".into(),
         kind: MergeKind::Squash,
         message: "m".into(),
-        check: Some((command.into(), Duration::from_secs(30))),
+        check: Some(vec![CheckItem { command: command.into(), timeout_s: 30 }]),
+        check_mode: kartaro_core::CheckMode::Sequential,
+        check_on_failure: kartaro_core::CheckOnFailure::Stop,
         setup: Some((setup.clone(), Duration::from_secs(30))),
         sandbox: Some(sandbox.clone()),
         passed: None,

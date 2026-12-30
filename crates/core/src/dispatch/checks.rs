@@ -42,8 +42,13 @@ pub fn exec_checks(svc: &mut Service, home: &Path, key: &str) -> Result<(), Erro
             Err(e) => Err(e.to_string()),
         };
         let text = result.as_ref().map_or_else(|e| format!("error: {e}"), CheckOutcome::summary);
+        if !svc.finish_check(&actor, &check, result)? {
+            // The check is old: the card moved, got new code or has new commands. The dispatcher
+            // starts this process again later, when the card still waits for a check.
+            journal::info("check.end", &check.reference, "stopped");
+            return Ok(());
+        }
         journal::info("check.end", &check.reference, text);
-        svc.finish_check(&actor, &check, result)?;
     }
     Ok(())
 }
@@ -60,7 +65,9 @@ fn run_check(svc: &Service, home: &Path, check: &PendingCheck) -> Result<Option<
         target: String::new(),
         kind: MergeKind::Merge,
         message: String::new(),
-        check: svc.check_for_merge(&check.reference)?.0,
+        check: Some(check.checks.clone()),
+        check_mode: check.check_mode,
+        check_on_failure: check.check_on_failure,
         setup: svc.setup_for(&check.project)?,
         sandbox: svc.project_sandbox(&check.project)?,
         passed: None,

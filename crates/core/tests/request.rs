@@ -499,7 +499,14 @@ fn the_check_runs_before_the_push() {
     let mut b = Bench::new("check", |_| {});
     let main = git(&b.repo, &["rev-parse", "main"]);
     let mut check = |command: &str, force: bool, stop: bool| {
-        b.s.set_check(&Actor::Human, "api", command, 20).unwrap();
+        b.s.set_check(
+            &Actor::Human,
+            "api",
+            &[kartaro_core::CheckItem { command: (command).to_string(), timeout_s: 20 }],
+            kartaro_core::CheckMode::Sequential,
+            kartaro_core::CheckOnFailure::Stop,
+        )
+        .unwrap();
         let (check, _) = b.s.check_for_request(b.card()).unwrap();
         let r = merge_check::Request {
             home: b.dir.clone(),
@@ -510,6 +517,8 @@ fn the_check_runs_before_the_push() {
             kind: merge::MergeKind::Merge,
             message: "m".into(),
             check,
+            check_mode: kartaro_core::CheckMode::Sequential,
+            check_on_failure: kartaro_core::CheckOnFailure::Stop,
             setup: None,
             sandbox: None,
             passed: None,
@@ -518,10 +527,15 @@ fn the_check_runs_before_the_push() {
         };
         merge_check::only_check(&r, &|| stop).unwrap()
     };
-    assert!(check("", false, false).unwrap().passed);
-    assert!(check("test -f f", false, false).unwrap().passed);
-    assert_eq!(check("exit 3", false, false).unwrap().exit, Some(3));
-    assert!(check("exit 3", true, false).unwrap().passed);
+    let none = check("", false, false).unwrap();
+    assert!(none.passed && !none.ran());
+    let passed = check("test -f f", false, false).unwrap();
+    assert!(passed.passed && passed.ran());
+    let failed = check("exit 3", false, false).unwrap();
+    assert!(failed.ran());
+    assert_eq!(failed.exit, Some(3));
+    let forced = check("exit 3", true, false).unwrap();
+    assert!(forced.passed && !forced.ran());
     assert_eq!(check("sleep 20", false, true), None);
     assert_eq!(git(&b.repo, &["rev-parse", "main"]), main);
 }

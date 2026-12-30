@@ -510,7 +510,7 @@ impl Service {
                 AND NOT EXISTS (SELECT 1 FROM task_changes k WHERE k.id = (SELECT MAX(id) FROM task_changes \
                 WHERE task_id = t.id AND id < c.id) AND k.field = 'check' AND k.new_value NOT LIKE 'check passed%')), \
                (SELECT COUNT(*) FROM work_log l WHERE l.task_id = t.id AND l.created_at <= a.created_at \
-                AND (l.body LIKE 'check failed (%' OR l.body LIKE 'check timed out after %')) \
+                AND (l.body LIKE 'check failed%' OR l.body LIKE 'check timed out after %')) \
              FROM tasks t JOIN task_changes a ON a.id = (SELECT MAX(id) FROM task_changes WHERE task_id = t.id \
                AND field = 'status' AND old_value = 'review' AND new_value = 'done') \
              JOIN runs w ON w.id = (SELECT MAX(id) FROM runs WHERE task_id = t.id AND rule <> 'review' \

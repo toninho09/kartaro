@@ -475,18 +475,109 @@ fn agent_move_to_review_needs_a_passed_check() {
     let dir = repo("check");
     let (mut s, t) = setup(true);
     let human = Actor::Human;
-    // Only a human sets the check (P-29).
-    assert!(matches!(s.set_check(&agent(), "api", "make check", 60), Err(Error::Forbidden(_))));
-    assert!(matches!(s.set_check(&human, "api", "make check", 0), Err(Error::Invalid(_))));
-    s.set_check(&human, "api", " make check ", 60).unwrap();
+    // The default mode is sequential and the default option for a failure is stop after the migration
+    // (P-c165, P-c166).
+    assert_eq!(s.project("api").unwrap().check_mode, CheckMode::Sequential);
+    assert_eq!(s.project("api").unwrap().check_on_failure, CheckOnFailure::Stop);
+    // Only a human sets the check or its mode (P-c160, P-c165, P-c166). Each item has a time limit.
+    assert!(matches!(
+        s.set_check(
+            &agent(),
+            "api",
+            &[CheckItem { command: "make check".into(), timeout_s: 60 }],
+            CheckMode::Parallel,
+            kartaro_core::CheckOnFailure::Stop
+        ),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        s.set_check(
+            &agent(),
+            "api",
+            &[CheckItem { command: "make check".into(), timeout_s: 60 }],
+            CheckMode::Sequential,
+            CheckOnFailure::RunAll
+        ),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        s.set_check(
+            &human,
+            "api",
+            &[CheckItem { command: "make check".into(), timeout_s: 0 }],
+            kartaro_core::CheckMode::Sequential,
+            kartaro_core::CheckOnFailure::Stop
+        ),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        s.set_check(
+            &human,
+            "api",
+            &[
+                CheckItem { command: "make fmt".into(), timeout_s: 60 },
+                CheckItem { command: "make test".into(), timeout_s: 3601 },
+            ],
+            kartaro_core::CheckMode::Sequential,
+            kartaro_core::CheckOnFailure::Stop
+        ),
+        Err(Error::Invalid(_))
+    ));
+    // The list replaces the old list. Empty commands go away.
+    s.set_check(
+        &human,
+        "api",
+        &[
+            CheckItem { command: " make fmt ".into(), timeout_s: 30 },
+            CheckItem { command: "  ".into(), timeout_s: 60 },
+            CheckItem { command: "make test".into(), timeout_s: 120 },
+        ],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
+    assert_eq!(
+        s.project("api").unwrap().checks,
+        [
+            CheckItem { command: "make fmt".into(), timeout_s: 30 },
+            CheckItem { command: "make test".into(), timeout_s: 120 },
+        ]
+    );
+    s.set_check(
+        &human,
+        "api",
+        &[CheckItem { command: "make check".into(), timeout_s: 60 }],
+        CheckMode::Parallel,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     let p = s.project("api").unwrap();
-    assert_eq!((p.check_command.as_str(), p.check_timeout_s), ("make check", 60));
+    assert_eq!(p.checks, [CheckItem { command: "make check".into(), timeout_s: 60 }]);
+    assert_eq!(p.check_mode, CheckMode::Parallel);
+    s.set_check(
+        &human,
+        "api",
+        &[CheckItem { command: "make check".into(), timeout_s: 60 }],
+        CheckMode::Sequential,
+        CheckOnFailure::RunAll,
+    )
+    .unwrap();
+    assert_eq!(s.project("api").unwrap().check_mode, CheckMode::Sequential);
+    assert_eq!(s.project("api").unwrap().check_on_failure, CheckOnFailure::RunAll);
+    s.set_check(
+        &human,
+        "api",
+        &[CheckItem { command: "make check".into(), timeout_s: 60 }],
+        CheckMode::Sequential,
+        CheckOnFailure::Stop,
+    )
+    .unwrap();
 
     let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
     let up = to_review(Some(CodeChange::Round(snap)));
     assert_eq!(
         s.check_for(&agent(), &t.reference, &up).unwrap(),
-        Some(("make check".into(), std::time::Duration::from_secs(60)))
+        Some(vec![CheckItem { command: "make check".into(), timeout_s: 60 }])
     );
     // A human move and `none: true` skip the check.
     assert_eq!(s.check_for(&human, &t.reference, &up).unwrap(), None);
@@ -508,7 +599,11 @@ fn agent_move_to_review_needs_a_passed_check() {
     let outcome = check::run(&dir, "echo boom; exit 3", std::time::Duration::from_secs(10));
     s.record_check_failure(&agent(), &t.reference, &outcome).unwrap();
     let log = s.task_detail(&t.reference).unwrap().logs;
-    assert!(log.last().unwrap().body.starts_with("check failed (exit 3, "), "{}", log.last().unwrap().body);
+    assert!(
+        log.last().unwrap().body.starts_with("check failed\n✗ echo boom; exit 3: failed (exit 3, "),
+        "{}",
+        log.last().unwrap().body
+    );
     assert!(log.last().unwrap().body.ends_with("boom"));
 
     // A pass is saved on the round.

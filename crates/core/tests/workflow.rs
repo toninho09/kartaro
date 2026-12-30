@@ -1306,7 +1306,14 @@ fn a_card_that_shares_its_folder_or_branch_has_its_check_before_the_move() {
         let mut s = plan_project_with(&dir, &repo, &items(&["a", "b"]), same_agent, false);
         let wf = Workflow { concurrency, ..s.workflow("api").unwrap() };
         s.set_workflow(&Actor::Human, "api", wf).unwrap();
-        s.set_check(&Actor::Human, "api", "true", 60).unwrap();
+        s.set_check(
+            &Actor::Human,
+            "api",
+            &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 60 }],
+            kartaro_core::CheckMode::Sequential,
+            kartaro_core::CheckOnFailure::Stop,
+        )
+        .unwrap();
         let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
         let run = d.tick(&mut s, &config::Config::default()).started.remove(0).0;
         commit_file(&run, "a.txt", "a");
@@ -1857,13 +1864,27 @@ fn the_moves_of_a_run_follow_the_settings() {
     let text = s.run_moves(&work).unwrap();
     assert!(text.contains("Then an agent reviews") && text.contains("Kartaro refuses them"), "{text}");
     assert!(!text.contains("runs the check"), "{text}");
-    s.set_check(&Actor::Human, "api", "make check", 30).unwrap();
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("make check").to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     s.set_agents_can_finish("api", true).unwrap();
     set(&mut s, &|wf| wf.review.enabled = false);
     let text = s.run_moves(&work).unwrap();
     assert!(text.contains("the check `make check`") && text.contains("Then the human reviews"), "{text}");
     assert!(text.contains("the project permits them"), "{text}");
-    s.set_check(&Actor::Human, "api", "", 30).unwrap();
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("").to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     s.set_agents_can_finish("api", false).unwrap();
     set(&mut s, &|wf| wf.review.enabled = true);
 
@@ -1924,7 +1945,14 @@ fn the_moves_of_the_reviewer_name_the_passed_check() {
 
     // The check passed on the latest code round: the moves give its command and its time.
     back(&mut s);
-    s.set_check(&Actor::Human, "api", "make check", 30).unwrap();
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("make check").to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     mv(&mut s, &author, &r, Status::Doing);
     send(&mut s, Some(42));
     let review = claim(&mut s);
@@ -3227,6 +3255,7 @@ fn the_quality_of_an_agent_comes_from_its_approved_cards() {
     let back = author(&mut s, "api#2");
     s.add_log(&agent("claude"), "api#2", "check failed (exit 1, 3 s):\nx").ok();
     s.add_log(&Actor::Human, "api#2", "check timed out after 9 s").unwrap();
+    s.add_log(&agent("claude"), "api#2", "check failed\n✗ make test: failed (exit 1, 3 s)\nx").unwrap();
     s.add_log(&Actor::Human, "api#2", "setup failed (exit 1, 3 s)").unwrap();
     mv(&mut s, &Actor::Human, "api#2", Status::Todo);
     mv(&mut s, &Actor::Human, "api#2", Status::Review);
@@ -3254,7 +3283,7 @@ fn the_quality_of_an_agent_comes_from_its_approved_cards() {
         "{}",
         q[0].text()
     );
-    assert!((1..=2).contains(&q[0].failed_checks), "{}", q[0].failed_checks);
+    assert_eq!(q[0].failed_checks, 3, "{}", q[0].failed_checks);
     assert_eq!(q[0].card_cost().unwrap(), "$1.50 per card");
     assert_eq!((q[1].card_cost(), q[1].text().as_str()), (None, "1 card · 1 of 1 approved the first time"));
     let ui = s.project_quality("api", None, Some("ui")).unwrap();

@@ -601,6 +601,7 @@ impl KartaroMcp {
             resolve_notes: args.resolve_notes.unwrap_or_default(),
             parent: args.parent.map(|p| Some(p).filter(|p| !p.trim().is_empty())),
             check: None,
+            check_commands: None,
         };
         // The service lock does not wait for git: read the code before the lock.
         let mut notice = None;
@@ -633,23 +634,30 @@ impl KartaroMcp {
             .map_err(err)?;
         let mut up = TaskUpdate { code, ..up };
         // The check of the project runs before the lock (P-29). A failure does not move the card.
-        if let Some((command, timeout)) = self.with(|svc| svc.check_for(&actor, &args.id, &up))? {
+        if let Some(commands) = self.with(|svc| svc.check_for(&actor, &args.id, &up))? {
+            let used = commands.clone();
             let dir = self.cwd.clone();
             // The check runs code of the agent, so it has the sandbox of the project (A-41).
             let data = self.db_path.parent().unwrap_or(Path::new("")).to_path_buf();
-            let sandbox = self.with(|svc| svc.project_sandbox(&svc.task_detail(&args.id)?.task.project))?;
+            let (sandbox, check_mode, check_on_failure) = self.with(|svc| {
+                let project = svc.task_detail(&args.id)?.task.project;
+                let p = svc.project(&project)?;
+                Ok((svc.project_sandbox(&project)?, p.check_mode, p.check_on_failure))
+            })?;
             let outcome = tokio::task::spawn_blocking(move || {
                 let sandbox = sandbox.map(|s| s.policy(&dir, "", &data, None)).transpose().map_err(err)?;
-                let run = check::run_with(&dir, &command, &[], sandbox.as_ref(), timeout, || false);
+                let run =
+                    check::run_commands(&dir, &commands, check_mode, check_on_failure, sandbox.as_ref(), || false);
                 run.ok_or_else(|| "error: the check stopped".to_string())
             })
             .await
             .map_err(|e| format!("error: {e}"))??;
+            self.with(|svc| svc.record_check_failure(&actor, &args.id, &outcome))?;
             if !outcome.passed {
-                self.with(|svc| svc.record_check_failure(&actor, &args.id, &outcome))?;
-                return Err(format!("error: {}", outcome.report()));
+                return Err(format!("error: {}", check::log_text(&outcome, MAX_TEXT_BYTES)));
             }
             up.check = Some(outcome.secs);
+            up.check_commands = Some(used);
         }
         // The service lock does not wait for the disk: read the files before the lock. The check can make them.
         let mut files = args

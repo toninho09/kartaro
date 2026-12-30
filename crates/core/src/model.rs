@@ -178,6 +178,77 @@ impl Actor {
     }
 }
 
+/// One check command of a project and its time limit (P-c160).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckItem {
+    pub command: String,
+    /// The time limit, in seconds.
+    pub timeout_s: i64,
+}
+
+/// The ordered check commands of a project.
+pub type CheckList = Vec<CheckItem>;
+
+/// The order of the check commands of a project (P-c165).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckMode {
+    /// One command at a time, in the order of the list.
+    #[default]
+    Sequential,
+    /// All commands start together.
+    Parallel,
+}
+
+impl CheckMode {
+    pub const ALL: [CheckMode; 2] = [CheckMode::Sequential, CheckMode::Parallel];
+
+    /// The value in the CLI and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckMode::Sequential => "sequential",
+            CheckMode::Parallel => "parallel",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.as_str() == s)
+            .ok_or_else(|| Error::Invalid(format!("unknown check mode '{s}'; use sequential or parallel")))
+    }
+}
+
+/// The option of a project for a failed check command (P-c166).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckOnFailure {
+    /// The run stops at the first command that does not pass.
+    #[default]
+    Stop,
+    /// Each command runs to its end.
+    RunAll,
+}
+
+impl CheckOnFailure {
+    pub const ALL: [CheckOnFailure; 2] = [CheckOnFailure::Stop, CheckOnFailure::RunAll];
+
+    /// The value in the CLI and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckOnFailure::Stop => "stop",
+            CheckOnFailure::RunAll => "run-all",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|o| o.as_str() == s)
+            .ok_or_else(|| Error::Invalid(format!("unknown check on-failure option '{s}'; use stop or run-all")))
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Project {
     pub id: i64,
@@ -199,11 +270,13 @@ pub struct Project {
     /// The color of the project from `PROJECT_COLORS`. Empty = the color from the key (G-62).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub color: String,
-    /// The command that an agent move to review must pass (P-29). Empty = no check.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub check_command: String,
-    /// The time limit of the check, in seconds (P-29).
-    pub check_timeout_s: i64,
+    /// The ordered check commands that an agent move to review must pass (P-c160).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: CheckList,
+    /// The mode of the check list (P-c165).
+    pub check_mode: CheckMode,
+    /// The option for a failed check command (P-c166).
+    pub check_on_failure: CheckOnFailure,
     /// The command that prepares each new worktree (P-64). Empty = no setup.
     pub setup_command: String,
     /// The time limit of the setup command, in seconds.
@@ -673,6 +746,9 @@ pub struct TaskUpdate {
     pub reviewers: Option<Option<CardReviewers>>,
     /// The seconds of a passed check (P-29). Only the MCP server sets this, after it runs the check.
     pub check: Option<u32>,
+    /// The check commands that produced `check` (P-c164). The service saves the pass only while the
+    /// project has the same commands.
+    pub check_commands: Option<CheckList>,
 }
 
 impl TaskUpdate {

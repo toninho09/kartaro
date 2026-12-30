@@ -189,8 +189,8 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
 /// The check of an agent move to `review`.
 pub(super) enum NeededCheck {
     No,
-    /// The update needs a passed check before it writes (P-29): the command and the time limit.
-    Now(String, Duration),
+    /// The update needs a passed check before it writes (P-c160): the ordered commands.
+    Now(CheckList),
     /// Kartaro runs the check after the move (P-d20261229-2).
     Later,
 }
@@ -216,17 +216,14 @@ pub(super) fn needed_check(
             task.reference
         )));
     }
-    let (command, timeout): (String, i64) =
-        conn.query_row("SELECT check_command, check_timeout_s FROM projects WHERE id = ?1", [task.project_id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-    if command.is_empty() {
+    let commands = project_checks(conn, task.project_id)?;
+    if commands.is_empty() {
         return Ok(NeededCheck::No);
     }
     if service_check::runs_later(conn, task.id)? {
         return Ok(NeededCheck::Later);
     }
-    Ok(NeededCheck::Now(command, Duration::from_secs(timeout.max(1) as u64)))
+    Ok(NeededCheck::Now(commands))
 }
 
 /// The body of `update_task`, in the transaction `tx`. Does not commit.
@@ -457,12 +454,21 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     if status != task.status || again {
         service_check::set_pending(tx, task.id, later || again)?;
     }
-    if let (NeededCheck::Now(..) | NeededCheck::Later, Some(secs)) = (&check, up.check) {
-        tx.execute(
-            "UPDATE code_rounds SET check_secs = ?1
-             WHERE id = (SELECT id FROM code_rounds WHERE task_id = ?2 ORDER BY round DESC LIMIT 1)",
-            params![secs, task.id],
-        )?;
+    if let Some(secs) = up.check {
+        let current = match &check {
+            NeededCheck::Now(commands) => Some(commands.clone()),
+            NeededCheck::Later => Some(project_checks(tx, task.project_id)?),
+            NeededCheck::No => None,
+        };
+        if let Some(current) = current {
+            let valid = up.check_commands.as_ref().is_none_or(|used| service_check::same_commands(&current, used));
+            let secs = valid.then_some(secs);
+            tx.execute(
+                "UPDATE code_rounds SET check_secs = ?1
+                 WHERE id = (SELECT id FROM code_rounds WHERE task_id = ?2 ORDER BY round DESC LIMIT 1)",
+                params![secs, task.id],
+            )?;
+        }
     }
     if status != task.status {
         changes.push(("status", task.status.as_str().to_string(), status.as_str().to_string()));

@@ -23,6 +23,8 @@ Index: [code.md](../code.md).
   After a crash, it starts the process again.
 - A conflict or a failed check moves the card to `todo` with the same comment as the merge dialog.
   The history gets `not merged: <reason>`.
+  Each check run that ends adds one work log entry with the agent `kartaro` as the author (P-c162).
+  A run that the human stops or a change of the card stops adds no entry.
   A check that passes the time limit runs one more time before this result (P-c156).
 - Another error (changes with no commit, a new commit, a failed setup) keeps the card in `review` with the reason.
   Kartaro does not try it again.

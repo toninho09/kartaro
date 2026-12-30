@@ -19,7 +19,7 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::{
-    Actor, CardBranch, CheckCommand, Concurrency, MergeOrder, PlanReviewState, RequestOf, RuleKind, Service, Status,
+    Actor, CardBranch, CheckList, Concurrency, MergeOrder, PlanReviewState, RequestOf, RuleKind, Service, Status,
     TaskUpdate, db,
 };
 
@@ -64,7 +64,7 @@ fn checks_of(
     svc: &Service,
     of: MergeOf,
     reference: &str,
-) -> Result<(Option<CheckCommand>, Option<String>), kartaro_core::Error> {
+) -> Result<(Option<CheckList>, Option<String>), kartaro_core::Error> {
     match of {
         MergeOf::Card(_) => svc.check_for_merge(reference),
         MergeOf::Plan(id) => svc.check_for_plan_merge(id),
@@ -405,6 +405,10 @@ impl KartaroApp {
                 Ok(found) => found,
                 Err(e) => return self.error(e.to_string(), cx),
             };
+        let (check_mode, check_on_failure) = match self.svc.project(&form.project) {
+            Ok(p) => (p.check_mode, p.check_on_failure),
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         form.checks = command.is_some();
         form.busy = true;
         self.git_work += 1;
@@ -422,6 +426,8 @@ impl KartaroApp {
             kind: form.kind,
             message: form.message.read(cx).value().to_string(),
             check: command,
+            check_mode,
+            check_on_failure,
             setup,
             sandbox,
             passed,
@@ -430,10 +436,19 @@ impl KartaroApp {
         };
         let run = stop.clone();
         let work = cx.background_executor().spawn(async move {
-            check(&request.repo, &request.card, &request.target)?;
-            // The card can move while the check works.
-            let allowed = || can_merge(&Service::open(&db::default_db_path())?, of, &request.reference);
-            merge_check::run(&request, &|| stop.load(Ordering::Relaxed), allowed).map_err(|e| e.to_string())
+            let mut checks = Vec::new();
+            let result = match check(&request.repo, &request.card, &request.target) {
+                Err(e) => Err(e),
+                Ok(_) => {
+                    // The card can move while the check works.
+                    let allowed = || can_merge(&Service::open(&db::default_db_path())?, of, &request.reference);
+                    merge_check::run_with_checks(&request, &|| stop.load(Ordering::Relaxed), allowed, &mut |o| {
+                        checks.push(o.clone());
+                    })
+                    .map_err(|e| e.to_string())
+                }
+            };
+            (result, checks)
         });
         // Shows the seconds of the check.
         cx.spawn(async move |this, cx| {
@@ -450,10 +465,10 @@ impl KartaroApp {
         })
         .detach();
         cx.spawn_in(window, async move |this, cx| {
-            let result = work.await;
+            let (result, checks) = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.git_work -= 1;
-                this.finish_merge((of, &reference), &run, result, delete, window, cx)
+                this.finish_merge((of, &reference), &run, (result, checks), delete, window, cx)
             });
         })
         .detach();
@@ -463,13 +478,26 @@ impl KartaroApp {
         &mut self,
         (of, reference): (MergeOf, &str),
         run: &Arc<AtomicBool>,
-        result: Result<Outcome, String>,
+        result: (Result<Outcome, String>, Vec<CheckOutcome>),
         delete: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (result, checks) = result;
         // The user can close the dialog during the merge. The card must go to Done all the same.
         let open = self.merge_form.as_ref().is_some_and(|f| f.reference == reference);
+        if !checks.is_empty() {
+            let of = match of {
+                MergeOf::Card(id) => RequestOf::Card(id),
+                MergeOf::Plan(id) => RequestOf::Plan(id),
+            };
+            self.write(cx, |svc| {
+                for outcome in &checks {
+                    svc.record_merge_check(of, outcome)?;
+                }
+                Ok(())
+            });
+        }
         // A dialog that opened again for the same card does not show the result of the old run.
         let own = self.merge_form.as_ref().is_some_and(|f| Arc::ptr_eq(&f.stop, run));
         let saved = match result {

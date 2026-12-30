@@ -183,7 +183,14 @@ fn escape(root: &Path, concurrency: Concurrency) {
     for project in ["api", "other"] {
         svc.create_task(&Actor::Human, project, NewTask { title: "a".into(), ..Default::default() }).unwrap();
     }
-    svc.set_check(&Actor::Human, "api", &fill(CHECK), 60).unwrap();
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: fill(CHECK), timeout_s: 60 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     let hidden = vec![root.join("secret").to_string_lossy().into_owned()];
     let change = SandboxChange { on: Some(true), hide: hidden, ..Default::default() };
     svc.set_sandbox(&Actor::Human, "api", &change).unwrap();

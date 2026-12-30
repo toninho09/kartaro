@@ -1023,22 +1023,166 @@ async fn subtasks_and_the_check() {
     assert!(!e && !out.contains("parent:"), "{out}");
 
     // The check (P-29): a failure does not move the card and adds a work log line.
-    svc.set_check(&Actor::Human, "api", "echo broken; exit 1", 30).unwrap();
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("echo broken; exit 1").to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "doing"})).await;
     assert!(!e, "{out}");
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
     assert!(e, "{out}");
-    assert!(out.starts_with("error: check failed (exit 1, "), "{out}");
+    assert!(out.starts_with("error: check failed\n✗ echo broken; exit 1: failed (exit 1, "), "{out}");
     assert!(out.ends_with("broken"), "{out}");
     assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
     let logs = svc.task_detail("api#2").unwrap().logs;
-    assert!(logs.last().unwrap().body.starts_with("check failed"), "{logs:?}");
+    assert!(logs.last().unwrap().body.starts_with("check failed\n✗ echo broken; exit 1: failed (exit 1, "), "{logs:?}");
+    assert_eq!(logs.last().unwrap().body, out.strip_prefix("error: ").unwrap());
+    let (e, out) = call(&client, "get_task", json!({"id": "api#2"})).await;
+    assert!(!e && out.contains("✗ echo broken; exit 1: failed (exit 1, ") && out.contains("broken"), "{out}");
 
-    // A check that passes moves the card.
-    svc.set_check(&Actor::Human, "api", "true", 30).unwrap();
+    // The check list stops at the second command, and the card stays in doing.
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[
+            kartaro_core::CheckItem { command: "true".into(), timeout_s: 30 },
+            kartaro_core::CheckItem { command: "echo second; exit 1".into(), timeout_s: 30 },
+        ],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
+    let before = svc.task_detail("api#2").unwrap().logs.len();
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
+    assert!(e, "{out}");
+    assert!(out.starts_with("error: check failed\n✓ true: passed ("), "{out}");
+    assert!(out.contains("\n✗ echo second; exit 1: failed (exit 1, "), "{out}");
+    assert!(out.ends_with("second"), "{out}");
+    assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
+    assert_eq!(svc.task_detail("api#2").unwrap().logs.len(), before + 1);
+
+    // With Run all, the reply and the work log have the output of both failures (P-c166).
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[
+            kartaro_core::CheckItem { command: "echo one; exit 1".into(), timeout_s: 30 },
+            kartaro_core::CheckItem { command: "echo two; exit 2".into(), timeout_s: 30 },
+        ],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::RunAll,
+    )
+    .unwrap();
+    let before = svc.task_detail("api#2").unwrap().logs.len();
+    let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
+    assert!(e, "{out}");
+    assert!(out.starts_with("error: check failed\n✗ echo one; exit 1: failed (exit 1, "), "{out}");
+    assert!(out.contains("\n✗ echo two; exit 2: failed (exit 2, "), "{out}");
+    assert!(out.contains("\necho one; exit 1\none") && out.contains("\necho two; exit 2\ntwo"), "{out}");
+    let logs = svc.task_detail("api#2").unwrap().logs;
+    assert_eq!(logs.len(), before + 1);
+    assert_eq!(logs.last().unwrap().body, out.strip_prefix("error: ").unwrap());
+    assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
+
+    // A check that passes moves the card and adds one entry.
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("true").to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
+    let before = svc.task_detail("api#2").unwrap().logs.len();
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "status": "review"})).await;
     assert!(!e, "{out}");
     assert_eq!(svc.task("api#2").unwrap().status, Status::Review);
+    let logs = svc.task_detail("api#2").unwrap().logs;
+    assert_eq!(logs.len(), before + 1);
+    assert!(logs.last().unwrap().body.starts_with("check passed\n✓ true: passed ("), "{logs:?}");
+    let (e, out) = call(&client, "get_task", json!({"id": "api#2"})).await;
+    assert!(!e && out.contains("✓ true: passed ("), "{out}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_change_of_the_check_list_during_the_check_before_the_move() {
+    let db = temp_db("check-change");
+    let repo = db.parent().unwrap().join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let repo = kartaro_core::platform::real_path(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["config", "user.email", "t@example.com"]);
+    git(&repo, &["config", "user.name", "Tester"]);
+    std::fs::write(repo.join("a.rs"), "fn a() {}\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["commit", "-q", "-m", "Add a"]);
+    let sha = git(&repo, &["rev-parse", "HEAD"]);
+
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", &format!("path:{}", repo.display()), None).unwrap();
+    svc.create_task(&Actor::Human, "api", NewTask { title: "Fix".into(), ..Default::default() }).unwrap();
+    let dir = db.parent().unwrap().to_path_buf();
+    let old_marker = dir.join("old-ran");
+    let release = dir.join("release");
+    let new_marker = dir.join("new-ran");
+    let old_cmd =
+        format!("touch '{}'; while [ ! -f '{}' ]; do sleep 0.05; done", old_marker.display(), release.display());
+    let new_cmd = format!("touch '{}'", new_marker.display());
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: old_cmd, timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
+
+    let server = KartaroMcp::new(db.clone(), repo.clone()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+    let (e, out) = call(&client, "next_task", json!({"project": "api"})).await;
+    assert!(!e, "{out}");
+
+    let watcher = {
+        let db = db.clone();
+        let old_marker = old_marker.clone();
+        let release = release.clone();
+        let new_cmd = new_cmd.clone();
+        std::thread::spawn(move || {
+            while !old_marker.exists() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let mut svc = Service::open(&db).unwrap();
+            svc.set_check(
+                &Actor::Human,
+                "api",
+                &[kartaro_core::CheckItem { command: new_cmd, timeout_s: 30 }],
+                kartaro_core::CheckMode::Sequential,
+                kartaro_core::CheckOnFailure::Stop,
+            )
+            .unwrap();
+            std::fs::write(&release, "go").unwrap();
+        })
+    };
+    let (e, out) =
+        call(&client, "update_task", json!({"id": "api#1", "status": "review", "code": {"commits": [&sha[..8]]}}))
+            .await;
+    watcher.join().unwrap();
+    assert!(!e, "{out}");
+    assert_eq!(svc.task("api#1").unwrap().status, Status::Review);
+    assert_eq!(svc.task_detail("api#1").unwrap().rounds.last().unwrap().check_secs, None);
+    let (check, passed) = svc.check_for_merge("api#1").unwrap();
+    assert_eq!(check.unwrap()[0].command, new_cmd);
+    assert_eq!(passed, None);
+    assert!(!new_marker.exists());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2119,7 +2263,14 @@ async fn the_check_of_a_move_to_review_runs_in_the_sandbox() {
     svc.set_sandbox(&Actor::Human, "api", &change).unwrap();
     let out = root.join("out");
     let check = format!("if echo x > '{}'; then echo escaped; exit 1; fi; echo built > built", out.display());
-    svc.set_check(&Actor::Human, "api", &check, 30).unwrap();
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: check.to_string(), timeout_s: 30 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
 
     let server = KartaroMcp::new(db, root.join("work")).unwrap();
     let (a, b) = tokio::io::duplex(64 * 1024);
