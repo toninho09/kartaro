@@ -3238,6 +3238,7 @@ fn the_quality_of_an_agent_comes_from_its_approved_cards() {
     let back = author(&mut s, "api#2");
     s.add_log(&agent("claude"), "api#2", "check failed (exit 1, 3 s):\nx").ok();
     s.add_log(&Actor::Human, "api#2", "check timed out after 9 s").unwrap();
+    s.add_log(&agent("claude"), "api#2", "check failed\n✗ make test: failed (exit 1, 3 s)\nx").unwrap();
     s.add_log(&Actor::Human, "api#2", "setup failed (exit 1, 3 s)").unwrap();
     mv(&mut s, &Actor::Human, "api#2", Status::Todo);
     mv(&mut s, &Actor::Human, "api#2", Status::Review);
@@ -3265,7 +3266,7 @@ fn the_quality_of_an_agent_comes_from_its_approved_cards() {
         "{}",
         q[0].text()
     );
-    assert!((1..=2).contains(&q[0].failed_checks), "{}", q[0].failed_checks);
+    assert_eq!(q[0].failed_checks, 3, "{}", q[0].failed_checks);
     assert_eq!(q[0].card_cost().unwrap(), "$1.50 per card");
     assert_eq!((q[1].card_cost(), q[1].text().as_str()), (None, "1 card · 1 of 1 approved the first time"));
     let ui = s.project_quality("api", None, Some("ui")).unwrap();
