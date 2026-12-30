@@ -60,6 +60,7 @@ NULL = the human started it.
 Migration 61 adds `agent_sessions.unread` (P-112).
 Migration 62 adds `agent_sessions.pinned` (P-113).
 Migration 74 adds `agent_sessions.branch` (NULL = no worktree), the branch of the worktree of a "Run agent", and the view `card_worktrees`: the worktrees of the cards, from `runs` and `agent_sessions` (P-149).
+Migration 89 adds the table `revert_cards`: the cards that revert with a conflict (P-d20261230-3).
 Migration 66 adds the table `team_members` (P-130).
 Migration 67 adds the tables `member_notes` and `member_note_changes` (P-131).
 Migration 68 adds `member_id` (NULL = no member) to `tasks`, `runs` and `schedule_runs` (P-132).

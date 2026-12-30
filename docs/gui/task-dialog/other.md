@@ -102,7 +102,8 @@ When the merge already has other cards of the plan, Service tells to revert the 
   When the project has a check command, the dialog tells that the check does not run.
 - A warning with the cards that wait on this card: they can need the code, and they do not change.
   Another warning when older merges of the card are not reverted: only the last one is.
-- With a conflict: at most 8 files and the count of the others, and "Revert" is disabled.
+- With a conflict: at most 8 files and the count of the others. "Send to agent" replaces "Revert" and the commit message.
+  It makes a card whose agent reverts and resolves the conflict (P-d20261230-3). The notice is `api#40 reverts api#12`.
 - When the target does not have the code any more, there is no new commit and the card only moves.
 - The card of the final review of a plan has no merge, pull request or revert action (P-154).
   In its task dialog, "Plan" says "final review", and the card shows no queue or pull request section.

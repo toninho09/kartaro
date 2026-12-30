@@ -62,8 +62,8 @@ pub use service::{
     MEMORY_RULE, Member, MemberDraft, MemberNote, MemberUses, MemberWork, MemberWorks, MergeOrder, Note, NoteAction,
     NoteChange, OldBranch, PlanChange, PlanChangeCard, PlanChangeDependency, PlanChangeOp, PlanChangeRequest,
     PlanChangeRequestState, PlanChangeState, PlanChangeTarget, PlanRevert, PlanUpdate, QueuedAlert, QueuedMerge,
-    RequestOf, RequestStart, ReviewHistory, ReviewNote, ReviewerWarning, SendResult, Service, StorageUse, TalkAnswer,
-    TalkQuestion, WorkOwner, answer_note, memory_text, review_note,
+    RequestOf, RequestStart, RevertSource, ReviewHistory, ReviewNote, ReviewerWarning, SendResult, Service, StorageUse,
+    TalkAnswer, TalkQuestion, WorkOwner, answer_note, memory_text, review_note,
 };
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{

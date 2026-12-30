@@ -282,6 +282,15 @@ impl KartaroApp {
             prefs.target = target.clone();
             wf.base_branch = target;
         }
+        // A revert card merges only into the target of its revert, which can be the branch of a plan.
+        let revert_target = match of {
+            MergeOf::Card(_) => self.svc.revert_target(&reference).or_log("read.revert_target").flatten(),
+            MergeOf::Plan(_) => None,
+        };
+        if let Some(target) = &revert_target {
+            prefs.target = target.clone();
+            wf.base_branch = target.clone();
+        }
         let checks = checks_of(&self.svc, of, &reference)
             .or_log("read.check_for_merge")
             .is_some_and(|(check, _)| check.is_some());
@@ -354,6 +363,10 @@ impl KartaroApp {
             let (targets, current, new_folder) = work.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(form) = this.merge_form.as_mut().filter(|f| Arc::ptr_eq(&f.stop, &stop)) else { return };
+                let mut targets = targets;
+                if let Some(target) = revert_target.filter(|t| !targets.contains(t)) {
+                    targets.push(target);
+                }
                 form.target = merge::default_target(&targets, &prefs.target, current.clone());
                 form.targets = targets;
                 form.new_folder = new_folder;

@@ -126,7 +126,7 @@ pub(crate) use service_project::full_path;
 use service_project::*;
 pub use service_queue::{MergeOrder, QueuedMerge};
 pub use service_request::{CardRequest, RequestOf, RequestStart};
-pub use service_revert::{CardRevert, PlanRevert};
+pub use service_revert::{CardRevert, PlanRevert, RevertSource};
 pub use service_reviewers::{EffectiveReviewers, ReviewerWarning};
 use service_reviewers::{check_card_reviewers, pin_reviewers, reviewers_text, set_task_reviewers};
 use service_scope::*;

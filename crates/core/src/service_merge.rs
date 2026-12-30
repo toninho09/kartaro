@@ -118,6 +118,11 @@ pub(super) fn shared_plan_branch(conn: &Connection, task_id: i64) -> Result<Opti
 
 /// An error when a card of a plan with one branch has another target or a squash (P-152).
 pub(super) fn check_shared_order(conn: &Connection, task: &Task, target: &str, kind: MergeKind) -> Result<(), Error> {
+    if let Some(branch) = service_revert::revert_card_target(conn, task.id)?
+        && target != branch
+    {
+        return Err(Error::Invalid(format!("{} reverts code and merges into {branch}", task.reference)));
+    }
     let Some(branch) = shared_plan_branch(conn, task.id)? else { return Ok(()) };
     if target != branch {
         return Err(Error::Invalid(format!("{} merges into the branch of its plan: {branch}", task.reference)));
@@ -415,7 +420,9 @@ impl Service {
         if !task.plan_review && shared_plan_branch(&tx, task.id)?.is_some() {
             service_plan_review::card_merged(&tx, &task)?;
         }
+        let aside = service_revert::apply_revert_card(&tx, &task, merged)?;
         tx.commit()?;
+        self.set_aside_reverted(&task, aside)?;
         Ok(task)
     }
 

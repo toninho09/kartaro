@@ -926,6 +926,17 @@ ALTER TABLE projects DROP COLUMN check_timeout_s;
     "ALTER TABLE projects ADD COLUMN check_mode TEXT NOT NULL DEFAULT 'sequential';",
     // 88: the option for a failed check command of a project (P-c166).
     "ALTER TABLE projects ADD COLUMN check_on_failure TEXT NOT NULL DEFAULT 'stop';",
+    // 89: a card whose agent reverts a plan or a card with a conflict (P-d20261230-3).
+    r#"
+CREATE TABLE revert_cards (
+    task_id   INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    plan_id   INTEGER REFERENCES plans(id) ON DELETE CASCADE,
+    card_id   INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    merge_ids TEXT NOT NULL,
+    target    TEXT NOT NULL,
+    reason    TEXT NOT NULL
+);
+"#,
 ];
 
 /// The version of the schema that this program writes.

@@ -132,3 +132,14 @@ The same files have the rules and the git code.
 | The merges have different targets | `the merges of plan <n> have different targets; revert them with git` |
 | The merges changed | `the merges of plan <n> changed; try again` |
 | An agent reverts | `agents cannot revert a plan` |
+
+**Revert with a conflict (P-d20261230-3)**
+
+- `create_revert_card` makes a card in `todo`, out of any plan, for a card or a plan that can revert. Only a human can do it (`agents cannot revert`).
+  The description gives the target, the commits, the files with a conflict, the reason and the steps for the agent.
+- The card starts at the target of the revert and merges only into it: `<id> reverts code and merges into <branch>`.
+- While the card is not in `done` or `archived`, a second revert gives `<id> already reverts it`.
+- The merge of the card saves the revert, with the same effect as a revert with no conflict. The comment is `Reverted by <id>`.
+  Then Kartaro gives the old branches their new names. An error there is only a comment on the card.
+- When the revert is not valid at that time (for example, the merges changed), the merge stays.
+  The card gets the comment `Kartaro did not save the revert: <cause>.`

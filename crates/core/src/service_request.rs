@@ -444,6 +444,7 @@ impl Service {
             )
         };
         let mut last = None;
+        let mut reverted = Vec::new();
         for card in cards {
             // A second look after a crash saves nothing again.
             let saved: bool = tx.query_row(
@@ -468,6 +469,10 @@ impl Service {
                 move_by_workflow(&tx, &task, Status::Done, &actor)?;
             }
             record(&tx, "request.merged", project, Some(card))?;
+            // The server merge is not a new commit of Kartaro, so the revert uses its commit.
+            if let Some(aside) = service_revert::apply_revert_card(&tx, &task, &merged)? {
+                reverted.push((task, aside));
+            }
             last = Some(card);
         }
         if let Some(card) = last.filter(|_| unpushed) {
@@ -496,6 +501,9 @@ impl Service {
             }
         }
         tx.commit()?;
+        for (task, aside) in reverted {
+            self.set_aside_reverted(&task, Some(aside))?;
+        }
         Ok(())
     }
 
