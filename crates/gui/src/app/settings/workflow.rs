@@ -15,10 +15,11 @@ use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
 use kartaro_core::workflow::ESCALATION_ROUNDS_RANGE;
 use kartaro_core::{
-    Actor, AgentChoice, Autonomy, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow,
-    merge,
+    Actor, AgentChoice, Autonomy, Concurrency, DRAFT_ROUNDS_RANGE, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route,
+    RuleKind, Workflow, merge,
 };
 
+use super::super::reviewer_picker::{ReviewerPicker, ReviewersPicked, single};
 use super::budget::Limit;
 use super::reviewers::{ReviewerForm, stage_fields};
 use super::workflow_flow::{stage_icon, stage_name};
@@ -50,6 +51,8 @@ pub(in crate::app) struct WorkflowForm {
     reserve_picker: Entity<AgentPicker>,
     // decisions (G-c143)
     escalation_picker: Entity<AgentPicker>,
+    /// The reviewer of the drafts of the plans.
+    draft_picker: Entity<ReviewerPicker>,
     /// The fields of a new row in "Agents by card" (P-41).
     route: Route,
     route_tag: Entity<InputState>,
@@ -71,6 +74,20 @@ impl WorkflowForm {
             let (kind, choice) = (this.workflow_form.selected, choice.clone());
             let id = this.shown_reviewer();
             this.change_workflow(|wf| *stage_fields(wf, kind, id).0 = choice, cx);
+        })
+        .detach();
+        let draft_picker = ReviewerPicker::new(cx, "draft-reviewer-settings");
+        cx.subscribe(&draft_picker, |this, _, ReviewersPicked(choice), cx| {
+            let choice = choice.clone();
+            this.change_workflow(
+                |wf| {
+                    wf.draft_reviewer = match choice {
+                        Some(new) => single(Some(&wf.draft_reviewer), new),
+                        None => Workflow::default().draft_reviewer,
+                    };
+                },
+                cx,
+            );
         })
         .detach();
         let reserve_picker = AgentPicker::new(AgentMenu::OrEmpty("None: wait for the reset"), window, cx);
@@ -96,6 +113,7 @@ impl WorkflowForm {
             stage_picker,
             reserve_picker,
             escalation_picker,
+            draft_picker,
             route: Route::default(),
             route_tag: cx.new(|cx| InputState::new(window, cx).placeholder("Any tag")),
             route_picker: AgentPicker::with_team(AgentMenu::Agents, window, cx),
@@ -1000,7 +1018,36 @@ impl KartaroApp {
             cx,
         );
         groups.push(settings_group(Icon::new(Lucide::Gauge), "Limits", limits, cx));
+        groups.push(self.draft_review_group(&p.key, cx));
         page(groups)
+    }
+
+    /// The automatic review of the drafts of the plans (P-d20261230-11).
+    fn draft_review_group(&self, project: &str, cx: &mut Context<Self>) -> AnyElement {
+        let wf = &self.workflow_form.saved;
+        let switch =
+            Switch::new("draft-review").checked(wf.draft_review).on_click(cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.change_workflow(|wf| wf.draft_review = on, cx);
+            }));
+        let text = "The first value for a new plan. An agent reviews the first draft, and the planner answers, \
+                    before you see it.";
+        let mut items = vec![setting_row("Review the draft with an agent", Some(text), switch, cx)];
+        if wf.draft_review {
+            let picker = &self.workflow_form.draft_picker;
+            picker.update(cx, |p, _| p.sync(project, wf, Some(&wf.draft_reviewer)));
+            items.push(setting_block("Reviewer", None, picker.clone(), cx));
+            let rounds = Stepper {
+                id: "draft-rounds",
+                label: "Rounds",
+                text: "The most reviews of one draft.".into(),
+                field: |wf| &mut wf.draft_review_rounds,
+                range: DRAFT_ROUNDS_RANGE,
+                disabled: false,
+            };
+            items.push(h_flex().py_3().child(self.stepper(rounds, cx)).into_any_element());
+        }
+        settings_group(Icon::new(Lucide::ListOrdered), "Plans", rows(items, cx), cx)
     }
 }
 

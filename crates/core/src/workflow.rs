@@ -343,6 +343,9 @@ pub const RUNS_RANGE: RangeInclusive<i64> = 1..=100;
 pub const ROUNDS_RANGE: RangeInclusive<i64> = 0..=20;
 /// The values that `Workflow::escalation_rounds` can have (P-c142). The same maximum as `review_rounds`.
 pub const ESCALATION_ROUNDS_RANGE: RangeInclusive<i64> = 1..=20;
+/// The values that `Workflow::draft_review_rounds` can have, and its first value.
+pub const DRAFT_ROUNDS_RANGE: RangeInclusive<i64> = 1..=20;
+pub const DRAFT_ROUNDS: i64 = 2;
 /// The values of the budgets (P-55) and of `Workflow::max_minutes` (P-57). 0 = no limit.
 pub const COST_RANGE: RangeInclusive<i64> = 0..=1_000_000;
 pub const TOKENS_RANGE: RangeInclusive<i64> = 0..=1_000_000_000;
@@ -395,6 +398,11 @@ pub struct Workflow {
     pub plan_same_agent: bool,
     /// The approval of the reviewer agent merges the card and moves it to `done` (P-84).
     pub auto_approve: bool,
+    /// An agent reviews the first draft of a new plan (P-d20261230-11).
+    pub draft_review: bool,
+    /// The one reviewer of the drafts: a reviewer of the project or a member.
+    pub draft_reviewer: CardReviewers,
+    pub draft_review_rounds: i64,
 }
 
 impl Default for Workflow {
@@ -417,6 +425,9 @@ impl Default for Workflow {
             day_tokens: 0,
             max_minutes: 120,
             review_since: 0,
+            draft_review: false,
+            draft_reviewer: CardReviewers { project: Some(vec![0]), members: Vec::new() },
+            draft_review_rounds: DRAFT_ROUNDS,
             base_branch: String::new(),
             routes: Vec::new(),
             reserve: AgentChoice::default(),

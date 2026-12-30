@@ -87,7 +87,7 @@ Index: [settings.md](../settings.md).
   - **Cards**: "Work on a card", for "Run agent" and "Copy prompt for".
   - **Workflow**: "Author", "Changes", "Reviewer", "Start over" (the text after the prompt when an agent starts again with a new conversation) and "Continue" (the prompt for the same conversation).
     The text in the Workflow page of a project wins.
-  - **Plans**: "Plan with agent", "Changes to a plan" and "Continue a plan".
+  - **Plans**: "Plan with agent", "Review a plan", "Changes to a plan" and "Continue a plan".
   - **For one agent** (G-46): one field for each agent of the board (`Service::agents()`), in place of "Work on a card".
     "Save" writes `[agent_prompts]`.
 - **Terminals**: "Font size" (10 to 20 points, default 13, `[gui] terminal_font_size`) and "Idle after" (2 to 60 seconds, default 5, `[gui] terminal_idle_s`): after this time with no output, a terminal shows as idle, not as working (G-88).

@@ -48,10 +48,10 @@ mod args;
 mod share;
 
 pub use args::{
-    AskArgs, AskChatArgs, CodeArg, CreateArgs, CreateStatusArg, DetailArgs, GetPlanArgs, IdArg, ListArgs, LogArgs,
-    MemoryArgs, MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanTaskArg, PointArg, QuestionArg,
-    RememberArgs, ReviewArgs, SeverityArg, StartPlanArgs, StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs,
-    WaitChatArgs, WaitTasksArgs,
+    AskArgs, AskChatArgs, CardPointArg, CodeArg, CreateArgs, CreateStatusArg, DetailArgs, DraftOpArg, GetPlanArgs,
+    IdArg, ListArgs, LogArgs, MemoryArgs, MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanTaskArg,
+    PointArg, QuestionArg, RememberArgs, ReviewArgs, ReviewPlanArgs, ReviseDraftArgs, SeverityArg, StartPlanArgs,
+    StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
 };
 use args::{FileArg, ProposePlanChangeArgs, plan_item};
 use share::Copies;
@@ -344,6 +344,21 @@ impl KartaroMcp {
             WaitEnd::Left => format!("{}. {}", format::left_awaiting_human(&id), format::next_step(&task)),
         };
         let data = DecisionOut::new(id, &end, &text, task.status);
+        Ok(Reply::new(text, data))
+    }
+
+    /// `wait` for a question about a plan.
+    async fn wait_plan(&self, plan: i64, timeout_s: Option<u64>) -> ToolResult<DecisionOut> {
+        let limit = wait_time(timeout_s);
+        let (path, scope) = (self.db_path.clone(), self.scope.clone());
+        let question = tokio::task::spawn_blocking(move || -> Result<_, String> {
+            let mut svc = Self::connection(&path, scope.as_deref())?;
+            svc.wait_for_plan_answer(plan, limit).map_err(err)
+        })
+        .await
+        .map_err(|e| format!("error: {e}"))??;
+        let text = format::plan_decision(plan, question.as_ref());
+        let data = DecisionOut::plan(plan, question.as_ref(), &text);
         Ok(Reply::new(text, data))
     }
 
@@ -779,6 +794,51 @@ impl KartaroMcp {
     }
 
     #[tool(
+        description = "Give the verdict of your review of a plan draft. Only when Kartaro started you as the reviewer of the plan. approve: the human decides next. changes: the planner answers.",
+        output_schema = schema_for_output::<PlanSent>()
+    )]
+    async fn review_plan(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<ReviewPlanArgs>,
+    ) -> ToolResult<PlanSent> {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let verdict = Verdict::from(args.verdict);
+        let points: Vec<_> = args.points.unwrap_or_default().into_iter().map(Into::into).collect();
+        self.with(|svc| {
+            svc.review_plan(&actor, args.plan, verdict, args.comment.as_deref().unwrap_or_default(), &points)?;
+            let task_count = svc.plan(args.plan)?.items.len();
+            let text = format!("plan {} has the verdict {}. Your work is done", args.plan, verdict.as_str());
+            Ok(Reply::new(text.clone(), PlanSent { plan: args.plan, task_count, message: text }))
+        })
+    }
+
+    #[tool(
+        description = "Change your draft of a plan after a review of the reviewer agent, and reply to the comments. Only the planner. Read get_plan first. One call for each review.",
+        output_schema = schema_for_output::<PlanSent>()
+    )]
+    async fn revise_draft(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<ReviseDraftArgs>,
+    ) -> ToolResult<PlanSent> {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let replies: Vec<_> = args.replies.unwrap_or_default().into_iter().map(Into::into).collect();
+        self.with(|svc| {
+            let ops = args
+                .operations
+                .unwrap_or_default()
+                .into_iter()
+                .map(|op| op.into_operation(svc, args.plan))
+                .collect::<Result<Vec<_>, _>>()?;
+            let plan = svc.revise_draft(&actor, args.plan, &ops, &replies, args.summary.as_deref())?;
+            let task_count = plan.items.len();
+            let text = format!("plan {} has {task_count} tasks and goes back to the reviewer", plan.id);
+            Ok(Reply::new(text.clone(), PlanSent { plan: plan.id, task_count, message: text }))
+        })
+    }
+
+    #[tool(
         description = "Read a plan with the changes and the comments of the human. Use it when the human asks for changes, or to see the whole plan of your task.",
         output_schema = schema_for_output::<PlanOut>()
     )]
@@ -794,10 +854,14 @@ impl KartaroMcp {
             });
             let proposal =
                 change.as_ref().map(serde_json::to_value).transpose().map_err(|e| Error::Invalid(e.to_string()))?;
-            Ok(Reply::new(
-                format::plan(&plan, &team, &wf, &targets, proposal.as_ref()),
-                PlanOut::new(&plan, &team, &wf, &targets, proposal),
-            ))
+            let review = svc.draft_reviews(plan.id)?.pop();
+            let questions = svc.plan_questions(plan.id)?;
+            let mut text = format::plan(&plan, &team, &wf, &targets, proposal.as_ref());
+            text.push_str(&format::draft_review(review.as_ref(), &questions));
+            let mut data = PlanOut::new(&plan, &team, &wf, &targets, proposal);
+            data.review = review.as_ref().and_then(output::DraftReviewOut::new);
+            data.answers = format::plan_answers(&questions);
+            Ok(Reply::new(text, data))
         })
     }
 
@@ -815,7 +879,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Ask 1 to 4 questions about your doing task, or one you review (give run). Blocks. On timeout, call wait_for_decision.",
+        description = "Ask 1 to 4 questions about your doing task, or one you review (give run), or the plan that you make (give plan). Blocks. On timeout, call wait_for_decision.",
         output_schema = schema_for_output::<DecisionOut>()
     )]
     // decisions (M-07)
@@ -826,10 +890,15 @@ impl KartaroMcp {
     ) -> ToolResult<DecisionOut> {
         let agent = agent_name(&peer)?;
         let questions: Vec<Question> = args.questions.into_iter().map(Question::from).collect();
+        if let Some(plan) = args.plan {
+            self.with(|svc| svc.ask_plan_question(&agent, plan, &questions).map(drop))?;
+            return self.wait_plan(plan, args.timeout_s).await;
+        }
+        let id = args.id.ok_or("error: give id or plan")?;
         let reference = self.with(|svc| {
             let task = match args.run {
-                Some(run) => svc.ask_reviewer(&agent, &args.id, run, &questions)?,
-                None => svc.ask_human(&agent, &args.id, &questions)?,
+                Some(run) => svc.ask_reviewer(&agent, &id, run, &questions)?,
+                None => svc.ask_human(&agent, &id, &questions)?,
             };
             Ok(task.reference)
         })?;
@@ -841,7 +910,11 @@ impl KartaroMcp {
         output_schema = schema_for_output::<DecisionOut>()
     )]
     async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult<DecisionOut> {
-        self.wait(args.id, args.timeout_s).await
+        match (args.plan, args.id) {
+            (Some(plan), _) => self.wait_plan(plan, args.timeout_s).await,
+            (None, Some(id)) => self.wait(id, args.timeout_s).await,
+            (None, None) => Err("error: give id or plan".into()),
+        }
     }
 
     #[tool(
@@ -1033,7 +1106,15 @@ const REVIEW_INSTRUCTIONS: &str = concat!(
 const PLAN_PROFILE_INSTRUCTIONS: &str = concat!(
     intro!(),
     " You make a plan. Read the project memory with get_memory and read the repository. Send the plan with propose_plan; \
-     for a change to an approved plan, use propose_plan_change. Do not create cards: the human approves the plan first.",
+     for a change to an approved plan, use propose_plan_change; \
+     after a review of your draft, use revise_draft. Ask the human with ask_human and the plan number. Do not create cards: the human approves the plan first.",
+    note!(),
+    project!()
+);
+const DRAFT_REVIEW_INSTRUCTIONS: &str = concat!(
+    intro!(),
+    " You review the draft of a plan. Read it with get_plan and read the repository. Do not change files. \
+     End with review_plan.",
     note!(),
     project!()
 );
@@ -1054,6 +1135,7 @@ impl rmcp::ServerHandler for KartaroMcp {
                 ToolProfile::Work => WORK_INSTRUCTIONS,
                 ToolProfile::Review => REVIEW_INSTRUCTIONS,
                 ToolProfile::Plan => PLAN_PROFILE_INSTRUCTIONS,
+                ToolProfile::DraftReview => DRAFT_REVIEW_INSTRUCTIONS,
             });
         } else if self.chat.as_ref().is_some_and(|t| t.tools.questions) {
             parts.push(CHAT_INSTRUCTIONS);

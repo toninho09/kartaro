@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id, s.acp, s.turn, \
      s.kind, s.title, (SELECT key FROM projects WHERE id = s.project_id), s.unread, s.pinned, \
-     (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL), s.branch \
+     (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL), s.branch, s.draft_review \
      FROM agent_sessions s";
 
 pub(super) const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
@@ -40,6 +40,7 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
     let owner = match (r.get(1)?, r.get(2)?, r.get(10)?) {
         _ if chat => SessionOwner::Chat(r.get(0)?),
         (Some(run), _, _) => SessionOwner::Run(run),
+        (_, Some(plan), _) if r.get(20)? => SessionOwner::DraftReview(plan),
         (_, Some(plan), _) => SessionOwner::Plan(plan),
         (_, _, Some(run)) => SessionOwner::Schedule(run),
         _ => SessionOwner::Task(r.get(8)?),
@@ -68,10 +69,19 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
 fn owner_key(owner: SessionOwner) -> (&'static str, i64) {
     match owner {
         SessionOwner::Run(id) => ("run_id", id),
-        SessionOwner::Plan(id) => ("plan_id", id),
+        SessionOwner::Plan(id) | SessionOwner::DraftReview(id) => ("plan_id", id),
         SessionOwner::Task(id) => ("task_id", id),
         SessionOwner::Schedule(id) => ("schedule_run_id", id),
         SessionOwner::Chat(id) => ("id", id),
+    }
+}
+
+/// The condition that separates the planner and the reviewer of a plan: both have `plan_id`.
+fn owner_filter(owner: SessionOwner) -> &'static str {
+    match owner {
+        SessionOwner::Plan(_) => " AND draft_review = 0",
+        SessionOwner::DraftReview(_) => " AND draft_review = 1",
+        _ => "",
     }
 }
 
@@ -88,7 +98,8 @@ pub(super) fn record_session(tx: &Transaction, id: i64) -> Result<(), Error> {
 /// The next start of `owner` makes a new conversation.
 pub(super) fn close_sessions(tx: &Transaction, owner: SessionOwner) -> Result<(), Error> {
     let (column, id) = owner_key(owner);
-    tx.execute(&format!("UPDATE agent_sessions SET closed = 1 WHERE {column} = ?1"), [id])?;
+    let filter = owner_filter(owner);
+    tx.execute(&format!("UPDATE agent_sessions SET closed = 1 WHERE {column} = ?1{filter}"), [id])?;
     Ok(())
 }
 
@@ -217,7 +228,10 @@ impl Service {
     /// The conversation that `owner` can continue. `session` can be empty.
     pub fn last_session(&self, owner: SessionOwner) -> Result<Option<AgentSession>, Error> {
         let (column, id) = owner_key(owner);
-        let sql = format!("SELECT {SESSION_COLUMNS} WHERE s.{column} = ?1 AND s.closed = 0 ORDER BY s.id DESC LIMIT 1");
+        let filter = owner_filter(owner);
+        let sql = format!(
+            "SELECT {SESSION_COLUMNS} WHERE s.{column} = ?1{filter} AND s.closed = 0 ORDER BY s.id DESC LIMIT 1"
+        );
         Ok(self.conn.query_row(&sql, [id], session_row).optional()?)
     }
 
@@ -255,7 +269,9 @@ impl Service {
             SessionOwner::Run(_) => {
                 (CostKind::Workflow, "SELECT t.project_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?1")
             }
-            SessionOwner::Plan(_) => (CostKind::Plan, "SELECT project_id FROM plans WHERE id = ?1"),
+            SessionOwner::Plan(_) | SessionOwner::DraftReview(_) => {
+                (CostKind::Plan, "SELECT project_id FROM plans WHERE id = ?1")
+            }
             SessionOwner::Task(_) => (CostKind::Task, "SELECT project_id FROM tasks WHERE id = ?1"),
             SessionOwner::Schedule(_) => (
                 CostKind::Schedule,
@@ -273,7 +289,11 @@ impl Service {
             ),
             params![id, kind.key(), agent, session, folder.to_string_lossy(), now(), member, branch],
         )?;
-        record_session(&tx, tx.last_insert_rowid())?;
+        let session = tx.last_insert_rowid();
+        if matches!(owner, SessionOwner::DraftReview(_)) {
+            tx.execute("UPDATE agent_sessions SET draft_review = 1 WHERE id = ?1", [session])?;
+        }
+        record_session(&tx, session)?;
         tx.commit()?;
         Ok(())
     }

@@ -241,6 +241,8 @@ fn the_changes_of_the_human_stay_and_go_to_the_agent() {
     s.save_draft(&Actor::Human, id, Some(&mine)).unwrap();
     drop(s);
     let mut s = Service::open(&db).unwrap();
+    // The service gives a number to the card that the human added.
+    mine.items[3].item.id = 4;
     assert_eq!(s.plan(id).unwrap().draft(), mine);
     let mut bad = mine.clone();
     bad.items[0].item.waits_on = vec![9];
@@ -315,7 +317,10 @@ fn a_card_knows_its_plan() {
     s.save_draft(&Actor::Human, id, Some(&mine)).unwrap();
     s.approve_plan(&Actor::Human, id, "Use tokens", &mine.selected(), Status::Todo, false).unwrap();
     let plan = s.plan(id).unwrap();
-    assert_eq!((plan.items, plan.edits, plan.summary.as_str()), (vec![item("b", &[])], None, "Use tokens"));
+    assert_eq!(
+        (plan.items, plan.edits, plan.summary.as_str()),
+        (vec![PlanItem { id: 2, ..item("b", &[]) }], None, "Use tokens")
+    );
     let context = s.task_detail("api#1").unwrap().plan.unwrap();
     let expected = PlanContext {
         id,

@@ -293,6 +293,92 @@ impl PlanChangeOpArg {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReviewPlanArgs {
+    pub plan: i64,
+    pub verdict: VerdictArg,
+    /// About the whole plan.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
+    pub comment: Option<String>,
+    /// About one task each.
+    pub points: Option<Vec<CardPointArg>>,
+}
+
+/// A text about one task of a plan.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CardPointArg {
+    /// The card number from get_plan.
+    pub card: i64,
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
+    pub comment: String,
+}
+
+impl From<CardPointArg> for kartaro_core::CardPoint {
+    fn from(p: CardPointArg) -> Self {
+        Self { card: p.card, comment: p.comment }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReviseDraftArgs {
+    pub plan: i64,
+    /// The changes. Empty when you keep all the tasks.
+    pub operations: Option<Vec<DraftOpArg>>,
+    /// Your answers to the comments of the reviewer.
+    pub replies: Option<Vec<CardPointArg>>,
+    /// Default: the last text.
+    #[schemars(length(max = MAX_SUMMARY_BYTES))]
+    pub summary: Option<String>,
+}
+
+/// Changes, removes or adds one task. A field that is absent does not change.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DraftOpArg {
+    /// The card number from get_plan. Absent: a new task.
+    pub card: Option<i64>,
+    pub remove: Option<bool>,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub priority: Option<String>,
+    pub steps: Option<Vec<String>>,
+    /// The card numbers of the tasks that must finish first.
+    pub waits_on: Option<Vec<i64>>,
+    /// The new tasks that must finish first: the position among the new tasks of this call, from 1.
+    pub waits_on_new: Option<Vec<usize>>,
+    pub member: Option<String>,
+    pub reviewers: Option<Vec<String>>,
+}
+
+impl DraftOpArg {
+    pub(super) fn into_operation(self, svc: &Service, plan: i64) -> Result<kartaro_core::PlanOp, Error> {
+        let member = self.member.as_deref().filter(|n| !n.trim().is_empty());
+        Ok(kartaro_core::PlanOp {
+            card: self.card,
+            remove: self.remove.unwrap_or_default(),
+            title: self.title,
+            description: self.description,
+            tags: self.tags,
+            priority: self
+                .priority
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(parse_priority)
+                .transpose()?,
+            steps: self.steps,
+            waits_on: self.waits_on,
+            waits_on_new: self.waits_on_new.unwrap_or_default(),
+            member: member.map(|name| svc.plan_member(plan, name)).transpose()?,
+            reviewers: self.reviewers.map(|names| svc.plan_reviewers(plan, &names)).transpose()?,
+        })
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct GetPlanArgs {
     /// The number of the plan from your prompt or from start_plan.
     pub plan: i64,
@@ -321,6 +407,7 @@ pub(super) fn plan_item(arg: PlanTaskArg) -> Result<PlanItem, String> {
         Some(p) => Some(parse_priority(p).map_err(err)?),
     };
     Ok(PlanItem {
+        id: 0,
         title: arg.title,
         description: arg.description.unwrap_or_default(),
         tags: arg.tags.unwrap_or_default(),
@@ -558,8 +645,11 @@ pub struct ReviewArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AskArgs {
+    /// The task. Absent for a question about a plan.
     #[serde(alias = "task")]
-    pub id: String,
+    pub id: Option<String>,
+    /// The plan, when you are its planner.
+    pub plan: Option<i64>,
     #[schemars(length(min = 1, max = MAX_QUESTIONS))]
     pub questions: Vec<QuestionArg>,
     pub run: Option<i64>,
@@ -636,8 +726,10 @@ impl From<QuestionArg> for Question {
 #[serde(deny_unknown_fields)]
 // decisions (M-13)
 pub struct WaitArgs {
+    /// The task. Absent for a question about a plan.
     #[serde(alias = "task")]
-    pub id: String,
+    pub id: Option<String>,
+    pub plan: Option<i64>,
     /// Seconds. 0 waits with no limit. Default 120.
     #[schemars(range(min = 0, max = MAX_WAIT_S))]
     pub timeout_s: Option<u64>,

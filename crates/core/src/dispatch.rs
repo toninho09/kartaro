@@ -27,6 +27,7 @@ use crate::{
 mod acp;
 mod alerts;
 mod checks;
+mod draft_review;
 mod exec;
 mod logs;
 mod merges;
@@ -133,6 +134,7 @@ impl Dispatcher {
             tick.check("checks", &project.key, self.start_checks(svc, &project.key));
             tick.check("pull requests", &project.key, self.start_requests(svc, &project.key));
             tick.check("plan changes", &project.key, self.start_plan_changes(svc, config, &project.key));
+            tick.check("plan reviews", &project.key, self.start_draft_reviews(svc, config, &project.key));
             let result = self.start_project(svc, config, &project.key, &mut tick.started);
             tick.check("project", &project.key, result);
         }
@@ -337,6 +339,7 @@ impl Dispatcher {
             || svc.plan_merges()?.iter().any(|q| q.reason.is_empty())
             || svc.unfinished_sessions()?.iter().any(|s| s.acp || !matches!(s.owner, SessionOwner::Plan(_)))
             || svc.plan_change_work()?
+            || svc.draft_review_work()?
             || svc.finished_worktrees()?.iter().any(|(_, _, f)| f.is_dir() && !self.kept.contains(f));
         for project in svc.list_projects()? {
             busy =
@@ -732,11 +735,18 @@ fn spawn_process(exe: &Path, home: &Path, args: &[String], errors: Stdio) -> std
 /// Saves the end of a conversation whose process ended, or its use until now.
 fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<(), Error> {
     let runs = &runs_dir(home);
-    if s.acp && matches!(s.owner, SessionOwner::Task(_) | SessionOwner::Plan(_) | SessionOwner::Chat(_)) {
+    let talks = matches!(
+        s.owner,
+        SessionOwner::Task(_) | SessionOwner::Plan(_) | SessionOwner::Chat(_) | SessionOwner::DraftReview(_)
+    );
+    if s.acp && talks {
         // A new process needs a moment to take its lock.
         if !alive(runs, &acp::talk_stem(s.id)) && crate::now() - s.started_at > TALK_START_SECS {
             acp::finish(svc, home, s, None)?;
-            if let SessionOwner::Plan(id) = s.owner {
+            svc.end_draft_review_agent(s.id, "the agent process stopped", None)?;
+            if let SessionOwner::Plan(id) = s.owner
+                && !svc.plan_waits_for_answer(id)?
+            {
                 svc.fail_plan(id, "the agent process stopped")?;
             }
         }
@@ -757,9 +767,21 @@ fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<()
             return Ok(());
         }
         // A chat always uses ACP.
-        SessionOwner::Plan(_) => {
-            if svc.plan_change_session(s.id)? && !run::session_alive(runs, s.id, s.started_at) {
+        SessionOwner::Plan(plan) => {
+            let reviewed = svc.draft_review_settings(plan)?.is_some();
+            if (reviewed || svc.plan_change_session(s.id)?) && !run::session_alive(runs, s.id, s.started_at) {
                 session::finish(svc, &Stores::from_env(), s, None)?;
+                svc.end_draft_review_agent(s.id, "the agent ended", None)?;
+                if reviewed && !svc.plan_waits_for_answer(plan)? {
+                    svc.fail_plan(plan, "the agent ended")?;
+                }
+            }
+            return Ok(());
+        }
+        SessionOwner::DraftReview(_) => {
+            if !run::session_alive(runs, s.id, s.started_at) {
+                session::finish(svc, &Stores::from_env(), s, None)?;
+                svc.end_draft_review_agent(s.id, "the agent ended with no verdict", None)?;
             }
             return Ok(());
         }

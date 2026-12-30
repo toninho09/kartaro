@@ -54,6 +54,9 @@ mod service_check;
 mod service_code;
 #[path = "service_comment.rs"]
 mod service_comment;
+#[path = "service_draft_review.rs"]
+mod service_draft_review;
+pub use service_draft_review::{CardPoint, DraftReview, DraftReviewSettings, DraftReviewState, PlanOp, PlanQuestion};
 #[path = "service_digest.rs"]
 mod service_digest;
 #[path = "service_event.rs"]

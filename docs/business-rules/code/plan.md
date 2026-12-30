@@ -16,6 +16,7 @@ A human gives a goal, and an agent writes a draft of the cards (P-35).
   `waits_on` has positions in the list, from 1.
   The texts, the tags and the priorities follow the rules of a new card.
 - The draft is not on the board.
+- An agent can review the draft before the human does ([plan-review.md](plan-review.md)).
   The approval creates all the cards and their dependencies in one transaction, in `todo` or `backlog`.
   Thus no agent claims a card before its dependencies exist.
 - The human can add, change, remove, reorder and leave out cards before the approval.

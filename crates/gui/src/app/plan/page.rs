@@ -30,6 +30,7 @@ use super::super::{
 use super::budget::{BudgetFields, Limits, budget_fields, estimate_text, read_budget};
 use super::graph::{Click as GraphClick, GraphLine, GraphNode};
 use super::list::plan_number;
+use super::review::ReviewPanel;
 use super::{PlansView, cards};
 use crate::app::widgets::tooltip_text;
 use crate::theme;
@@ -108,6 +109,8 @@ pub(in crate::app) struct PlanPage {
     pub(super) columns_scroll: ScrollHandle,
     /// The scroll position of each stage.
     pub(super) scrolls: Vec<ScrollHandle>,
+    /// The review of the draft by an agent.
+    pub(super) review: ReviewPanel,
 }
 
 impl PlanPage {
@@ -208,7 +211,9 @@ impl KartaroApp {
             focus: cx.focus_handle(),
             columns_scroll: ScrollHandle::new(),
             scrolls: Vec::new(),
+            review: ReviewPanel::new(cx),
         });
+        self.load_plan_review();
         self.terminal_open = None;
         self.select_plan_card(0, window, cx);
         self.select_plan_tab(tab, window, cx);
@@ -743,6 +748,7 @@ impl KartaroApp {
             return None;
         };
         self.sync_plan_page(&plan, window, cx);
+        self.sync_review_form(window, cx);
         let stages = self.plan_page.as_ref()?.grid().len();
         self.plan_page.as_mut()?.scrolls.resize_with(stages, ScrollHandle::new);
         let body = match plan.state {
@@ -800,7 +806,10 @@ impl KartaroApp {
         let ready = plan.state == PlanState::Ready;
         let header = self.render_plan_header(&plan, cx);
         let intro = self.render_plan_intro(&plan, cx);
-        let notes = if ready { self.render_plan_notes(&plan, cx) } else { Vec::new() };
+        let mut notes = self.render_plan_review(&plan, cx);
+        if ready {
+            notes.extend(self.render_plan_notes(&plan, cx));
+        }
         let estimate = self
             .plan_page
             .as_ref()
@@ -1006,7 +1015,9 @@ impl KartaroApp {
         // The agent has the last request. When it stopped, the same request can go again.
         let stopped = plan.asked.is_some() && !self.plan_agent_runs(plan.id, cx);
         let news = plan.has_news(&page.draft);
-        let can_ask = news || stopped;
+        // The human only reads the draft while an agent reviews it.
+        let reviewing = page.review.running();
+        let can_ask = !reviewing && (news || stopped);
         let empty = page.draft.items.iter().filter(|d| !d.skip && d.item.description.trim().is_empty()).count();
         let mut hints = Vec::new();
         if empty > 0 {
@@ -1068,7 +1079,8 @@ impl KartaroApp {
             .child(h_flex().flex_none().gap_2().child(section_label("Create in", cx)).child(targets))
             .child(same_agent)
             .children(page.worktrees.then(|| self.plan_target_menu(plan, &page.workflow.base_branch, cx)))
-            .child(self.plan_waits_menu(plan, cx));
+            .child(self.plan_waits_menu(plan, cx))
+            .children(self.render_review_request(plan, cx));
         let actions = h_flex()
             .gap_2()
             .child(
@@ -1101,7 +1113,7 @@ impl KartaroApp {
                     .label(format!("Create {}", cards(count)))
                     .primary()
                     .small()
-                    .disabled(count == 0)
+                    .disabled(count == 0 || reviewing)
                     .on_click(cx.listener(|this, _, window, cx| this.confirm_plan_approval(window, cx))),
             );
         v_flex()
@@ -1163,7 +1175,12 @@ pub(super) fn badge(text: impl Into<gpui::SharedString>, color: Hsla, cx: &gpui:
         .child(text.into())
 }
 
-fn note(icon: impl Into<Icon>, color: Hsla, text: impl Into<gpui::SharedString>, action: Option<Button>) -> AnyElement {
+pub(super) fn note(
+    icon: impl Into<Icon>,
+    color: Hsla,
+    text: impl Into<gpui::SharedString>,
+    action: Option<Button>,
+) -> AnyElement {
     h_flex()
         .flex_none()
         .gap_2()

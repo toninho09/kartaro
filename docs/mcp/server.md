@@ -45,7 +45,8 @@ A profile selects the board tools of a server (M-d20261230-2). It saves context.
 | `all` | all | the conversation of a project, the schedules |
 | `work` | `get_task`, `update_task`, `log`, `ask_human`, `wait_for_decision`, `remember`, `propose_plan_change`, `get_plan`, `list_tasks`, `wait_for_tasks` | a run of the rules `work` and `changes`, "Run agent" of a card |
 | `review` | `get_task`, `review_task`, `ask_human`, `wait_for_decision`, `remember` | a review run |
-| `plan` | `get_memory`, `get_plan`, `propose_plan`, `propose_plan_change`, `list_tasks`, `get_task`, `remember` | the agent of a plan |
+| `plan` | `get_memory`, `get_plan`, `propose_plan`, `revise_draft`, `propose_plan_change`, `list_tasks`, `get_task`, `remember`, `ask_human`, `wait_for_decision` | the agent of a plan |
+| `plan_review` | `get_memory`, `get_plan`, `review_plan` | the reviewer of a plan draft |
 
 The conversation tools and `my_memory` come on top of each profile.
 

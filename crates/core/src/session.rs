@@ -26,6 +26,8 @@ pub enum SessionOwner {
     Schedule(i64),
     /// A conversation of a project with no card (P-89). The value is the ID of the conversation itself.
     Chat(i64),
+    /// The agent that reviews the draft of a plan.
+    DraftReview(i64),
 }
 
 /// One conversation of an agent CLI.

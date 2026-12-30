@@ -30,6 +30,10 @@ fn describe(kind: PromptKind) -> (&'static str, &'static str) {
         PromptKind::Continue => {
             ("Continue", "For an agent that continues its conversation after a stop or an answer. {ref} is the card.")
         }
+        PromptKind::DraftReview => (
+            "Review a plan",
+            "For the agent that reviews the draft of a plan. {plan} is the number of the plan, {goal} is your goal. The agent must call review_plan.",
+        ),
         PromptKind::PlanContinue => (
             "Continue a plan",
             "For an agent that continues its conversation before it sent a plan. {plan} is the number of the plan.",
@@ -50,7 +54,7 @@ impl KartaroApp {
         use PromptKind::*;
         let general = self.prompt_rows(&[Task], cx);
         let workflow = self.prompt_rows(&[Work, Changes, Review, Resume, Continue], cx);
-        let plan = self.prompt_rows(&[Plan, PlanChanges, PlanContinue], cx);
+        let plan = self.prompt_rows(&[Plan, DraftReview, PlanChanges, PlanContinue], cx);
         let mut groups = vec![
             self.render_restore_prompts(cx),
             hint(

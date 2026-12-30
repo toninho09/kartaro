@@ -6,6 +6,7 @@ use kartaro_core::{
     MemberNote, Note, Plan, PlanContext, ReviewHistory, Status, TalkAnswer, Task, TaskDetail, Workflow, age,
     lease_expired, memory_text, now, size_text,
 };
+use kartaro_core::{DraftReview, PlanQuestion, answer_text};
 use std::fmt::Write;
 
 /// One line for each task of `wait_for_tasks`: `api#7 doing→review`, or `api#7 timeout`.
@@ -516,6 +517,9 @@ pub fn plan(
     for (i, d) in draft.items.iter().enumerate() {
         let item = &d.item;
         let _ = write!(s, "\n\n{}. {}", i + 1, one_line(&item.title));
+        if item.id > 0 {
+            let _ = write!(s, " [card {}]", item.id);
+        }
         if let Some(target) = targets.iter().find(|t| t.position == i + 1) {
             let editable = if target.can_change { "can change" } else { "cannot change" };
             let _ = write!(s, " ({} [{}], {editable})", target.reference, target.status.as_str());
@@ -562,4 +566,42 @@ pub fn plan(
         s.push_str("\n\nThe human has changes that they did not send yet.");
     }
     s
+}
+
+/// The last review of the draft and the answers of the human, after `plan`.
+pub fn draft_review(review: Option<&DraftReview>, questions: &[PlanQuestion]) -> String {
+    let mut s = String::new();
+    if let Some((r, verdict)) = review.and_then(|r| Some((r, r.verdict?))) {
+        let _ = write!(s, "\n\nREVIEW round {} ({}): {}", r.round, verdict.as_str(), r.comment);
+        for p in &r.points {
+            let _ = write!(s, "\ncard {}: {}", p.card, p.comment);
+        }
+        for p in &r.replies {
+            let _ = write!(s, "\nREPLY of the planner, card {}: {}", p.card, p.comment);
+        }
+    } else if let Some(r) = review.filter(|r| r.round > 1) {
+        let _ = write!(s, "\n\nREVIEW round {}", r.round);
+    }
+    for text in plan_answers(questions) {
+        let _ = write!(s, "\n\nANSWER of the human: {text}");
+    }
+    s
+}
+
+pub fn plan_answers(questions: &[PlanQuestion]) -> Vec<String> {
+    questions
+        .iter()
+        .filter_map(|q| {
+            let answers = q.answers.as_deref()?;
+            let asked: Vec<_> = q.questions.iter().map(|q| q.question.as_str()).collect();
+            Some(format!("{}: {}", asked.join(" / "), answer_text(&q.questions, answers)))
+        })
+        .collect()
+}
+
+pub fn plan_decision(plan: i64, question: Option<&PlanQuestion>) -> String {
+    match question {
+        Some(q) => format!("answer for plan {plan}: {}", plan_answers(std::slice::from_ref(q)).join("\n")),
+        None => format!("no answer yet for plan {plan}; call wait_for_decision"),
+    }
 }

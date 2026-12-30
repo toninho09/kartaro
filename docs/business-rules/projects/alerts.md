@@ -85,6 +85,7 @@ The queue (`Service::collect_alerts`, P-109):
 | `plan_ready` | A plan in `ready` | plan and revision |
 | `plan_change` | A proposal that waits for the human (P-c148) | plan and proposal revision |
 | `plan_failed` | A plan in `failed` | plan and the start of its last agent. A plan that starts again and fails again gives a new one. |
+| `question`, `plan_failed` | A question of a planner, or a review of a draft that failed. `plan_ready` waits for the end of the review | question, or round |
 | `schedule_failed` | A run of a schedule in `failed` | run of the schedule |
 
 - A chat of a project sends no `agent_waiting`.

@@ -348,6 +348,9 @@ impl Service {
             Ok(self.conn.query_row(&format!("SELECT EXISTS ({sql})"), params, |r| r.get(0))?)
         };
         match kind {
+            AlertKind::Question if queued.key.starts_with("plan_question:") => {
+                Ok(self.plan_states()?.iter().any(|f| f.key == queued.key))
+            }
             AlertKind::Question | AlertKind::Review => {
                 let status = if kind == AlertKind::Question { Status::AwaitingHuman } else { Status::Review };
                 let Some(id) = queued.task_id else { return Ok(false) };
@@ -643,7 +646,7 @@ impl Service {
                 SessionOwner::Chat(_) => continue,
                 SessionOwner::Task(id) => Some(id),
                 SessionOwner::Run(id) => Some(self.run(id)?.task_id),
-                SessionOwner::Plan(_) | SessionOwner::Schedule(_) => None,
+                SessionOwner::Plan(_) | SessionOwner::DraftReview(_) | SessionOwner::Schedule(_) => None,
             };
             let task = match task_id {
                 Some(id) => self.task_by_id(id)?,
@@ -656,7 +659,7 @@ impl Service {
                 &s.agent,
                 task.as_ref().map(|t| t.reference.as_str()),
                 Some(&s.project),
-                matches!(s.owner, SessionOwner::Plan(_)),
+                matches!(s.owner, SessionOwner::Plan(_) | SessionOwner::DraftReview(_)),
             );
             let alert = |key: String, body: String| Found {
                 key,
@@ -693,8 +696,30 @@ impl Service {
     /// that a project that comes back sends nothing old.
     fn plan_states(&self) -> Result<Vec<Found>, Error> {
         let mut found = Vec::new();
-        for p in load_plans(&self.conn, "l.id > ?1 AND l.state IN ('ready', 'failed') ORDER BY l.id", 0)? {
-            let (key, kind, title, body) = if p.state == PlanState::Ready {
+        for p in load_plans(&self.conn, "l.id > ?1 AND l.state IN ('planning', 'ready', 'failed') ORDER BY l.id", 0)? {
+            if let Some(q) = self.open_plan_question(p.id)? {
+                found.push(Found {
+                    key: format!("plan_question:{}", q.id),
+                    kind: AlertKind::Question,
+                    title: notice::talk_title(&p.choice.agent, None, Some(&p.project), true),
+                    body: q.questions.first().map_or_else(String::new, |q| q.question.clone()),
+                    mark: p.id,
+                    task_id: None,
+                    project: p.project,
+                });
+                continue;
+            }
+            // The draft goes to the human when its review ends.
+            if p.state == PlanState::Planning || self.draft_review_running(p.id)? {
+                continue;
+            }
+            let failed = self.draft_reviews(p.id)?.pop().filter(|r| r.state == DraftReviewState::Failed);
+            let (key, kind, title, body) = if p.state == PlanState::Ready
+                && let Some(r) = failed
+            {
+                let title = notice::plan_review_failed_title(&p.project);
+                (format!("plan_review_failed:{}", r.id), AlertKind::PlanFailed, title, r.error)
+            } else if p.state == PlanState::Ready {
                 let (title, body) = notice::plan_ready(&p.project, p.items.len());
                 (format!("plan_ready:{}:{}", p.id, p.revision), AlertKind::PlanReady, title, body)
             } else {

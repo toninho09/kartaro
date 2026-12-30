@@ -184,7 +184,7 @@ pub(super) enum Cmd {
     /// Answer the question of a task: one answer for each question. A text that is not an option is
     /// your own answer. For a question with many choices, give the options with commas.
     Answer {
-        /// Task ID, for example api#12.
+        /// Task ID, for example api#12, or plan:3 for the question of a plan.
         id: String,
         #[arg(required = true)]
         answers: Vec<String>,

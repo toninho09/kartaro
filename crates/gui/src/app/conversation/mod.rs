@@ -245,7 +245,7 @@ impl KartaroApp {
             let title = match (&reference, &project) {
                 _ if matches!(session.owner, SessionOwner::Chat(_)) => session.title.clone(),
                 (r, p) => {
-                    let plan = matches!(session.owner, SessionOwner::Plan(_));
+                    let plan = matches!(session.owner, SessionOwner::Plan(_) | SessionOwner::DraftReview(_));
                     notice::talk_title(&session.agent, r.as_deref(), p.as_deref(), plan)
                 }
             };
@@ -292,7 +292,10 @@ impl KartaroApp {
         let task = match session.owner {
             SessionOwner::Task(id) => Some(id),
             SessionOwner::Run(id) => journal::found("read.run", self.svc.run(id)).map(|r| r.task_id),
-            SessionOwner::Plan(_) | SessionOwner::Schedule(_) | SessionOwner::Chat(_) => {
+            SessionOwner::Plan(_)
+            | SessionOwner::DraftReview(_)
+            | SessionOwner::Schedule(_)
+            | SessionOwner::Chat(_) => {
                 return (None, Some(session.project.clone()), None);
             }
         };

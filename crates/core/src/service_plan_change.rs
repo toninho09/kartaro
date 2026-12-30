@@ -54,6 +54,7 @@ impl PlanChangeCard {
             member: self.member,
             reviewers: self.reviewers.clone(),
             was: None,
+            id: 0,
         }
     }
 }

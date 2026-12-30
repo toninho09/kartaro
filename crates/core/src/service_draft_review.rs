@@ -1,0 +1,770 @@
+//! The review of the draft of a plan by an agent, and the questions of the planner (P-d20261230-11).
+//! Doc: docs/business-rules/code/plan-review.md
+
+use serde::{Deserialize, Serialize};
+
+use super::service_acp;
+use super::service_plan::{check_proposal, load_plan, need_human, save_proposal};
+use super::service_reviewers::check_card_reviewers;
+use super::service_session::close_sessions;
+use super::service_workflow::load_workflow;
+use super::*;
+use crate::AcpRequestKind;
+use crate::plan::{DraftItem, Plan, PlanItem, PlanState};
+use crate::session::{AgentSession, SessionOwner};
+use crate::workflow::{CardReviewers, DRAFT_ROUNDS_RANGE, Reviewer, Verdict};
+
+/// The review of the draft that a plan asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DraftReviewSettings {
+    /// One reviewer of the project or one member.
+    pub reviewer: CardReviewers,
+    pub rounds: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DraftReviewState {
+    /// Waits for the start of the reviewer.
+    Queued,
+    Starting,
+    Reviewing,
+    /// Waits for the start of the planner.
+    Revise,
+    Revising,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+impl DraftReviewState {
+    fn parse(text: &str) -> Self {
+        match text {
+            "queued" => Self::Queued,
+            "starting" => Self::Starting,
+            "reviewing" => Self::Reviewing,
+            "revise" => Self::Revise,
+            "revising" => Self::Revising,
+            "done" => Self::Done,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Failed,
+        }
+    }
+
+    pub fn active(self) -> bool {
+        matches!(self, Self::Queued | Self::Starting | Self::Reviewing | Self::Revise | Self::Revising)
+    }
+}
+
+const ACTIVE: &str = "state IN ('queued', 'starting', 'reviewing', 'revise', 'revising')";
+
+/// A text about one card of the draft: a comment of the reviewer, or a reply of the planner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardPoint {
+    pub card: i64,
+    pub comment: String,
+}
+
+/// One round of the review of a draft.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftReview {
+    pub id: i64,
+    pub plan: i64,
+    pub revision: i64,
+    pub round: i64,
+    /// The human asked for this review: the planner does not answer by itself.
+    pub manual: bool,
+    pub reviewer: CardReviewers,
+    pub state: DraftReviewState,
+    pub verdict: Option<Verdict>,
+    pub comment: String,
+    pub points: Vec<CardPoint>,
+    pub replies: Vec<CardPoint>,
+    pub error: String,
+}
+
+/// One change of `revise_draft`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlanOp {
+    /// The number of the card. `None`: a new card.
+    pub card: Option<i64>,
+    pub remove: bool,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub priority: Option<u8>,
+    pub steps: Option<Vec<String>>,
+    /// The numbers of the cards that this card waits for.
+    pub waits_on: Option<Vec<i64>>,
+    /// The new cards that this card waits for: the position among the new cards, from 1.
+    pub waits_on_new: Vec<usize>,
+    pub member: Option<i64>,
+    pub reviewers: Option<CardReviewers>,
+}
+
+/// A question of the planner to the human.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanQuestion {
+    pub id: i64,
+    pub plan: i64,
+    pub questions: Vec<Question>,
+    pub answers: Option<Vec<Answer>>,
+}
+
+const COLUMNS: &str = "r.id, r.plan_id, r.revision, r.round, r.manual, r.reviewer, r.state, r.verdict, \
+    r.comment, r.points, r.replies, r.error";
+
+fn json_of<T: serde::de::DeserializeOwned>(r: &rusqlite::Row, i: usize) -> rusqlite::Result<T> {
+    serde_json::from_str(&r.get::<_, String>(i)?)
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, rusqlite::types::Type::Text, Box::new(e)))
+}
+
+fn row(r: &rusqlite::Row) -> rusqlite::Result<DraftReview> {
+    Ok(DraftReview {
+        id: r.get(0)?,
+        plan: r.get(1)?,
+        revision: r.get(2)?,
+        round: r.get(3)?,
+        manual: r.get(4)?,
+        reviewer: json_of(r, 5)?,
+        state: DraftReviewState::parse(&r.get::<_, String>(6)?),
+        verdict: r.get::<_, Option<String>>(7)?.and_then(|v| Verdict::parse(&v).ok()),
+        comment: r.get(8)?,
+        points: json_of(r, 9)?,
+        replies: json_of(r, 10)?,
+        error: r.get(11)?,
+    })
+}
+
+fn text<T: Serialize>(value: &T) -> Result<String, Error> {
+    serde_json::to_string(value).map_err(|e| Error::Invalid(e.to_string()))
+}
+
+fn record_plan(tx: &Transaction, plan: i64) -> Result<(), Error> {
+    let project = tx.query_row("SELECT project_id FROM plans WHERE id = ?1", [plan], |r| r.get(0))?;
+    record(tx, "plan.changed", project, None)
+}
+
+fn settings(conn: &Connection, plan: i64) -> Result<Option<DraftReviewSettings>, Error> {
+    let stored: String = conn.query_row("SELECT draft_review FROM plans WHERE id = ?1", [plan], |r| r.get(0))?;
+    Ok(serde_json::from_str(&stored).ok())
+}
+
+fn check_settings(conn: &Connection, project: i64, s: &DraftReviewSettings) -> Result<(), Error> {
+    if !DRAFT_ROUNDS_RANGE.contains(&s.rounds) {
+        let (from, to) = (DRAFT_ROUNDS_RANGE.start(), DRAFT_ROUNDS_RANGE.end());
+        return Err(Error::Invalid(format!("the review rounds of a plan are {from} to {to}")));
+    }
+    check_one_reviewer(conn, project, &s.reviewer)
+}
+
+pub(super) fn check_one_reviewer(conn: &Connection, project: i64, choice: &CardReviewers) -> Result<(), Error> {
+    let count = choice.project.as_ref().map_or(2, Vec::len) + choice.members.len();
+    if count != 1 {
+        return Err(Error::Invalid("the review of a plan has one reviewer".into()));
+    }
+    check_card_reviewers(conn, project, choice)
+}
+
+fn store(tx: &Transaction, plan: i64, s: Option<&DraftReviewSettings>) -> Result<(), Error> {
+    let stored = s.map(text).transpose()?.unwrap_or_default();
+    tx.execute("UPDATE plans SET draft_review = ?2 WHERE id = ?1", params![plan, stored])?;
+    Ok(())
+}
+
+/// A new plan follows the project.
+pub(super) fn set_default(tx: &Transaction, plan: &Plan) -> Result<(), Error> {
+    let project = find_project(tx, &plan.project)?.id;
+    let wf = load_workflow(tx, project)?;
+    if wf.draft_review {
+        let s = DraftReviewSettings { reviewer: wf.draft_reviewer, rounds: wf.draft_review_rounds };
+        store(tx, plan.id, Some(&s))?;
+    }
+    Ok(())
+}
+
+/// Gives a number to each card of a draft that is older than the card numbers.
+fn number_cards(tx: &Transaction, plan: &Plan) -> Result<(), Error> {
+    if plan.items.iter().all(|i| i.id > 0) {
+        return Ok(());
+    }
+    let mut items = plan.items.clone();
+    crate::plan::assign_ids(&mut items, &[], &[]);
+    tx.execute("UPDATE plans SET items = ?2 WHERE id = ?1", params![plan.id, text(&items)?])?;
+    if let Some(mut draft) = plan.edits.clone() {
+        let mut cards: Vec<PlanItem> = draft.items.iter().map(|d| d.item.clone()).collect();
+        for (card, d) in cards.iter_mut().zip(&draft.items) {
+            card.id = d.origin.and_then(|n| items.get(n.wrapping_sub(1))).map_or(0, |i| i.id);
+        }
+        crate::plan::assign_ids(&mut cards, &items, &[]);
+        draft.items.iter_mut().zip(cards).for_each(|(d, card)| d.item.id = card.id);
+        tx.execute("UPDATE plans SET edits = ?2 WHERE id = ?1", params![plan.id, text(&draft)?])?;
+    }
+    Ok(())
+}
+
+fn insert(
+    tx: &Transaction,
+    plan: i64,
+    revision: i64,
+    round: i64,
+    manual: bool,
+    reviewer: &CardReviewers,
+) -> Result<i64, Error> {
+    tx.execute(
+        "INSERT INTO draft_reviews (plan_id, revision, round, manual, reviewer) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![plan, revision, round, manual, text(reviewer)?],
+    )?;
+    let id = tx.last_insert_rowid();
+    record_plan(tx, plan)?;
+    Ok(id)
+}
+
+/// Starts the loop after the first draft, when the plan asks for it.
+pub(super) fn open_loop(tx: &Transaction, plan: &Plan) -> Result<(), Error> {
+    if let Some(s) = settings(tx, plan.id)? {
+        insert(tx, plan.id, plan.revision + 1, 1, false, &s.reviewer)?;
+    }
+    Ok(())
+}
+
+fn active(conn: &Connection, plan: i64) -> Result<Option<DraftReview>, Error> {
+    let sql = format!("SELECT {COLUMNS} FROM draft_reviews r WHERE r.plan_id = ?1 AND {ACTIVE} ORDER BY r.id DESC");
+    Ok(conn.query_row(&sql, [plan], row).optional()?)
+}
+
+/// Refuses a write on the draft while a review runs.
+pub(super) fn check_idle(conn: &Connection, plan: i64) -> Result<(), Error> {
+    match active(conn, plan)? {
+        Some(_) => Err(Error::Invalid(format!(
+            "plan {plan} is in review; the planner uses revise_draft, the human stops the review first"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Stops the review of a plan: the reviewer conversation does not continue.
+pub(super) fn cancel(tx: &Transaction, plan: i64) -> Result<(), Error> {
+    let sql = format!("UPDATE draft_reviews SET state = 'cancelled' WHERE plan_id = ?1 AND {ACTIVE}");
+    if tx.execute(&sql, [plan])? != 0 {
+        close_sessions(tx, SessionOwner::DraftReview(plan))?;
+        record_plan(tx, plan)?;
+    }
+    Ok(())
+}
+
+fn need_review(tx: &Transaction, plan: i64, state: DraftReviewState) -> Result<DraftReview, Error> {
+    active(tx, plan)?.filter(|r| r.state == state).ok_or_else(|| {
+        let what = if state == DraftReviewState::Reviewing { "a review" } else { "a revision" };
+        Error::Invalid(format!("plan {plan} does not wait for {what}"))
+    })
+}
+
+fn check_points(plan: &Plan, points: &[CardPoint]) -> Result<(), Error> {
+    for p in points {
+        check_comment(&p.comment)?;
+        if plan.draft().items.iter().all(|d| d.item.id != p.card) {
+            return Err(Error::Invalid(format!("plan {} has no card {}", plan.id, p.card)));
+        }
+    }
+    Ok(())
+}
+
+fn add_text(to: &mut String, text: &str) {
+    if !text.is_empty() {
+        *to = format!("{to}\n{text}").trim().to_string();
+    }
+}
+
+impl Service {
+    /// The choice of the review of the plan. `None`: no automatic review.
+    pub fn draft_review_settings(&self, plan: i64) -> Result<Option<DraftReviewSettings>, Error> {
+        load_plan(&self.conn, plan)?;
+        settings(&self.conn, plan)
+    }
+
+    /// Sets the automatic review of a plan with no draft.
+    pub fn set_draft_review(
+        &mut self,
+        actor: &Actor,
+        plan: i64,
+        choice: Option<&DraftReviewSettings>,
+    ) -> Result<(), Error> {
+        need_human(actor)?;
+        let tx = self.write()?;
+        let plan = load_plan(&tx, plan)?;
+        if plan.revision != 0 {
+            return Err(Error::Invalid(format!("plan {} has a draft", plan.id)));
+        }
+        if let Some(s) = choice {
+            check_settings(&tx, find_project(&tx, &plan.project)?.id, s)?;
+        }
+        store(&tx, plan.id, choice)?;
+        record_plan(&tx, plan.id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// All the rounds of the review of a plan, oldest first.
+    pub fn draft_reviews(&self, plan: i64) -> Result<Vec<DraftReview>, Error> {
+        load_plan(&self.conn, plan)?;
+        let sql = format!("SELECT {COLUMNS} FROM draft_reviews r WHERE r.plan_id = ?1 ORDER BY r.id");
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        Ok(stmt.query_map([plan], row)?.collect::<Result<_, _>>()?)
+    }
+
+    pub fn draft_review_running(&self, plan: i64) -> Result<bool, Error> {
+        Ok(active(&self.conn, plan)?.is_some())
+    }
+
+    /// The reviewer of a round, as the project has it now.
+    pub fn draft_reviewer(&self, review: &DraftReview) -> Result<Reviewer, Error> {
+        let project = self.plan(review.plan)?.project;
+        let team = self.team(&project)?;
+        let list = self.workflow(&project)?.chosen_reviewers(&review.reviewer, &team);
+        list.into_iter().next().ok_or_else(|| Error::Invalid("the reviewer of the plan does not exist".into()))
+    }
+
+    /// The human asks for one review. `reviewer` replaces the reviewer of the plan.
+    pub fn request_draft_review(
+        &mut self,
+        actor: &Actor,
+        plan: i64,
+        reviewer: Option<&CardReviewers>,
+    ) -> Result<(), Error> {
+        need_human(actor)?;
+        let tx = self.write()?;
+        let plan = load_plan(&tx, plan)?;
+        if plan.state != PlanState::Ready {
+            return Err(Error::Invalid(format!("plan {} is {}", plan.id, plan.state.as_str())));
+        }
+        check_idle(&tx, plan.id)?;
+        let project = find_project(&tx, &plan.project)?.id;
+        let reviewer = match reviewer.cloned() {
+            Some(r) => r,
+            None => settings(&tx, plan.id)?.map_or(load_workflow(&tx, project)?.draft_reviewer, |s| s.reviewer),
+        };
+        check_one_reviewer(&tx, project, &reviewer)?;
+        number_cards(&tx, &plan)?;
+        insert(&tx, plan.id, plan.revision, 1, true, &reviewer)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The human stops the review. The draft goes back to the human.
+    pub fn stop_draft_review(&mut self, actor: &Actor, plan: i64) -> Result<(), Error> {
+        need_human(actor)?;
+        let tx = self.write()?;
+        load_plan(&tx, plan)?;
+        cancel(&tx, plan)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The verdict of the reviewer.
+    pub fn review_plan(
+        &mut self,
+        actor: &Actor,
+        plan: i64,
+        verdict: Verdict,
+        comment: &str,
+        points: &[CardPoint],
+    ) -> Result<(), Error> {
+        actor.check()?;
+        let comment = comment.trim();
+        if !comment.is_empty() {
+            check_comment(comment)?;
+        }
+        let tx = self.write()?;
+        // The load comes first: it refuses a plan of a different project (M-42).
+        let plan = load_plan(&tx, plan)?;
+        let review = need_review(&tx, plan.id, DraftReviewState::Reviewing)?;
+        check_points(&plan, points)?;
+        if verdict == Verdict::Changes && comment.is_empty() && points.is_empty() {
+            return Err(Error::Invalid("`changes` needs a comment".into()));
+        }
+        let rounds = settings(&tx, plan.id)?.map_or(1, |s| s.rounds);
+        let next =
+            if verdict == Verdict::Changes && !review.manual && review.round < rounds { "revise" } else { "done" };
+        tx.execute(
+            "UPDATE draft_reviews SET state = ?2, verdict = ?3, comment = ?4, points = ?5 WHERE id = ?1",
+            params![review.id, next, verdict.as_str(), comment, text(&points)?],
+        )?;
+        if review.manual {
+            let mut draft = plan.draft();
+            add_text(&mut draft.notes, comment);
+            for p in points {
+                if let Some(d) = draft.items.iter_mut().find(|d: &&mut DraftItem| d.item.id == p.card) {
+                    add_text(&mut d.comment, p.comment.trim());
+                }
+            }
+            tx.execute("UPDATE plans SET edits = ?2 WHERE id = ?1", params![plan.id, text(&draft)?])?;
+        }
+        record_plan(&tx, plan.id)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The planner changes its draft after a review, and answers the comments.
+    pub fn revise_draft(
+        &mut self,
+        actor: &Actor,
+        plan: i64,
+        ops: &[PlanOp],
+        replies: &[CardPoint],
+        summary: Option<&str>,
+    ) -> Result<Plan, Error> {
+        actor.check()?;
+        let tx = self.write()?;
+        // The load comes first: it refuses a plan of a different project (M-42).
+        let plan = load_plan(&tx, plan)?;
+        let review = need_review(&tx, plan.id, DraftReviewState::Revising)?;
+        check_points(&plan, replies)?;
+        let items = apply(&plan, ops)?;
+        check_proposal(summary, &items)?;
+        save_proposal(&tx, &plan, summary, &items)?;
+        tx.execute(
+            "UPDATE draft_reviews SET state = 'done', replies = ?2 WHERE id = ?1",
+            params![review.id, text(&replies)?],
+        )?;
+        insert(&tx, plan.id, plan.revision + 1, review.round + 1, false, &review.reviewer)?;
+        let plan = load_plan(&tx, plan.id)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    pub(crate) fn draft_review_work(&self) -> Result<bool, Error> {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM draft_reviews WHERE {ACTIVE})
+             OR EXISTS (SELECT 1 FROM plans WHERE state = 'planning' AND draft_review <> '')
+             OR EXISTS (SELECT 1 FROM plan_questions q JOIN plans l ON l.id = q.plan_id
+                        WHERE q.answers IS NOT NULL AND q.read = 0 AND l.state IN ('planning', 'ready'))"
+        );
+        Ok(self.conn.query_row(&sql, [], |r| r.get(0))?)
+    }
+
+    /// The next round that needs an agent. A round with an open question waits.
+    pub(crate) fn claim_draft_review(&mut self, project: &str) -> Result<Option<DraftReview>, Error> {
+        let tx = self.write()?;
+        let project = find_project(&tx, project)?.id;
+        let in_project = "plan_id IN (SELECT id FROM plans WHERE project_id = ?1)";
+        let expired = tx.execute(
+            &format!(
+                "UPDATE draft_reviews SET state = 'failed', error = 'the dispatcher stopped before the agent started'
+                 WHERE state = 'starting' AND claimed_at < ?2 AND {in_project}"
+            ),
+            params![project, now() - 60],
+        )?;
+        if expired != 0 {
+            record(&tx, "plan.changed", project, None)?;
+        }
+        let sql = format!(
+            "SELECT {COLUMNS} FROM draft_reviews r JOIN plans l ON l.id = r.plan_id
+             WHERE l.project_id = ?1 AND r.state IN ('queued', 'revise') AND r.resume_at <= ?2
+             AND NOT EXISTS (SELECT 1 FROM plan_questions q WHERE q.plan_id = r.plan_id AND q.answers IS NULL)
+             ORDER BY r.id LIMIT 1"
+        );
+        let review = tx.query_row(&sql, params![project, now()], row).optional()?;
+        if let Some(r) = &review {
+            tx.execute(
+                "UPDATE draft_reviews SET state = 'starting', claimed_at = ?2 WHERE id = ?1",
+                params![r.id, now()],
+            )?;
+            record_plan(&tx, r.plan)?;
+        }
+        tx.commit()?;
+        Ok(review)
+    }
+
+    /// The agent of a claimed round starts in `session`.
+    pub(crate) fn start_draft_review(&mut self, review: &DraftReview, session: &AgentSession) -> Result<(), Error> {
+        let tx = self.write()?;
+        let state = if review.verdict.is_none() { "reviewing" } else { "revising" };
+        if tx.execute(
+            "UPDATE draft_reviews SET state = ?2, session_id = ?3, claimed_at = ?4 WHERE id = ?1 AND state = 'starting'",
+            params![review.id, state, session.id, now()],
+        )? == 0
+        {
+            return Err(Error::Invalid("the review is not starting".into()));
+        }
+        record_plan(&tx, review.plan)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The review stops with a reason. The draft goes back to the human.
+    pub(crate) fn fail_draft_review(&mut self, id: i64, error: &str) -> Result<(), Error> {
+        let tx = self.write()?;
+        let sql = format!(
+            "UPDATE draft_reviews SET state = 'failed', error = ?2 WHERE id = ?1 AND {ACTIVE} RETURNING plan_id"
+        );
+        let plan: Option<i64> = tx.query_row(&sql, params![id, error], |r| r.get(0)).optional()?;
+        if let Some(plan) = plan {
+            record_plan(&tx, plan)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The agent of the session `session` ended. Its round fails when it did not send its result. With a
+    /// usage limit, the round waits for `resume_at`. A planner with an open question waits for the answer.
+    pub(crate) fn end_draft_review_agent(
+        &mut self,
+        session: i64,
+        reason: &str,
+        resume_at: Option<i64>,
+    ) -> Result<(), Error> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM draft_reviews r WHERE r.session_id = ?1 AND r.state IN ('reviewing', 'revising')"
+        );
+        let Some(review) = self.conn.query_row(&sql, [session], row).optional()? else { return Ok(()) };
+        let waits = self.plan_waits_for_answer(review.plan)?;
+        if resume_at.is_none() && !waits {
+            return self.fail_draft_review(review.id, reason);
+        }
+        let back = if review.state == DraftReviewState::Reviewing { "queued" } else { "revise" };
+        let tx = self.write()?;
+        tx.execute(
+            "UPDATE draft_reviews SET state = ?2, resume_at = ?3 WHERE id = ?1",
+            params![review.id, back, resume_at.unwrap_or(0)],
+        )?;
+        record_plan(&tx, review.plan)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// `true` while the planner did not read the answer to its last question.
+    pub(crate) fn plan_waits_for_answer(&self, plan: i64) -> Result<bool, Error> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM plan_questions WHERE plan_id = ?1 AND read = 0)";
+        Ok(self.conn.query_row(sql, [plan], |r| r.get(0))?)
+    }
+
+    /// The open plans with an answer that the planner did not read, and no review that starts it.
+    pub(crate) fn pending_plan_answers(&self, project: &str) -> Result<Vec<i64>, Error> {
+        let project = find_project(&self.conn, project)?.id;
+        let sql = format!(
+            "SELECT DISTINCT l.id FROM plans l JOIN plan_questions q ON q.plan_id = l.id
+             WHERE l.project_id = ?1 AND l.state IN ('planning', 'ready') AND q.answers IS NOT NULL AND q.read = 0
+             AND NOT EXISTS (SELECT 1 FROM draft_reviews r WHERE r.plan_id = l.id AND {ACTIVE})"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        Ok(stmt.query_map([project], |r| r.get(0))?.collect::<Result<_, _>>()?)
+    }
+
+    /// The text of the answers that the planner did not read, and marks them as read.
+    pub(crate) fn read_plan_answers(&mut self, plan: i64) -> Result<String, Error> {
+        let sql = "SELECT id, plan_id, questions, answers FROM plan_questions \
+                   WHERE plan_id = ?1 AND read = 0 AND answers IS NOT NULL ORDER BY id";
+        let new: Vec<PlanQuestion> =
+            self.conn.prepare_cached(sql)?.query_map([plan], question_row)?.collect::<Result<_, _>>()?;
+        self.conn.execute("UPDATE plan_questions SET read = 1 WHERE plan_id = ?1 AND answers IS NOT NULL", [plan])?;
+        let text: Vec<String> =
+            new.iter().filter_map(|q| Some(answer_text(&q.questions, q.answers.as_deref()?))).collect();
+        Ok(if text.is_empty() {
+            String::new()
+        } else {
+            format!("The human answered your questions about plan {plan}:\n{}", text.join("\n"))
+        })
+    }
+
+    /// Puts a claimed round back for a later step.
+    pub(crate) fn delay_draft_review(&mut self, id: i64) -> Result<(), Error> {
+        self.conn.execute(
+            "UPDATE draft_reviews SET state = CASE WHEN verdict IS NULL THEN 'queued' ELSE 'revise' END,
+             resume_at = ?2 WHERE id = ?1 AND state = 'starting'",
+            params![id, now() + 5],
+        )?;
+        Ok(())
+    }
+
+    /// Sends the feedback to a chat that runs.
+    pub(crate) fn send_draft_review(
+        &mut self,
+        review: &DraftReview,
+        session: &AgentSession,
+        prompt: &str,
+    ) -> Result<(), Error> {
+        let tx = self.write()?;
+        service_acp::check_open(&tx, session.id)?;
+        service_acp::add(&tx, session.id, AcpRequestKind::Message, prompt)?;
+        tx.commit()?;
+        self.start_draft_review(review, session)
+    }
+
+    /// The rounds that run now, with the start of their agent.
+    pub(crate) fn running_draft_reviews(&self, project: &str) -> Result<Vec<(DraftReview, i64, i64)>, Error> {
+        let project = find_project(&self.conn, project)?.id;
+        let sql = format!(
+            "SELECT {COLUMNS}, r.session_id, r.claimed_at FROM draft_reviews r JOIN plans l ON l.id = r.plan_id
+             WHERE l.project_id = ?1 AND r.state IN ('reviewing', 'revising')"
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        Ok(stmt.query_map([project], |r| Ok((row(r)?, r.get(12)?, r.get(13)?)))?.collect::<Result<_, _>>()?)
+    }
+
+    /// The planner asks the human about the plan.
+    pub fn ask_plan_question(&mut self, agent: &str, plan: i64, questions: &[Question]) -> Result<PlanQuestion, Error> {
+        Actor::agent(agent)?;
+        check_questions(questions)?;
+        let tx = self.write()?;
+        let loaded = load_plan(&tx, plan)?;
+        if !loaded.state.open() {
+            return Err(Error::Invalid(format!("plan {plan} is {}", loaded.state.as_str())));
+        }
+        if active(&tx, plan)?.is_some_and(|r| r.state == DraftReviewState::Reviewing) {
+            return Err(Error::Forbidden("only the planner asks about a plan".into()));
+        }
+        if open_question(&tx, plan)?.is_some() {
+            return Err(Error::Invalid(format!("plan {plan} already waits for an answer; call wait_for_decision")));
+        }
+        tx.execute(
+            "INSERT INTO plan_questions (plan_id, questions, created_at) VALUES (?1, ?2, ?3)",
+            params![plan, text(&questions)?, now()],
+        )?;
+        let id = tx.last_insert_rowid();
+        record_plan(&tx, plan)?;
+        tx.commit()?;
+        Ok(PlanQuestion { id, plan, questions: questions.to_vec(), answers: None })
+    }
+
+    pub fn answer_plan(&mut self, plan: i64, answers: &[Answer]) -> Result<(), Error> {
+        let tx = self.write()?;
+        load_plan(&tx, plan)?;
+        let question =
+            open_question(&tx, plan)?.ok_or_else(|| Error::Invalid(format!("plan {plan} has no question")))?;
+        let answers = check_answers(&question.questions, answers)?;
+        tx.execute("UPDATE plan_questions SET answers = ?2 WHERE id = ?1", params![question.id, text(&answers)?])?;
+        record_plan(&tx, plan)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn plan_questions(&self, plan: i64) -> Result<Vec<PlanQuestion>, Error> {
+        load_plan(&self.conn, plan)?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, plan_id, questions, answers FROM plan_questions WHERE plan_id = ?1 ORDER BY id",
+        )?;
+        Ok(stmt.query_map([plan], question_row)?.collect::<Result<_, _>>()?)
+    }
+
+    pub fn open_plan_question(&self, plan: i64) -> Result<Option<PlanQuestion>, Error> {
+        open_question(&self.conn, plan)
+    }
+
+    /// Blocks until the human answers the last question of the plan. `None`: the time ended.
+    pub fn wait_for_plan_answer(
+        &mut self,
+        plan: i64,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<Option<PlanQuestion>, Error> {
+        let end = timeout.map(|timeout| std::time::Instant::now() + timeout);
+        let mut watch = self.watch();
+        let mut version = -1;
+        loop {
+            let left = end.map(|end| end.saturating_duration_since(std::time::Instant::now()));
+            version = self.wait_change(&mut watch, version, left)?;
+            let last = self.plan_questions(plan)?.pop();
+            let Some(question) = last else {
+                return Err(Error::Invalid(format!("plan {plan} has no question")));
+            };
+            if question.answers.is_some() {
+                self.conn.execute("UPDATE plan_questions SET read = 1 WHERE id = ?1", [question.id])?;
+                return Ok(Some(question));
+            }
+            if end.is_some_and(|end| std::time::Instant::now() >= end) {
+                return Ok(None);
+            }
+        }
+    }
+}
+
+fn question_row(r: &rusqlite::Row) -> rusqlite::Result<PlanQuestion> {
+    Ok(PlanQuestion {
+        id: r.get(0)?,
+        plan: r.get(1)?,
+        questions: json_of(r, 2)?,
+        answers: r.get::<_, Option<String>>(3)?.map(|_| json_of(r, 3)).transpose()?,
+    })
+}
+
+fn open_question(conn: &Connection, plan: i64) -> Result<Option<PlanQuestion>, Error> {
+    let sql = "SELECT id, plan_id, questions, answers FROM plan_questions WHERE plan_id = ?1 AND answers IS NULL";
+    Ok(conn.query_row(sql, [plan], question_row).optional()?)
+}
+
+/// The cards of the draft after the changes of `ops`. The dependencies go by card number, then by position.
+fn apply(plan: &Plan, ops: &[PlanOp]) -> Result<Vec<PlanItem>, Error> {
+    let mut items: Vec<(PlanItem, Vec<i64>)> = plan
+        .items
+        .iter()
+        .map(|i| (i.clone(), i.waits_on.iter().filter_map(|n| plan.items.get(n - 1)).map(|w| w.id).collect()))
+        .collect();
+    let mut next = plan.items.iter().map(|i| i.id).max().unwrap_or(0);
+    let news: Vec<i64> = ops
+        .iter()
+        .filter(|o| o.card.is_none())
+        .map(|_| {
+            next += 1;
+            next
+        })
+        .collect();
+    let mut added = news.iter();
+    for op in ops {
+        let at = match op.card {
+            Some(card) => items
+                .iter()
+                .position(|(i, _)| i.id == card)
+                .ok_or_else(|| Error::Invalid(format!("plan {} has no card {card}", plan.id)))?,
+            None => {
+                let id = *added.next().expect("one number for each new card");
+                items.push((PlanItem { id, ..Default::default() }, Vec::new()));
+                items.len() - 1
+            }
+        };
+        if op.remove {
+            let gone = items.remove(at).0.id;
+            items.iter_mut().for_each(|(_, waits)| waits.retain(|w| *w != gone));
+            continue;
+        }
+        let (item, waits) = &mut items[at];
+        if let Some(v) = &op.title {
+            item.title.clone_from(v);
+        }
+        if let Some(v) = &op.description {
+            item.description.clone_from(v);
+        }
+        if let Some(v) = &op.tags {
+            item.tags.clone_from(v);
+        }
+        if let Some(v) = &op.steps {
+            item.steps.clone_from(v);
+        }
+        item.priority = op.priority.or(item.priority);
+        item.member = op.member.or(item.member);
+        item.reviewers = op.reviewers.clone().or(item.reviewers.take());
+        if op.waits_on.is_some() || !op.waits_on_new.is_empty() {
+            *waits = op.waits_on.clone().unwrap_or_default();
+            for n in &op.waits_on_new {
+                let id = n.checked_sub(1).and_then(|n| news.get(n));
+                waits.push(*id.ok_or_else(|| Error::Invalid(format!("no new card {n}")))?);
+            }
+        }
+    }
+    let ids: Vec<i64> = items.iter().map(|(i, _)| i.id).collect();
+    let base = plan.base();
+    items
+        .into_iter()
+        .map(|(mut item, waits)| {
+            item.was = base.iter().position(|b| b.id == item.id).map(|n| n + 1);
+            item.waits_on = waits
+                .iter()
+                .map(|w| ids.iter().position(|id| id == w).map(|n| n + 1))
+                .collect::<Option<_>>()
+                .ok_or_else(|| Error::Invalid(format!("task '{}' waits for a card that is not there", item.title)))?;
+            Ok(item)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[path = "service_draft_review/tests.rs"]
+mod tests;

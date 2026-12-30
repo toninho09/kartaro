@@ -62,6 +62,8 @@ pub enum PromptKind {
     Continue,
     /// "Plan with agent".
     Plan,
+    /// The agent that reviews the draft of a plan.
+    DraftReview,
     /// "Ask for changes" of a plan.
     PlanChanges,
     /// "Continue" for a plan that has no draft.
@@ -69,7 +71,7 @@ pub enum PromptKind {
 }
 
 impl PromptKind {
-    pub const ALL: [PromptKind; 9] = [
+    pub const ALL: [PromptKind; 10] = [
         Self::Task,
         Self::Work,
         Self::Changes,
@@ -77,6 +79,7 @@ impl PromptKind {
         Self::Resume,
         Self::Continue,
         Self::Plan,
+        Self::DraftReview,
         Self::PlanChanges,
         Self::PlanContinue,
     ];
@@ -91,6 +94,7 @@ impl PromptKind {
             Self::Resume => "resume",
             Self::Continue => "continue",
             Self::Plan => "plan",
+            Self::DraftReview => "plan_review",
             Self::PlanChanges => "plan_changes",
             Self::PlanContinue => "plan_continue",
         }
@@ -180,6 +184,16 @@ impl PromptKind {
                  decide something that later plans need and the repository does not say, call remember.\n\n\
                  {project_instructions}"
             }
+            Self::DraftReview => {
+                "Review the draft of plan {plan} in Kartaro. The goal:\n\n{goal}\n\nCall get_plan with plan \
+                 {plan} and get_memory, then read the code that the plan touches. Check that the tasks do all \
+                 that the goal asks and nothing else, that each description is complete for an agent that sees \
+                 only that task, that each task is small and leaves the project in a state that works, and that \
+                 waits_on is right. When the planner replied to a comment, accept a good reason. Do not change \
+                 files. Report only problems that you confirmed. Then call review_plan with plan {plan}: use \
+                 changes only when the plan must change before the human approves it, else approve. Give a \
+                 comment for the whole plan, and points with the card number for one task."
+            }
             Self::PlanContinue => {
                 "Continue the plan {plan} in Kartaro: you stopped before you sent it. If a question to me is \
                  still open, ask it again. Else finish the plan and call propose_plan with plan {plan}, as the \
@@ -202,6 +216,7 @@ impl PromptKind {
         match self {
             Self::Resume => &[],
             Self::Plan => &["{goal}", "{plan}"],
+            Self::DraftReview => &["{plan}"],
             Self::PlanChanges | Self::PlanContinue => &["{plan}"],
             _ => &["{ref}"],
         }

@@ -14,6 +14,7 @@ mod list;
 mod page;
 mod panel;
 mod progress;
+mod review;
 mod roadmap;
 mod stages;
 mod target;
@@ -58,7 +59,17 @@ impl KartaroApp {
         if choice.member.is_none() {
             choice = self.config.resolve(choice, RunMode::Kartaro);
         }
-        match self.try_write(cx, |svc| svc.start_plan(&Actor::Human, &project, &goal, choice)) {
+        let review = form.review.then(|| form.review_choice.clone());
+        let created = self.try_write(cx, |svc| {
+            let plan = svc.start_plan(&Actor::Human, &project, &goal, choice)?;
+            // Without a reviewer that works, the plan does not stay open.
+            if let Err(e) = svc.set_draft_review(&Actor::Human, plan.id, review.as_ref()) {
+                svc.discard_plan(&Actor::Human, plan.id)?;
+                return Err(e);
+            }
+            Ok(plan)
+        });
+        match created {
             Ok(plan) => {
                 self.goal_form = None;
                 window.close_dialog(cx);
@@ -78,6 +89,15 @@ impl KartaroApp {
         }
         if let Some(chat) = plan.chat {
             return self.ask_plan_chat(plan, chat, prompt, window, cx);
+        }
+        // With a review, the planner works with no terminal, thus Kartaro can start it again.
+        if self.svc.draft_review_settings(plan.id).or_log("read.draft_review").flatten().is_some() {
+            if let Err(e) = self.start_reviewed_planner(plan, prompt) {
+                self.end_plan(plan.id, &e, cx);
+                return self.error(e, cx);
+            }
+            self.reload_plans();
+            return self.open_plan(plan.id, PlanTab::Agent, window, cx);
         }
         let started = self.start_plan_agent(plan, prompt, resume, cx);
         match started {
@@ -113,6 +133,14 @@ impl KartaroApp {
         }
         self.reload_plans();
         self.open_plan(plan.id, PlanTab::Agent, window, cx);
+    }
+
+    fn start_reviewed_planner(&mut self, plan: &Plan, prompt: PromptKind) -> Result<(), String> {
+        let text = self.svc.plan_prompt(&self.config, prompt, plan).map_err(|e| e.to_string())?;
+        let exe = connect::kartaro_exe().map_err(|e| e.to_string())?;
+        dispatch::Dispatcher::new(db::home_dir(), exe, false, None)
+            .start_planner(&mut self.svc, &self.config, plan.id, &text)
+            .map_err(|e| e.to_string())
     }
 
     fn start_plan_agent(
@@ -226,6 +254,9 @@ impl KartaroApp {
         // A plan whose terminal is closing keeps its running mark until all its processes end
         // (P-40). The wait reads the use of the agent before this fails the plan.
         running.extend(self.plan_finishing.iter().copied());
+        // The dispatcher ends the planner of a plan with a review: it has no terminal.
+        let reviewed = |p: &&Plan| self.svc.draft_review_settings(p.id).or_log("read.draft_review").flatten().is_some();
+        running.extend(self.plans.iter().filter(reviewed).map(|p| p.id));
         // The process of an ACP conversation works without the GUI. The dispatcher ends a dead one.
         let Some(talks) = self.svc.open_talks().or_log("read.open_talks") else { return };
         running.extend(talks.iter().filter_map(|s| match s.owner {
@@ -253,9 +284,18 @@ impl KartaroApp {
     /// Reads the open plans. A new draft sends a notification.
     pub(in crate::app) fn reload_plans(&mut self) {
         let Some(plans) = self.svc.open_plans().or_log("read.open_plans") else { return };
-        let revisions: HashMap<i64, i64> = plans.iter().map(|p| (p.id, p.revision)).collect();
-        if let Some(old) = self.plan_revisions.replace(revisions) {
-            for p in plans.iter().filter(|p| p.revision > old.get(&p.id).copied().unwrap_or(0)) {
+        // A draft under review is not for the human yet: its notification waits for the end of the review.
+        let old = self.plan_revisions.as_ref();
+        let revisions: HashMap<i64, i64> = plans
+            .iter()
+            .map(|p| {
+                let running = self.svc.draft_review_running(p.id).or_log("read.draft_review").unwrap_or_default();
+                let seen = old.and_then(|old| old.get(&p.id)).copied().unwrap_or_default();
+                (p.id, if running { seen } else { p.revision })
+            })
+            .collect();
+        if let Some(old) = self.plan_revisions.replace(revisions.clone()) {
+            for p in plans.iter().filter(|p| revisions[&p.id] > old.get(&p.id).copied().unwrap_or(0)) {
                 let (title, body) = notice::plan_ready(&p.project, p.items.len());
                 self.notify_if(NotificationKind::PlanReady, title, body);
             }
@@ -277,6 +317,7 @@ impl KartaroApp {
         let key = self.project().map(|p| p.key.clone());
         self.current_workflow =
             key.and_then(|key| self.svc.workflow(&key).or_log("read.workflow").map(|workflow| (key, workflow)));
+        self.load_plan_review();
         self.project_plans = match self.current {
             Some(id) => self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default(),
             None => Vec::new(),

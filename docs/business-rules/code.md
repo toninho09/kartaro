@@ -16,4 +16,5 @@ The paths in "Code" are in `crates/core/src/`, unless they start with `crates/`.
 | [code/queue-revert.md](code/queue-revert.md) | Merge queue, Automatic merge, Revert of a card, Revert of a plan | `service_queue.rs`, `dispatch/merges.rs`, `revert.rs`, `service_revert.rs` |
 | [code/requests.md](code/requests.md) | Pull request, Merge request, Forge | `service_request.rs`, `service_forge.rs` |
 | [code/plan.md](code/plan.md) | Draft, Proposal, Create the cards, Changes to a plan | `plan.rs`, `service_plan.rs` |
+| [code/plan-review.md](code/plan-review.md) | Review of a draft by an agent | `service_draft_review.rs`, `dispatch/draft_review.rs` |
 | [code/plan-draft.md](code/plan-draft.md) | Estimate, Members in a plan, Reviewers of the cards of a plan | `service_plan.rs` |

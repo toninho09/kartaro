@@ -22,10 +22,11 @@ pub enum ToolProfile {
     Work,
     Review,
     Plan,
+    DraftReview,
 }
 
 impl ToolProfile {
-    pub const VALUES: [Self; 4] = [Self::All, Self::Work, Self::Review, Self::Plan];
+    pub const VALUES: [Self; 5] = [Self::All, Self::Work, Self::Review, Self::Plan, Self::DraftReview];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -33,6 +34,7 @@ impl ToolProfile {
             Self::Work => "work",
             Self::Review => "review",
             Self::Plan => "plan",
+            Self::DraftReview => "plan_review",
         }
     }
 
@@ -46,6 +48,7 @@ impl ToolProfile {
             SessionOwner::Run(id) if svc.run(id)?.rule == RuleKind::Review => Self::Review,
             SessionOwner::Run(_) | SessionOwner::Task(_) => Self::Work,
             SessionOwner::Plan(_) => Self::Plan,
+            SessionOwner::DraftReview(_) => Self::DraftReview,
             SessionOwner::Schedule(_) | SessionOwner::Chat(_) => Self::All,
         })
     }

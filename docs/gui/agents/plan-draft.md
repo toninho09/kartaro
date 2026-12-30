@@ -4,6 +4,9 @@ Index: [agents.md](../agents.md).
 
 ## Plan with an agent (P-35, G-113)
 
+**Review by an agent** ([rules](../../business-rules/code/plan-review.md)). The goal dialog has "Review the draft with an agent", the reviewer and the rounds.
+The page shows the round, "Stop review", the question of the planner and the comments per card. The footer has "Review draft" with its reviewer.
+
 `crates/gui/src/app/plan/`.
 "Plan with agent…" is in the menu of a project, in the header as "Plan with agent" (G-157), in the palette and in the Todo column of a project with no cards.
 The project needs a linked folder.

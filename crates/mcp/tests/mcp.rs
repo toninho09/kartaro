@@ -110,7 +110,7 @@ async fn ask_and_wait_roundtrip() {
     let client = info.serve(b).await.unwrap();
 
     let tools = client.list_all_tools().await.unwrap();
-    assert_eq!(tools.len(), 17);
+    assert_eq!(tools.len(), 19);
 
     // The memory (P-43): a suggestion is not in it. The first task shows it, the second does not.
     let (e, out) = call(&client, "get_memory", json!({"project": "api"})).await;
@@ -1733,16 +1733,16 @@ async fn propose_plan_sends_a_draft() {
     svc.ask_plan_changes(&Actor::Human, plan.id, &draft).unwrap();
     let (e, out, data) = call_full(&client, "get_plan", json!({"plan": plan.id})).await;
     assert_eq!((&data["human_comment"], &data["tasks"][0]["left_out"]), (&json!("Good"), &json!(true)));
-    let page = json!({"position": 2, "title": "Page", "waits_on": [1], "description": "The page",
+    let page = json!({"position": 2, "card": 2, "title": "Page", "waits_on": [1], "description": "The page",
         "changed_by_human": true, "human_comment": "Add a test"});
     assert_eq!(data["tasks"][1], page);
-    assert_eq!(data["tasks"][2], json!({"position": 3, "title": "Mine", "added_by_human": true}));
+    assert_eq!(data["tasks"][2], json!({"position": 3, "card": 3, "title": "Mine", "added_by_human": true}));
     for text in [
         "goal: Add a login\nHUMAN COMMENT on the plan: Good",
-        "1. Schema P1 #db (the human left this task out",
+        "1. Schema [card 1] P1 #db (the human left this task out",
         "- Write it",
-        "2. Page waits_on:1 (changed by the human)\nThe page\nHUMAN COMMENT: Add a test",
-        "3. Mine (added by the human)",
+        "2. Page [card 2] waits_on:1 (changed by the human)\nThe page\nHUMAN COMMENT: Add a test",
+        "3. Mine [card 3] (added by the human)",
     ] {
         assert!(!e && out.contains(text), "{text}: {out}");
     }
@@ -1943,13 +1943,14 @@ async fn tool_schemas_and_unknown_fields() {
     let mut size = 0;
     for t in &tools {
         let bytes = t.description.as_deref().unwrap_or_default().len() + json!(t.input_schema).to_string().len();
-        if t.name == "propose_plan_change" {
-            assert!(bytes < 2_500, "the proposal tool has {bytes} bytes");
+        // The tools of the loop of a plan have their own limit.
+        if ["propose_plan_change", "revise_draft", "review_plan"].contains(&t.name.as_ref()) {
+            assert!(bytes < 2_500, "{} has {bytes} bytes", t.name);
         } else {
             size += bytes;
         }
     }
-    assert!(size < 11_000, "the other tools have {size} bytes");
+    assert!(size < 11_500, "the other tools have {size} bytes");
     for t in &tools {
         let text = json!(t.input_schema).to_string();
         for word in ["$schema", "anyOf", "null", "\"format\"", "\"default\"", "16384"] {
@@ -2092,7 +2093,7 @@ async fn a_conversation_has_the_question_tools() {
         info.serve(b).await.unwrap()
     };
     let both = connect(Some(Chat::Also(talk))).await;
-    assert_eq!(both.list_all_tools().await.unwrap().len(), 19);
+    assert_eq!(both.list_all_tools().await.unwrap().len(), 21);
     both.cancel().await.unwrap();
     let client = connect(Some(Chat::Only(talk))).await;
     let mut tools: Vec<_> = client.list_all_tools().await.unwrap().into_iter().map(|t| t.name).collect();
@@ -2519,10 +2520,10 @@ async fn a_profile_gives_only_the_tools_of_its_moment() {
     let draft = MemberDraft { name: "Ana".into(), choice: AgentChoice::of("claude"), ..Default::default() };
     let ana = svc.create_member(&Actor::Human, "api", draft).unwrap();
     let (all, about) = profile_server(&db, ToolProfile::All, None, None).await;
-    assert_eq!(all.len(), 17);
+    assert_eq!(all.len(), 19);
     assert!(about.contains("next_task") && about.contains("Call focus"), "{about}");
 
-    let expected: [(ToolProfile, &[&str], &[PromptKind]); 3] = [
+    let expected: [(ToolProfile, &[&str], &[PromptKind]); 4] = [
         (
             ToolProfile::Work,
             &[
@@ -2546,9 +2547,21 @@ async fn a_profile_gives_only_the_tools_of_its_moment() {
         ),
         (
             ToolProfile::Plan,
-            &["get_memory", "get_plan", "get_task", "list_tasks", "propose_plan", "propose_plan_change", "remember"],
+            &[
+                "ask_human",
+                "get_memory",
+                "get_plan",
+                "get_task",
+                "list_tasks",
+                "propose_plan",
+                "propose_plan_change",
+                "remember",
+                "revise_draft",
+                "wait_for_decision",
+            ],
             &[PromptKind::Plan, PromptKind::PlanChanges, PromptKind::PlanContinue],
         ),
+        (ToolProfile::DraftReview, &["get_memory", "get_plan", "review_plan"], &[PromptKind::DraftReview]),
     ];
     for (profile, tools, prompts) in expected {
         let (names, about) = profile_server(&db, profile, None, None).await;
@@ -2562,4 +2575,60 @@ async fn a_profile_gives_only_the_tools_of_its_moment() {
         let (with_member, _) = profile_server(&db, profile, None, Some(ana)).await;
         assert_eq!(with_member.len(), names.len() + 1, "{profile:?}");
     }
+}
+
+#[tokio::test]
+async fn the_reviewer_and_the_planner_of_a_draft_send_their_results() {
+    let db = temp_db("draft-review");
+    let dir = db.parent().unwrap().join(format!("kartaro-draft-review-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let mut config = kartaro_core::config::Config::default();
+    let commands = kartaro_core::config::AgentCommands { headless: "exit 0 #{prompt}".into(), ..Default::default() };
+    config.agent_commands.insert("claude".into(), commands);
+    let defaults = kartaro_core::config::AgentDefaults { acp: false, ..Default::default() };
+    config.agent_defaults.insert("claude".into(), defaults);
+    let plan = svc.start_plan(&Actor::Human, "api", "Login", AgentChoice::of("claude")).unwrap().id;
+    let reviewer = kartaro_core::CardReviewers { project: Some(vec![0]), members: vec![] };
+    let settings = kartaro_core::DraftReviewSettings { reviewer, rounds: 2 };
+    svc.set_draft_review(&Actor::Human, plan, Some(&settings)).unwrap();
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
+    let client = info.serve(b).await.unwrap();
+    let step = |svc: &mut Service| {
+        let exe = if cfg!(windows) { "cmd" } else { "true" };
+        kartaro_core::dispatch::Dispatcher::new(dir.clone(), exe.into(), false, None).tick(svc, &config);
+    };
+
+    let tasks = json!({"plan": plan, "tasks": [{"title": "Schema"}]});
+    assert!(!call(&client, "propose_plan", tasks).await.0);
+    step(&mut svc);
+    let points = json!([{"card": 1, "comment": "Too large"}]);
+    let args = json!({"plan": plan, "verdict": "changes", "comment": "Split it", "points": points});
+    let (e, out) = call(&client, "review_plan", args).await;
+    assert!(!e && out.contains("changes"), "{out}");
+    let (_, out) = call(&client, "get_plan", json!({"plan": plan})).await;
+    assert!(out.contains("Split it") && out.contains("Too large"), "{out}");
+    step(&mut svc);
+    let operations = json!([
+        {"card": 1, "title": "Tables", "priority": "P1"},
+        {"title": "Page", "waits_on": [1]},
+    ]);
+    let replies = json!([{"card": 1, "comment": "Done"}]);
+    let args = json!({"plan": plan, "operations": operations, "replies": replies, "summary": "Two"});
+    let (e, out) = call(&client, "revise_draft", args).await;
+    assert!(!e && out.contains("2 tasks"), "{out}");
+
+    // The planner asks and the human answers.
+    let questions = json!([{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]);
+    let (_, out) = call(&client, "ask_human", json!({"plan": plan, "questions": questions, "timeout_s": 1})).await;
+    assert!(out.contains("wait_for_decision"), "{out}");
+    svc.answer_plan(plan, &[Answer { selected: vec!["B".into()], other: None }]).unwrap();
+    let (e, out) = call(&client, "wait_for_decision", json!({"plan": plan})).await;
+    assert!(!e && out.contains('B'), "{out}");
 }

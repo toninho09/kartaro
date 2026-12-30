@@ -18,6 +18,18 @@ use crate::theme::px;
 /// The human chose the reviewers of a card. `None`: the card follows the project.
 pub(super) struct ReviewersPicked(pub Option<CardReviewers>);
 
+/// The review of a plan draft has one reviewer: a new check box replaces the old one.
+pub(super) fn single(old: Option<&CardReviewers>, mut new: CardReviewers) -> CardReviewers {
+    let count = new.project.as_ref().map_or(0, Vec::len) + new.members.len();
+    if let Some(old) = old.filter(|_| count > 1) {
+        if let Some(ids) = &mut new.project {
+            ids.retain(|id| !old.project.as_ref().is_some_and(|o| o.contains(id)));
+        }
+        new.members.retain(|id| !old.members.contains(id));
+    }
+    new
+}
+
 // decisions (G-191)
 pub(super) struct ReviewerPicker {
     app: WeakEntity<KartaroApp>,

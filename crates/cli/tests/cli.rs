@@ -936,3 +936,18 @@ fn mcp_refuses_a_profile_that_it_does_not_know() {
     let error = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success() && error.contains("write one of: all, work, review, plan"), "{error}");
 }
+
+#[test]
+fn answer_a_question_of_a_planner() {
+    let home = Home::new("answer-plan");
+    home.ok(&["project", "add", "api"]);
+    let mut s = kartaro_core::Service::open(&home.dir.join("kartaro.db")).unwrap();
+    let choice = kartaro_core::AgentChoice::of("claude");
+    let plan = s.start_plan(&kartaro_core::Actor::Human, "api", "Login", choice).unwrap().id;
+    let question = kartaro_core::Question { question: "Which?".into(), ..Default::default() };
+    s.ask_plan_question("claude", plan, &[question]).unwrap();
+    let reference = format!("plan:{plan}");
+    home.ok(&["answer", &reference, "API"]);
+    assert!(s.open_plan_question(plan).unwrap().is_none());
+    home.error(&["answer", &reference, "API"]);
+}

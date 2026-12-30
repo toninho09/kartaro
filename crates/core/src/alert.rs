@@ -95,6 +95,10 @@ pub mod notice {
         format!("{project}: Change to plan #{plan}")
     }
 
+    pub fn plan_review_failed_title(project: &str) -> String {
+        format!("The review of the plan for {project} failed")
+    }
+
     pub fn plan_failed_title(project: &str) -> String {
         format!("The planning for {project} failed")
     }

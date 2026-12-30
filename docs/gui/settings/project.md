@@ -4,6 +4,8 @@ Index: [settings.md](../settings.md).
 
 ### Settings: project
 
+The section "Plans" of Workflow has "Review the draft with an agent", the reviewer and the rounds (P-d20261230-11).
+
 - **Sidebar**: the saved filters (G-85) and the project groups (G-93).
   Each line has "Move up", "Move down", "Change…" or "Rename…" and "Delete", which asks first (G-162).
   A deleted group does not delete its projects.

@@ -84,7 +84,7 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
   The items newer than this time are unread.
   `[gui.activity_seen]` has the time for each project key (G-159).
   A project uses the later of the two times.
-- `[prompts]` has the changed default prompts (G-112, `crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume`, `continue`, `plan`, `plan_changes` and `plan_continue`.
+- `[prompts]` has the changed default prompts (G-112, `crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume`, `continue`, `plan`, `plan_review`, `plan_changes` and `plan_continue`.
   A missing or empty value uses the text of Kartaro.
   `{ref}` is the card.
   `plan` and `plan_changes` have `{goal}`, `{plan}` and `{project}`.

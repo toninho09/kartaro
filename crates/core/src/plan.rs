@@ -51,6 +51,9 @@ impl PlanState {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlanItem {
+    /// The stable number of the card in the plan, from `Service`. A new draft keeps it. 0: not set.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub id: i64,
     pub title: String,
     pub description: String,
     pub tags: Vec<String>,
@@ -68,6 +71,26 @@ pub struct PlanItem {
     /// the card follows the project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reviewers: Option<CardReviewers>,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
+}
+
+/// Gives a number to each card with no number. A card of `old` with the same place in `matched` keeps its number.
+pub(crate) fn assign_ids(items: &mut [PlanItem], old: &[PlanItem], matched: &[Option<usize>]) {
+    let mut next = old.iter().chain(items.iter()).map(|i| i.id).max().unwrap_or(0);
+    let mut used = std::collections::HashSet::new();
+    for (i, item) in items.iter_mut().enumerate() {
+        let kept = matched.get(i).copied().flatten().map_or(item.id, |n| old[n].id);
+        item.id = if kept > 0 && used.insert(kept) {
+            kept
+        } else {
+            next += 1;
+            used.insert(next);
+            next
+        };
+    }
 }
 
 /// A card of the draft that the human changes.

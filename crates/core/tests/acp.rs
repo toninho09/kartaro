@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use kartaro_core::config::{self, RunMode};
 use kartaro_core::{
     AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, AlertSettings, Answer, Concurrency, CostKind,
-    MemberDraft, NewTask, PlanItem, PlanState, Question, QuestionOption, Rule, RunState, Service, SessionOwner, Status,
-    TalkAnswer, TalkQuestion, TaskUpdate, Workflow, acp, dispatch,
+    DraftReviewState, MemberDraft, NewTask, PlanItem, PlanState, Question, QuestionOption, Rule, RunState, Service,
+    SessionOwner, Status, TalkAnswer, TalkQuestion, TaskUpdate, Verdict, Workflow, acp, dispatch,
 };
 use serde_json::json;
 
@@ -1555,4 +1555,67 @@ fn a_member_that_plans_gets_its_context() {
     // A plan of this conversation gets the member.
     let chat = b.start_chat(&of(ana, "fake"), "hello").unwrap();
     assert_eq!(b.svc.start_chat_plan(&Actor::Human, chat, "goal").unwrap().choice.member, Some(ana));
+}
+
+/// A board with the review of the drafts on, and one step of the dispatcher.
+fn review_board(name: &str) -> Board {
+    let mut b = Board::new(name);
+    let dir = b.dir.clone();
+    b.svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let mut wf = b.svc.workflow("api").unwrap();
+    wf.draft_review = true;
+    wf.draft_review_rounds = 3;
+    b.svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+    b
+}
+
+fn step(b: &mut Board) {
+    let tick = dispatch::Dispatcher::new(b.dir.clone(), "true".into(), false, None).tick(&mut b.svc, &b.config);
+    assert!(tick.errors.is_empty(), "{:?}", tick.errors);
+}
+
+fn draft(b: &mut Board, plan: i64) {
+    let items = [PlanItem { title: "a".into(), ..Default::default() }];
+    b.svc.propose_plan(&Actor::Agent("fake".into()), plan, None, &items).unwrap();
+}
+
+#[test]
+fn a_reviewer_in_acp_does_one_turn_and_needs_a_verdict() {
+    let mut b = review_board("review-turn");
+    // The words of the goal make the fake agent end its turn.
+    let plan = b.svc.start_plan(&Actor::Human, "api", "it is wrong", AgentChoice::of("fake")).unwrap().id;
+    draft(&mut b, plan);
+    step(&mut b);
+    let s = b.svc.last_session(SessionOwner::DraftReview(plan)).unwrap();
+    let s = s.unwrap_or_else(|| panic!("{:?}", b.svc.draft_reviews(plan)));
+    assert!(s.acp);
+    b.exec(s.id).join().unwrap();
+    let last = b.svc.draft_reviews(plan).unwrap().pop().unwrap();
+    assert_eq!(last.state, DraftReviewState::Failed, "{}", last.error);
+}
+
+#[test]
+fn a_plan_of_a_conversation_gets_the_review_in_the_conversation() {
+    let mut b = review_board("review-chat");
+    let agent = Actor::Agent("fake".into());
+    let chat = b.start_chat(&AgentChoice::of("fake"), "hi").unwrap();
+    let process = b.exec(chat);
+    b.wait(chat, "end of the turn", |_, s| s.turn == "idle");
+    let plan = b.svc.start_chat_plan(&agent, chat, "goal").unwrap().id;
+    draft(&mut b, plan);
+
+    step(&mut b);
+    b.svc.review_plan(&agent, plan, Verdict::Changes, "Split it", &[]).unwrap();
+    step(&mut b);
+    b.wait_text(chat, "revise_draft");
+    b.svc.revise_draft(&agent, plan, &[], &[], None).unwrap();
+
+    // With a closed conversation, the request starts it again.
+    step(&mut b);
+    b.close(chat, process);
+    b.svc.review_plan(&agent, plan, Verdict::Changes, "Again", &[]).unwrap();
+    step(&mut b);
+    assert!(b.svc.session(chat).unwrap().running);
+    let last = b.svc.draft_reviews(plan).unwrap().pop().unwrap();
+    assert_eq!(last.state, DraftReviewState::Revising);
 }

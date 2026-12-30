@@ -30,7 +30,9 @@ pub(super) struct AnswerForm {
     app: WeakEntity<KartaroApp>,
     /// The task of the question. `None` for a question in a conversation.
     reference: Option<SharedString>,
-    /// The id of the question comment, or of the request in a conversation.
+    /// The plan of the question.
+    plan: Option<i64>,
+    /// The id of the question comment, of the request in a conversation or of the question of a plan.
     pub(super) id: i64,
     /// The text above the questions.
     message: String,
@@ -69,6 +71,20 @@ impl AnswerForm {
         Self::with(app, None, id, ask, window, cx)
     }
 
+    /// Makes the form for the question `id` of the plan `plan`.
+    pub(super) fn for_plan(
+        app: WeakEntity<KartaroApp>,
+        plan: i64,
+        id: i64,
+        questions: Vec<Question>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut form = Self::with(app, None, id, TalkQuestion::new(questions), window, cx);
+        form.plan = Some(plan);
+        form
+    }
+
     fn with(
         app: WeakEntity<KartaroApp>,
         reference: Option<SharedString>,
@@ -87,6 +103,7 @@ impl AnswerForm {
         Self {
             app,
             reference,
+            plan: None,
             id,
             message: ask.message,
             selected: vec![Vec::new(); ask.questions.len()],
@@ -134,7 +151,10 @@ impl AnswerForm {
             .collect();
         let sent = self.app.update(cx, |app, cx| match &self.reference {
             Some(reference) => app.submit_answer(reference, &answers, cx),
-            None => app.try_write(cx, |svc| svc.answer_question(self.id, &answers)),
+            None => match self.plan {
+                Some(plan) => app.try_write(cx, |svc| svc.answer_plan(plan, &answers)),
+                None => app.try_write(cx, |svc| svc.answer_question(self.id, &answers)),
+            },
         });
         let result = match sent {
             Ok(result) => result,
@@ -241,7 +261,7 @@ impl Render for AnswerForm {
                         .small()
                         .on_click(cx.listener(|this, _, _, cx| this.send_answer(cx))),
                 )
-                .when(self.reference.is_none(), |d| {
+                .when(self.reference.is_none() && self.plan.is_none(), |d| {
                     let skip = Button::new("skip-answer").label("Skip").outline().small();
                     d.child(
                         skip.tooltip("The agent continues without your answer")

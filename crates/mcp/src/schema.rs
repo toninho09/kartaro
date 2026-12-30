@@ -15,7 +15,7 @@ use crate::KartaroMcp;
 const MAX_SHOWN_CHARS: u64 = 1000;
 
 /// The tools of each profile with their small schemas, in the order of `ToolProfile`.
-static ROUTERS: LazyLock<[ToolRouter<KartaroMcp>; 4]> =
+static ROUTERS: LazyLock<[ToolRouter<KartaroMcp>; 5]> =
     LazyLock::new(|| ToolProfile::VALUES.map(|profile| small_tools(board_router(profile))));
 
 /// The tools of the board of `profile`, with their small schemas.
@@ -41,9 +41,19 @@ fn names(profile: ToolProfile) -> Option<&'static [&'static str]> {
             "wait_for_tasks",
         ],
         ToolProfile::Review => &["get_task", "review_task", "ask_human", "wait_for_decision", "remember"],
-        ToolProfile::Plan => {
-            &["get_memory", "get_plan", "propose_plan", "propose_plan_change", "list_tasks", "get_task", "remember"]
-        }
+        ToolProfile::Plan => &[
+            "get_memory",
+            "get_plan",
+            "propose_plan",
+            "propose_plan_change",
+            "revise_draft",
+            "ask_human",
+            "wait_for_decision",
+            "list_tasks",
+            "get_task",
+            "remember",
+        ],
+        ToolProfile::DraftReview => &["get_memory", "get_plan", "review_plan"],
     })
 }
 

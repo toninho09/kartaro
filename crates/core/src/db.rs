@@ -943,6 +943,37 @@ CREATE TABLE revert_cards (
      ALTER TABLE tasks ADD COLUMN returned_by TEXT NOT NULL DEFAULT '';
      CREATE TRIGGER comments_returned_by AFTER INSERT ON comments WHEN NEW.author_kind = 'human'
      BEGIN UPDATE tasks SET returned_by = '' WHERE id = NEW.task_id; END;",
+    // 91: the review of the draft of a plan by an agent, and the questions of the planner (P-d20261230-11).
+    r#"
+ALTER TABLE plans ADD COLUMN draft_review TEXT NOT NULL DEFAULT '';
+ALTER TABLE agent_sessions ADD COLUMN draft_review INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE draft_reviews (
+    id         INTEGER PRIMARY KEY,
+    plan_id    INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    revision   INTEGER NOT NULL,
+    round      INTEGER NOT NULL,
+    manual     INTEGER NOT NULL DEFAULT 0,
+    reviewer   TEXT NOT NULL,
+    state      TEXT NOT NULL DEFAULT 'queued',
+    verdict    TEXT,
+    comment    TEXT NOT NULL DEFAULT '',
+    points     TEXT NOT NULL DEFAULT '[]',
+    replies    TEXT NOT NULL DEFAULT '[]',
+    error      TEXT NOT NULL DEFAULT '',
+    resume_at  INTEGER NOT NULL DEFAULT 0,
+    claimed_at INTEGER NOT NULL DEFAULT 0,
+    session_id INTEGER
+);
+CREATE INDEX draft_reviews_plan ON draft_reviews(plan_id);
+CREATE TABLE plan_questions (
+    id          INTEGER PRIMARY KEY,
+    plan_id     INTEGER NOT NULL REFERENCES plans(id) ON DELETE CASCADE,
+    questions   TEXT NOT NULL,
+    answers     TEXT,
+    created_at  INTEGER NOT NULL,
+    read        INTEGER NOT NULL DEFAULT 0
+);
+"#,
 ];
 
 /// The version of the schema that this program writes.

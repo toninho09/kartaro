@@ -128,6 +128,10 @@ A new call replaces the draft; `was` gives the old position of each task that st
 `reviewers` is the exact list of names of reviewers of the project and of members; absent = the task follows the project, empty = no reviewer (P-144).
 No card is created before the human approves.
 
+### `review_plan` and `revise_draft`
+
+The tools of the [review of a plan draft](../business-rules/code/plan-review.md#tools).
+
 ### `propose_plan_change`
 
 Arguments: `plan`, `source?`, `reason`, `operations`
@@ -138,6 +142,8 @@ Only the planner can omit it.
 The tool returns the revision and does not wait for the human.
 
 ### `get_plan`
+
+The reply also has the number of each card, the last review with its comments, and the answers to the planner.
 
 Arguments: `plan`
 
@@ -165,6 +171,8 @@ Arguments: `id`, `questions` (1–4), `timeout_s?` (default 120, range 0–300; 
 Reply: Blocks.
 The answers, `no answer after <n>s; ...`, or `<id> left awaiting_human without an answer` when the human moves the task out of `awaiting_human`.
 See [Questions](flows.md#questions).
+
+For a question about a plan, the planner gives `plan` and not `id`. This applies to `wait_for_decision` too.
 
 ### `wait_for_decision`
 

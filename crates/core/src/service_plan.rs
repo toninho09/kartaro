@@ -2,6 +2,7 @@
 //! Doc: docs/business-rules/code/plan.md
 //! Doc: docs/business-rules/code/plan-draft.md
 
+use super::service_draft_review;
 use super::service_reviewers::{check_card_reviewers, check_reviewer_count, set_task_reviewers};
 use super::*;
 use crate::SessionOwner;
@@ -158,6 +159,60 @@ fn plan_reaches(conn: &Connection, from: i64, to: i64) -> Result<Option<ReachInf
         }
     }
     Ok(None)
+}
+
+/// The checks of a draft that need no database.
+pub(super) fn check_proposal(summary: Option<&str>, items: &[PlanItem]) -> Result<(), Error> {
+    check_summary(summary.unwrap_or_default())?;
+    new_tasks(items, Status::Todo)?;
+    Ok(())
+}
+
+/// Checks and saves a draft of the agent in the plan.
+pub(super) fn save_proposal(
+    tx: &Transaction,
+    plan: &Plan,
+    summary: Option<&str>,
+    items: &[PlanItem],
+) -> Result<(), Error> {
+    let id = plan.id;
+    if !matches!(plan.state, PlanState::Planning | PlanState::Ready) {
+        return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+    }
+    let base = plan.base();
+    let mut items = items.to_vec();
+    let matched = match_items(&base, &items);
+    crate::plan::assign_ids(&mut items, &base, &matched);
+    let project = find_project(tx, &plan.project)?.id;
+    for (i, item) in items.iter().enumerate() {
+        check_member(tx, project, &AgentChoice { member: item.member, ..Default::default() })?;
+        if let Some(choice) = &item.reviewers {
+            check_card_reviewers(tx, project, choice).map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
+        }
+        if let Some(n) = item.was.filter(|n| *n == 0 || *n > base.len()) {
+            return Err(Error::Invalid(format!("task {}: was {n} is not a position in the last draft", i + 1)));
+        }
+    }
+    let last = plan.asked.as_ref().map_or(&plan.summary, |asked| &asked.summary);
+    let summary = summary.map_or(last.as_str(), str::trim).to_string();
+    let mut edits = plan.edits.clone();
+    if let Some(asked) = plan.asked.as_ref().filter(|_| !plan.has_news(&plan.draft())) {
+        // The cards that the human left out stay out.
+        let next = Plan { items: items.clone(), revision: plan.revision + 1, summary: summary.clone(), ..plan.clone() };
+        let mut draft = next.agent_draft();
+        for (item, was) in draft.items.iter_mut().zip(match_items(&base, &items)) {
+            item.skip = was.is_some_and(|n| asked.items[n].skip);
+        }
+        edits = draft.items.iter().any(|d| d.skip).then_some(draft);
+    }
+    let edits = edits.map(|d| json(&d)).transpose()?.unwrap_or_default();
+    tx.execute(
+        "UPDATE plans SET items = ?1, revision = revision + 1, previous = ?2, edits = ?3, asked = '', \
+                          summary = ?4 WHERE id = ?5",
+        params![json(&items)?, json(&base)?, edits, summary, id],
+    )?;
+    set_state(tx, plan, PlanState::Ready, "")?;
+    Ok(())
 }
 
 pub(super) fn need_human(actor: &Actor) -> Result<(), Error> {
@@ -336,6 +391,7 @@ impl Service {
         let goal = check_goal(goal)?;
         let tx = self.write()?;
         let plan = insert_plan(&tx, project_key, goal, &choice, None)?;
+        service_draft_review::set_default(&tx, &plan)?;
         tx.commit()?;
         Ok(plan)
     }
@@ -357,7 +413,11 @@ impl Service {
         super::service_acp::check_open(&tx, chat)?;
         let open = load_plans(&tx, "l.chat_id = ?1 AND l.state IN ('planning', 'ready', 'failed')", chat)?.pop();
         let plan = match open {
-            None => insert_plan(&tx, &s.project, goal, &choice, Some(chat))?,
+            None => {
+                let plan = insert_plan(&tx, &s.project, goal, &choice, Some(chat))?;
+                service_draft_review::set_default(&tx, &plan)?;
+                plan
+            }
             Some(plan) if plan.state == PlanState::Ready => {
                 let id = plan.id;
                 return Err(Error::Invalid(format!(
@@ -477,46 +537,14 @@ impl Service {
         items: &[PlanItem],
     ) -> Result<Plan, Error> {
         actor.check()?;
-        check_summary(summary.unwrap_or_default())?;
-        new_tasks(items, Status::Todo)?;
-        let text = json(&items)?;
+        check_proposal(summary, items)?;
         let tx = self.write()?;
         let plan = load_plan(&tx, id)?;
-        if !matches!(plan.state, PlanState::Planning | PlanState::Ready) {
-            return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        service_draft_review::check_idle(&tx, id)?;
+        save_proposal(&tx, &plan, summary, items)?;
+        if plan.state == PlanState::Planning && plan.revision == 0 {
+            service_draft_review::open_loop(&tx, &plan)?;
         }
-        let base = plan.base();
-        let project = find_project(&tx, &plan.project)?.id;
-        for (i, item) in items.iter().enumerate() {
-            check_member(&tx, project, &AgentChoice { member: item.member, ..Default::default() })?;
-            if let Some(choice) = &item.reviewers {
-                check_card_reviewers(&tx, project, choice)
-                    .map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
-            }
-            if let Some(n) = item.was.filter(|n| *n == 0 || *n > base.len()) {
-                return Err(Error::Invalid(format!("task {}: was {n} is not a position in the last draft", i + 1)));
-            }
-        }
-        let last = plan.asked.as_ref().map_or(&plan.summary, |asked| &asked.summary);
-        let summary = summary.map_or(last.as_str(), str::trim).to_string();
-        let mut edits = plan.edits.clone();
-        if let Some(asked) = plan.asked.as_ref().filter(|_| !plan.has_news(&plan.draft())) {
-            // The cards that the human left out stay out.
-            let next =
-                Plan { items: items.to_vec(), revision: plan.revision + 1, summary: summary.clone(), ..plan.clone() };
-            let mut draft = next.agent_draft();
-            for (item, was) in draft.items.iter_mut().zip(match_items(&base, items)) {
-                item.skip = was.is_some_and(|n| asked.items[n].skip);
-            }
-            edits = draft.items.iter().any(|d| d.skip).then_some(draft);
-        }
-        let edits = edits.map(|d| json(&d)).transpose()?.unwrap_or_default();
-        tx.execute(
-            "UPDATE plans SET items = ?1, revision = revision + 1, previous = ?2, edits = ?3, asked = '', \
-                              summary = ?4 WHERE id = ?5",
-            params![text, json(&base)?, edits, summary, id],
-        )?;
-        set_state(&tx, &plan, PlanState::Ready, "")?;
         let plan = load_plan(&tx, id)?;
         tx.commit()?;
         Ok(plan)
@@ -551,6 +579,7 @@ impl Service {
         if plan.state != PlanState::Ready {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
         }
+        service_draft_review::check_idle(&tx, id)?;
         if let Some(draft) = draft {
             let project = find_project(&tx, &plan.project)?.id;
             for (i, d) in draft.items.iter().enumerate() {
@@ -560,6 +589,15 @@ impl Service {
                 }
             }
         }
+        // A card that the human added gets its number here.
+        let numbered = draft.map(|d| {
+            let mut d = d.clone();
+            let mut items: Vec<PlanItem> = d.items.iter().map(|d| d.item.clone()).collect();
+            crate::plan::assign_ids(&mut items, &plan.items, &[]);
+            d.items.iter_mut().zip(items).for_each(|(d, item)| d.item.id = item.id);
+            d
+        });
+        let draft = numbered.as_ref();
         let edits = draft.map(|d| if ask { json(&d.without_comments()) } else { json(d) }).transpose()?;
         tx.execute("UPDATE plans SET edits = ?1 WHERE id = ?2", params![edits.unwrap_or_default(), id])?;
         if let Some(mut request) = draft.filter(|_| ask).cloned() {
@@ -746,6 +784,7 @@ impl Service {
         if plan.state != PlanState::Ready {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
         }
+        service_draft_review::check_idle(&tx, id)?;
         if let Some((cents, tokens)) = budget {
             write_plan_budget(&tx, id, cents, tokens)?;
         }
@@ -1016,6 +1055,7 @@ impl Service {
         }
         // A discarded plan holds no plan and waits for none (P-85).
         if to == PlanState::Discarded {
+            service_draft_review::cancel(&tx, id)?;
             tx.execute("DELETE FROM plan_deps WHERE plan_id = ?1 OR waits_on_id = ?1", [id])?;
         }
         set_state(&tx, &plan, to, reason)?;

@@ -1186,6 +1186,7 @@ impl Service {
             ("cents for a day", wf.day_cost_cents, COST_RANGE),
             ("tokens for a day", wf.day_tokens, TOKENS_RANGE),
             ("minutes of an agent", wf.max_minutes, MINUTES_RANGE),
+            ("review rounds of a plan", wf.draft_review_rounds, DRAFT_ROUNDS_RANGE),
         ] {
             if !range.contains(&value) {
                 return Err(Error::Invalid(format!("{name} must be {} to {}", range.start(), range.end())));
@@ -1233,6 +1234,19 @@ impl Service {
             check_member(&tx, p.id, choice)?;
         }
         number_reviewers(&load_workflow(&tx, p.id)?, &mut wf)?;
+        // With the option off, a removed reviewer must not stop the save.
+        if wf.draft_review {
+            let choice = &wf.draft_reviewer;
+            let ids = choice.project.clone().unwrap_or_default();
+            let known = ids.iter().all(|id| wf.reviewers().iter().any(|r| r.id == *id));
+            let count = ids.len() + choice.members.len();
+            if choice.project.is_none() || count != 1 || !known {
+                return Err(Error::Invalid("the review of a plan has one reviewer".into()));
+            }
+            for id in &choice.members {
+                check_member(&tx, p.id, &AgentChoice { member: Some(*id), ..Default::default() })?;
+            }
+        }
         save_workflow(&tx, p.id, wf)?;
         tx.commit()?;
         Ok(())

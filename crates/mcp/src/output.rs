@@ -826,6 +826,8 @@ pub struct PlanTaskOut {
     pub can_change: Option<bool>,
     #[schemars(with = "i64")]
     pub position: usize,
+    /// The stable number of the card, for review_plan and revise_draft.
+    pub card: i64,
     pub title: String,
     /// The name of the member of the team that does the task.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -891,6 +893,43 @@ pub struct PlanOut {
     /// The human has changes that they did not send yet.
     #[serde(skip_serializing_if = "is_false")]
     pub unsent_changes: bool,
+    /// The last review of the draft by the reviewer agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review: Option<DraftReviewOut>,
+    /// The answers of the human to the questions about the plan.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DraftReviewOut {
+    pub round: i64,
+    pub verdict: String,
+    pub comment: String,
+    pub points: Vec<CardPointOut>,
+    pub replies: Vec<CardPointOut>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct CardPointOut {
+    pub card: i64,
+    pub comment: String,
+}
+
+impl DraftReviewOut {
+    /// `None` while the review has no verdict.
+    pub fn new(r: &kartaro_core::DraftReview) -> Option<Self> {
+        let points = |list: &[kartaro_core::CardPoint]| {
+            list.iter().map(|p| CardPointOut { card: p.card, comment: p.comment.clone() }).collect()
+        };
+        Some(Self {
+            round: r.round,
+            verdict: r.verdict?.as_str().into(),
+            comment: r.comment.clone(),
+            points: points(&r.points),
+            replies: points(&r.replies),
+        })
+    }
 }
 
 impl PlanOut {
@@ -922,6 +961,7 @@ impl PlanOut {
                         status: target.map(|t| t.status.as_str().to_string()),
                         can_change: target.map(|t| t.can_change),
                         position: i + 1,
+                        card: d.item.id,
                         title: d.item.title.clone(),
                         member: format::member_name(team, d.item.member).map(str::to_string),
                         reviewers: wf.choice_names(d.item.reviewers.as_ref(), team),
@@ -938,6 +978,8 @@ impl PlanOut {
                 })
                 .collect(),
             unsent_changes: format::unsent_changes(p),
+            review: None,
+            answers: Vec::new(),
         }
     }
 }
@@ -994,8 +1036,9 @@ pub struct DecisionOut {
     pub id: String,
     /// `timeout`: the task still waits. `left`: the task left `awaiting_human` without an answer.
     pub outcome: Outcome,
-    /// The status of the task after the wait.
-    pub status: StatusOut,
+    /// The status of the task after the wait. Absent for a plan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<StatusOut>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub answered_by: Option<String>,
@@ -1009,11 +1052,23 @@ pub struct DecisionOut {
 }
 
 impl DecisionOut {
+    pub fn plan(plan: i64, question: Option<&kartaro_core::PlanQuestion>, text: &str) -> Self {
+        let answered = question.and_then(|q| Some((q, q.answers.as_deref()?)));
+        DecisionOut {
+            id: format!("plan {plan}"),
+            outcome: if answered.is_some() { Outcome::Answered } else { Outcome::Timeout },
+            status: None,
+            answered_by: None,
+            message: answered.is_none().then(|| text.to_string()),
+            answers: answered.map(|(q, a)| answers(&q.questions, a)).unwrap_or_default(),
+        }
+    }
+
     /// `text` is the text reply of the same `end`.
     pub fn new(id: String, end: &WaitEnd, text: &str, status: Status) -> Self {
         let mut out = DecisionOut {
             id,
-            status: status.into(),
+            status: Some(status.into()),
             outcome: match end {
                 WaitEnd::Answer(..) => Outcome::Answered,
                 WaitEnd::Timeout => Outcome::Timeout,

@@ -433,6 +433,13 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
             out!("logged {id}");
         }
         Cmd::Show { id } => show(svc, &id)?,
+        Cmd::Answer { id, answers } if id.starts_with("plan:") => {
+            let plan: i64 = id["plan:".len()..].parse().context("give the plan as plan:<number>")?;
+            let open = svc.open_plan_question(plan)?;
+            let questions = open.map(|q| q.questions).unwrap_or_default();
+            svc.answer_plan(plan, &parse_answers(&questions, &answers))?;
+            out!("answered {id}");
+        }
         Cmd::Answer { id, answers } => {
             let answers = parse_answers(&pending_questions(svc, &id)?, &answers);
             let task = svc.answer(&id, &answers)?;
