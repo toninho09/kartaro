@@ -13,6 +13,8 @@ A project can merge on its git server ([rule 26](../projects/services.md#26-git-
   The card waits in `review`.
   A card of a plan with many agents merges into the branch of the plan in the local repository (P-152).
 - The check command runs on the merged code first.
+  Each check run that ends adds one work log entry with the agent `kartaro` as the author (P-c162).
+  The entry is on the card, or on each card of a plan.
   The human can push after a failed check.
 - The push never uses force.
   A message of the server, for example about the branch name, shows in full.

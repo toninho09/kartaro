@@ -37,6 +37,10 @@ A card in `review` with a branch of the workflow can merge when a human approves
   4. When the check fails, nothing changes.
      The human can send the card to `todo` with the output in a comment, or merge anyway.
      The history of the card shows `check passed` or `check failed`.
+  - Each check run that ends adds one work log entry with the agent `kartaro` as the author (P-c162).
+    The entry is on the card, or on each card of a plan merge.
+    It has the text of each command.
+    No entry exists when no command runs or when the check stops.
   - The check does not run again when the code of the merge is the code that passed on the way to `review`, or when the target already has the code.
   - When the time limit stops the check, the dispatcher runs it one more time on the same commit (P-c156).
     Only the result of the second run counts.

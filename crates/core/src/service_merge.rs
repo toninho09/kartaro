@@ -433,6 +433,30 @@ impl Service {
         self.finish_approved_plan_merge(actor, plan_id, merged, delete_branch)
     }
 
+    /// Adds the work log entry of one check run of a merge to its card, or to each card of the plan
+    /// (P-c162). All cards of the plan are in one transaction.
+    pub fn record_merge_check(&mut self, of: RequestOf, outcome: &crate::check::CheckOutcome) -> Result<(), Error> {
+        let tx = self.write()?;
+        let cards = match of {
+            RequestOf::Card(id) => {
+                let task = load_task(&tx, id)?;
+                vec![(task.id, task.project_id)]
+            }
+            RequestOf::Plan(id) => {
+                let Some(branch) = plan_branch(&tx, id)? else { return Ok(()) };
+                plan_cards(&tx, id, &branch.branch)?
+            }
+        };
+        let text = service_check::failure_log(outcome);
+        let ts = now();
+        for (task_id, project_id) in cards {
+            service_comment::insert_log(&tx, task_id, ("agent", "kartaro"), &text, ts)?;
+            record(&tx, "task.log", project_id, Some(task_id))?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     /// `finish_plan_merge` for the merge queue (P-84).
     pub(crate) fn finish_approved_plan_merge(
         &mut self,

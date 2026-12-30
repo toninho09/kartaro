@@ -139,6 +139,11 @@ impl CheckOutcome {
         }
     }
 
+    /// `true` when at least one command ran.
+    pub fn ran(&self) -> bool {
+        !self.commands.is_empty()
+    }
+
     /// The summary and the tail, for the setup command.
     pub fn report(&self) -> String {
         let mut text =
