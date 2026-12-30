@@ -265,8 +265,8 @@ impl Service {
     }
 
     /// The base of `branch`, when it is the branch that Kartaro makes for the card (P-155). The first
-    /// that exists: the branch of the plan, the saved base, the base branch of the project, the open
-    /// branch of the repository. `None`: another branch, or no base exists.
+    /// that exists: the branch of the plan, the saved base, the target of the plan or the base branch
+    /// of the project, the open branch of the repository. `None`: another branch, or no base exists.
     pub fn code_base(&self, reference: &str, branch: &str) -> Result<Option<String>, Error> {
         if branch != worktree::branch(&self.card_worktree(reference)?) {
             return Ok(None);
@@ -276,7 +276,7 @@ impl Service {
         let bases = [
             self.shared_plan(task.id)?.map(|plan| worktree::branch(&plan)),
             worktree::saved_base(&repo, branch),
-            Some(self.workflow(&task.project)?.base_branch),
+            Some(self.card_base(task.id)?),
             merge::current_branch(&repo),
         ];
         Ok(bases

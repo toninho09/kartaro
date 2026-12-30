@@ -231,6 +231,10 @@ impl KartaroApp {
                     .when_some(p.branch.clone(), |d, branch| {
                         d.child(div().text_xs().text_color(muted).child(format!("Branch: {branch}")))
                     })
+                    .when(!p.plan.target_branch.is_empty(), |d| {
+                        let target = &p.plan.target_branch;
+                        d.child(div().text_xs().text_color(muted).child(format!("Target: {target}")))
+                    })
                     .when(p.merge.is_some(), |d| {
                         let id = p.plan.id;
                         d.child(
@@ -249,7 +253,13 @@ impl KartaroApp {
                         let own = self.plan_updating == Some(id);
                         d.child(
                             Button::new("plan-update")
-                                .label(if own { "Updating…" } else { "Update from base" })
+                                .label(if own {
+                                    "Updating…"
+                                } else if p.plan.target_branch.is_empty() {
+                                    "Update from base"
+                                } else {
+                                    "Update from target"
+                                })
                                 .icon(Lucide::RefreshCw)
                                 .outline()
                                 .xsmall()
@@ -257,7 +267,7 @@ impl KartaroApp {
                                 .tooltip(if busy {
                                     "Wait for the update of the plan branch to end"
                                 } else {
-                                    "Merge the base branch into the plan branch (P-153)"
+                                    "Merge the base or target branch into the plan branch (P-153)"
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| this.update_plan_from_base(id, cx))),
                         )

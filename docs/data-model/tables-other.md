@@ -19,7 +19,7 @@ Columns: `id`, `project_id`, `goal`, `agent`, `model`, `effort`, `profile`, `sta
 `created_at`, `updated_at`, `edits`, `asked`, `previous`, `summary`, `same_agent` (P-72), `archived_at` NULL,
 `auto_merge`, `auto_fixes`, `chat_id` NULL, `chat_news` (P-105), `member_id` NULL (P-135), `shared_branch` (P-152),
 `conflict_base`, `conflict_branch`, `conflict_files` (P-153), `reviewers` NULL (P-154), `cost_limit_cents` NULL,
-`token_limit` NULL (P-c145)
+`token_limit` NULL (P-c145), `target_branch` (empty = the base branch, P-d20261230)
 
 The drafts of the agents (P-35).
 `items`: JSON list of the cards.

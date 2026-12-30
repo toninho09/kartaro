@@ -117,6 +117,29 @@ pub fn ensure(repo: &Path, root: &Path, name: &str, base: &str) -> Result<(PathB
     Ok((folder, branch))
 }
 
+/// An error when `target` cannot be the target branch of a plan (P-d20261230). It can be a new branch.
+pub(crate) fn check_target(repo: &Path, target: &str) -> Result<(), Error> {
+    if target.starts_with("kartaro/") {
+        return Err(Error::Invalid("the branches kartaro/… are for the cards and the plans".into()));
+    }
+    if target.starts_with('-') || git(repo, &["check-ref-format", &format!("refs/heads/{target}")]).is_none() {
+        return Err(Error::Invalid(format!("'{target}' is not a valid branch name")));
+    }
+    Ok(())
+}
+
+/// Makes the target branch of a plan at `base` when it does not exist (P-d20261230).
+pub(crate) fn ensure_target(repo: &Path, target: &str, base: &str) -> Result<(), Error> {
+    if has_branch(repo, target) {
+        return Ok(());
+    }
+    if let Some(e) = base_error(repo, base) {
+        return Err(Error::Invalid(e));
+    }
+    run(repo, &["branch", target, &base_ref(base)])?;
+    Ok(())
+}
+
 /// Returns the branch `branch(name)`. A new branch starts at `base`. The branch of a plan has no
 /// worktree (P-152).
 pub(crate) fn ensure_branch(repo: &Path, name: &str, base: &str) -> Result<String, Error> {

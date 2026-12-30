@@ -365,6 +365,81 @@ fn progress(b: &Bench) -> PlanProgress {
     b.s.project_plans(project).unwrap().remove(0)
 }
 
+/// A plan `api#1` → `api#2` in Ready, with the target `target`.
+fn plan_to(b: &mut Bench, target: &str) -> (i64, [PlanItem; 2]) {
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = ["a", "b"].map(|t| PlanItem { title: t.into(), ..Default::default() });
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.set_plan_target(&Actor::Human, id, target).unwrap();
+    (id, items)
+}
+
+#[test]
+fn a_plan_starts_at_its_target_and_merges_into_it() {
+    for same_agent in [true, false] {
+        let mut b = Bench::new(&format!("plan-target-{same_agent}"), Autonomy::Automatic);
+        // The target has a commit that the base does not have.
+        git(&b.repo, &["checkout", "-q", "-b", "dev"]);
+        commit(&b.repo, "only-dev", "x\n");
+        git(&b.repo, &["checkout", "-q", "main"]);
+        let main = git(&b.repo, &["rev-parse", "main"]);
+        let (id, items) = plan_to(&mut b, "dev");
+        b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, same_agent).unwrap();
+
+        let folder = b.work("api#1", "f1", "x\n");
+        assert!(folder.join("only-dev").exists(), "the plan does not start at its target");
+        b.verdict("api#1", Verdict::Approve);
+        b.merge();
+        approve(&mut b, "api#2", "f2", "x\n");
+        // With many agents, the final review of the plan is one more card (P-154).
+        if b.s.task("api#3").is_ok() {
+            b.verdict("api#3", Verdict::Approve);
+        }
+        for _ in 0..3 {
+            b.merge();
+        }
+        assert_eq!(git(&b.repo, &["rev-parse", "main"]), main, "the base changed");
+        let files = git(&b.repo, &["ls-tree", "--name-only", "dev"]);
+        assert!(["f1", "f2", "only-dev"].iter().all(|f| files.lines().any(|l| l == *f)), "{files}");
+        // The next merge dialog of the project does not start at the target of this plan.
+        assert_ne!(b.s.merge_prefs("api").unwrap().target, "dev");
+    }
+}
+
+#[test]
+fn the_approval_makes_a_new_target_at_the_base() {
+    let mut b = Bench::new("plan-new-target", Autonomy::Automatic);
+    let (id, items) = plan_to(&mut b, " feat/new ");
+    assert_eq!(b.s.plan(id).unwrap().target_branch, "feat/new");
+    assert!(merge::branch_commit(&b.repo, "feat/new").is_none(), "the draft makes no branch");
+    for bad in ["kartaro/api-1", "a b", "-x", "a..b"] {
+        assert!(b.s.set_plan_target(&Actor::Human, id, bad).is_err(), "{bad}");
+    }
+    let agent = Actor::Agent("claude".into());
+    assert!(matches!(b.s.set_plan_target(&agent, id, "dev"), Err(Error::Forbidden(_))));
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    assert_eq!(merge::branch_commit(&b.repo, "feat/new"), merge::branch_commit(&b.repo, "main"));
+    assert!(b.s.set_plan_target(&Actor::Human, id, "").is_err(), "the plan is approved");
+}
+
+#[test]
+fn a_target_that_git_refuses_keeps_the_draft_and_no_worktrees_remove_it() {
+    let mut b = Bench::new("plan-target-errors", Autonomy::Automatic);
+    git(&b.repo, &["branch", "feat"]);
+    // Git cannot make `feat/x` when the branch `feat` exists.
+    let (id, items) = plan_to(&mut b, "feat/x");
+    assert!(b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).is_err());
+    assert_eq!(b.s.plan(id).unwrap().state, PlanState::Ready);
+    assert!(b.s.list_tasks(None, "", None).unwrap().is_empty());
+
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.concurrency = Concurrency::Sequential;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    assert!(b.s.set_plan_target(&Actor::Human, id, "feat").is_err());
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    assert_eq!(b.s.plan(id).unwrap().target_branch, "");
+}
+
 #[test]
 fn a_plan_merges_when_its_last_card_is_done() {
     let mut b = Bench::new("plan", Autonomy::Automatic);

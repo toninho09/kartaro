@@ -33,7 +33,7 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE (s.plan_id = l.id OR s.id = l.chat_id) AND s.closed = 0 AND s.session <> '' \
                 AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL, {WAITS}, \
                 (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0), l.member_id, \
-                l.shared_branch, l.reviewers, l.cost_limit_cents, l.token_limit \
+                l.shared_branch, l.reviewers, l.cost_limit_cents, l.token_limit, l.target_branch \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -74,6 +74,7 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
             shared_branch: r.get(22)?,
             cost_limit_cents: r.get(24)?,
             token_limit: r.get(25)?,
+            target_branch: r.get(26)?,
             reviewers: match r.get::<_, Option<String>>(23)? {
                 Some(text) => Some(serde_json::from_str(&text).map_err(|e| {
                     rusqlite::Error::FromSqlConversionFailure(23, rusqlite::types::Type::Text, Box::new(e))
@@ -738,6 +739,7 @@ impl Service {
         }
         check_summary(summary)?;
         let new = new_tasks(items, status)?;
+        let repo = self.repo_path(&self.plan(id)?.project)?;
         let tx = self.write()?;
         let plan = load_plan(&tx, id)?;
         if plan.state != PlanState::Ready {
@@ -804,6 +806,13 @@ impl Service {
             params![json(&items)?, summary.trim(), id, same_agent],
         )?;
         set_state(&tx, &plan, PlanState::Approved, "")?;
+        if workflow.concurrency != Concurrency::Worktree {
+            tx.execute("UPDATE plans SET target_branch = '' WHERE id = ?1", [id])?;
+        } else if !plan.target_branch.is_empty() {
+            // The last step: an error of git leaves the plan a draft.
+            let repo = repo.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+            crate::worktree::ensure_target(&repo, &plan.target_branch, &workflow.base_branch)?;
+        }
         tx.commit()?;
         Ok(tasks)
     }
@@ -885,6 +894,49 @@ impl Service {
         let plan = load_plan(&tx, id)?;
         tx.commit()?;
         Ok(plan)
+    }
+
+    /// Selects the branch where the plan starts and merges (P-d20261230). Empty: the base branch of the
+    /// project. The approval makes a branch that does not exist.
+    pub fn set_plan_target(&mut self, actor: &Actor, id: i64, branch: &str) -> Result<Plan, Error> {
+        need_human(actor)?;
+        let branch = branch.trim();
+        if !branch.is_empty() {
+            let repo = self
+                .repo_path(&self.plan(id)?.project)?
+                .ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+            crate::worktree::check_target(&repo, branch)?;
+        }
+        let tx = self.write()?;
+        let plan = load_plan(&tx, id)?;
+        if !plan.state.open() {
+            return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+        }
+        let project = find_project(&tx, &plan.project)?.id;
+        if !branch.is_empty() && service_workflow::load_workflow(&tx, project)?.concurrency != Concurrency::Worktree {
+            return Err(Error::Invalid("a plan has a target branch only in a project with worktrees".into()));
+        }
+        tx.execute("UPDATE plans SET target_branch = ?1, updated_at = ?2 WHERE id = ?3", params![branch, now(), id])?;
+        record(&tx, "plan.changed", project, None)?;
+        let plan = load_plan(&tx, id)?;
+        tx.commit()?;
+        Ok(plan)
+    }
+
+    /// The branch where the plan starts and merges. Empty: the `HEAD` of the repository.
+    pub(crate) fn plan_base(&self, id: i64) -> Result<String, Error> {
+        let plan = self.plan(id)?;
+        Ok(plan.base_branch(&self.workflow(&plan.project)?).to_string())
+    }
+
+    /// The base branch of a card: the target of its plan, else the base branch of the project.
+    pub(crate) fn card_base(&self, task_id: i64) -> Result<String, Error> {
+        let sql = "SELECT l.target_branch FROM tasks t JOIN plans l ON l.id = t.plan_id \
+                   WHERE t.id = ?1 AND l.target_branch <> ''";
+        match self.conn.prepare_cached(sql)?.query_row([task_id], |r| r.get(0)).optional()? {
+            Some(target) => Ok(target),
+            None => Ok(self.workflow(&load_task(&self.conn, task_id)?.project)?.base_branch),
+        }
     }
 
     pub fn discard_plan(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {

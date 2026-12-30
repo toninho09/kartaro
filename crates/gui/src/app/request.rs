@@ -147,7 +147,11 @@ impl KartaroApp {
             return self.error("The repository folder does not exist.", cx);
         };
         let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
-        let base = wf.base_branch.clone();
+        let target = match of {
+            RequestOf::Plan(id) => self.plan_target(id),
+            RequestOf::Card(_) => None,
+        };
+        let base = target.unwrap_or_else(|| wf.base_branch.clone());
         let title = cx.new(|cx| InputState::new(window, cx).default_value(start.title.clone()));
         let body = cx.new(|cx| TextareaState::new(window, cx).auto_grow(5, 12));
         let spec = DialogSpec {

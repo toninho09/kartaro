@@ -61,6 +61,7 @@ Index: [agents.md](../agents.md).
   The merge and pull request dialogs do not open for this card.
   The toast shows the destination branch.
   While the branch exists, the page has "Update from base" (P-153).
+  A plan with a target branch (P-d20261230) shows "Target: <branch>", and the button is "Update from target".
   It merges the base branch into the plan branch on a background thread.
   On success, a notice shows the two branches.
   On conflict, an error lists the conflict files.

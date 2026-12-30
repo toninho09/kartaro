@@ -1082,6 +1082,7 @@ impl KartaroApp {
             .gap_y_2()
             .child(h_flex().flex_none().gap_2().child(section_label("Create in", cx)).child(targets))
             .child(same_agent)
+            .children(page.worktrees.then(|| self.plan_target_menu(plan, &page.workflow.base_branch, cx)))
             .child(self.plan_waits_menu(plan, cx))
             .child(budget)
             .children(final_review);

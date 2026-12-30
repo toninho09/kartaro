@@ -101,6 +101,9 @@ The plan is in the count of "Waiting for me" until you create the cards or disca
   In "Waiting for me", a pending proposal has the item "A change to plan #N waits for you" and an "Open" button.
   The GUI sends the notification `plan_change` for a new proposal.
   The external alerts already have the type "Plan change" in Settings → Integrations.
+- **Target** (`target.rs`, P-d20261230): a menu in the footer of a draft, only in a project with worktrees.
+  It has the base branch of the project (the default), the local branches and "New branch…".
+  "New branch…" opens a dialog for the name. "Create cards" makes that branch. The choice is saved at once.
 - **Waits for** (`waits.rs`, P-85, G-153): a menu in the footer of a draft and in the top row of the progress page.
   It selects the plans of the project that must finish first.
   It has the plans that are not finished and the selected plans.

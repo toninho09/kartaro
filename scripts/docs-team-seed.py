@@ -198,6 +198,9 @@ PLAN_F = insert_plan(P, "Add tips to the checkout page", PLAN_F_ITEMS, "claude",
 PLAN_D = insert_plan(project_id("web"), PLAN_D_GOAL, PLAN_D_ITEMS, "pi", "approved", ago(days=5), ago(days=5))
 PLAN_E = insert_plan(project_id("api"), PLAN_E_GOAL, PLAN_E_ITEMS, "pi", "ready", ago(hours=1, minutes=20), ago(hours=1, minutes=10), summary="- Subscriptions use the `graphql-transport-ws` protocol only.\n- A subscription ends after 1 hour. The client connects again.")
 
+# The target branch of the draft and of the approved plan (P-d20261230).
+git("branch", "feat/checkout-v2", "main")
+cur.execute("UPDATE plans SET target_branch = 'feat/checkout-v2' WHERE id IN (?, ?)", (PLAN_A, PLAN_B))
 # A budget with some use on the progress page.
 cur.execute("UPDATE plans SET cost_limit_cents = 1500, token_limit = 3000000 WHERE id = ?", (PLAN_A,))
 

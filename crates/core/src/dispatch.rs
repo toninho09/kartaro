@@ -278,7 +278,7 @@ impl Dispatcher {
         let Some(repo) = svc.repo_path(key)? else { return Ok(false) };
         let target = match svc.shared_plan_branch_of(&candidate.reference)? {
             Some(branch) => branch,
-            None => svc.automatic_target(key)?,
+            None => svc.automatic_target(key, svc.task(&candidate.reference)?.plan)?,
         };
         let pair = (
             merge::branch_commit(&repo, &card.branch).unwrap_or_default(),
@@ -311,12 +311,12 @@ impl Dispatcher {
     /// Updates the plan branches that hold a card for the base branch (P-152, P-149). A conflict
     /// keeps the card blocked; a busy merge queue makes it wait. A successful update starts the card.
     fn update_plan_branches(&self, svc: &mut Service, config: &Config, key: &str) -> Result<(), Error> {
-        let base = svc.workflow(key)?.base_branch;
-        let base_name = if base.is_empty() { "the base branch" } else { base.as_str() };
         for c in checked_candidates(svc, key, config)? {
             let (Some(branch), Some(why)) = (svc.shared_plan_branch_of(&c.reference)?, c.blocked.as_deref()) else {
                 continue;
             };
+            let base = svc.card_base(c.task_id)?;
+            let base_name = if base.is_empty() { "the base branch" } else { base.as_str() };
             let cause = format!("merge {base_name} into {branch} first");
             if why == cause || why.starts_with(&format!("{cause}: ")) {
                 svc.update_plan_branch_auto_for_task(c.task_id)?;
@@ -557,9 +557,9 @@ fn ensure_worktree(
     reference: &str,
 ) -> Result<(PathBuf, String), Error> {
     let name = svc.card_worktree(reference)?;
-    let mut base = svc.workflow(project)?.base_branch;
     let root = home.join("worktrees");
     let task_id = svc.task(reference)?.id;
+    let mut base = svc.card_base(task_id)?;
     // The cards of a plan with one branch start at the branch of the plan (P-152). The first start
     // of a plan makes its branch. A branch with that name and its own commits is old work (P-100).
     if let Some(plan) = svc.shared_plan(task_id)? {
@@ -649,10 +649,11 @@ pub fn missing_code(svc: &Service, reference: &str) -> Result<Option<String>, Er
         return Ok(Some(format!("{reference} waits on work that is not finished: its code can be missing")));
     }
     let Some(repo) = svc.repo_path(&task.project)? else { return Ok(None) };
-    if worktree::base_error(&repo, &wf.base_branch).is_some() {
+    let base = svc.card_base(task.id)?;
+    if worktree::base_error(&repo, &base).is_some() {
         return Ok(None);
     }
-    let text = unmerged_dependency(svc, &repo, &wf.base_branch, task.id, &mut Unmerged::default())?;
+    let text = unmerged_dependency(svc, &repo, &base, task.id, &mut Unmerged::default())?;
     Ok(text.map(|text| format!("The code of a dependency of {reference} can be missing: {text}")))
 }
 
@@ -828,26 +829,20 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
     // The checks run git. The empty base is the default and is valid: it is the `HEAD` of the
     // repository. With no linked folder, or when the base branch was deleted, no card waits on a
     // merge: the first card stays the next card.
-    let mut repo = None;
-    let mut base = String::new();
-    if queue.iter().any(|c| !c.held) {
-        repo = svc.repo_path(key)?;
-        base = svc.workflow(key)?.base_branch;
-    }
-    // The base is the same for all the cards: one check of it, like `checked_candidates`.
-    let worktrees = queue.iter().any(|c| !c.held && c.concurrency == Concurrency::Worktree);
-    let base_error = repo.as_ref().filter(|_| worktrees).and_then(|repo| worktree::base_error(repo, &base));
+    let repo = if queue.iter().any(|c| !c.held) { svc.repo_path(key)? } else { None };
+    let mut errors = BaseErrors::new();
     let mut found = Unmerged::default();
     for c in queue.iter().filter(|c| !c.held) {
-        let waits_merge = match (&repo, &base_error, c.concurrency) {
-            (Some(repo), None, Concurrency::Worktree) => {
-                plan_branch_error(svc, repo, &base, c.task_id)?.is_some()
-                    || unmerged_dependency(svc, repo, &base, c.task_id, &mut found)?.is_some()
+        let waits_merge = match (&repo, c.concurrency) {
+            (Some(repo), Concurrency::Worktree) => {
+                let base = svc.card_base(c.task_id)?;
+                // With no base branch, no card waits on a merge.
+                base_error(&mut errors, repo, &base).is_none()
+                    && (plan_branch_error(svc, repo, &base, c.task_id)?.is_some()
+                        || unmerged_dependency(svc, repo, &base, c.task_id, &mut found)?.is_some())
             }
-            // With no base branch, no card waits on a merge.
-            (Some(_), _, Concurrency::Worktree) => false,
             // A card of a plan with one branch cannot start in a project with no worktrees now (P-152).
-            (Some(repo), _, _) => left_worktrees(svc, repo, c.task_id)?.is_some(),
+            (Some(repo), _) => left_worktrees(svc, repo, c.task_id)?.is_some(),
             _ => false,
         };
         if !waits_merge {
@@ -855,6 +850,14 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
         }
     }
     Ok(None)
+}
+
+/// The results of `worktree::base_error` in one pass, by base. Most cards have the same base, and each
+/// check runs git.
+type BaseErrors = HashMap<String, Option<String>>;
+
+fn base_error(errors: &mut BaseErrors, repo: &Path, base: &str) -> Option<String> {
+    errors.entry(base.to_string()).or_insert_with(|| worktree::base_error(repo, base)).clone()
 }
 
 /// Why a card of a plan with one branch cannot start: the branch of the plan has commits after the
@@ -895,9 +898,7 @@ fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<C
         return Ok(list);
     }
     let Some(repo) = svc.repo_path(key)? else { return Ok(list) };
-    let base = svc.workflow(key)?.base_branch;
-    // The base is the same for all the cards: one check of it, like `next_card`.
-    let error = if list.iter().any(worktree) { worktree::base_error(&repo, &base) } else { None };
+    let mut errors = BaseErrors::new();
     let mut found = Unmerged::default();
     for c in list.iter_mut().filter(|c| free(c)) {
         if !worktree(c) {
@@ -905,8 +906,9 @@ fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<C
             c.blocked = left_worktrees(svc, &repo, c.task_id)?;
             continue;
         }
-        c.blocked = error.clone();
-        if error.is_some() {
+        let base = svc.card_base(c.task_id)?;
+        c.blocked = base_error(&mut errors, &repo, &base);
+        if c.blocked.is_some() {
             continue;
         }
         if let Some(text) = plan_branch_error(svc, &repo, &base, c.task_id)? {

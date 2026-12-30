@@ -12,7 +12,7 @@ A new branch starts at the base branch of the workflow (`base_branch`; empty = t
 Kartaro saves the name of that branch in the git config of the repository, `branch.<name>.kartaroBase`, for the diff of the card (P-155).
 "Run agent" uses the same folder and branch (P-149).
 A card of a plan with many agents (P-152) starts at the branch of the plan, `kartaro/<key>-plan<id>`.
-The first card of the plan makes that branch at the base branch.
+The first card of the plan makes that branch at the base branch, or at the target branch of the plan (P-d20261230, `../code/merge.md`).
 When a card of the plan needs the code of the base branch, the dispatcher merges the base branch into the branch of the plan automatically (P-153).
 A conflict saves its files in the plan and shows them in the cause; it does not block the merge queue (P-149).
 The branch of the plan has no worktree.

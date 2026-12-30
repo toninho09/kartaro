@@ -16,7 +16,7 @@ A shared-branch plan (`plans.shared_branch = 1`) with many agents gets one final
   A plan with no code has no review.
   The review card is a task of the plan with `plan_review = 1` and no `plan_item`.
   Its title is `Review the plan`.
-  Its code round has the branch of the plan and the base branch of the workflow.
+  Its code round has the branch of the plan and the base branch of the workflow, or the target branch of the plan (P-d20261230).
   `Service::plan_review_state` gives `NoReview`, `InProgress`, `Approved`, `ChangesRequested` or `Failed`.
 - All required reviewers must approve.
   Then the review card is `done` with no merge of its own.

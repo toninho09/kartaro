@@ -904,6 +904,8 @@ CREATE INDEX plan_change_requests_message ON plan_change_requests(message_id) WH
     // A passed check is in `check_secs`.
     "ALTER TABLE code_rounds ADD COLUMN check_state TEXT NOT NULL DEFAULT '';
      ALTER TABLE code_rounds ADD COLUMN check_note TEXT NOT NULL DEFAULT '';",
+    // The branch that takes the place of the base branch for a plan (P-d20261230). Empty: the base branch.
+    "ALTER TABLE plans ADD COLUMN target_branch TEXT NOT NULL DEFAULT '';",
 ];
 
 /// The version of the schema that this program writes.
