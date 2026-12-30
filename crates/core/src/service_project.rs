@@ -293,20 +293,24 @@ impl Service {
         }
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
+        let old = p.checks.clone();
+        let new: CheckList = commands
+            .iter()
+            .filter_map(|item| {
+                let command = item.command.trim();
+                (!command.is_empty()).then(|| CheckItem { command: command.into(), timeout_s: item.timeout_s })
+            })
+            .collect();
         tx.execute("DELETE FROM project_checks WHERE project_id = ?1", [p.id])?;
-        let mut position = 0;
-        for item in commands {
-            let command = item.command.trim();
-            if command.is_empty() {
-                continue;
-            }
+        for (position, item) in new.iter().enumerate() {
             tx.execute(
                 "INSERT INTO project_checks (project_id, position, command, timeout_s) VALUES (?1, ?2, ?3, ?4)",
-                params![p.id, position, command, item.timeout_s],
+                params![p.id, position as i64, item.command, item.timeout_s],
             )?;
-            position += 1;
         }
-        service_check::restart_checks(&tx, p.id, position == 0)?;
+        if !service_check::same_commands(&old, &new) {
+            service_check::restart_checks(&tx, p.id, new.is_empty())?;
+        }
         record(&tx, "project.check", p.id, None)?;
         tx.commit()?;
         Ok(())

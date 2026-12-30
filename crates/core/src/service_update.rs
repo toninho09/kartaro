@@ -454,12 +454,21 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     if status != task.status || again {
         service_check::set_pending(tx, task.id, later || again)?;
     }
-    if let (NeededCheck::Now(..) | NeededCheck::Later, Some(secs)) = (&check, up.check) {
-        tx.execute(
-            "UPDATE code_rounds SET check_secs = ?1
-             WHERE id = (SELECT id FROM code_rounds WHERE task_id = ?2 ORDER BY round DESC LIMIT 1)",
-            params![secs, task.id],
-        )?;
+    if let Some(secs) = up.check {
+        let current = match &check {
+            NeededCheck::Now(commands) => Some(commands.clone()),
+            NeededCheck::Later => Some(project_checks(tx, task.project_id)?),
+            NeededCheck::No => None,
+        };
+        if let Some(current) = current {
+            let valid = up.check_commands.as_ref().is_none_or(|used| service_check::same_commands(&current, used));
+            let secs = valid.then_some(secs);
+            tx.execute(
+                "UPDATE code_rounds SET check_secs = ?1
+                 WHERE id = (SELECT id FROM code_rounds WHERE task_id = ?2 ORDER BY round DESC LIMIT 1)",
+                params![secs, task.id],
+            )?;
+        }
     }
     if status != task.status {
         changes.push(("status", task.status.as_str().to_string(), status.as_str().to_string()));

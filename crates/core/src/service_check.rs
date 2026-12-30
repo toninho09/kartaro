@@ -24,6 +24,8 @@ pub(crate) struct PendingCheck {
     /// The last commit of the code round. `None`: the round has no commit.
     pub commit: Option<String>,
     pub card: CardBranch,
+    /// The check commands that this check must run.
+    pub checks: CheckList,
 }
 
 /// `true` when Kartaro runs the check of the card after the move to `review`: an author of the workflow
@@ -56,13 +58,24 @@ pub(super) fn set_pending(tx: &Transaction, task_id: i64, pending: bool) -> Resu
     Ok(())
 }
 
-/// After a change of the check command: no command ends the checks that wait. A command starts again the
-/// checks that Kartaro could not run.
+/// `true` when both lists have the same commands in the same order. The time limits do not count.
+pub(super) fn same_commands(a: &[CheckItem], b: &[CheckItem]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.command == b.command)
+}
+
+/// After a change of the check commands: no command ends the checks that wait. A command starts again the
+/// checks that Kartaro could not run. The passed checks of the unfinished cards stop being valid.
 pub(super) fn restart_checks(tx: &Transaction, project_id: i64, removed: bool) -> Result<(), Error> {
     tx.execute(
         "UPDATE code_rounds SET check_state = ?2, check_note = '' WHERE check_state IN (?3, ?4) \
          AND task_id IN (SELECT id FROM tasks WHERE project_id = ?1)",
         params![project_id, if removed { "" } else { RoundCheck::PENDING }, RoundCheck::PENDING, RoundCheck::ERROR],
+    )?;
+    tx.execute(
+        "UPDATE code_rounds SET check_secs = NULL WHERE check_secs IS NOT NULL \
+         AND round = (SELECT MAX(x.round) FROM code_rounds x WHERE x.task_id = code_rounds.task_id) \
+         AND task_id IN (SELECT id FROM tasks WHERE project_id = ?1 AND status NOT IN ('done', 'archived'))",
+        [project_id],
     )?;
     Ok(())
 }
@@ -127,6 +140,7 @@ impl Service {
     /// list: the merge runs its own check. A card with an author process that still works waits.
     pub(crate) fn pending_checks(&self, key: &str) -> Result<Vec<PendingCheck>, Error> {
         let project = find_project(&self.conn, key)?;
+        let checks = project.checks.clone();
         let queued: HashSet<i64> =
             service_queue::load_queue(&self.conn, "t.project_id = ?1 AND q.reason = ''", project.id)?
                 .into_iter()
@@ -158,7 +172,15 @@ impl Service {
                 card.folder = None;
             }
             let reference = format!("{}#{number}", project.key);
-            found.push(PendingCheck { task_id, reference, project: project.key.clone(), round_id, commit, card });
+            found.push(PendingCheck {
+                task_id,
+                reference,
+                project: project.key.clone(),
+                round_id,
+                commit,
+                card,
+                checks: checks.clone(),
+            });
         }
         Ok(found)
     }
@@ -239,5 +261,12 @@ fn is_current(conn: &Connection, check: &PendingCheck) -> Result<bool, Error> {
         params![check.round_id, RoundCheck::PENDING],
         |r| r.get(0),
     )?;
-    Ok(waits && service_queue::load_queue(conn, "t.id = ?1 AND q.reason = ''", check.task_id)?.is_empty())
+    if !waits {
+        return Ok(false);
+    }
+    let project_id: i64 =
+        conn.query_row("SELECT project_id FROM tasks WHERE id = ?1", [check.task_id], |r| r.get(0))?;
+    let current = service_project::project_checks(conn, project_id)?;
+    Ok(same_commands(&current, &check.checks)
+        && service_queue::load_queue(conn, "t.id = ?1 AND q.reason = ''", check.task_id)?.is_empty())
 }

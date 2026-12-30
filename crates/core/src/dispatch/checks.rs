@@ -60,7 +60,7 @@ fn run_check(svc: &Service, home: &Path, check: &PendingCheck) -> Result<Option<
         target: String::new(),
         kind: MergeKind::Merge,
         message: String::new(),
-        check: svc.check_for_merge(&check.reference)?.0,
+        check: Some(check.checks.clone()),
         setup: svc.setup_for(&check.project)?,
         sandbox: svc.project_sandbox(&check.project)?,
         passed: None,
