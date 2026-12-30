@@ -173,7 +173,7 @@ impl KartaroApp {
             Some(Scope::Project(_) | Scope::Review) => {
                 self.svc.count_tasks(self.current, "status:review").or_log("read.count_tasks")
             }
-            None | Some(Scope::Inbox | Scope::Agents | Scope::Guide) => None,
+            None | Some(Scope::Overview | Scope::Inbox | Scope::Agents | Scope::Guide) => None,
         }
     }
 
@@ -244,6 +244,7 @@ impl KartaroApp {
         (self.scope, self.current) = (scope, current);
         self.last_project = current.or(self.last_project);
         self.reload_agents();
+        self.reload_overview();
         self.reload_plans();
         self.reload_guide();
         self.reload_chats();
@@ -288,8 +289,10 @@ impl KartaroApp {
         self.inbox = Vec::new();
         // The search box filters the feed too.
         let query = self.search.read(cx).value().to_string();
-        if matches!(scope, Some(Scope::Inbox)) {
-            match self.svc.inbox(current, &query) {
+        if matches!(scope, Some(Scope::Inbox | Scope::Overview)) {
+            // "Overview" has no search box.
+            let query = if scope == Some(Scope::Overview) { "" } else { query.as_str() };
+            match self.svc.inbox(current, query) {
                 Ok(items) => self.inbox = items,
                 Err(e) => self.error(e.to_string(), cx),
             }
@@ -299,7 +302,7 @@ impl KartaroApp {
         let shown = self.attention.iter().filter(|(id, _)| current.is_none_or(|c| c == **id));
         (self.inbox_count, self.review_total) = shown.fold((0, 0), |(q, r), (_, a)| (q + a.questions, r + a.reviews));
         self.filter_total = match scope {
-            None | Some(Scope::Agents | Scope::Guide) => 0,
+            None | Some(Scope::Overview | Scope::Agents | Scope::Guide) => 0,
             Some(Scope::Project(id)) => self.svc.count_tasks(Some(id), "").or_log("read.count_tasks").unwrap_or(0),
             Some(Scope::Inbox) => self.inbox_count,
             Some(Scope::Review) => self.review_total,
@@ -348,7 +351,7 @@ impl KartaroApp {
         let query = self.search.read(cx).value().to_string();
         let tasks = match self.scope {
             // The feed is not a board. It has no columns.
-            None | Some(Scope::Inbox | Scope::Agents | Scope::Guide) => Ok(Vec::new()),
+            None | Some(Scope::Overview | Scope::Inbox | Scope::Agents | Scope::Guide) => Ok(Vec::new()),
             Some(Scope::Project(id)) => self.svc.list_tasks(Some(id), &query, None),
             Some(Scope::Review) => self.svc.list_tasks(self.current, &format!("status:review {query}"), None),
             Some(Scope::MyTasks | Scope::View(_)) => match self.cross_query() {

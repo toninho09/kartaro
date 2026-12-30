@@ -61,6 +61,7 @@ run_captures() {
         capture task --project api --open api#2
         capture code --project api --open api#5
         capture settings --project api --open settings
+        capture overview --open overview
         capture waiting --open waiting
         capture review --open review
         capture group --project api --group priority

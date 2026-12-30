@@ -218,7 +218,7 @@ The agent calls `ask_human` with 1 to 4 questions: options with a description (o
 </picture>
 
 1. See that a card waits for you: the count of "Waiting for me" in the sidebar, the counter of the menu bar item, a system notification with the title `<id> asks you`, and a sound (when the sounds are on).
-2. Press `i`, or click "Waiting for me". The feed shows the open questions of the project, the newest first. For the questions of all the projects, press `p` and select "All projects".
+2. Press `i`, or click "Waiting for me". The feed shows the open questions of the project, the newest first. For the questions of all the projects, press `p`, select "All projects" and click "Waiting for me".
 3. Answer each question: select the options, or write in "Other answer…". Each question needs one answer at least.
 4. Click "Send answer". The item leaves the feed. The card goes back to `Doing` for the same agent, and the lease starts again. The agent gets the answers from `ask_human` or `wait_for_decision`.
 
@@ -364,6 +364,7 @@ The reflog is not sufficient when the branch was deleted (git removes its reflog
 | To do this | Do this |
 |---|---|
 | Add a card from any app | Settings → General → "Quick add": record a shortcut, for example `cmd-shift-k`. The shortcut opens a small window: a title, a project, `Enter`. The card is in `Backlog`. |
+| Follow all the projects | Press `p` and select "All projects". "Overview" has one card for each project: what needs you, the agents, the plans and the cost. You can answer and approve there. |
 | Follow the agents | Press `a`. The view "Agents" shows the agents of the project (or of "All projects"), their last output line and the queue. |
 | See your tasks | Press `u`. The view "My tasks" uses the query of Settings → General → "My tasks" (default `is:human is:open`). |
 | Select the notifications | Settings → Notifications: "Notify me about cards", "progress" and "problems". The switch "Notifications" turns them all off. |

@@ -32,6 +32,7 @@ mod members;
 mod memory;
 mod merge;
 mod merge_queue;
+mod overview;
 pub(crate) mod palette;
 mod plan;
 mod prefs;
@@ -207,6 +208,8 @@ impl NewCardForm {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Scope {
     Project(i64),
+    /// "Overview": the state of each project. It is always of all the projects.
+    Overview,
     /// "Waiting for me": the open questions of the agents (G-64).
     Inbox,
     /// "To review": the cards in Review (G-135).
@@ -324,6 +327,8 @@ pub struct KartaroApp {
     board_runs: HashMap<i64, kartaro_core::Run>,
     /// The "Agents" view (G-110).
     agents_view: agents::AgentsView,
+    /// The state of each project, by its ID. A reload fills it while "Overview" is open.
+    overview: overview::OverviewView,
     /// Why the workflow does not start a card yet, by task ID.
     run_waiting: HashMap<i64, String>,
     /// The IDs of the cards in `run_waiting`, in the start order, project after project.

@@ -161,7 +161,8 @@ impl KartaroApp {
             .collect()
     }
 
-    /// "Waiting for me", "To review", "My tasks" and "Agents", of the project or of all the projects.
+    /// "Overview" for all the projects. Then "Waiting for me", "To review", "My tasks" and "Agents", of the
+    /// project or of all the projects.
     fn render_attention_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // A question waits for the human: the count has the color of questions (G-78).
         let waiting = self.waiting_here(cx);
@@ -175,7 +176,13 @@ impl KartaroApp {
             ("my-tasks", "My tasks", IconName::User, self.my_tasks_count, muted, Scope::MyTasks, Cmd::MyTasks),
             ("agents", "Agents", IconName::Bot, agents, doing, Scope::Agents, Cmd::Agents),
         ];
-        rows.into_iter()
+        let overview = self.current.is_none().then(|| {
+            let shown = self.shows(Scope::Overview);
+            nav_item("overview".into(), mark(Lucide::Layers, cx), "Overview".into(), None, shown, Cmd::Overview, cx)
+                .into_any_element()
+        });
+        let rows: Vec<AnyElement> = rows
+            .into_iter()
             .map(|(key, label, icon, count, color, scope, cmd)| {
                 let count = (count > 0).then_some((count, color));
                 nav_item(key.into(), mark(icon, cx), label.into(), count, self.shows(scope), cmd, cx)
@@ -185,7 +192,8 @@ impl KartaroApp {
                     })
                     .into_any_element()
             })
-            .collect()
+            .collect();
+        overview.into_iter().chain(rows).collect()
     }
 }
 

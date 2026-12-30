@@ -51,8 +51,8 @@ Index: [layout.md](../layout.md).
   - The counts are pills (G-78).
     The active item has an accent tint and a bar on the left.
 - **All projects** (G-159): the first item of the switcher.
-  The sidebar then has "Waiting for me", "To review", "My tasks", "Agents", the filters and the terminals of all the projects, and no pages.
-  It opens with "Waiting for me".
+  The sidebar then has "Overview", "Waiting for me", "To review", "My tasks", "Agents", the filters and the terminals of all the projects, and no pages.
+  It opens with "Overview" ([overview.md](overview.md)).
 - **Project switcher** (G-159): a click on the project, or `p`, opens a panel with the focus in "Find a project".
   It has "All projects", the projects that are not archived and "New project".
   Each project shows what waits for you, its cards in Review and its number key (`Ctrl+1` to `Ctrl+9`, `⌘1` to `⌘9` on macOS).

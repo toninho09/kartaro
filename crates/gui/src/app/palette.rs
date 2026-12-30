@@ -24,6 +24,8 @@ pub(crate) enum Cmd {
     Project(i64),
     /// The views of all the projects together (G-159).
     AllProjects,
+    /// The state of each project.
+    Overview,
     /// The project switcher (G-159).
     Switcher,
     /// The settings of the current project (G-102).
@@ -84,6 +86,7 @@ impl Cmd {
             self,
             Cmd::Project(_)
                 | Cmd::AllProjects
+                | Cmd::Overview
                 | Cmd::Inbox
                 | Cmd::Review
                 | Cmd::MyTasks
@@ -105,7 +108,7 @@ impl Cmd {
             Cmd::Card(_) => gpui_kit_assets::IconName::Kanban.into(),
             Cmd::Move(_) => gpui_kit_assets::IconName::CircleDot.into(),
             Cmd::Project(_) => IconName::Folder.into(),
-            Cmd::AllProjects => gpui_kit_assets::IconName::Layers.into(),
+            Cmd::AllProjects | Cmd::Overview => gpui_kit_assets::IconName::Layers.into(),
             Cmd::Switcher => IconName::ChevronsUpDown.into(),
             Cmd::ProjectSettings => IconName::Settings.into(),
             Cmd::Inbox => IconName::Inbox.into(),
@@ -209,7 +212,7 @@ impl KartaroApp {
                 }
             }
             Cmd::Project(id) => self.open_project(id, window, cx),
-            Cmd::AllProjects => self.open_all_projects(cx),
+            Cmd::AllProjects | Cmd::Overview => self.open_all_projects(cx),
             Cmd::Switcher => self.open_switcher(window, cx),
             Cmd::ProjectSettings => {
                 if let Some(key) = self.project().map(|p| p.key.clone()) {

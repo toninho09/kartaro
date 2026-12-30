@@ -74,6 +74,7 @@ impl KartaroApp {
     pub(super) fn place(&self) -> Place {
         let view = match self.scope {
             Some(Scope::Project(_)) => "board",
+            Some(Scope::Overview) => "overview",
             Some(Scope::Inbox) => "waiting",
             Some(Scope::Review) => "review",
             Some(Scope::MyTasks) => "my-tasks",
@@ -88,9 +89,10 @@ impl KartaroApp {
         Place { project: self.current, view: view.to_string() }
     }
 
-    /// Shows a saved place. A view that does not exist gives the board, or "Waiting for me" of all projects.
+    /// Shows a saved place. A view that does not exist gives the board, or "Overview" with no project.
     pub(super) fn restore_place(&mut self, place: &Place, cx: &mut Context<Self>) {
         let scope = match place.view.as_str() {
+            "overview" => Some(Scope::Overview),
             "waiting" => Some(Scope::Inbox),
             "review" => Some(Scope::Review),
             "my-tasks" => Some(Scope::MyTasks),
@@ -102,7 +104,7 @@ impl KartaroApp {
                 .map(Scope::View),
         };
         self.current = place.project;
-        self.scope = Some(scope.unwrap_or(place.project.map_or(Scope::Inbox, Scope::Project)));
+        self.set_scope(scope.unwrap_or(place.project.map_or(Scope::Overview, Scope::Project)));
         self.reload(cx);
         cx.notify();
     }
@@ -118,11 +120,17 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// "All projects": the views of all the projects together. The first one is "Waiting for me" (G-159).
+    /// "All projects": the views of all the projects together. The first one is "Overview".
     pub(super) fn open_all_projects(&mut self, cx: &mut Context<Self>) {
         self.remember_page(cx);
-        self.current = None;
-        self.open_view(Scope::Inbox, cx);
+        self.open_view(Scope::Overview, cx);
+    }
+
+    /// Opens the view `scope` of the project `id`.
+    pub(super) fn open_project_view(&mut self, id: i64, scope: Scope, cx: &mut Context<Self>) {
+        self.remember_page(cx);
+        self.current = Some(id);
+        self.open_view(scope, cx);
     }
 
     /// Opens the project `id` with the page that it had when the human left it (G-195). For the open project,
@@ -189,11 +197,13 @@ impl KartaroApp {
         self.last_pages.insert(project, page);
     }
 
-    /// Changes the view. The board of a project makes that project the current one.
+    /// Changes the view. The board of a project makes that project the current one. "Overview" has no project.
     pub(super) fn set_scope(&mut self, scope: Scope) {
         self.scope = Some(scope);
-        if let Scope::Project(id) = scope {
-            self.current = Some(id);
+        match scope {
+            Scope::Project(id) => self.current = Some(id),
+            Scope::Overview => self.current = None,
+            _ => {}
         }
     }
 
@@ -393,7 +403,7 @@ pub(super) fn valid_view(
         None => board(current.or(first)),
         Some(Scope::View(i)) if i >= views => match current {
             Some(_) => board(current),
-            None => (Some(Scope::Inbox), None),
+            None => (Some(Scope::Overview), None),
         },
         _ => (scope, current),
     }
@@ -425,7 +435,7 @@ mod tests {
         assert_eq!(valid_view(Some(Scope::Project(9)), Some(9), &ids, 0), first);
         assert_eq!(valid_view(Some(Scope::Review), Some(9), &ids, 0), first);
         assert_eq!(valid_view(Some(Scope::View(1)), Some(2), &ids, 1), (Some(Scope::Project(2)), Some(2)));
-        assert_eq!(valid_view(Some(Scope::View(1)), None, &ids, 1), (Some(Scope::Inbox), None));
+        assert_eq!(valid_view(Some(Scope::View(1)), None, &ids, 1), (Some(Scope::Overview), None));
         assert_eq!(valid_view(Some(Scope::Project(9)), Some(9), &[], 0), (None, None));
         assert_eq!(valid_view(Some(Scope::Guide), None, &[], 0), (Some(Scope::Guide), None));
     }

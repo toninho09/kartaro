@@ -148,12 +148,12 @@ impl KartaroApp {
 
     /// `true` when the view shows the full digest.
     fn shows_digest(&self) -> bool {
-        self.scope == Some(Scope::Inbox) && self.current.is_none()
+        self.scope == Some(Scope::Overview)
     }
 
     /// The line above a view that opens the digest.
     pub(super) fn render_away_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The digest is of all the projects, so only "Waiting for me" of all projects shows it (G-159).
+        // The digest is of all the projects, so "Overview" shows it.
         if self.shows_digest() || self.scope == Some(Scope::Guide) {
             return None;
         }
@@ -180,7 +180,7 @@ impl KartaroApp {
         Some(line.into_any_element())
     }
 
-    /// The digest at the top of "Waiting for me" of all projects.
+    /// The digest at the top of "Overview".
     pub(super) fn render_away(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.shows_digest() {
             return None;

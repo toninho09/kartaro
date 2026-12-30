@@ -2,9 +2,12 @@
 //! Doc: docs/data-model/general.md
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::Error;
+use crate::schedule::Date;
+use crate::usage::Spent;
 use crate::workflow::{AgentChoice, CardReviewers};
 
 mod activity;
@@ -507,6 +510,61 @@ pub struct Attention {
     pub questions: usize,
     /// The cards in Review.
     pub reviews: usize,
+}
+
+/// The state of one project in the page "Overview".
+// decisions (G-d20261229-3)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProjectOverview {
+    pub todo: usize,
+    pub doing: usize,
+    /// The approved plans with open cards, newest first.
+    pub plans: Vec<PlanCount>,
+    /// The work of each day of the period. A day with no work is not here.
+    pub days: BTreeMap<Date, DayWork>,
+    /// The newest card, change, comment or work log line.
+    pub last_activity: Option<i64>,
+}
+
+/// The work of one day.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DayWork {
+    /// The cards that moved to done on this day, the last time, and are still finished.
+    pub done: usize,
+    /// The conversations that started on this day.
+    pub spent: Spent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverviewEventKind {
+    Finished,
+    PlanApproved,
+    Failed,
+}
+
+/// One line of the activity of all the projects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverviewEvent {
+    pub at: i64,
+    pub kind: OverviewEventKind,
+    /// The project key.
+    pub project: String,
+    /// The card. `None` for a plan, and for a failed schedule with no card.
+    pub reference: Option<String>,
+    pub plan: Option<i64>,
+    /// The title of the card, the goal of the plan or the name of the schedule.
+    pub title: String,
+    /// Why it failed.
+    pub detail: String,
+}
+
+/// The finished cards and all the cards of a plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanCount {
+    pub id: i64,
+    pub goal: String,
+    pub done: usize,
+    pub total: usize,
 }
 
 /// A file attached to a task (P-19).

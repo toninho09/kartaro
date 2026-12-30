@@ -1849,3 +1849,86 @@ fn only_a_human_changes_the_sandbox() {
     assert!(s.project("api").unwrap().sandbox.on);
     assert!(s.set_sandbox(&Actor::Human, "no", &change).is_err());
 }
+
+#[test]
+fn overview_gives_the_state_of_each_project() {
+    let dir = std::env::temp_dir().join(format!("kartaro-core-overview-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("kartaro.db");
+    let mut s = Service::open(&path).unwrap();
+    let api = s.create_project("api", "API").unwrap().id;
+    let empty = s.create_project("empty", "Empty").unwrap().id;
+    let old = s.create_project("old", "Old").unwrap().id;
+    s.archive_project("old", true).unwrap();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let set = |s: &mut Service, r: &str, status| {
+        s.update_task(&Actor::Human, r, TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
+    };
+    let since = now() - 1_000;
+
+    add(&mut s, "todo", |_| {});
+    add(&mut s, "doing", |n| n.status = Some(Status::Doing));
+    let [done, archived, reopened, before] =
+        ["done", "archived", "reopened", "before"].map(|title| add(&mut s, title, |_| {}));
+    for t in [&done, &archived, &reopened, &before] {
+        set(&mut s, &t.reference, Status::Done);
+    }
+    set(&mut s, &archived.reference, Status::Archived);
+    set(&mut s, &reopened.reference, Status::Todo);
+    conn.execute("UPDATE task_changes SET created_at = ?1 WHERE task_id = ?2", [since - 1, before.id]).unwrap();
+
+    // One plan has open cards, the other one is finished.
+    let mut plan = |goal: &str| {
+        let id = s.start_plan(&Actor::Human, "api", goal, workflow::AgentChoice::of("claude")).unwrap().id;
+        let items = ["a", "b"].map(|t| PlanItem { title: t.into(), ..Default::default() });
+        s.propose_plan(&agent("claude"), id, None, &items).unwrap();
+        (id, s.approve_plan(&Actor::Human, id, "", &items, Status::Backlog, false).unwrap())
+    };
+    let (open, cards) = plan("open");
+    let (_, finished) = plan("finished");
+    for t in [&cards[0], &finished[0], &finished[1]] {
+        set(&mut s, &t.reference, Status::Done);
+    }
+    for (project, at, cost) in [(api, since, 0.5), (api, since - 1, 9.), (old, since, 1.)] {
+        conn.execute(
+            "INSERT INTO agent_sessions (project_id, kind, agent, session, folder, created_at, started_at, cost)
+             VALUES (?1, 'chat', 'claude', '', '/', ?2, ?2, ?3)",
+            rusqlite::params![project, at, cost],
+        )
+        .unwrap();
+    }
+    let last = now() + 50;
+    conn.execute("UPDATE task_changes SET created_at = ?1 WHERE task_id = ?2 AND field = 'status'", [last, done.id])
+        .unwrap();
+
+    let tz = kartaro_core::schedule::local_zone();
+    let all = s.overview(since, &tz).unwrap();
+    assert_eq!(all.len(), 2, "an archived project is not in the overview");
+    assert_eq!(all[&empty], ProjectOverview::default());
+    let p = &all[&api];
+    // "done", "archived" and 3 cards of the plans. The reopened card and the old one do not count.
+    let done_cards: usize = p.days.values().map(|d| d.done).sum();
+    assert_eq!((p.todo, p.doing, done_cards), (2, 1, 5));
+    assert_eq!(p.plans, [PlanCount { id: open, goal: "open".into(), done: 1, total: 2 }]);
+    let spent = p.days[&kartaro_core::schedule::local_date(since, &tz)].spent;
+    assert_eq!((spent.cost, spent.sessions), (Some(0.5), 1));
+    assert_eq!(p.last_activity, Some(last));
+
+    conn.execute(
+        "INSERT INTO runs (task_id, rule, entry, agent, mode, prompt, state, reason, created_at, started_at, ended_at)
+         VALUES (?1, 'todo', 0, 'claude', 'headless', '', 'failed', 'no key', ?2, ?2, ?2)",
+        [reopened.id, last + 1],
+    )
+    .unwrap();
+    let events = s.overview_events(since, 20).unwrap();
+    let count = |kind| events.iter().filter(|e| e.kind == kind).count();
+    assert_eq!(count(OverviewEventKind::Finished), 5);
+    assert_eq!(count(OverviewEventKind::PlanApproved), 2);
+    assert_eq!(events[0].kind, OverviewEventKind::Failed);
+    assert_eq!((events[0].reference.as_ref(), events[0].detail.as_str()), (Some(&reopened.reference), "no key"));
+    assert_eq!(events[1].reference.as_ref(), Some(&done.reference), "newest first");
+    assert_eq!(s.overview_events(since, 1).unwrap().len(), 1);
+    drop((s, conn));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

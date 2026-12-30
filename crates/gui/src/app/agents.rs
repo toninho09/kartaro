@@ -88,6 +88,17 @@ pub(super) struct Row {
     pub(super) actions: Vec<AnyElement>,
 }
 
+/// The rows of the agents, by what they do now.
+pub(super) struct AgentRows {
+    /// A failure, or an agent that waits for the human.
+    pub(super) attention: Vec<Row>,
+    pub(super) working: Vec<Row>,
+    /// The rows of `working` that wait for a free slot.
+    pub(super) queued: HashSet<SharedString>,
+    /// The agents of the schedules that did not start.
+    scheduled: Vec<Row>,
+}
+
 /// The cards, the time, the tokens and the cost of each agent CLI.
 pub(super) fn usage_rows(usage: &[AgentUsage], cx: &gpui::App) -> Vec<AnyElement> {
     let row = |(i, u): (usize, &AgentUsage)| {
@@ -115,6 +126,11 @@ fn key_of(reference: &str) -> &str {
 }
 
 impl KartaroApp {
+    /// `true` when the open view has rows of agents.
+    fn shows_agents(&self) -> bool {
+        matches!(self.scope, Some(Scope::Agents | Scope::Overview))
+    }
+
     /// Starts the loop that reads the last output lines while the view is open.
     pub(super) fn start_agent_output(&mut self, cx: &mut Context<Self>) {
         let (wake, opened) = async_channel::bounded(1);
@@ -122,7 +138,7 @@ impl KartaroApp {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(OUTPUT).await;
-                let sources = this.update(cx, |this, cx| (this.output_sources(cx), this.scope == Some(Scope::Agents)));
+                let sources = this.update(cx, |this, cx| (this.output_sources(cx), this.shows_agents()));
                 let Ok((sources, open)) = sources else { break };
                 let Some((runs, mut output)) = sources else {
                     // Without the view, the loop has no timer.
@@ -164,7 +180,7 @@ impl KartaroApp {
 
     /// The headless runs to read, and the last lines of the terminals. `None` when the view is not open.
     fn output_sources(&self, cx: &gpui::App) -> Option<(Vec<i64>, HashMap<Source, String>)> {
-        if self.scope != Some(Scope::Agents) || self.terminal_open.is_some() || self.plan_page.is_some() {
+        if !self.shows_agents() || self.terminal_open.is_some() || self.plan_page.is_some() {
             return None;
         }
         let runs = self.all_runs().filter(|r| r.headless()).map(|r| r.id).collect();
@@ -181,7 +197,7 @@ impl KartaroApp {
     /// Reads the data of the view. `reload_counts` calls it after the runs.
     pub(super) fn reload_agents(&mut self) {
         self.agents_view.at_work = self.svc.agents_at_work().or_log("read.agents_at_work").unwrap_or_default();
-        if self.scope != Some(Scope::Agents) {
+        if !self.shows_agents() {
             return;
         }
         if let Some(wake) = &self.agents_view.wake {
@@ -246,10 +262,11 @@ impl KartaroApp {
         (runs_at_work + cards.len() + projects + runs().filter(|r| r.state.active()).count(), failed)
     }
 
-    pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
-        let now = now();
+    /// The rows of the agents in the view.
+    pub(super) fn agent_rows(&self, now: i64, cx: &mut Context<Self>) -> AgentRows {
         let mut attention = Vec::new();
         let mut working = Vec::new();
+        let mut queued = HashSet::new();
         let mut shown: HashSet<String> = HashSet::new();
         let mut runs: Vec<&Run> = self.all_runs().filter(|r| self.in_view(&r.project)).collect();
         runs.sort_by_key(|r| std::cmp::Reverse(r.id));
@@ -262,6 +279,9 @@ impl KartaroApp {
                 });
             let needs_human = asks || matches!(run.state, RunState::Failed | RunState::Waiting);
             let row = self.run_row(run, now, cx);
+            if run.state == RunState::Queued {
+                queued.insert(row.id.clone());
+            }
             if needs_human { attention.push(row) } else { working.push(row) }
         }
         let mut scheduled = Vec::new();
@@ -373,6 +393,12 @@ impl KartaroApp {
                 actions: Vec::new(),
             });
         }
+        AgentRows { attention, working, queued, scheduled }
+    }
+
+    pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
+        let now = now();
+        let AgentRows { attention, working, scheduled, .. } = self.agent_rows(now, cx);
         let cards = self.agents_view.queue.iter().filter(|(t, _)| self.in_view(&t.project)).map(|(t, reason)| Row {
             id: format!("agent-queue-{}", t.id).into(),
             icon: run_icon(RunState::Queued, cx).into_any_element(),

@@ -326,6 +326,24 @@ impl KartaroApp {
         self.plans.iter().filter(|p| p.state != PlanState::Planning)
     }
 
+    /// Opens the progress page of the plan `id` of the project `key`.
+    pub(in crate::app) fn open_plan_progress(
+        &mut self,
+        key: &str,
+        id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project = self.projects.iter().find(|p| p.key == key).map(|p| p.id);
+        let open = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(project) = project {
+                this.open_project(project, window, cx);
+            }
+            this.show_plans(Some(id), cx);
+        };
+        self.leave_team_then(open, window, cx);
+    }
+
     /// The plans in "Waiting for me": the drafts and the plans that failed.
     pub(in crate::app) fn render_plan_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme();
@@ -433,14 +451,7 @@ impl KartaroApp {
                     )
                     .child(Button::new(("plan-change-open", id as u64)).label("Open").primary().small().on_click(
                         cx.listener(move |this, _, window, cx| {
-                            let project = this.projects.iter().find(|p| p.key == open_key).map(|p| p.id);
-                            let open = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
-                                if let Some(project) = project {
-                                    this.open_project(project, window, cx);
-                                }
-                                this.show_plans(Some(id), cx);
-                            };
-                            this.leave_team_then(open, window, cx);
+                            this.open_plan_progress(&open_key, id, window, cx);
                         }),
                     ))
                     .into_any_element(),

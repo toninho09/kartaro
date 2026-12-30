@@ -343,6 +343,7 @@ impl KartaroApp {
             workflow_form,
             board_runs: HashMap::new(),
             agents_view: Default::default(),
+            overview: Default::default(),
             run_waiting: HashMap::new(),
             queue_order: Vec::new(),
             next_cards: HashSet::new(),
@@ -734,6 +735,7 @@ impl KartaroApp {
                     );
                 }
                 "guide" => this.open_view(Scope::Guide, cx),
+                "overview" => this.open_all_projects(cx),
                 "switcher" => this.open_switcher(window, cx),
                 "plan-page" | "plan-page-graph" | "plan-approval" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone())

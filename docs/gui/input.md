@@ -116,7 +116,7 @@ An ID, for example `api#12`, finds that card.
 - Release the card (move to `todo`, clear the owner).
 - Toggle human-only.
 - Set or clear the priority.
-- Switch project (opens the project switcher), and Go to All projects (G-159).
+- Switch project (opens the project switcher), and Go to All projects, which opens "Overview" (G-159, G-d20261229-3).
 - Go to a project, to "Waiting for me", to "To review", to "My tasks" or to "Agents".
 - Open view `<name>` and Apply filter `<name>` for each saved filter (G-85).
 - Run agent: `<CLI> in terminal`, `<CLI> in Kartaro` or `<CLI> headless` for the selected card (G-86, G-87).

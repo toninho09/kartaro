@@ -78,15 +78,16 @@ impl KartaroApp {
         let empty = self.projects.is_empty() && !guide;
         let inbox = matches!(self.scope, Some(Scope::Inbox));
         let agents = self.scope == Some(Scope::Agents);
+        let overview = self.scope == Some(Scope::Overview);
         let review = self.scope == Some(Scope::Review);
-        let filtering = !agents && !guide && !self.search.read(cx).value().trim().is_empty();
+        let filtering = !agents && !overview && !guide && !self.search.read(cx).value().trim().is_empty();
         // The feed replaces the columns, so it is the only source of cards.
         let no_matches =
             !empty && filtering && if inbox { self.inbox.is_empty() } else { self.columns.iter().all(Vec::is_empty) };
-        if inbox {
+        if inbox || overview {
             self.sync_inbox_forms(window, cx);
         }
-        let columns: Vec<AnyElement> = if empty || no_matches || inbox || agents || review || guide {
+        let columns: Vec<AnyElement> = if empty || no_matches || inbox || agents || overview || review || guide {
             Vec::new()
         } else {
             let (visible, hidden) = self.board_columns();
@@ -113,7 +114,7 @@ impl KartaroApp {
             .on_action(cx.listener(|this, _: &NewCard, w, cx| this.run_cmd(Cmd::NewCard, w, cx)))
             .on_action(cx.listener(|this, _: &Search, w, cx| {
                 // These views have no search box.
-                if !matches!(this.scope, Some(Scope::Agents | Scope::Guide)) {
+                if !matches!(this.scope, Some(Scope::Overview | Scope::Agents | Scope::Guide)) {
                     this.search.update(cx, |s, cx| s.focus(w, cx))
                 }
             }))
@@ -145,6 +146,7 @@ impl KartaroApp {
             .when(no_matches, |d| d.child(self.render_no_matches(cx)))
             .when(inbox && !no_matches, |d| d.child(self.render_inbox(cx)))
             .when(review && !empty && !no_matches, |d| d.child(self.render_review(cx)))
+            .when(overview && !empty, |d| d.child(self.render_overview(cx)))
             .when(agents && !empty, |d| d.child(self.render_agents(cx)))
             .children(columns);
         // The bar shows only when the columns do not fit. It stays visible, so the user sees that

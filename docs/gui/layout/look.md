@@ -123,7 +123,7 @@ The task dialog shows the task and the code in two tabs (G-136).
 `crates/gui/src/app/away.rs`.
 An absence is 30 minutes with no key and no mouse in the main window, or with the app closed.
 
-- The top of "Waiting for me" of "All projects" shows the finished cards, the failures, the cost of the agents and the cards to review.
+- The top of "Overview" of "All projects" shows the finished cards, the failures, the cost of the agents and the cards to review.
   A click opens the card.
   Each group shows 8 cards at most.
 - A line above a board has the counts, "Show" and "Dismiss".

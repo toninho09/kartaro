@@ -41,7 +41,7 @@ fn number_key(n: usize, cx: &gpui::App) -> gpui::Div {
 impl KartaroApp {
     /// What waits for the human in each project, by its key: the open questions, the plans, the notes of the
     /// memory and the terminals that rang the bell. A terminal with no project has the key "".
-    fn waiting_by_project(&self, cx: &gpui::App) -> HashMap<String, usize> {
+    pub(super) fn waiting_by_project(&self, cx: &gpui::App) -> HashMap<String, usize> {
         let mut waiting: HashMap<String, usize> = HashMap::new();
         for p in &self.projects {
             let questions = self.attention.get(&p.id).map_or(0, |a| a.questions);
@@ -361,7 +361,7 @@ fn project_action(
 }
 
 /// The context menu of a project: settings (G-102), rename, "Run agent" (G-91), icon and color (G-62).
-fn project_menu(
+pub(super) fn project_menu(
     mut menu: PopupMenu,
     key: String,
     name: String,

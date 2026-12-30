@@ -236,7 +236,9 @@ impl KartaroApp {
     pub(super) fn render_filter_chips(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let text = self.search.read(cx).value().to_string();
         let terms = kartaro_core::filter::groups(&text);
-        if terms.is_empty() || matches!(self.scope, Some(super::Scope::Agents | super::Scope::Guide)) {
+        if terms.is_empty()
+            || matches!(self.scope, Some(super::Scope::Overview | super::Scope::Agents | super::Scope::Guide))
+        {
             return None;
         }
         let theme = cx.theme();

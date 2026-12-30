@@ -145,6 +145,7 @@ impl KartaroApp {
             Some(Scope::Project(_)) if self.costs_open() => (Lucide::Coins.into(), accent, "Costs".into()),
             Some(Scope::Project(_)) if self.team_open() => (Lucide::Users.into(), accent, "Team".into()),
             Some(Scope::Project(_)) => (Lucide::Kanban.into(), accent, "Board".into()),
+            Some(Scope::Overview) => (Lucide::Layers.into(), accent, "Overview".into()),
             Some(Scope::Inbox) => (IconName::Inbox.into(), theme::question_color(), "Waiting for me".into()),
             Some(Scope::Review) => (IconName::Eye.into(), theme::status_color(Status::Review, cx), "To review".into()),
             Some(Scope::MyTasks) => (IconName::User.into(), accent, "My tasks".into()),
@@ -213,7 +214,7 @@ impl KartaroApp {
                     && !costs
                     && !chats
                     && !team
-                    && !matches!(self.scope, Some(Scope::Agents | Scope::Guide)),
+                    && !matches!(self.scope, Some(Scope::Overview | Scope::Agents | Scope::Guide)),
                 |d| {
                     d.child(
                         div()

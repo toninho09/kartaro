@@ -318,35 +318,15 @@ impl KartaroApp {
         let bars = &self.costs.bars;
         let max = bars.iter().filter_map(|(_, s)| s.cost).fold(0., f64::max).max(f64::MIN_POSITIVE);
         let muted = cx.theme().muted_foreground;
-        let (accent, hover) = (theme::hex(theme::ACCENT), cx.theme().muted);
-        let columns = bars.iter().enumerate().map(|(i, (label, spent))| {
+        let columns = bars.iter().map(|(label, spent)| {
             let height = (spent.cost.unwrap_or(0.) / max) as f32;
             let text = match (spent.sessions, spent.cost_text()) {
                 (0, _) => "no agent".into(),
                 (_, cost) => cost.unwrap_or_else(|| "cost not reported".into()),
             };
-            // The whole height of the column shows the tooltip.
-            div()
-                .id(("cost-bar", i))
-                .flex_1()
-                .min_w_0()
-                .max_w(px(64.))
-                .h_full()
-                .flex()
-                .flex_col()
-                .justify_end()
-                .rounded_t(px(3.))
-                .hover(move |d| d.bg(hover))
-                .tooltip(tooltip_text(format!("{label}: {text}")))
-                .child(
-                    div()
-                        .w_full()
-                        .h(relative(height))
-                        .when(height > 0., |d| d.min_h(px(2.)))
-                        .rounded_t(px(3.))
-                        .bg(accent),
-                )
+            (height, format!("{label}: {text}"))
         });
+        let columns = chart_columns("cost-bar", columns, theme::hex(theme::ACCENT), cx);
         let ends = [bars.first(), bars.last().filter(|_| bars.len() > 1)];
         let labels = ends.into_iter().flatten().map(|(label, _)| div().child(label.clone()));
         // The largest cost and its half, with a line across the chart (G-133).
@@ -410,6 +390,36 @@ impl KartaroApp {
             .child(spent.cost_text()?);
         Some(cost.into_any_element())
     }
+}
+
+/// The columns of a chart: the part of the full height and the tooltip of each one.
+pub(super) fn chart_columns(
+    id: &str,
+    columns: impl Iterator<Item = (f32, String)>,
+    color: gpui::Hsla,
+    cx: &gpui::App,
+) -> Vec<AnyElement> {
+    let hover = cx.theme().muted;
+    let column = |(i, (height, text)): (usize, (f32, String))| {
+        // The whole height of the column shows the tooltip.
+        div()
+            .id(SharedString::from(format!("{id}-{i}")))
+            .flex_1()
+            .min_w_0()
+            .max_w(px(64.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .rounded_t(px(3.))
+            .hover(move |d| d.bg(hover))
+            .tooltip(tooltip_text(text))
+            .child(
+                div().w_full().h(relative(height)).when(height > 0., |d| d.min_h(px(2.))).rounded_t(px(3.)).bg(color),
+            )
+            .into_any_element()
+    };
+    columns.enumerate().map(column).collect()
 }
 
 /// The time, the tokens and the number of conversations.

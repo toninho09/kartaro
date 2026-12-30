@@ -1,7 +1,10 @@
 //! The reads of the board: the lists, the inbox and the activity.
 //! Doc: docs/business-rules/tasks/details.md
 
+use super::service_session::{SPENT_COLUMNS, spent_row};
 use super::*;
+use crate::schedule::local_date;
+use jiff::tz::TimeZone;
 
 impl Service {
     /// The tags in use in the project `project_id`, or in all visible projects when `None`.
@@ -218,6 +221,111 @@ impl Service {
         let rows = stmt.query_map([], |r| {
             let (questions, reviews): (i64, i64) = (r.get(1)?, r.get(2)?);
             Ok((r.get(0)?, Attention { questions: questions as usize, reviews: reviews as usize }))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The state of each project that is not archived, by the ID of the project. `days` has the work from
+    /// `since`, by the day in `tz`.
+    // decisions (G-d20261229-3)
+    pub fn overview(&self, since: i64, tz: &TimeZone) -> Result<HashMap<i64, ProjectOverview>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT p.id, count(*) FILTER (WHERE t.status = 'todo'), count(*) FILTER (WHERE t.status = 'doing'),
+                    max(max(t.created_at,
+                      COALESCE((SELECT MAX(created_at) FROM task_changes WHERE task_id = t.id), 0),
+                      COALESCE((SELECT MAX(created_at) FROM comments WHERE task_id = t.id), 0),
+                      COALESCE((SELECT MAX(created_at) FROM work_log WHERE task_id = t.id), 0)))
+             FROM projects p LEFT JOIN tasks t ON t.project_id = p.id WHERE p.archived = 0 GROUP BY p.id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let (todo, doing): (i64, i64) = (r.get(1)?, r.get(2)?);
+            let (todo, doing) = (todo as usize, doing as usize);
+            Ok((r.get(0)?, ProjectOverview { todo, doing, last_activity: r.get(3)?, ..Default::default() }))
+        })?;
+        let mut all: HashMap<i64, ProjectOverview> = rows.collect::<Result<_, _>>()?;
+
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT l.project_id, l.id, l.goal, sum(t.status IN ('done', 'archived')), count(*)
+             FROM plans l JOIN tasks t ON t.plan_id = l.id AND t.plan_review = 0
+             WHERE l.state = 'approved' AND l.archived_at IS NULL GROUP BY l.id
+             HAVING sum(t.status NOT IN ('done', 'archived')) > 0 ORDER BY l.id DESC",
+        )?;
+        let plans = stmt.query_map([], |r| {
+            let (done, total): (i64, i64) = (r.get(3)?, r.get(4)?);
+            let plan = PlanCount { id: r.get(1)?, goal: r.get(2)?, done: done as usize, total: total as usize };
+            Ok((r.get::<_, i64>(0)?, plan))
+        })?;
+        for row in plans {
+            let (project, plan) = row?;
+            if let Some(p) = all.get_mut(&project) {
+                p.plans.push(plan);
+            }
+        }
+
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.project_id, max(c.created_at) FROM task_changes c JOIN tasks t ON t.id = c.task_id
+             WHERE c.field = 'status' AND c.new_value = 'done' AND c.created_at >= ?1
+               AND t.status IN ('done', 'archived') GROUP BY t.id",
+        )?;
+        for row in stmt.query_map([since], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))? {
+            let (project, at) = row?;
+            if let Some(p) = all.get_mut(&project) {
+                p.days.entry(local_date(at, tz)).or_default().done += 1;
+            }
+        }
+
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, s.project_id, s.created_at FROM agent_sessions s \
+             WHERE s.project_id IS NOT NULL AND s.created_at >= ?1 GROUP BY s.id"
+        ))?;
+        for row in stmt.query_map([since], |r| Ok((r.get::<_, i64>(9)?, r.get(10)?, spent_row(r)?)))? {
+            let (project, at, spent) = row?;
+            if let Some(p) = all.get_mut(&project) {
+                p.days.entry(local_date(at, tz)).or_default().spent.add(&spent);
+            }
+        }
+        Ok(all)
+    }
+
+    /// The finished cards, the approved plans and the failures of all visible projects from `since`, newest
+    /// first. The cards of a plan start at its approval, thus the first one gives the time.
+    // decisions (G-d20261229-3)
+    pub fn overview_events(&self, since: i64, limit: usize) -> Result<Vec<OverviewEvent>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT e.at, e.kind, p.key, e.number, e.plan, e.title, e.detail FROM (
+               SELECT max(c.created_at) AS at, 'done' AS kind, t.project_id AS project, t.number AS number,
+                      NULL AS plan, t.title AS title, '' AS detail
+               FROM task_changes c JOIN tasks t ON t.id = c.task_id
+               WHERE c.field = 'status' AND c.new_value = 'done' AND c.created_at >= ?1
+                 AND t.status IN ('done', 'archived') GROUP BY t.id
+               UNION ALL
+               SELECT min(t.created_at), 'plan', l.project_id, NULL, l.id, l.goal, ''
+               FROM plans l JOIN tasks t ON t.plan_id = l.id AND t.plan_review = 0
+               WHERE l.state = 'approved' GROUP BY l.id HAVING min(t.created_at) >= ?1
+               UNION ALL
+               SELECT r.ended_at, 'failed', t.project_id, t.number, NULL, t.title, r.reason
+               FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.state = 'failed' AND r.ended_at >= ?1
+               UNION ALL
+               SELECT r.ended_at, 'failed', s.project_id, t.number, NULL, s.name, r.reason
+               FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id LEFT JOIN tasks t ON t.id = r.task_id
+               WHERE r.state = 'failed' AND r.ended_at >= ?1
+             ) e JOIN projects p ON p.id = e.project WHERE p.archived = 0 ORDER BY e.at DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![since, limit as i64], |r| {
+            let project: String = r.get(2)?;
+            Ok(OverviewEvent {
+                at: r.get(0)?,
+                kind: match r.get::<_, String>(1)?.as_str() {
+                    "done" => OverviewEventKind::Finished,
+                    "plan" => OverviewEventKind::PlanApproved,
+                    _ => OverviewEventKind::Failed,
+                },
+                reference: r.get::<_, Option<i64>>(3)?.map(|n| format!("{project}#{n}")),
+                project,
+                plan: r.get(4)?,
+                title: r.get(5)?,
+                detail: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+            })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
