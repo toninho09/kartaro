@@ -32,6 +32,16 @@ Each reply has two forms of the same data (M-29):
 A task line has `id`, `status`, `title`, `priority?`, `tags?`, `owner?`, `human_only?`, `waits_on?`, `waits_on_plans?`, `waiting?`, `parent?`, `subtask_count?` and `comment_count?`.
 A full task adds the parts of the full text: `created_by`, `created_at`, `status_at`, `no_signal_since?`, `workflow?`, `plan?`, `blocks?`, `subtasks?`, `changes?`, `description?`, `files?`, `code?`, `steps?`, `comments?` and `log?`.
 
+`plan` has `id`, `position`, `total`, `goal`, `goal_cut?`, `decisions?`, `branch?`, `shared_branch?`, `plan_review?` and `message`.
+`message` is the text of the plan context. When `goal_cut` is `true`, it also says to read the full goal with `get_plan` and the number of the plan (P-c155).
+
+Each result in `dependency_results` has `id`, `title`, `work_summary?`, `work_summary_cut?`, `last_comment?`, `last_comment_cut?`, `commits?` and `commits_more?`.
+`work_summary` is the last comment of the author before the first code round of the card.
+`last_comment` is the last comment of the author, when it is another comment.
+A `*_cut` field is `true` when its comment is cut at 1 KiB.
+Each commit has `sha` and `subject`.
+`commits_more` gives the number of commits not listed, when greater than zero.
+
 An absent field is empty, `false` or 0.
 The times are ISO 8601 in UTC.
 An error has no `structuredContent`.

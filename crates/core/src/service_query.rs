@@ -75,21 +75,42 @@ impl Service {
         column(&self.conn, sql, id)
     }
 
-    /// Returns the results of the finished cards in `waits_on` (P-c144).
+    /// Returns the results of the finished cards in `waits_on` (P-c144, P-c155).
+    /// The author of a card is the actor of its first code round. A card without a round has the owner.
     pub fn dependency_results(&self, task_id: i64) -> Result<Vec<DependencyResult>, Error> {
         const COMMENT_BYTES: usize = 1024;
         const COMMIT_LIMIT: i64 = 10;
         let mut dependencies = self.conn.prepare_cached(
-            "SELECT p.key || '#' || t.number, t.title,
-                    (SELECT c.body FROM comments c WHERE c.task_id = t.id
-                     AND c.author_kind = 'agent' AND c.author = t.owner AND c.kind = 'note'
-                     AND c.path IS NULL AND c.body NOT LIKE 'Review: approve' || char(10, 10) || '%'
-                     AND c.body NOT LIKE 'Review: changes' || char(10, 10) || '%'
-                     ORDER BY c.id DESC LIMIT 1),
+            "SELECT t.id, p.key || '#' || t.number, t.title,
+                    coalesce((SELECT r.author_kind FROM code_rounds r WHERE r.task_id = t.id ORDER BY r.round LIMIT 1),
+                             'agent'),
+                    coalesce((SELECT r.author FROM code_rounds r WHERE r.task_id = t.id ORDER BY r.round LIMIT 1), t.owner),
+                    (SELECT r.created_at FROM code_rounds r WHERE r.task_id = t.id ORDER BY r.round LIMIT 1),
                     (SELECT r.id FROM code_rounds r WHERE r.task_id = t.id ORDER BY r.round DESC LIMIT 1)
              FROM task_deps d JOIN tasks t ON t.id = d.waits_on_id JOIN projects p ON p.id = t.project_id
              WHERE d.task_id = ?1 AND t.status IN ('done', 'archived') ORDER BY p.key, t.number",
         )?;
+        // The last comment of the author at or before `?4`. Review comments, line notes and questions do not count.
+        let mut last_comment = self.conn.prepare_cached(
+            "SELECT c.id, c.body FROM comments c
+             WHERE c.task_id = ?1 AND c.author_kind = ?2 AND c.author = ?3 AND c.kind = 'note' AND c.path IS NULL
+             AND c.body NOT LIKE 'Review: approve' || char(10, 10) || '%'
+             AND c.body NOT LIKE 'Review: changes' || char(10, 10) || '%'
+             AND c.created_at <= ?4 ORDER BY c.id DESC LIMIT 1",
+        )?;
+        // The last comment of the author of the card `id` at or before `time`, with its ID.
+        let mut comment =
+            |id: i64, kind: &str, author: Option<&str>, time: i64| -> Result<Option<(i64, DependencyComment)>, Error> {
+                let row: Option<(i64, String)> = last_comment
+                    .query_row(params![id, kind, author, time], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?;
+                Ok(row.map(|(id, body)| {
+                    let cut = body.len() > COMMENT_BYTES;
+                    let mut body = body;
+                    body.truncate(body.floor_char_boundary(COMMENT_BYTES));
+                    (id, DependencyComment { body, cut })
+                }))
+            };
         let mut round_commits = self.conn.prepare_cached(
             "SELECT substr(sha, 1, 7), subject, count(*) OVER () FROM code_commits
              WHERE round_id = ?1 ORDER BY ord LIMIT ?2",
@@ -97,12 +118,21 @@ impl Service {
         let mut rows = dependencies.query([task_id])?;
         let mut results = Vec::new();
         while let Some(row) = rows.next()? {
-            let mut comment: Option<String> = row.get(2)?;
-            let comment_cut = comment.as_ref().is_some_and(|body| body.len() > COMMENT_BYTES);
-            if let Some(body) = &mut comment {
-                body.truncate(body.floor_char_boundary(COMMENT_BYTES));
-            }
-            let round: Option<i64> = row.get(3)?;
+            let id: i64 = row.get(0)?;
+            let kind: String = row.get(3)?;
+            let author: Option<String> = row.get(4)?;
+            let first_round: Option<i64> = row.get(5)?;
+            let round: Option<i64> = row.get(6)?;
+            let author = author.as_deref();
+            // The summary of the work is the last comment before the first code round.
+            // A card without code gives its last comment.
+            let work_summary = comment(id, &kind, author, first_round.unwrap_or(i64::MAX))?;
+            let last = comment(id, &kind, author, i64::MAX)?;
+            // The last comment is in the result only when it is another comment.
+            let last_comment = match (&work_summary, last) {
+                (Some((summary, _)), Some((id, c))) if summary != &id => Some(c),
+                _ => None,
+            };
             let mut commits = Vec::new();
             let mut commits_more = 0;
             if let Some(round) = round {
@@ -113,10 +143,10 @@ impl Service {
                 }
             }
             results.push(DependencyResult {
-                reference: row.get(0)?,
-                title: row.get(1)?,
-                comment,
-                comment_cut,
+                reference: row.get(1)?,
+                title: row.get(2)?,
+                work_summary: work_summary.map(|(_, c)| c),
+                last_comment,
                 commits,
                 commits_more,
             });
