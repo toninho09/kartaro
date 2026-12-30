@@ -265,9 +265,10 @@ impl KartaroApp {
         let (of, reference) = (form.of, form.reference.clone());
         let found = self.svc.can_request(of).and_then(|start| {
             let setup = (self.svc.setup_for(&form.project)?, self.svc.project_sandbox(&form.project)?);
-            Ok((start, self.svc.check_for_request(of)?, setup))
+            let check_mode = self.svc.project(&form.project)?.check_mode;
+            Ok((start, self.svc.check_for_request(of)?, setup, check_mode))
         });
-        let (start, (check, passed), (setup, sandbox)) = match found {
+        let (start, (check, passed), (setup, sandbox), check_mode) = match found {
             Ok(found) => found,
             Err(e) => return self.error(e.to_string(), cx),
         };
@@ -292,6 +293,7 @@ impl KartaroApp {
             kind: if form.squash { MergeKind::Squash } else { MergeKind::Merge },
             message: new.title.clone(),
             check,
+            check_mode,
             setup,
             sandbox,
             passed,

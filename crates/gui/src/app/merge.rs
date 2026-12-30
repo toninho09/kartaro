@@ -405,6 +405,10 @@ impl KartaroApp {
                 Ok(found) => found,
                 Err(e) => return self.error(e.to_string(), cx),
             };
+        let check_mode = match self.svc.project(&form.project) {
+            Ok(p) => p.check_mode,
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         form.checks = command.is_some();
         form.busy = true;
         self.git_work += 1;
@@ -422,6 +426,7 @@ impl KartaroApp {
             kind: form.kind,
             message: form.message.read(cx).value().to_string(),
             check: command,
+            check_mode,
             setup,
             sandbox,
             passed,

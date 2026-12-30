@@ -418,8 +418,13 @@ fn a_reviewer_that_never_approves_stops_the_card() {
 fn a_check_that_always_fails_has_an_end() {
     let mut b = Bench::new("check", Autonomy::Automatic);
     // The merged code always fails: the target has a commit that the branch does not have.
-    b.s.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: ("exit 3").to_string(), timeout_s: 20 }])
-        .unwrap();
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("exit 3").to_string(), timeout_s: 20 }],
+        kartaro_core::CheckMode::Sequential,
+    )
+    .unwrap();
     let r = b.card("a");
     let mut merges = 0;
     while b.s.stalled_cards().unwrap().is_empty() {
@@ -444,7 +449,13 @@ fn a_merge_that_passes_the_time_limit_runs_the_check_again() {
     // The command is slow only the first time that it runs.
     let ran = b.dir.join("ran");
     let check = format!("test -f '{}' || {{ touch '{}'; sleep 30; }}", ran.display(), ran.display());
-    b.s.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: check, timeout_s: 1 }]).unwrap();
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: check, timeout_s: 1 }],
+        kartaro_core::CheckMode::Sequential,
+    )
+    .unwrap();
     let r = b.card("a");
     approve(&mut b, &r, "f", "x\n");
 }
@@ -452,8 +463,13 @@ fn a_merge_that_passes_the_time_limit_runs_the_check_again() {
 #[test]
 fn a_plan_merge_that_passes_the_time_limit_twice_adds_a_card() {
     let mut b = Bench::new("plan-twice", Autonomy::Automatic);
-    b.s.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: ("sleep 30").to_string(), timeout_s: 1 }])
-        .unwrap();
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("sleep 30").to_string(), timeout_s: 1 }],
+        kartaro_core::CheckMode::Sequential,
+    )
+    .unwrap();
     plan(&mut b);
     approve(&mut b, "api#1", "f1", "x\n");
     commit(&b.repo, "base", "x\n");
@@ -515,8 +531,13 @@ const FIRST_RUN_CHECKOUTS: &str = "3";
 /// Makes `api#1` with the check `check`, approves it and puts it in the merge queue. The target has a
 /// new commit, so the merge runs its own check in the worktree of the card.
 fn queued_card(b: &mut Bench, check: &str) -> (String, PathBuf) {
-    b.s.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: (check).to_string(), timeout_s: 1 }])
-        .unwrap();
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: (check).to_string(), timeout_s: 1 }],
+        kartaro_core::CheckMode::Sequential,
+    )
+    .unwrap();
     let r = b.card("a");
     let folder = b.work(&r, "f", "x\n");
     b.verdict(&r, Verdict::Approve);
@@ -687,8 +708,13 @@ fn a_plan_that_does_not_merge_stops_after_three_cards() {
     let mut b = Bench::new("plan-fix", Autonomy::Automatic);
     // The output is larger than the description of a card can be.
     let check = "i=0; while [ $i -lt 700 ]; do printf '──────────'; i=$((i+1)); done; exit 3";
-    b.s.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: (check).to_string(), timeout_s: 20 }])
-        .unwrap();
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: (check).to_string(), timeout_s: 20 }],
+        kartaro_core::CheckMode::Sequential,
+    )
+    .unwrap();
     let id = plan(&mut b);
     approve(&mut b, "api#1", "f1", "x\n");
     commit(&b.repo, "base", "x\n");
@@ -701,8 +727,13 @@ fn a_plan_that_does_not_merge_stops_after_three_cards() {
     assert!(p.merge_stopped.ends_with("3 cards did not fix it"), "{}", p.merge_stopped);
     assert!(p.merge.is_some());
     // A card of the human starts the count again.
-    b.s.set_check(&Actor::Human, "api", &[kartaro_core::CheckItem { command: ("").to_string(), timeout_s: 20 }])
-        .unwrap();
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("").to_string(), timeout_s: 20 }],
+        kartaro_core::CheckMode::Sequential,
+    )
+    .unwrap();
     b.s.add_plan_card(&Actor::Human, id, "Mine", "").unwrap();
     assert_eq!(progress(&b).merge_stopped, "");
     approve(&mut b, "api#6", "f6", "x\n");

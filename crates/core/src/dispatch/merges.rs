@@ -304,6 +304,7 @@ fn try_merge(
         kind: job.order.kind,
         message: job.order.message.clone(),
         check: job.check.clone(),
+        check_mode: svc.project(&job.project)?.check_mode,
         setup: svc.setup_for(&job.project)?,
         sandbox: svc.project_sandbox(&job.project)?,
         passed: job.passed.clone(),

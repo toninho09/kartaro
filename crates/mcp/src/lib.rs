@@ -639,10 +639,13 @@ impl KartaroMcp {
             let dir = self.cwd.clone();
             // The check runs code of the agent, so it has the sandbox of the project (A-41).
             let data = self.db_path.parent().unwrap_or(Path::new("")).to_path_buf();
-            let sandbox = self.with(|svc| svc.project_sandbox(&svc.task_detail(&args.id)?.task.project))?;
+            let (sandbox, check_mode) = self.with(|svc| {
+                let project = svc.task_detail(&args.id)?.task.project;
+                Ok((svc.project_sandbox(&project)?, svc.project(&project)?.check_mode))
+            })?;
             let outcome = tokio::task::spawn_blocking(move || {
                 let sandbox = sandbox.map(|s| s.policy(&dir, "", &data, None)).transpose().map_err(err)?;
-                let run = check::run_commands(&dir, &commands, sandbox.as_ref(), || false);
+                let run = check::run_commands(&dir, &commands, check_mode, sandbox.as_ref(), || false);
                 run.ok_or_else(|| "error: the check stopped".to_string())
             })
             .await

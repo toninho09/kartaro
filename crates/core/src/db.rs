@@ -922,6 +922,8 @@ SELECT id, 0, check_command, check_timeout_s FROM projects WHERE check_command <
 ALTER TABLE projects DROP COLUMN check_command;
 ALTER TABLE projects DROP COLUMN check_timeout_s;
 "#,
+    // 87: the mode of the check list of a project (P-c165).
+    "ALTER TABLE projects ADD COLUMN check_mode TEXT NOT NULL DEFAULT 'sequential';",
 ];
 
 /// The version of the schema that this program writes.

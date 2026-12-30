@@ -9,7 +9,7 @@ use gpui_component::input::{Input, InputState, Textarea};
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::switch::Switch;
 use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowExt, h_flex, v_flex};
-use kartaro_core::{Actor, CheckItem, Status};
+use kartaro_core::{Actor, CheckItem, CheckMode, Status};
 
 use super::{choice, hint, page, rows, setting_block, setting_row, settings_group};
 use crate::app::KartaroApp;
@@ -36,16 +36,28 @@ struct CheckDraft {
 }
 
 /// The check commands that Settings edits (P-c160).
-#[derive(Default)]
 pub(in crate::app) struct CheckForm {
     rows: Vec<CheckInput>,
+    mode: CheckMode,
+}
+
+impl Default for CheckForm {
+    fn default() -> Self {
+        Self { rows: Vec::new(), mode: CheckMode::Sequential }
+    }
 }
 
 impl CheckForm {
-    /// Replaces the rows with the saved check commands. The inputs show the saved text.
-    pub(super) fn set(&mut self, checks: &[CheckItem], window: &mut Window, cx: &mut App) {
+    /// Replaces the rows and the mode with the saved check list. The inputs show the saved text.
+    pub(super) fn set(&mut self, checks: &[CheckItem], mode: CheckMode, window: &mut Window, cx: &mut App) {
         self.rows =
             checks.iter().map(|item| new_check_input(&item.command, &item.timeout_s.to_string(), window, cx)).collect();
+        self.mode = mode;
+    }
+
+    /// The mode of the check list in the form.
+    fn mode(&self) -> CheckMode {
+        self.mode
     }
 
     /// Adds an empty row with the default time limit.
@@ -75,10 +87,11 @@ impl CheckForm {
             .collect()
     }
 
-    /// `true` when a row is new, removed, moved or has a text that is not saved.
-    pub(super) fn has_changes(&self, saved: &[CheckItem], cx: &App) -> bool {
+    /// `true` when a row is new, removed, moved or has a text that is not saved, or the mode is not saved.
+    pub(super) fn has_changes(&self, saved: &[CheckItem], saved_mode: CheckMode, cx: &App) -> bool {
         let rows = self.texts(cx);
-        rows.len() != saved.len()
+        self.mode != saved_mode
+            || rows.len() != saved.len()
             || rows.iter().zip(saved).any(|(row, item)| {
                 row.command.trim() != item.command.trim() || row.timeout.trim() != item.timeout_s.to_string()
             })
@@ -268,10 +281,35 @@ impl KartaroApp {
                 setting_block(
                     "Check commands",
                     Some(
-                        "The commands run in this order for an agent move to Review and before a merge. The first failure stops the check. No commands = no check. The number is the time limit of each command in seconds.",
+                        "The commands run for an agent move to Review and before a merge. In sequential, they run in this order and the first failure stops the check. No commands = no check. The number is the time limit of each command in seconds.",
                     ),
                     v_flex()
                         .gap_1p5()
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .items_center()
+                                .child(div().text_xs().text_color(muted).child("Mode"))
+                                .child(
+                                    choice(("check-mode", 0u32), "Sequential", self.check_form.mode() == CheckMode::Sequential)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.check_form.mode = CheckMode::Sequential;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    choice(("check-mode", 1u32), "Parallel", self.check_form.mode() == CheckMode::Parallel)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.check_form.mode = CheckMode::Parallel;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div().text_xs().text_color(muted).child(
+                                "In parallel, all commands start together in the same folder, so they must not write the same files.",
+                            ),
+                        )
                         .children(self.check_form.rows.iter().enumerate().map(|(i, row)| {
                             let last = self.check_form.rows.len().saturating_sub(1);
                             let up = Button::new(("check-up", i))
@@ -523,8 +561,8 @@ impl KartaroApp {
 
     /// Loads the check commands of the open project into the fields of Settings.
     pub(in crate::app) fn refresh_check_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let checks = self.edited_project().map(|p| p.checks.clone()).unwrap_or_default();
-        self.check_form.set(&checks, window, cx);
+        let (checks, mode) = self.edited_project().map(|p| (p.checks.clone(), p.check_mode)).unwrap_or_default();
+        self.check_form.set(&checks, mode, window, cx);
     }
 
     fn add_check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -549,9 +587,12 @@ impl KartaroApp {
             Ok(commands) => commands,
             Err(text) => return self.error(text, cx),
         };
-        if self.write(cx, |svc| svc.set_check(&Actor::Human, key, &commands)) {
-            let saved = self.svc.project(key).map(|p| p.checks).unwrap_or_default();
-            self.check_form.set(&saved, window, cx);
+        let mode = self.check_form.mode();
+        if self.write(cx, |svc| svc.set_check(&Actor::Human, key, &commands, mode)) {
+            let p = self.svc.project(key).ok();
+            let saved = p.as_ref().map(|p| p.checks.clone()).unwrap_or_default();
+            let saved_mode = p.map(|p| p.check_mode).unwrap_or_default();
+            self.check_form.set(&saved, saved_mode, window, cx);
             self.notice("Saved the check commands", cx);
         }
     }
@@ -621,7 +662,7 @@ mod tests {
         let cx = cx.add_empty_window();
         let mut form = CheckForm::default();
         cx.update(|window, cx| {
-            form.set(&[check("make fmt", 120)], window, cx);
+            form.set(&[check("make fmt", 120)], CheckMode::Sequential, window, cx);
             assert_eq!(form.rows.len(), 1);
             assert_eq!(texts(&form, cx), [("make fmt".into(), "120".into())]);
 
@@ -654,12 +695,13 @@ mod tests {
         let mut svc = Service::open_in_memory().unwrap();
         svc.create_project("api", "API").unwrap();
         let items = cx.update(|_, cx| form.items(cx)).unwrap();
-        svc.set_check(&Actor::Human, "api", &items).unwrap();
+        svc.set_check(&Actor::Human, "api", &items, CheckMode::Sequential).unwrap();
         let saved = svc.project("api").unwrap().checks;
+        let saved_mode = svc.project("api").unwrap().check_mode;
         cx.update(|window, cx| {
-            form.set(&saved, window, cx);
+            form.set(&saved, saved_mode, window, cx);
             assert_eq!(form.items(cx), Ok(items));
-            assert!(!form.has_changes(&saved, cx));
+            assert!(!form.has_changes(&saved, saved_mode, cx));
         });
     }
 
@@ -669,21 +711,22 @@ mod tests {
         let cx = cx.add_empty_window();
         let mut svc = Service::open_in_memory().unwrap();
         svc.create_project("api", "API").unwrap();
-        svc.set_check(&Actor::Human, "api", &[check("make check", 300)]).unwrap();
+        svc.set_check(&Actor::Human, "api", &[check("make check", 300)], CheckMode::Sequential).unwrap();
         let mut form = CheckForm::default();
+        let saved_mode = svc.project("api").unwrap().check_mode;
         let saved = svc.project("api").unwrap().checks;
         cx.update(|window, cx| {
-            form.set(&saved, window, cx);
+            form.set(&saved, saved_mode, window, cx);
             form.remove(0);
             assert_eq!(form.items(cx), Ok(vec![]));
         });
         let items = cx.update(|_, cx| form.items(cx)).unwrap();
-        svc.set_check(&Actor::Human, "api", &items).unwrap();
+        svc.set_check(&Actor::Human, "api", &items, CheckMode::Sequential).unwrap();
         let saved = svc.project("api").unwrap().checks;
         cx.update(|window, cx| {
-            form.set(&saved, window, cx);
+            form.set(&saved, saved_mode, window, cx);
             assert!(form.rows.is_empty());
-            assert!(!form.has_changes(&saved, cx));
+            assert!(!form.has_changes(&saved, saved_mode, cx));
         });
     }
 
@@ -694,11 +737,11 @@ mod tests {
         let mut svc = Service::open_in_memory().unwrap();
         svc.create_project("api", "API").unwrap();
         let before = [check("make check", 300)];
-        svc.set_check(&Actor::Human, "api", &before).unwrap();
+        svc.set_check(&Actor::Human, "api", &before, CheckMode::Sequential).unwrap();
         let mut form = CheckForm::default();
         let before = svc.project("api").unwrap().checks;
         cx.update(|window, cx| {
-            form.set(&before, window, cx);
+            form.set(&before, CheckMode::Sequential, window, cx);
             for bad in ["0", "3601", "x", ""] {
                 form.rows[0].timeout.update(cx, |input, cx| input.set_value(bad, window, cx));
                 assert_eq!(form.items(cx), Err(CHECK_TIMEOUT_ERROR));
@@ -715,25 +758,52 @@ mod tests {
         let saved = [check("make fmt", 300), check("make test", 600)];
         let mut form = CheckForm::default();
         cx.update(|window, cx| {
-            form.set(&saved, window, cx);
-            assert!(!form.has_changes(&saved, cx));
+            form.set(&saved, CheckMode::Sequential, window, cx);
+            assert!(!form.has_changes(&saved, CheckMode::Sequential, cx));
 
             form.rows[0].command.update(cx, |input, cx| input.set_value("make fmt-check", window, cx));
-            assert!(form.has_changes(&saved, cx));
-            form.set(&saved, window, cx);
+            assert!(form.has_changes(&saved, CheckMode::Sequential, cx));
+            form.set(&saved, CheckMode::Sequential, window, cx);
 
             form.move_row(1, -1);
-            assert!(form.has_changes(&saved, cx));
-            form.set(&saved, window, cx);
+            assert!(form.has_changes(&saved, CheckMode::Sequential, cx));
+            form.set(&saved, CheckMode::Sequential, window, cx);
 
             form.add(window, cx);
-            assert!(form.has_changes(&saved, cx));
-            form.set(&saved, window, cx);
+            assert!(form.has_changes(&saved, CheckMode::Sequential, cx));
+            form.set(&saved, CheckMode::Sequential, window, cx);
 
             form.remove(0);
-            assert!(form.has_changes(&saved, cx));
-            form.set(&saved, window, cx);
-            assert!(!form.has_changes(&saved, cx));
+            assert!(form.has_changes(&saved, CheckMode::Sequential, cx));
+            form.set(&saved, CheckMode::Sequential, window, cx);
+            assert!(!form.has_changes(&saved, CheckMode::Sequential, cx));
+
+            form.mode = CheckMode::Parallel;
+            assert!(form.has_changes(&saved, CheckMode::Sequential, cx));
+            assert!(!form.has_changes(&saved, CheckMode::Parallel, cx));
+        });
+    }
+
+    #[gpui::test]
+    fn the_check_mode_is_saved(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let cx = cx.add_empty_window();
+        let mut svc = Service::open_in_memory().unwrap();
+        svc.create_project("api", "API").unwrap();
+        let mut form = CheckForm::default();
+        cx.update(|window, cx| {
+            form.set(&[], CheckMode::Sequential, window, cx);
+            form.mode = CheckMode::Parallel;
+            assert_eq!(form.mode(), CheckMode::Parallel);
+        });
+        let mode = cx.update(|_, _| form.mode());
+        svc.set_check(&Actor::Human, "api", &[], mode).unwrap();
+        let p = svc.project("api").unwrap();
+        assert_eq!(p.check_mode, CheckMode::Parallel);
+        cx.update(|window, cx| {
+            form.set(&p.checks, p.check_mode, window, cx);
+            assert_eq!(form.mode(), CheckMode::Parallel);
+            assert!(!form.has_changes(&p.checks, p.check_mode, cx));
         });
     }
 
@@ -744,11 +814,12 @@ mod tests {
         let mut form = CheckForm::default();
         let web = [check("npm test", 300), check("npm run lint", 60)];
         cx.update(|window, cx| {
-            form.set(&[check("make check", 120)], window, cx);
+            form.set(&[check("make check", 120)], CheckMode::Sequential, window, cx);
             assert_eq!(texts(&form, cx), [("make check".into(), "120".into())]);
-            form.set(&web, window, cx);
+            form.set(&web, CheckMode::Parallel, window, cx);
             assert_eq!(texts(&form, cx), [("npm test".into(), "300".into()), ("npm run lint".into(), "60".into())]);
-            assert!(!form.has_changes(&web, cx));
+            assert_eq!(form.mode(), CheckMode::Parallel);
+            assert!(!form.has_changes(&web, CheckMode::Parallel, cx));
         });
     }
 }

@@ -5,6 +5,7 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
@@ -89,6 +90,8 @@ pub enum CommandState {
     Signal,
     /// The check stopped before this command.
     NotRun,
+    /// A parallel check stopped this command after another command did not pass.
+    Stopped,
 }
 
 /// The result of one command of a check list.
@@ -194,6 +197,7 @@ fn command_line(result: &CommandResult) -> String {
         CommandState::TimedOut => format!("✗ {command}: timed out after {} s", result.secs),
         CommandState::CouldNotStart | CommandState::Signal => format!("✗ {command}: cannot run"),
         CommandState::NotRun => format!("– {command}: not run"),
+        CommandState::Stopped => format!("– {command}: stopped ({} s)", result.secs),
     }
 }
 
@@ -242,9 +246,25 @@ pub fn run_with(
     run_one(dir, command, env, sandbox, timeout, stop, "check")
 }
 
-/// Runs the check list in order in one folder. It stops at the first command that does not pass and
-/// marks the next commands `NotRun`. `None` when `stop` gives `true` between or during commands.
+/// Runs the check list in one folder with its mode: sequential or parallel.
+/// Sequential stops at the first command that does not pass and marks the next commands `NotRun`.
+/// Parallel starts all commands together. The first command that does not pass decides the result,
+/// and the other running commands are `Stopped`. `None` when `stop` gives `true` between or during
+/// commands.
 pub fn run_commands(
+    dir: &Path,
+    commands: &[crate::CheckItem],
+    mode: crate::CheckMode,
+    sandbox: Option<&Policy>,
+    stop: impl Fn() -> bool,
+) -> Option<CheckOutcome> {
+    match mode {
+        crate::CheckMode::Sequential => run_sequential(dir, commands, sandbox, stop),
+        crate::CheckMode::Parallel => run_parallel(dir, commands, sandbox, stop),
+    }
+}
+
+fn run_sequential(
     dir: &Path,
     commands: &[crate::CheckItem],
     sandbox: Option<&Policy>,
@@ -280,6 +300,103 @@ pub fn run_commands(
             commands: results,
             ..Default::default()
         },
+    })
+}
+
+enum ParallelResult {
+    Done(CheckOutcome),
+    Stopped { command: String, secs: u32 },
+    HumanStopped,
+}
+
+fn run_parallel(
+    dir: &Path,
+    commands: &[crate::CheckItem],
+    sandbox: Option<&Policy>,
+    stop: impl Fn() -> bool,
+) -> Option<CheckOutcome> {
+    if stop() {
+        return None;
+    }
+    let started = Instant::now();
+    let human_stop = AtomicBool::new(false);
+    let failure_stop = AtomicBool::new(false);
+    let (tx, rx) = mpsc::channel::<(usize, ParallelResult)>();
+    let mut results: Vec<Option<CommandResult>> = (0..commands.len()).map(|_| None).collect();
+    let mut chosen_failure: Option<CheckOutcome> = None;
+    let mut human_stopped = false;
+    std::thread::scope(|scope| {
+        for (i, item) in commands.iter().enumerate() {
+            let tx = tx.clone();
+            let human_stop = &human_stop;
+            let failure_stop = &failure_stop;
+            scope.spawn(move || {
+                let command_start = Instant::now();
+                let timeout = Duration::from_secs(item.timeout_s.max(1) as u64);
+                let stop = || human_stop.load(Ordering::Relaxed) || failure_stop.load(Ordering::Relaxed);
+                let result = match run_one(dir, &item.command, &[], sandbox, timeout, stop, "check") {
+                    Some(out) => ParallelResult::Done(out),
+                    None if human_stop.load(Ordering::Relaxed) => ParallelResult::HumanStopped,
+                    None => ParallelResult::Stopped {
+                        command: item.command.clone(),
+                        secs: command_start.elapsed().as_secs() as u32,
+                    },
+                };
+                let _ = tx.send((i, result));
+            });
+        }
+        drop(tx);
+        let mut remaining = commands.len();
+        while remaining > 0 {
+            if !human_stopped && stop() {
+                human_stopped = true;
+                human_stop.store(true, Ordering::Relaxed);
+            }
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok((i, result)) => {
+                    remaining -= 1;
+                    match result {
+                        ParallelResult::Done(out) => {
+                            let command = out.commands.first().cloned().unwrap_or(CommandResult {
+                                command: commands[i].command.clone(),
+                                state: CommandState::CouldNotStart,
+                                secs: out.secs,
+                            });
+                            results[i] = Some(command);
+                            if !out.passed && chosen_failure.is_none() && !human_stopped {
+                                chosen_failure = Some(out);
+                                failure_stop.store(true, Ordering::Relaxed);
+                            }
+                        }
+                        ParallelResult::Stopped { command, secs } => {
+                            results[i] = Some(CommandResult { command, state: CommandState::Stopped, secs });
+                        }
+                        ParallelResult::HumanStopped => {}
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    });
+    if human_stopped {
+        return None;
+    }
+    let secs = started.elapsed().as_secs() as u32;
+    let commands = commands
+        .iter()
+        .enumerate()
+        .map(|(i, item)| {
+            results[i].clone().unwrap_or(CommandResult {
+                command: item.command.clone(),
+                state: CommandState::NotRun,
+                secs: 0,
+            })
+        })
+        .collect();
+    Some(match chosen_failure {
+        Some(out) => CheckOutcome { secs, commands, ..out },
+        None => CheckOutcome { name: "check", passed: true, exit: Some(0), secs, commands, ..Default::default() },
     })
 }
 
@@ -384,8 +501,6 @@ fn tail(text: &str, n: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     use super::*;
 
     fn dir() -> std::path::PathBuf {
@@ -476,7 +591,7 @@ mod tests {
             item("echo two >> order; echo bad; exit 2", 10),
             item(&format!("touch '{}'", marker.display()), 10),
         ];
-        let out = run_commands(&dir, &commands, None, || false).unwrap();
+        let out = run_commands(&dir, &commands, crate::CheckMode::Sequential, None, || false).unwrap();
         assert!(!out.passed);
         assert_eq!(out.exit, Some(2));
         assert_eq!(out.tail, "bad");
@@ -492,7 +607,7 @@ mod tests {
         assert!(!marker.exists());
 
         let commands = [item("true", 10), item("echo ok >> order", 10)];
-        let out = run_commands(&dir, &commands, None, || false).unwrap();
+        let out = run_commands(&dir, &commands, crate::CheckMode::Sequential, None, || false).unwrap();
         assert!(out.passed);
         assert_eq!(out.exit, Some(0));
         assert_eq!(out.commands.iter().map(|c| c.state).collect::<Vec<_>>(), [CommandState::Passed; 2]);
@@ -505,7 +620,7 @@ mod tests {
         let dir = list_dir("list-timeout");
         let commands = [item("true", 10), item("sleep 30", 1), item("true", 10)];
         let start = Instant::now();
-        let out = run_commands(&dir, &commands, None, || false).unwrap();
+        let out = run_commands(&dir, &commands, crate::CheckMode::Sequential, None, || false).unwrap();
         assert!(!out.passed && out.timed_out);
         assert!(start.elapsed() < Duration::from_secs(5));
         assert_eq!(
@@ -522,7 +637,7 @@ mod tests {
         let marker = dir.join("ran");
         let stop = || marker.exists();
         let commands = [item(&format!("touch '{}'", marker.display()), 10), item("echo no > second", 10)];
-        assert_eq!(run_commands(&dir, &commands, None, stop), None);
+        assert_eq!(run_commands(&dir, &commands, crate::CheckMode::Sequential, None, stop), None);
         assert!(!dir.join("second").exists());
 
         let running = std::sync::atomic::AtomicBool::new(false);
@@ -533,7 +648,10 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(200));
                 running.store(true, Ordering::Relaxed);
             });
-            assert_eq!(run_commands(&dir, &commands, None, || running.load(Ordering::Relaxed)), None);
+            assert_eq!(
+                run_commands(&dir, &commands, crate::CheckMode::Sequential, None, || running.load(Ordering::Relaxed)),
+                None
+            );
         });
         assert!(start.elapsed() < Duration::from_secs(5));
         let _ = std::fs::remove_dir_all(&dir);
@@ -585,6 +703,130 @@ mod tests {
             "check failed\n✓ make fmt-check: passed (3 s)\n✗ make test: failed (exit 2, 41 s)\n\
              – make deny: not run\nboom\nerr"
         );
+    }
+
+    #[test]
+    fn the_text_of_a_stopped_command() {
+        let out = outcome(
+            false,
+            "boom",
+            vec![
+                result("make fmt-check", CommandState::Passed, 3),
+                result("make test", CommandState::Failed(2), 41),
+                result("make deny", CommandState::Stopped, 12),
+            ],
+        );
+        assert_eq!(
+            log_text(&out, crate::MAX_TEXT_BYTES),
+            "check failed\n✓ make fmt-check: passed (3 s)\n✗ make test: failed (exit 2, 41 s)\n\
+             – make deny: stopped (12 s)\nboom"
+        );
+    }
+
+    #[test]
+    fn two_commands_that_wait_for_each_other_pass_only_in_parallel() {
+        let dir = list_dir("parallel-pair");
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        let commands = [
+            item(&format!("touch '{}'; while [ ! -f '{}' ]; do sleep 0.05; done", a.display(), b.display()), 10),
+            item(&format!("touch '{}'; while [ ! -f '{}' ]; do sleep 0.05; done", b.display(), a.display()), 10),
+        ];
+        let out = run_commands(&dir, &commands, crate::CheckMode::Parallel, None, || false).unwrap();
+        assert!(out.passed, "{out:?}");
+        assert_eq!(out.commands.iter().map(|c| c.state).collect::<Vec<_>>(), [CommandState::Passed; 2]);
+
+        let _ = std::fs::remove_file(&a);
+        let _ = std::fs::remove_file(&b);
+        let short = [item(&commands[0].command, 1), item(&commands[1].command, 1)];
+        let out = run_commands(&dir, &short, crate::CheckMode::Sequential, None, || false).unwrap();
+        assert!(out.timed_out && !out.passed, "{out:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_first_failure_stops_the_other_commands_and_keeps_the_order() {
+        let dir = list_dir("parallel-fail");
+        let pid_file = dir.join("pid");
+        let passed = dir.join("passed");
+        let long = format!("echo $$ > '{}'; sleep 30", pid_file.display());
+        let fail = format!(
+            "while [ ! -f '{}' ] || [ ! -f '{}' ]; do sleep 0.02; done; sleep 0.1; echo bad; exit 2",
+            pid_file.display(),
+            passed.display()
+        );
+        let pass = format!("touch '{}'", passed.display());
+        let commands = [item(&long, 60), item(&fail, 60), item(&pass, 60)];
+        let start = Instant::now();
+        let out = run_commands(&dir, &commands, crate::CheckMode::Parallel, None, || false).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+        assert!(!out.passed);
+        assert_eq!((out.exit, out.tail.as_str()), (Some(2), "bad"));
+        assert_eq!(
+            out.commands.iter().map(|c| (c.command.as_str(), c.state)).collect::<Vec<_>>(),
+            [
+                (long.as_str(), CommandState::Stopped),
+                (fail.as_str(), CommandState::Failed(2)),
+                (pass.as_str(), CommandState::Passed),
+            ]
+        );
+        let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        let end = Instant::now() + std::time::Duration::from_secs(2);
+        while platform::process_running(pid) && Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!platform::process_running(pid), "the stopped command still runs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_time_limit_stops_the_other_commands() {
+        let dir = list_dir("parallel-timeout");
+        let started = dir.join("started");
+        let long = format!("touch '{}'; sleep 30", started.display());
+        let slow = format!("while [ ! -f '{}' ]; do sleep 0.02; done; sleep 30", started.display());
+        let commands = [item(&long, 60), item(&slow, 1)];
+        let start = Instant::now();
+        let out = run_commands(&dir, &commands, crate::CheckMode::Parallel, None, || false).unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
+        assert!(!out.passed && out.timed_out, "{out:?}");
+        assert_eq!(
+            out.commands.iter().map(|c| c.state).collect::<Vec<_>>(),
+            [CommandState::Stopped, CommandState::TimedOut]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stop_in_parallel_gives_none() {
+        let dir = list_dir("parallel-stop");
+        let running = AtomicBool::new(false);
+        let commands = [item("sleep 30", 20), item("sleep 30", 20)];
+        let start = Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                running.store(true, Ordering::Relaxed);
+            });
+            assert_eq!(
+                run_commands(&dir, &commands, crate::CheckMode::Parallel, None, || running.load(Ordering::Relaxed)),
+                None
+            );
+        });
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_results_of_a_passing_parallel_run_keep_the_order() {
+        let dir = list_dir("parallel-order");
+        let commands = [item("sleep 0.3", 10), item("true", 10)];
+        let out = run_commands(&dir, &commands, crate::CheckMode::Parallel, None, || false).unwrap();
+        assert!(out.passed);
+        assert_eq!(
+            out.commands.iter().map(|c| (c.command.as_str(), c.state)).collect::<Vec<_>>(),
+            [("sleep 0.3", CommandState::Passed), ("true", CommandState::Passed)]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

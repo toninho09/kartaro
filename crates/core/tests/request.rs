@@ -503,6 +503,7 @@ fn the_check_runs_before_the_push() {
             &Actor::Human,
             "api",
             &[kartaro_core::CheckItem { command: (command).to_string(), timeout_s: 20 }],
+            kartaro_core::CheckMode::Sequential,
         )
         .unwrap();
         let (check, _) = b.s.check_for_request(b.card()).unwrap();
@@ -515,6 +516,7 @@ fn the_check_runs_before_the_push() {
             kind: merge::MergeKind::Merge,
             message: "m".into(),
             check,
+            check_mode: kartaro_core::CheckMode::Sequential,
             setup: None,
             sandbox: None,
             passed: None,

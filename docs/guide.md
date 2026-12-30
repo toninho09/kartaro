@@ -254,6 +254,8 @@ With "Agents can finish" on, an agent can also move a card to `Done` or `Archive
 
 Set a check list to stop code that fails your checks: `kartaro project check <key> "make fmt" "make test"`, or Settings → Project → "Check commands". At an agent move to `Review`, `kartaro mcp` runs the commands in order in the folder of the agent, and each command has its own time limit. When one fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When all pass, the card shows a check icon next to `+a −r`. The same commands also run on the merged code when you approve a card with a branch. If one fails, the target branch does not change.
 
+Select "Parallel" mode to start all check commands together in the same folder. Commands that use the same lock wait for each other, for example two `cargo` commands with one target folder, so parallel mode gives little gain for them. The first command that fails stops the other commands.
+
 ### Start the agents from the board
 
 A workflow starts an agent when a card moves. You write the cards and approve the result, or let the reviewer approve it.
@@ -306,7 +308,7 @@ To do work at set times, open the tab "Schedules" of a project and click "New sc
 |---|---|---|
 | Agents can finish (default off) | Settings → Project, the palette, or `kartaro project agents-can-finish <key> on\|off` | Agents can move a card to `Done` or `Archived`. Off, the agent gets `agents cannot finish tasks in project '<key>'; use status review`. |
 | Pause the agents | The pause button of the header, or the palette | `next_task` gives `project '<key>' is paused by the human; no task`. The changes, the questions and the comments on a card continue. |
-| Check commands | Settings → Project, or `kartaro project check <key> "<command>"` | An agent move to `Review` must pass the commands. |
+| Check commands | Settings → Project, or `kartaro project check <key> "<command>" [--mode sequential\|parallel]` | An agent move to `Review` must pass the commands. |
 | Setup command | Settings → Project, or `kartaro project setup <key> "<command>"` | Prepares each new worktree before the agent starts, for example `cp "$KARTARO_REPO/.env" . && npm ci`. |
 | WIP limit for `Doing` | Settings → Project | At the limit, the header of `Doing` turns amber and `next_task` gives `project '<key>' is at its WIP limit (<doing>/<limit>)`. |
 | Release a task | "Release" next to the owner, or the palette | The card goes to `Todo` and the owner clears. |
