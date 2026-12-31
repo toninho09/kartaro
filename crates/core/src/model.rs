@@ -13,6 +13,7 @@ use crate::workflow::{AgentChoice, CardReviewers};
 mod activity;
 mod code;
 mod question;
+mod reading;
 mod time;
 
 pub use activity::{ActivityItem, Event, TaskChange, WorkLogEntry};
@@ -25,6 +26,8 @@ pub use question::{
     Answer, MAX_HEADER_CHARS, MAX_OPTIONS, MAX_QUESTIONS, Question, QuestionOption, answer_of, answer_text,
     check_answers, check_questions, open_question, question_of,
 };
+pub use reading::{CardRead, CardView, preview};
+pub(crate) use reading::{clip, short_line};
 pub use time::{age, civil_time, now, parse_date};
 
 /// The fixed columns of a board, in display order.

@@ -229,7 +229,7 @@ fn the_reserve_agent_continues_a_run_at_its_limit() {
     assert_eq!((next.folder.as_deref(), next.branch.as_deref()), (dir.to_str(), Some("kartaro/api-1")));
     assert!(!next.can_continue, "the conversation of claude is lost");
     // The prompt tells the new agent to look at the work that is done.
-    let prompt = run_prompt(&svc, &config, &next, &c, false).unwrap();
+    let prompt = run_prompt(&svc, &config, &next, &c, None, false).unwrap();
     assert!(prompt.contains(config.prompt(PromptKind::Resume)), "{prompt}");
     let detail = svc.task_detail("api#1").unwrap();
     assert_eq!(detail.task.owner, None);
@@ -362,7 +362,7 @@ fn custom_review_and_changes_prompts_get_the_instruction_of_kartaro_once() {
     let c = queue(&svc, "api", &config).unwrap().remove(0);
     assert_eq!(c.rule, crate::RuleKind::Review);
     let run = svc.claim_run(&c, &config).unwrap().unwrap();
-    let prompt = run_prompt(&svc, &config, &run, &c, false).unwrap();
+    let prompt = run_prompt(&svc, &config, &run, &c, None, false).unwrap();
     let instruction = custom_instruction(PromptKind::Review).unwrap();
     assert!(prompt.starts_with("My own check of api#1\n\nInstructions of the project:\nKeep it short."), "{prompt}");
     assert_eq!(prompt.matches(instruction).count(), 1, "{prompt}");
@@ -373,11 +373,11 @@ fn custom_review_and_changes_prompts_get_the_instruction_of_kartaro_once() {
     let mut changes_run = run;
     changes_run.rule = crate::RuleKind::Changes;
     changes_run.prompt = "Handle {ref}".into();
-    let prompt = run_prompt(&svc, &config, &changes_run, &c, false).unwrap();
+    let prompt = run_prompt(&svc, &config, &changes_run, &c, None, false).unwrap();
     assert!(prompt.starts_with("Handle api#1"), "{prompt}");
     assert_eq!(prompt.matches(changes).count(), 1, "{prompt}");
     changes_run.prompt = format!("Handle {{ref}}\n\n{changes}");
-    let prompt = run_prompt(&svc, &config, &changes_run, &c, false).unwrap();
+    let prompt = run_prompt(&svc, &config, &changes_run, &c, None, false).unwrap();
     assert_eq!(prompt.matches(changes).count(), 1, "{prompt}");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -391,7 +391,7 @@ fn the_prompt_of_a_plan_card_names_the_id_argument() {
     svc.approve_plan(&Actor::Human, plan, "", &items, crate::Status::Todo, false).unwrap();
     let c = queue(&svc, "api", &config).unwrap().remove(0);
     let run = svc.claim_run(&c, &config).unwrap().unwrap();
-    let prompt = run_prompt(&svc, &config, &run, &c, false).unwrap();
+    let prompt = run_prompt(&svc, &config, &run, &c, None, false).unwrap();
     assert!(prompt.contains(&format!("propose_plan_change with id {} ", run.reference)), "{prompt}");
     let _ = std::fs::remove_dir_all(&dir);
 }

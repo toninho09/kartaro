@@ -429,10 +429,10 @@ impl Dispatcher {
         let program = (self.exe.to_string_lossy().to_string(), vec!["run-exec".to_string(), run.id.to_string()]);
         // The answer of the human or "Continue": the agent keeps its conversation when it has one.
         let resume = candidate.resume.is_some() && run.can_continue;
-        let prompt = run_prompt(svc, config, run, candidate, resume)?;
         // The conversation of the author, when it is in the same folder.
         let kept = candidate.from.as_ref();
         let kept = kept.filter(|s| !s.running && s.folder == folder && s.continues_in(run.mode));
+        let prompt = run_prompt(svc, config, run, candidate, kept, resume)?;
         if run.mode == RunMode::Acp {
             acp::prepare(svc, &self.home, &self.exe, config, owner, &run.choice, &folder, &prompt, kept, resume)?;
             self.spawn(&program.1).map_err(io)?;
@@ -679,7 +679,15 @@ pub fn missing_code(svc: &Service, reference: &str) -> Result<Option<String>, Er
 }
 
 /// The text that the agent of a run gets.
-fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, resume: bool) -> Result<String, Error> {
+/// `kept` is the conversation that the run continues.
+fn run_prompt(
+    svc: &Service,
+    config: &Config,
+    run: &Run,
+    candidate: &Candidate,
+    kept: Option<&AgentSession>,
+    resume: bool,
+) -> Result<String, Error> {
     let instructions = svc.project(&run.project)?.instructions;
     let own = if run.prompt.is_empty() { config.prompt(run.rule.prompt_kind()) } else { &run.prompt };
     let text = if resume { config.prompt(PromptKind::Continue) } else { own };
@@ -705,6 +713,15 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
         prompt += "\n\n";
         prompt += &text;
     }
+    // The author read the card at the start of its last run. The comments from that time on can be new.
+    if run.rule == crate::RuleKind::Changes
+        && let Some(s) = kept
+        && read_card(svc, s, run.task_id)?
+    {
+        let since = svc.last_comment_before(run.task_id, s.started_at)?;
+        prompt += "\n\n";
+        prompt += &crate::prompts::READ_SINCE.replace("{ref}", &run.reference).replace("{since}", &since.to_string());
+    }
     // A prompt with no `{moves}` must still have the number: reviewers can work at the same time.
     if moves.is_empty() && run.rule == crate::RuleKind::Review && svc.parallel_review(run.task_id)? {
         prompt += "\n\n";
@@ -729,6 +746,15 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
         );
     }
     Ok(prompt)
+}
+
+/// `true` when the last work of the conversation was on this card. The conversation of a plan can be on another card.
+fn read_card(svc: &Service, s: &AgentSession, task_id: i64) -> Result<bool, Error> {
+    Ok(match s.owner {
+        SessionOwner::Run(id) => svc.run(id)?.task_id == task_id,
+        SessionOwner::Task(id) => id == task_id,
+        _ => false,
+    })
 }
 
 /// Starts `kartaro` with no terminal.

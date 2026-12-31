@@ -2,9 +2,9 @@
 //! Doc: docs/mcp/replies.md
 
 use kartaro_core::{
-    Answer, ChangesSince, CodeRound, Comment, CommentKind, DependencyResult, Draft, MAX_CHANGES_BYTES, Member,
-    MemberNote, Note, Plan, PlanContext, ReviewHistory, Status, TalkAnswer, Task, TaskDetail, Workflow, age,
-    lease_expired, memory_text, now, size_text,
+    Answer, CardView, ChangesSince, CodeRound, Comment, CommentKind, DependencyResult, Draft, MAX_CHANGES_BYTES,
+    Member, MemberNote, Note, Plan, PlanContext, ReviewHistory, Status, TalkAnswer, Task, TaskDetail, Workflow, age,
+    lease_expired, memory_text, now, preview, size_text,
 };
 use kartaro_core::{DraftReview, PlanQuestion, answer_text};
 use std::fmt::Write;
@@ -223,8 +223,8 @@ pub fn no_signal(d: &TaskDetail, now: i64) -> Option<(&str, i64)> {
 /// What an agent must know about a pull request.
 pub const REQUEST: &str = "The human pushes: do not push.";
 
-pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String {
-    let now = now();
+pub fn task_detail(view: &CardView, dependencies: &[DependencyResult]) -> String {
+    let (d, now) = (&view.detail, now());
     let mut s = task_line(&d.task);
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
     let _ = write!(s, "\nin {} for {}", d.task.status, age(d.task.status_at, now));
@@ -325,9 +325,10 @@ pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String 
             let _ = write!(s, "\n- [{mark}] {}", step.text);
         }
     }
-    if !d.comment_list.is_empty() {
+    let mut comments = view.comments().peekable();
+    if comments.peek().is_some() {
         s.push_str("\n\ncomments:");
-        for c in &d.comment_list {
+        for (c, cut) in comments {
             let kind = match c.kind {
                 CommentKind::Note => "",
                 CommentKind::Question => " QUESTION",
@@ -343,10 +344,18 @@ pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String 
                 };
                 let severity = c.severity.map(|s| format!(", {}", s.as_str())).unwrap_or_default();
                 let _ = write!(s, " on {}:{} (round {}{severity}, {state}):", at.path, at.lines(), at.round);
+                if cut {
+                    let _ = write!(s, " {} (cut)", preview(&c.body));
+                    continue;
+                }
                 for line in at.code.lines() {
                     let _ = write!(s, "\n  > {}", line.trim_end());
                 }
                 let _ = write!(s, "\n  {}", c.body.trim().replace('\n', "\n  "));
+                continue;
+            }
+            if cut {
+                let _ = write!(s, ": {} (cut)", preview(&c.body));
                 continue;
             }
             // The lines of the comment: the value of each question for an answer, the questions
@@ -383,8 +392,14 @@ pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String 
             }
         }
     }
-    if !d.logs.is_empty() {
+    if let Some(message) = &view.message {
+        let _ = write!(s, "\n\n{message}");
+    }
+    if !d.logs.is_empty() || view.old_logs > 0 {
         s.push_str("\n\nLog:");
+        if view.old_logs > 0 {
+            let _ = write!(s, "\n… {} older lines", view.old_logs);
+        }
         for entry in &d.logs {
             let body = entry.body.trim().replace('\n', "\n  ");
             let _ = write!(s, "\n- {} {} {body}", entry.author, hhmm(entry.created_at));

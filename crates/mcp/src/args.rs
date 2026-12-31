@@ -140,6 +140,10 @@ pub struct DetailArgs {
     pub id: String,
     /// Your run number.
     pub run: Option<i64>,
+    /// Only what is new after this comment ID.
+    pub since: Option<i64>,
+    /// Only these comments, complete.
+    pub comments: Option<Vec<i64>>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

@@ -2942,11 +2942,26 @@ fn the_changes_go_to_the_conversation_of_the_author() {
     assert_eq!(c.blocked.as_deref(), Some("waits for the terminal of claude to close"));
     assert_eq!(c.open_conversation().unwrap().id, talk.id);
 
+    // The prompt of a new conversation has no `since`.
+    assert!(!k.script(&first).contains("since"), "{}", k.script(&first));
+    // One comment came before the first run read the card. The other one came during the run.
+    let task_id = first.task_id;
+    for (body, at) in [("before", talk.started_at - 1), ("during", talk.started_at)] {
+        let up = TaskUpdate { comment: Some(body.into()), ..Default::default() };
+        k.s.update_task(&Actor::Human, "api#1", up).unwrap();
+        let db = rusqlite::Connection::open(k.dir.join("kartaro.db")).unwrap();
+        db.execute("UPDATE comments SET created_at = ?1 WHERE task_id = ?2 AND body = ?3", (at, task_id, body))
+            .unwrap();
+    }
+    let comments = k.s.task_detail("api#1").unwrap().comment_list;
+    let before = comments.iter().find(|c| c.body == "before").unwrap().id;
+
     k.finish(&talk, 100);
     let second = k.tick().unwrap();
     assert_eq!((second.rule, second.choice.agent.as_str()), (RuleKind::Changes, "claude"));
     assert_ne!(second.id, first.id);
     let script = k.script(&second);
+    assert!(script.contains(&format!(r#"get_task {{"id": "api#1", "since": {before}}}"#)), "{script}");
     assert!(script.contains(&format!("/no/claude --resume {} 'The review of api#1", talk.session)), "{script}");
     let again = k.session(SessionOwner::Run(second.id));
     assert_eq!((again.session.as_str(), again.running), (talk.session.as_str(), true));

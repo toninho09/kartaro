@@ -2665,3 +2665,108 @@ async fn the_reviewer_and_the_planner_of_a_draft_send_their_results() {
     let (e, out) = call(&client, "wait_for_decision", json!({"plan": plan})).await;
     assert!(!e && out.contains('B'), "{out}");
 }
+
+/// A card with four code rounds. Round `n` is at the time `n * 100`, and each round has one review with a point.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn get_task_is_short_for_a_long_thread() {
+    let db = temp_db("long-thread");
+    let mut svc = Service::open(&db).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    let (author, reviewer) = (Actor::Agent("claude".into()), Actor::Agent("reviewer".into()));
+    let new = NewTask { title: "Fix".into(), description: "What to do".into(), ..Default::default() };
+    svc.create_task(&Actor::Human, "api", new).unwrap();
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let patch =
+        "diff --git a/a.rs b/a.rs\nnew file mode 100644\n--- /dev/null\n+++ b/a.rs\n@@ -0,0 +1 @@\n+fn a() {}\n";
+    let mut run = 0;
+    for n in 1..=4 {
+        svc.update_task(&author, "api#1", TaskUpdate { status: Some(Status::Doing), ..Default::default() }).unwrap();
+        svc.add_log(&author, "api#1", &format!("log {n}")).unwrap();
+        let CodeChange::Round(snap) = round(Some("x\n"), None) else { panic!("not a round") };
+        let code = Some(CodeChange::Round(CodeSnapshot { patch: Some(patch.into()), ..snap }));
+        let comment = Some(format!("Work {n}\n\nThe details of the work {n}."));
+        let up = TaskUpdate { status: Some(Status::Review), code, comment, ..Default::default() };
+        svc.update_task(&author, "api#1", up).unwrap();
+        let candidate = svc.run_candidates("api").unwrap().remove(0);
+        run = svc.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap().id;
+        if n < 4 {
+            let point = kartaro_core::ReviewPoint {
+                file: "a.rs".into(),
+                line: 1,
+                end_line: None,
+                severity: kartaro_core::Severity::Major,
+                text: format!("Point {n}"),
+            };
+            svc.review_task(&reviewer, "api#1", Verdict::Changes, "wrong", Some(run), &[point]).unwrap();
+            svc.end_run(run, "exit 0").unwrap();
+        }
+        // All the rows of this loop get the time of the round.
+        for sql in [
+            "UPDATE code_rounds SET created_at = ?1 * 100 WHERE round = ?1",
+            "UPDATE comments SET created_at = ?1 * 100 WHERE created_at > 1000",
+            "UPDATE work_log SET created_at = ?1 * 100 WHERE created_at > 1000",
+        ] {
+            conn.execute(sql, [n]).unwrap();
+        }
+    }
+    conn.execute("UPDATE comments SET resolved_by = 'claude', resolved_at = 400 WHERE path IS NOT NULL", []).unwrap();
+    let list = svc.task_detail("api#1").unwrap().comment_list;
+    let id = |text: &str| list.iter().find(|c| c.body.starts_with(text)).unwrap().id;
+
+    let server = KartaroMcp::new(db.clone(), std::env::temp_dir()).unwrap();
+    let (a, b) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+    let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("reviewer", "1"));
+    let client = info.serve(b).await.unwrap();
+
+    // The default: the comments before round 3 are short. The reviewer sees its last points complete.
+    for args in [json!({"id": "api#1"}), json!({"id": "api#1", "run": run})] {
+        let (e, out, data) = call_full(&client, "get_task", args).await;
+        assert!(!e, "{out}");
+        assert!(out.contains(": Work 1 The details of the work 1. (cut)"), "{out}");
+        assert!(out.contains(" on a.rs:1 (round 2, major, resolved by claude): Point 2 (cut)"), "{out}");
+        assert!(out.contains(" on a.rs:1 (round 3, major, resolved by claude):\n  > fn a() {}\n  Point 3"), "{out}");
+        assert!(out.contains(": Work 3\n  \n  The details of the work 3."), "{out}");
+        assert!(out.contains("\nLog:\n… 2 older lines\n- claude"), "{out}");
+        let comments = data["task"]["comments"].as_array().unwrap();
+        let by_id = |id: i64| comments.iter().find(|c| c["id"] == id).unwrap();
+        assert_eq!(by_id(id("Work 1"))["body"], "Work 1 The details of the work 1.");
+        let old = by_id(id("Point 2"));
+        assert_eq!((&old["cut"], old["on"].get("code")), (&json!(true), None));
+        let last = by_id(id("Point 3"));
+        assert_eq!((last.get("cut"), &last["on"]["code"]), (None, &json!("fn a() {}")));
+        assert_eq!((data["task"]["log"].as_array().unwrap().len(), &data["task"]["log_older"]), (2, &json!(2)));
+        assert!(out.contains(data["task"]["message"].as_str().unwrap()), "{out}");
+    }
+
+    // The full text by ID.
+    let ids = [id("Work 1"), id("Point 2")];
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "comments": ids})).await;
+    assert!(!e, "{out}");
+    assert!(
+        out.contains(": Work 1\n  \n  The details of the work 1.") && out.contains("  > fn a() {}\n  Point 2"),
+        "{out}"
+    );
+    assert!(!out.contains("What to do") && !out.contains("Work 3") && !out.contains("Log:"), "{out}");
+    let got: Vec<i64> =
+        data["task"]["comments"].as_array().unwrap().iter().map(|c| c["id"].as_i64().unwrap()).collect();
+    assert_eq!(got, ids);
+
+    // Only what is new.
+    let (e, out, data) = call_full(&client, "get_task", json!({"id": "api#1", "since": id("Point 3")})).await;
+    assert!(!e, "{out}");
+    assert!(out.contains("Work 4") && !out.contains("Work 3") && out.contains("What to do"), "{out}");
+    assert_eq!(data["task"]["comments"].as_array().unwrap().len(), 1);
+    assert!(out.contains(data["task"]["message"].as_str().unwrap()), "{out}");
+
+    for (args, text) in [
+        (json!({"id": "api#1", "comments": [999]}), "api#1 has no comment #999"),
+        (json!({"id": "api#1", "comments": [1], "since": 1}), "send `since` or `comments`, not the two"),
+    ] {
+        let (e, out) = call(&client, "get_task", args).await;
+        assert!(e && out.contains(text), "{out}");
+    }
+}

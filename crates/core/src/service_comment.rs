@@ -29,6 +29,14 @@ pub(super) fn load_logs(conn: &Connection, task_id: i64) -> Result<Vec<WorkLogEn
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
+impl Service {
+    /// The ID of the last comment of the card before `time`. 0 when there is none.
+    pub fn last_comment_before(&self, task_id: i64, time: i64) -> Result<i64, Error> {
+        let sql = "SELECT COALESCE(MAX(id), 0) FROM comments WHERE task_id = ?1 AND created_at < ?2";
+        Ok(self.conn.query_row(sql, params![task_id, time], |r| r.get(0))?)
+    }
+}
+
 /// The columns and the tables that `comment_row` reads. The task ID is the column 14.
 pub(super) const COMMENT_COLUMNS: &str = "c.id, c.author, c.author_kind, c.kind, c.body, c.data, c.created_at, c.edited_at, \
      c.round_id, c.path, c.line, c.side, c.code, r.round, c.task_id, c.start_line, c.start_side, c.resolved_by, c.resolved_at \

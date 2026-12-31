@@ -20,10 +20,10 @@ use std::time::{Duration, Instant};
 use kartaro_core::ToolProfile;
 use kartaro_core::acp::TalkTools;
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_OPTIONS, MAX_PLAN_ITEMS,
-    MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanDep, PlanOp, Project, Question, QuestionOption, ReviewPoint,
-    RoundCheck, Service, Severity, Status, Step, TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions,
-    parse_priority, repo,
+    Actor, CardRead, CardView, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_OPTIONS,
+    MAX_PLAN_ITEMS, MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanDep, PlanOp, Project, Question,
+    QuestionOption, ReviewPoint, RoundCheck, Service, Severity, Status, Step, TalkQuestion, TaskUpdate, Verdict,
+    WaitEnd, check, check_questions, parse_priority, repo,
 };
 use kartaro_core::{gui_client, journal};
 use output::{
@@ -281,19 +281,39 @@ impl KartaroMcp {
 
     /// The reply with a full task. The first task of a project in this connection also has the memory of the
     /// project. With `run`, the run of a reviewer that reviewed the card before, the reply has the changes
-    /// since the code round that the reviewer read last.
-    fn detail(&self, svc: &Service, reference: &str, run: Option<i64>) -> Result<Reply<DetailOut>, Error> {
-        let d = svc.task_detail(reference)?;
-        let branch = svc.card_branch(reference)?;
-        let dependencies = svc.dependency_results(d.task.id)?;
-        let mut text = format::task_detail(&d, &dependencies);
-        if let Some((name, base)) = &branch {
-            text += &format!("\n\nbranch: {name} (base {base})");
-        }
+    /// since the code round that the reviewer read last. With `since`, it has only what is new, and with
+    /// `comments` only these comments.
+    fn detail(&self, svc: &Service, args: DetailArgs) -> Result<Reply<DetailOut>, Error> {
+        let DetailArgs { id: reference, run, since, comments } = args;
+        let reference = reference.as_str();
         let changes_since = match run {
             Some(run) => svc.run_changes_since(reference, run)?,
             None => None,
         };
+        let read = match (since, comments) {
+            (Some(_), Some(_)) => return Err(Error::Invalid("send `since` or `comments`, not the two".into())),
+            (Some(since), None) => CardRead::Since(since),
+            (None, Some(ids)) => CardRead::Comments(ids),
+            (None, None) => CardRead::Recent { reviewed: changes_since.as_ref().map(|c| c.base_round) },
+        };
+        let view = CardView::new(svc.task_detail(reference)?, &read)?;
+        let d = &view.detail;
+        if let CardRead::Comments(_) = read {
+            let text = format::task_detail(&view, &[]);
+            return Ok(Reply::new(
+                text,
+                DetailOut { task: Some(TaskFull::new(&view, Vec::new())), ..Default::default() },
+            ));
+        }
+        let branch = svc.card_branch(reference)?;
+        let dependencies = match read {
+            CardRead::Since(_) => Vec::new(),
+            _ => svc.dependency_results(d.task.id)?,
+        };
+        let mut text = format::task_detail(&view, &dependencies);
+        if let Some((name, base)) = &branch {
+            text += &format!("\n\nbranch: {name} (base {base})");
+        }
         if let Some(c) = &changes_since {
             text += &format!("\n\n{}", format::changes_since(c));
         }
@@ -315,7 +335,7 @@ impl KartaroMcp {
         Ok(Reply::new(
             text,
             DetailOut {
-                task: Some(TaskFull::new(&d, dependencies)),
+                task: Some(TaskFull::new(&view, dependencies)),
                 branch: branch.map(|(name, base)| BranchOut { name, base }),
                 memory,
                 review_history,
@@ -487,7 +507,7 @@ impl KartaroMcp {
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
             match svc.next_task(&agent, p.id, &filter) {
-                Ok(Some(t)) => self.detail(svc, &t.reference, None),
+                Ok(Some(t)) => self.detail(svc, DetailArgs { id: t.reference, run: None, since: None, comments: None }),
                 Ok(None) => {
                     let what = if query.is_empty() { String::new() } else { format!(" for {query}") };
                     let own = svc.list_tasks(Some(p.id), &format!("status:doing owner:{agent}"), None)?;
@@ -536,11 +556,11 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Get one task with description and comments. `id` is the task reference: {\"id\": \"api#12\"}. With `run`, a reviewer gets the changes since the code round that it read last.",
+        description = "Get one task with description and comments. `id` is the task reference: {\"id\": \"api#12\"}. With `run`, a reviewer gets the changes since the code round that it read last. Old comments are cut: `comments` gives their full text. With `since`, you get only what is new after that comment.",
         output_schema = schema_for_output::<DetailOut>()
     )]
     async fn get_task(&self, Parameters(args): Parameters<DetailArgs>) -> ToolResult<DetailOut> {
-        self.with(|svc| self.detail(svc, &args.id, args.run))
+        self.with(|svc| self.detail(svc, args))
     }
 
     #[tool(

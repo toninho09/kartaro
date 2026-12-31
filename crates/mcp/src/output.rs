@@ -6,9 +6,9 @@
 //! Doc: docs/mcp/replies.md
 
 use kartaro_core::{
-    Answer, ChangesSince, Comment, CommentKind, DependencyComment, DependencyResult, MAX_CHANGES_BYTES, Member,
-    MemberNote, Note, Plan, Project, Question, ReviewHistory, RoundCheck, Status, Step, TalkAnswer, Task, TaskChange,
-    TaskDetail, WaitEnd, WorkLogEntry, Workflow, now,
+    Answer, CardView, ChangesSince, Comment, CommentKind, DependencyComment, DependencyResult, MAX_CHANGES_BYTES,
+    Member, MemberNote, Note, Plan, Project, Question, ReviewHistory, RoundCheck, Status, Step, TalkAnswer, Task,
+    TaskChange, WaitEnd, WorkLogEntry, Workflow, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -401,6 +401,8 @@ pub struct LineOut {
     pub severity: Option<String>,
     /// `open` or `resolved`.
     pub state: String,
+    /// Absent when the comment is cut.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub code: String,
     /// Who solved the note. Absent: the note is open.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -417,6 +419,9 @@ pub struct CommentOut {
     pub at: String,
     #[serde(skip_serializing_if = "is_false")]
     pub edited: bool,
+    /// `true` when `body` has only the start of the comment.
+    #[serde(skip_serializing_if = "is_false")]
+    pub cut: bool,
     /// The place of a line note.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "LineOut")]
@@ -432,24 +437,26 @@ pub struct CommentOut {
 }
 
 impl CommentOut {
-    fn new(c: &Comment, all: &[Comment]) -> Self {
+    fn new(c: &Comment, cut: bool, all: &[Comment]) -> Self {
         let question = (c.kind == CommentKind::Answer).then(|| kartaro_core::question_of(all, c.id)).flatten();
         let answers = question.map(|q| answers(&q.questions, &c.answers)).unwrap_or_default();
         let questions: Vec<QuestionOut> = c.questions.iter().map(QuestionOut::from).collect();
-        let body = (answers.is_empty() && questions.is_empty()).then(|| c.body.trim().to_string());
+        let body = (answers.is_empty() && questions.is_empty())
+            .then(|| if cut { kartaro_core::preview(&c.body) } else { c.body.trim().to_string() });
         CommentOut {
             id: c.id,
             author: c.author.clone(),
             kind: c.kind.as_str().into(),
             at: iso(c.created_at),
             edited: c.edited_at.is_some(),
+            cut,
             on: c.note.as_ref().map(|at| LineOut {
                 path: at.path.clone(),
                 lines: at.lines(),
                 round: at.round,
                 severity: c.severity.map(|s| s.as_str().to_string()),
                 state: if c.resolved.is_some() { "resolved" } else { "open" }.into(),
-                code: at.code.clone(),
+                code: if cut { String::new() } else { at.code.clone() },
                 resolved_by: c.resolved.as_ref().map(|(by, _)| by.clone()),
             }),
             body,
@@ -574,6 +581,13 @@ pub struct TaskFull {
     /// The work log, oldest first.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub log: Vec<LogOut>,
+    /// The number of older log lines that are not in `log`.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub log_older: i64,
+    /// How to read the parts that are not here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub message: Option<String>,
 }
 
 /// The pull request or the merge request of a task.
@@ -586,7 +600,8 @@ pub struct RequestOut {
 }
 
 impl TaskFull {
-    pub fn new(d: &TaskDetail, dependencies: Vec<DependencyResult>) -> Self {
+    pub fn new(view: &CardView, dependencies: Vec<DependencyResult>) -> Self {
+        let d = &view.detail;
         let blocks = d.blocks.iter();
         let subtasks = d.subtasks.iter();
         TaskFull {
@@ -657,8 +672,10 @@ impl TaskFull {
                 })
                 .collect(),
             steps: d.task.steps.iter().map(StepOut::from).collect(),
-            comments: d.comment_list.iter().map(|c| CommentOut::new(c, &d.comment_list)).collect(),
+            comments: view.comments().map(|(c, cut)| CommentOut::new(c, cut, &d.comment_list)).collect(),
             log: d.logs.iter().map(LogOut::from).collect(),
+            log_older: view.old_logs,
+            message: view.message.clone(),
         }
     }
 }

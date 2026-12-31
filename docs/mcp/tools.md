@@ -40,7 +40,7 @@ When the reply cuts the list, the last line is `... <N> more; add a query`.
 
 ### `get_task`
 
-Arguments: `id`
+Arguments: `id`, `run?`, `since?`, `comments?`
 
 Reply: Full task with description, attachments and comments.
 The first task of each project in a connection (also from `next_task`) ends with the memory of the project.
@@ -49,6 +49,7 @@ A card with an active or failed run of the workflow has the line `workflow: <rul
 A card from an issue has the line `issue: <url>`, and a card with a pull request has `pull request: <url> (<state>). The human pushes: do not push.` (`issue` and `pull_request` in the structured content).
 A reviewer that reviewed the card before sends also `run`, its review run: the reply has a part with the changes since the code round that it read last ([below](flows.md#changes-since-the-last-review)).
 An answer comment shows the value of each question.
+A long thread is short: `comments` and `since` choose what to read ([Long threads](flows.md#long-threads)).
 
 ### `remember`
 

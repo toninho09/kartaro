@@ -187,7 +187,7 @@ impl Service {
             Ok(ReviewNote {
                 reference: format!("{}#{}", task.project, r.get::<_, i64>(0)?),
                 path: r.get(1)?,
-                body: short_line(body.strip_prefix(REVIEW_CHANGES).unwrap_or(&body)),
+                body: short_line(body.strip_prefix(REVIEW_CHANGES).unwrap_or(&body), HISTORY_CHARS),
             })
         })?;
         let mut notes: Vec<ReviewNote> = rows.collect::<Result<_, _>>()?;
@@ -200,7 +200,7 @@ impl Service {
         let waiting = load_notes(&self.conn, "n.pending = 1 AND n.project_id = ?1", task.project_id)?;
         let mut suggestions: Vec<String> = waiting.into_iter().rev().map(|n| n.body).collect();
         suggestions.extend(discarded(&self.conn, task.project_id)?);
-        let mut suggestions = suggestions.iter().map(|s| short_line(s)).collect();
+        let mut suggestions = suggestions.iter().map(|s| short_line(s, HISTORY_CHARS)).collect();
         keep_bytes(&mut suggestions, HISTORY_BYTES / 4, String::len);
         Ok(Some(ReviewHistory { notes, suggestions }))
     }
@@ -236,19 +236,6 @@ fn discarded(conn: &Connection, project: i64) -> Result<Vec<String>, Error> {
     let sql = "SELECT body FROM project_notes WHERE project_id = ?1 AND discarded_at IS NOT NULL \
                ORDER BY discarded_at DESC, id DESC";
     column(conn, sql, project)
-}
-
-/// The text in one line of at most `HISTORY_CHARS` characters.
-fn short_line(text: &str) -> String {
-    clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), HISTORY_CHARS)
-}
-
-/// Keeps the first `max` characters. A longer text ends with `…`.
-fn clip(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.into();
-    }
-    text.chars().take(max.saturating_sub(1)).chain(['…']).collect()
 }
 
 /// Keeps the first items that have `max` bytes together.

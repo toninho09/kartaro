@@ -133,6 +133,36 @@ The structured content has the same data in `changes_since`: `base_round`, `last
 Errors: `the run <n> is not a run of <id>` and `the run <n> is not a review run`.
 Without `run`, the reply has no `changes since` part.
 
+### Long threads
+
+Some clients cut a long reply in the middle, where the comments are. Thus `get_task` and `next_task` make the old part of the thread short.
+The old part is before the code round before the last one. A card with fewer than two rounds has no old part.
+
+- A resolved line note and a comment of an agent in the old part show only their start (120 characters) and `(cut)`.
+- An open line note, a comment of the human, a question and an answer are always complete.
+- The log has only the lines after the old part.
+- With `run`, the old part ends at the latest at the round that the reviewer read last. Its last points are complete.
+
+`comments` gives the full text of the comments with these IDs, and no other part of the card:
+
+```json
+{"id": "api#12", "comments": [505, 510]}
+```
+
+`since` gives only what is new after a comment ID:
+
+```json
+{"id": "api#12", "since": 504}
+```
+
+The reply has the new comments, the older comments that changed after it, all the open line notes and the new log lines.
+It leaves out the plan and the dependencies. It keeps the description, because Kartaro does not record when the description changes.
+
+When a changes run continues the conversation of the author, its prompt has this call.
+The ID is the last comment before the last start of that conversation. A comment that came while the author worked comes again, so the author misses none.
+
+Errors: `<id> has no comment #<n>` and `` send `since` or `comments`, not the two ``.
+
 ### Questions in a conversation
 
 Only the agent of an ACP conversation has these tools.

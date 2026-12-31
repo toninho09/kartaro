@@ -38,6 +38,12 @@ macro_rules! review_again {
 }
 pub const REVIEW_AGAIN: &str = review_again!();
 
+/// The changes of a card in the conversation of its author. Kartaro adds it to the prompt of the changes.
+/// `{ref}` is the task and `{since}` the last comment before the author read the card.
+pub const READ_SINCE: &str = "You read this card before in this conversation, so do not read it all again. Call \
+     get_task {\"id\": \"{ref}\", \"since\": {since}}: the reply has only the new comments and the open line notes. \
+     If you do not have that conversation now, call get_task without `since`.";
+
 /// The instruction that a custom review or changes prompt must also have.
 pub fn custom_instruction(kind: PromptKind) -> Option<&'static str> {
     match kind {
