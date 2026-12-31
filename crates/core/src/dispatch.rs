@@ -38,7 +38,7 @@ pub(crate) use acp::chat_choice;
 pub use acp::{continue_chat, exec_talk, exec_talk_with, start_chat, start_talk};
 pub use alerts::exec_alerts;
 pub use checks::exec_checks;
-use checks::{check_stem, next_check};
+use checks::{check_stem, hold_board, next_check};
 pub use exec::{exec, exec_schedule, exec_session_setup, stop_grace};
 pub use logs::{last_output, last_output_in, log_path, runs_dir, schedule_log_path};
 use logs::{run_stem, schedule_stem};
@@ -75,6 +75,8 @@ pub struct Dispatcher {
     stashes: Option<Instant>,
     /// The conflict files of the review checks, by the commits of the card and the target (P-c138).
     review_checks: HashMap<(String, String), Vec<String>>,
+    /// The lock that tells `check-exec` that this board is open. The first step takes it.
+    board: Option<crate::lock::LockFile>,
 }
 
 /// The result of `Dispatcher::tick`.
@@ -103,7 +105,16 @@ pub type TerminalStart = (Run, (String, Vec<String>));
 
 impl Dispatcher {
     pub fn new(home: PathBuf, exe: PathBuf, terminals: bool, project: Option<String>) -> Self {
-        Self { home, exe, terminals, project, kept: Vec::new(), stashes: None, review_checks: HashMap::new() }
+        Self {
+            home,
+            exe,
+            terminals,
+            project,
+            kept: Vec::new(),
+            stashes: None,
+            review_checks: HashMap::new(),
+            board: None,
+        }
     }
 
     /// One step: updates the runs, removes the worktrees of finished cards and starts the cards
@@ -112,6 +123,10 @@ impl Dispatcher {
     pub fn tick(&mut self, svc: &mut Service, config: &Config) -> Tick {
         let mut tick = Tick::default();
         let runs = runs_dir(&self.home);
+        if self.board.is_none() {
+            let held = hold_board(&runs).map_err(|e| Error::Invalid(format!("cannot lock the board: {e}")));
+            self.board = tick.check("board", "", held);
+        }
         tick.check("runs", "", svc.settle_runs(|id| alive(&runs, &run_stem(id))));
         tick.check("schedules", "", svc.settle_schedule_runs(|id| alive(&runs, &schedule_stem(id))));
         for s in tick.check("conversations", "", svc.unfinished_sessions()).unwrap_or_default() {

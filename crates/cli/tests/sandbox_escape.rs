@@ -241,6 +241,10 @@ fn escape(root: &Path, concurrency: Concurrency) {
     check(svc.memory("other").unwrap().is_empty(), "add a note to another project");
 
     // In a worktree, Kartaro runs the check after the agent ends (P-d20261229-2).
+    // The check needs an open board (P-d20261230-16).
+    std::fs::create_dir_all(data.join("runs")).unwrap();
+    let board = std::fs::File::create(data.join("runs/board.lock")).unwrap();
+    board.lock_shared().unwrap();
     while svc.task("api#1").unwrap().check == Some(RoundCheck::Pending) && start.elapsed() < Duration::from_secs(60) {
         let mut exec = Command::new(env!("CARGO_BIN_EXE_kartaro"));
         assert!(exec.args(["check-exec", "api"]).env("KARTARO_HOME", &data).status().unwrap().success());

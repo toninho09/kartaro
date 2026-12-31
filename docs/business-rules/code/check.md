@@ -101,4 +101,7 @@ Index: [code.md](../code.md).
 - After a crash of the process, the dispatcher starts the check again.
 - The human can select "Run check again": in `review` after `cannot run`, or in `todo` after a failed check (P-d20261230-7).
   With no dispatcher, the check waits.
+- A check needs an open board: the GUI or `kartaro work` (P-d20261230-16).
+  When the last one closes, the check stops and no other check starts.
+  The card stays `check pending`, and the check runs again when a board opens.
 - A project with no check list has no check that waits.

@@ -26,6 +26,20 @@ fn commit(dir: &Path, file: &str, text: &str) {
     git(dir, &["commit", "-q", "-m", file]);
 }
 
+/// The lock that an open board holds.
+fn open_board(home: &Path) -> std::fs::File {
+    std::fs::create_dir_all(home.join("runs")).unwrap();
+    let file = std::fs::File::create(home.join("runs/board.lock")).unwrap();
+    file.lock_shared().unwrap();
+    file
+}
+
+/// The check process, with an open board.
+fn checks_with_board(s: &mut Service, home: &Path, key: &str) -> Result<(), Error> {
+    let _board = open_board(home);
+    dispatch::exec_checks(s, home, key)
+}
+
 /// A repository with the branch `main` and the file `a`.
 fn repo(name: &str) -> (PathBuf, PathBuf) {
     let dir = std::env::temp_dir().join(format!("kartaro-merge-{name}-{}", std::process::id()));
@@ -632,7 +646,7 @@ fn a_change_of_the_check_commands_during_the_check_after_the_move_runs_the_new_l
     std::thread::scope(|scope| {
         let work = scope.spawn(|| {
             let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
-            dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+            checks_with_board(&mut s, &dir, "api").unwrap();
         });
         while !old_marker.exists() && !work.is_finished() {
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -650,7 +664,7 @@ fn a_change_of_the_check_commands_during_the_check_after_the_move_runs_the_new_l
     });
     assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
     // The dispatcher starts the check process again for the pending card.
-    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    checks_with_board(&mut s, &dir, "api").unwrap();
     let task = s.task("api#1").unwrap();
     assert_eq!((task.status, task.checked, task.check), (Status::Review, true, None));
     assert!(new_marker.exists(), "the new check list did not run");
@@ -1836,7 +1850,7 @@ fn the_check_runs_after_the_move_and_before_the_reviewer() {
     all_rules(&mut s);
     send(&mut s, &folder, "one");
     // The author still works in the worktree: the check waits.
-    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    checks_with_board(&mut s, &dir, "api").unwrap();
     assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
     s.settle_runs(|_| false).unwrap();
     assert_eq!(candidate(&s).blocked.as_deref(), Some("waits for the check"));
@@ -1846,12 +1860,12 @@ fn the_check_runs_after_the_move_and_before_the_reviewer() {
     // A second process for the same project ends at once.
     let lock = std::fs::File::create(dispatch::runs_dir(&dir).join("check-api.lock")).unwrap();
     lock.try_lock().unwrap();
-    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    checks_with_board(&mut s, &dir, "api").unwrap();
     assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
     // Not only a drop: a process that another test starts can hold a copy of the file for a moment.
     lock.unlock().unwrap();
 
-    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    checks_with_board(&mut s, &dir, "api").unwrap();
     let task = s.task("api#1").unwrap();
     assert_eq!((task.status, task.checked, task.check), (Status::Review, true, None));
     let d = s.task_detail("api#1").unwrap();
@@ -1881,7 +1895,7 @@ fn a_failed_check_returns_the_card_and_the_third_one_stops_it() {
     for n in 1..=3 {
         send(&mut s, &folder, &format!("f{n}"));
         s.settle_runs(|_| false).unwrap();
-        dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+        checks_with_board(&mut s, &dir, "api").unwrap();
         let d = s.task_detail("api#1").unwrap();
         assert_eq!(d.task.status, Status::Todo);
         assert!(matches!(&d.task.check, Some(RoundCheck::Failed(text)) if text.starts_with("check failed (exit 3, ")));
@@ -1939,7 +1953,7 @@ fn a_check_after_the_move_with_two_failures_returns_the_card_one_time() {
     for n in 1..=3 {
         send(&mut s, &folder, &format!("f{n}"));
         s.settle_runs(|_| false).unwrap();
-        dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+        checks_with_board(&mut s, &dir, "api").unwrap();
         let d = s.task_detail("api#1").unwrap();
         assert_eq!(d.task.status, Status::Todo);
         assert_eq!(d.comment_list.len(), n, "{:?}", d.comment_list);
@@ -1984,7 +1998,7 @@ fn a_check_that_cannot_run_keeps_the_card_in_review() {
     all_rules(&mut s);
     send(&mut s, &folder, "one");
     s.settle_runs(|_| false).unwrap();
-    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    checks_with_board(&mut s, &dir, "api").unwrap();
     let task = s.task("api#1").unwrap();
     assert_eq!(task.status, Status::Review);
     assert!(matches!(task.check, Some(RoundCheck::Error(_))), "{:?}", task.check);
@@ -2011,7 +2025,7 @@ fn a_check_that_cannot_run_keeps_the_card_in_review() {
     assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
     let away = dir.join("away");
     std::fs::rename(&repo, &away).unwrap();
-    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    checks_with_board(&mut s, &dir, "api").unwrap();
     let check = s.task("api#1").unwrap().check.unwrap();
     assert_eq!(check.text(), "cannot run the check: the repository folder does not exist");
     std::fs::rename(&away, &repo).unwrap();
@@ -2050,7 +2064,7 @@ fn an_approval_new_code_and_a_merge_stop_the_check() {
         std::thread::scope(|scope| {
             let work = scope.spawn(|| {
                 let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
-                dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+                checks_with_board(&mut s, &dir, "api").unwrap();
             });
             while !marker.exists() && !work.is_finished() {
                 std::thread::sleep(std::time::Duration::from_millis(20));
@@ -2081,6 +2095,45 @@ fn an_approval_new_code_and_a_merge_stop_the_check() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The close of the board stops the check, and the card waits for the next board.
+#[test]
+fn a_check_stops_when_the_board_closes() {
+    let (dir, repo) = repo("later-board");
+    let (mut s, _, folder) = project(&dir, &repo, "");
+    let marker = dir.join("runs-now");
+    let command = format!("touch '{}'; sleep 30", marker.display());
+    s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command, timeout_s: 60 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
+    send(&mut s, &folder, "one");
+    s.settle_runs(|_| false).unwrap();
+    // No board: the check does not start.
+    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    assert!(!marker.exists());
+
+    let board = open_board(&dir);
+    let start = std::time::Instant::now();
+    std::thread::scope(|scope| {
+        let work = scope.spawn(|| {
+            let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
+            dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+        });
+        while !marker.exists() && !work.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!work.is_finished());
+        drop(board);
+    });
+    assert!(start.elapsed() < std::time::Duration::from_secs(25), "the check did not stop");
+    assert_eq!(s.task("api#1").unwrap().check, Some(RoundCheck::Pending));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The command is slow only the first time that it runs. The marker is outside the worktree.
 fn slow_once(dir: &Path, name: &str) -> String {
     let ran = dir.join(name);
@@ -2102,7 +2155,7 @@ fn a_check_that_passes_the_time_limit_runs_one_more_time() {
     all_rules(&mut s);
     send(&mut s, &folder, "one");
     s.settle_runs(|_| false).unwrap();
-    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    checks_with_board(&mut s, &dir, "api").unwrap();
     let task = s.task("api#1").unwrap();
     assert_eq!((task.status, task.checked, task.check), (Status::Review, true, None));
     assert_eq!(candidate(&s).blocked, None);
@@ -2127,7 +2180,7 @@ fn two_time_limits_return_the_card_one_time() {
     for n in 1..=3 {
         send(&mut s, &folder, &format!("t{n}"));
         s.settle_runs(|_| false).unwrap();
-        dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+        checks_with_board(&mut s, &dir, "api").unwrap();
         let d = s.task_detail("api#1").unwrap();
         assert_eq!(d.task.status, Status::Todo);
         assert!(matches!(&d.task.check, Some(RoundCheck::Failed(text)) if text.starts_with("check timed out after")));
@@ -2171,7 +2224,7 @@ fn the_result_of_the_second_run_counts() {
     all_rules(&mut s);
     send(&mut s, &folder, "one");
     s.settle_runs(|_| false).unwrap();
-    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    checks_with_board(&mut s, &dir, "api").unwrap();
     let d = s.task_detail("api#1").unwrap();
     assert_eq!(d.task.status, Status::Todo);
     assert!(matches!(&d.task.check, Some(RoundCheck::Failed(text)) if text.starts_with("check failed (exit 3, ")));
@@ -2200,7 +2253,7 @@ fn a_check_that_fails_does_not_run_again() {
     all_rules(&mut s);
     send(&mut s, &folder, "one");
     s.settle_runs(|_| false).unwrap();
-    dispatch::exec_checks(&mut s, &dir, "api").unwrap();
+    checks_with_board(&mut s, &dir, "api").unwrap();
     let d = s.task_detail("api#1").unwrap();
     assert_eq!(d.task.status, Status::Todo);
     assert_eq!(std::fs::read_to_string(&ran).unwrap(), "x\n");
