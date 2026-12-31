@@ -71,8 +71,8 @@ impl KartaroApp {
         strip.context_menu(move |menu, _, cx| column_menu(menu, status, weak.clone(), cx)).into_any_element()
     }
 
-    /// `true` when the column shows as a narrow strip: Done and Archived until the user opens them
-    ///, and Backlog when the user collapsed it.
+    /// `true` when the column shows as a narrow strip: Done and Archived until the user opens them,
+    /// and Backlog when the user collapsed it.
     pub(in crate::app) fn is_collapsed(&self, status: Status) -> bool {
         let collapsed = match status {
             Status::Backlog => self.config.gui.backlog_collapsed,

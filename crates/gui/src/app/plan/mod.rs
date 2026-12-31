@@ -252,7 +252,7 @@ impl KartaroApp {
         }
         let mut running: Vec<i64> =
             self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running()).filter_map(|t| t.plan).collect();
-        // A plan whose terminal is closing keeps its running mark until all its processes end
+        // A plan whose terminal is closing keeps its running mark until all its processes end.
         // The wait reads the use of the agent before this fails the plan.
         running.extend(self.plan_finishing.iter().copied());
         // The dispatcher ends the planner of a plan with a review: it has no terminal.

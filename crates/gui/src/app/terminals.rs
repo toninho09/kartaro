@@ -399,7 +399,7 @@ impl KartaroApp {
         let Some(pos) = self.terminals.iter().position(|t| t.read(cx).id == id) else { return };
         let session = self.terminals.remove(pos);
         let (ended, conversation, plan, pid) = session.update(cx, |s, _| (s.shutdown(), s.conversation, s.plan, s.pid));
-        // A plan terminal that still runs saves its use only after the end of all its processes
+        // A plan terminal that still runs saves its use only after the end of all its processes.
         // A terminal whose process ended by itself reads the use now, as before.
         if let Some(id) = conversation {
             // The closed script cannot save the end. The dispatcher tries again after an error.
@@ -916,7 +916,7 @@ fn plan_wait_starts(mark: &mut Vec<i64>, id: i64) {
     mark.push(id);
 }
 
-/// Removes one mark of the plan `id`. A wait of the same plan that still runs keeps its mark
+/// Removes one mark of the plan `id`. A wait of the same plan that still runs keeps its mark.
 fn plan_wait_ends(mark: &mut Vec<i64>, id: i64) {
     if let Some(pos) = mark.iter().position(|plan| *plan == id) {
         mark.swap_remove(pos);

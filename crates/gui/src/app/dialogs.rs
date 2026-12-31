@@ -769,7 +769,7 @@ impl KartaroApp {
         self.open_settings_dialog(window, cx);
     }
 
-    /// Shows why an agent cannot start and opens the settings where the human links the folder
+    /// Shows why an agent cannot start and opens the settings where the human links the folder.
     pub(super) fn need_repo(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
         let key = project.to_string();
         if self.in_main(cx, move |app, window, cx| app.need_repo(&key, window, cx)) {

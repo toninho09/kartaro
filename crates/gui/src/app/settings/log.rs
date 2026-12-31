@@ -1,4 +1,5 @@
 //! The page Log of Settings: the service log (A-29) with a filter, and the level that it records.
+//! One log file gives each error a trace, also when it does not stop the caller.
 //! Doc: docs/gui/settings/agents.md
 
 use std::time::{Duration, SystemTime};

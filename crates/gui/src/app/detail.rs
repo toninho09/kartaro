@@ -425,8 +425,8 @@ impl KartaroApp {
         if !self.panel_visible(cx) {
             return root.child(body).into_any_element();
         }
-        // The split task dialog: the task on the left, the code and the terminals on the right
-        //. Each side scrolls alone. The user drags the divider to change the width
+        // The split task dialog: the task on the left, the code and the terminals on the right.
+        // Each side scrolls alone. The user drags the divider to change the width
         // of the two sides, in the limits of `TASK_MIN_W` and `PANEL_MIN_W`.
         let code = self.render_detail_panel(window, cx);
         // A small window has no space for two sides, so it shows one of them.
