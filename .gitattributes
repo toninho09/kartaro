@@ -1,3 +1,6 @@
-# Git for Windows must not change the line ends of the shell scripts.
+# Git for Windows must not change the line ends of the shell scripts, of the docs (`make docs-check` counts
+# their bytes) and of the Rust code (`make migration-check` compares it).
 *.sh text eol=lf
 Makefile text eol=lf
+*.md text eol=lf
+*.rs text eol=lf

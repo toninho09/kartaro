@@ -1,18 +1,18 @@
-//! The page of a plan with cards (P-38): the progress, what needs the user and the stages with the real cards.
+//! The page of a plan with cards: the progress, what needs the user and the stages with the real cards.
 //! Doc: docs/gui/agents/plan-progress.md
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, div};
+use gpui::{AnyElement, Context, FontWeight, div, relative};
 use gpui_component::Disableable;
 use gpui_component::button::{Button, ButtonVariants};
-use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::plan::stages;
 use kartaro_core::plan_graph::PlanGraph;
-use kartaro_core::timeline::{milestone, newest_first};
+use kartaro_core::timeline::milestone;
 use kartaro_core::{Actor, Concurrency, PlanProgress, PlanReviewState, PlanState, Service, Status, Task, age, db, now};
 
 use super::super::{KartaroApp, avatar, count_pill, section_label};
@@ -25,7 +25,7 @@ use crate::app::detail::segment;
 use crate::theme;
 use crate::theme::px;
 
-/// The text of the final review state of a plan (P-154).
+/// The text of the final review state of a plan.
 fn review_text(review: PlanReviewState, card_status: Option<Status>) -> &'static str {
     match review {
         PlanReviewState::NoReview => "The final review has not started.",
@@ -95,7 +95,7 @@ fn note_text(details: &CardDetails, t: &Task, now: i64) -> String {
 }
 
 impl KartaroApp {
-    /// Merges the base branch into the branch of a plan with one branch (P-152, P-153).
+    /// Merges the base branch into the branch of a plan with one branch.
     /// The git work runs off the UI thread.
     fn update_plan_from_base(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.plan_updating.is_some() {
@@ -192,11 +192,12 @@ impl KartaroApp {
             }
             section.into_any_element()
         });
-        let top_max = if self.plan_changes.contains_key(&p.plan.id) { px(720.) } else { px(260.) };
+        let details = self.plans_view.is_some_and(|v| v.details);
         let top = v_flex()
             .id("plan-progress-top")
             .flex_none()
-            .max_h(top_max)
+            // In a low window, a proposal and the open details can need more than the page.
+            .max_h(relative(0.8))
             .overflow_y_scroll()
             .gap_2()
             .px_4()
@@ -216,7 +217,12 @@ impl KartaroApp {
                             .on_click(cx.listener(|this, _, _, cx| this.show_plans(None, cx))),
                     )
                     .child(plan_number(p.plan.id, cx))
-                    .child(div().flex_1().min_w_0().text_sm().child(p.plan.goal.clone()))
+                    .child(div().flex_1().min_w_0().text_sm().line_clamp(2).text_ellipsis().child(p.plan.goal.clone())),
+            )
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_2()
                     .when(p.plan.archived, |d| d.child(badge("Archived", muted, cx)))
                     .when(!p.plan.archived && p.finished(), |d| {
                         d.child(badge("Finished", theme::hex(theme::GREEN), cx))
@@ -224,6 +230,10 @@ impl KartaroApp {
                     .when(p.plan.same_agent, |d| d.child(badge("Same agent", muted, cx)))
                     .when_some(p.branch.clone(), |d, branch| {
                         d.child(div().text_xs().text_color(muted).child(format!("Branch: {branch}")))
+                    })
+                    .when(!p.plan.target_branch.is_empty(), |d| {
+                        let target = &p.plan.target_branch;
+                        d.child(div().text_xs().text_color(muted).child(format!("Target: {target}")))
                     })
                     .when(p.merge.is_some(), |d| {
                         let id = p.plan.id;
@@ -243,7 +253,13 @@ impl KartaroApp {
                         let own = self.plan_updating == Some(id);
                         d.child(
                             Button::new("plan-update")
-                                .label(if own { "Updating…" } else { "Update from base" })
+                                .label(if own {
+                                    "Updating…"
+                                } else if p.plan.target_branch.is_empty() {
+                                    "Update from base"
+                                } else {
+                                    "Update from target"
+                                })
                                 .icon(Lucide::RefreshCw)
                                 .outline()
                                 .xsmall()
@@ -251,7 +267,7 @@ impl KartaroApp {
                                 .tooltip(if busy {
                                     "Wait for the update of the plan branch to end"
                                 } else {
-                                    "Merge the base branch into the plan branch (P-153)"
+                                    "Merge the base or target branch into the plan branch (P-153)"
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| this.update_plan_from_base(id, cx))),
                         )
@@ -290,7 +306,7 @@ impl KartaroApp {
                 )
             })
             .children(review)
-            .child(progress_bar(p, cx))
+            .child(div().flex_none().child(progress_bar(p, cx)))
             .child(
                 h_flex()
                     .gap_4()
@@ -302,11 +318,40 @@ impl KartaroApp {
             )
             .children(self.render_plan_change(p, cx))
             .child(budget)
-            .when(!summary.is_empty(), |d| {
-                d.child(section_label("Decisions for all the cards", cx)).child(
-                    div().text_sm().child(
-                        crate::app::detail::markdown(("plan-summary", p.plan.id as u64), summary).selectable(true),
-                    ),
+            .child(
+                h_flex().child(
+                    Button::new("plan-details")
+                        .label(if details { "Hide details" } else { "Show details" })
+                        .icon(if details { IconName::ChevronDown } else { IconName::ChevronRight })
+                        .ghost()
+                        .xsmall()
+                        .tooltip("The full goal and the decisions for all the cards")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(view) = &mut this.plans_view {
+                                view.details = !view.details;
+                            }
+                            cx.notify();
+                        })),
+                ),
+            )
+            .when(details, |d| {
+                d.child(
+                    v_flex()
+                        .id("plan-progress-details")
+                        .flex_none()
+                        .max_h(px(260.))
+                        .overflow_y_scroll()
+                        .gap_2()
+                        .child(section_label("Goal", cx))
+                        .child(div().text_sm().child(p.plan.goal.clone()))
+                        .when(!summary.is_empty(), |d| {
+                            d.child(section_label("Decisions for all the cards", cx)).child(
+                                div().text_sm().child(
+                                    crate::app::detail::markdown(("plan-summary", p.plan.id as u64), summary)
+                                        .selectable(true),
+                                ),
+                            )
+                        }),
                 )
             });
         let needs: Vec<(&Task, &str)> =
@@ -458,13 +503,13 @@ impl KartaroApp {
         h_flex().flex_none().p(px(2.)).rounded(theme.radius).bg(theme.muted).children(buttons)
     }
 
-    /// The cards of each stage on a time axis, with the milestone of the stage (G-185).
+    /// The cards of each stage on a time axis, with the milestone of the stage.
     fn render_plan_timeline(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
         let numbers = stages(&p.plan.agent_draft().items);
         let mut rows = Vec::new();
-        for stage in (1..=numbers.iter().copied().max().unwrap_or(0)).rev() {
+        for stage in 1..=numbers.iter().copied().max().unwrap_or(0) {
             // A deleted card has no row.
-            let mut cards: Vec<&Task> =
+            let cards: Vec<&Task> =
                 (0..numbers.len()).filter(|i| numbers[*i] == stage).filter_map(|i| p.cards[i].as_ref()).collect();
             if cards.is_empty() {
                 continue;
@@ -483,7 +528,6 @@ impl KartaroApp {
                 color: None,
                 toggle: None,
             });
-            newest_first(&mut cards, &self.plan_timelines, |t| t.id);
             rows.extend(cards.into_iter().map(|t| self.card_row(t, cx)));
         }
         let now = now();
@@ -515,7 +559,7 @@ impl KartaroApp {
         }
     }
 
-    /// The graph of the dependencies of the cards (G-198).
+    /// The graph of the dependencies of the cards.
     fn render_plan_graph(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
         let graph = PlanGraph::from_progress(p);
         let started = now();
@@ -536,31 +580,30 @@ impl KartaroApp {
             };
             let (before, after) = graph.chain(index);
             let details = self.card_details(t);
-            let note =
-                if let Some(why) = details.need {
-                    h_flex().child(badge(why, theme::question_color(), cx)).into_any_element()
-                } else if details.blocked.is_some() {
-                    div()
-                        .text_xs()
-                        .text_color(muted)
-                        .line_clamp(1)
-                        .text_ellipsis()
-                        .child(note_text(&details, t, started))
-                        .into_any_element()
-                } else {
-                    let status = div().min_w_0().truncate().child(status_age(t, started));
-                    h_flex()
-                        .gap_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .text_xs()
-                        .text_color(muted)
-                        .children(details.agent.as_ref().map(|agent| {
-                            h_flex().flex_none().gap_1().child(avatar(agent, 14., cx)).child(agent.clone())
-                        }))
-                        .child(status)
-                        .into_any_element()
-                };
+            let note = if let Some(why) = details.need {
+                h_flex().child(badge(why, theme::question_color(), cx)).into_any_element()
+            } else if details.blocked.is_some() {
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .line_clamp(1)
+                    .text_ellipsis()
+                    .child(note_text(&details, t, started))
+                    .into_any_element()
+            } else {
+                let status = div().min_w_0().truncate().child(status_age(t, started));
+                h_flex()
+                    .gap_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_xs()
+                    .text_color(muted)
+                    .children(details.agent.as_ref().map(|agent| {
+                        h_flex().flex_none().gap_1().child(avatar(agent, 14., cx)).child(theme::agent_display(agent))
+                    }))
+                    .child(status)
+                    .into_any_element()
+            };
             let reference = t.reference.clone();
             let click: GraphClick = Rc::new(cx.listener(move |this, _, window, cx| {
                 let _ = this.open_reference(&reference, window, cx);

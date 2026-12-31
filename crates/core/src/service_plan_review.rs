@@ -1,5 +1,5 @@
-//! The final review of a shared-branch plan by agents (P-154).
-//! Doc: docs/business-rules/code/final-review.md
+//! The final review of a shared-branch plan by agents.
+//! Doc: docs/business-rules.md
 
 use super::service_reviewers::{pin_reviewers, present_reviewers, set_task_reviewers};
 use super::service_team::active_team;
@@ -76,18 +76,7 @@ pub(super) fn plan_changed(tx: &Transaction, plan_id: i64) -> Result<(), Error> 
 
 /// A card of the plan entered the plan branch. The old approval is not valid now.
 pub(super) fn card_merged(tx: &Transaction, task: &Task) -> Result<(), Error> {
-    let Some(plan_id) = task.plan else { return Ok(()) };
-    let plan = service_plan::load_plan(tx, plan_id)?;
-    if !plan.shared_branch || plan.same_agent {
-        return Ok(());
-    }
-    if let Some(card) = review_card(tx, plan_id)?
-        && matches!(card.status, Status::Review | Status::Done | Status::Archived)
-    {
-        cancel_review_runs(tx, &plan, "the plan changed")?;
-        reset_review(tx, &card)?;
-    }
-    maybe_start_review(tx, &plan)
+    task.plan.map_or(Ok(()), |plan_id| plan_changed(tx, plan_id))
 }
 
 /// Starts the final review when all cards are finished and the plan branch can merge.
@@ -125,7 +114,7 @@ pub(super) fn maybe_start_review(tx: &Transaction, plan: &Plan) -> Result<(), Er
     };
     let snapshot = crate::model::CodeSnapshot {
         branch: Some(branch.branch),
-        base: (!wf.base_branch.is_empty()).then(|| wf.base_branch.clone()),
+        base: Some(plan.base_branch(&wf).to_string()).filter(|base| !base.is_empty()),
         commits: Vec::new(),
         files: Vec::new(),
         patch: None,
@@ -227,7 +216,7 @@ pub(super) fn finish_plan_revert(tx: &Transaction, plan: &Plan) -> Result<(), Er
     Ok(())
 }
 
-/// The state of the final review of the plan (P-154).
+/// The state of the final review of the plan.
 pub(super) fn review_state(conn: &Connection, plan: &Plan) -> Result<PlanReviewState, Error> {
     if plan.same_agent || !plan.shared_branch {
         return Ok(PlanReviewState::NoReview);
@@ -237,6 +226,7 @@ pub(super) fn review_state(conn: &Connection, plan: &Plan) -> Result<PlanReviewS
         Status::Done => return Ok(PlanReviewState::Approved),
         Status::Archived => return Ok(PlanReviewState::NoReview),
         Status::Review => {}
+        Status::AwaitingHuman if service_question::asked_in_review(conn, card.id)? => {}
         Status::Todo => {
             let waiting: bool = conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM task_deps d JOIN tasks w ON w.id = d.waits_on_id \

@@ -1,4 +1,4 @@
-//! The activity center: the bell in the header and the panel of agent activity (G-44).
+//! The activity center: the bell in the header and the panel of agent activity.
 //! Doc: docs/gui/system/windows-notifications.md
 
 use gpui::prelude::*;
@@ -21,17 +21,22 @@ pub(super) enum ActivityFilter {
     NeedsAction,
 }
 
+/// `true` for an item of a card that waits for the human.
+fn needs_action(a: &ActivityItem) -> bool {
+    matches!(a.status, Status::AwaitingHuman | Status::Review)
+}
+
 impl KartaroApp {
-    /// The number of activity items newer than the last bell opening (G-44). An open panel shows
+    /// The number of items that wait for the human, newer than the last bell opening. An open panel shows
     /// all the items, so they are read.
     pub(super) fn unread_activity(&self) -> usize {
         if self.activity_open {
             return 0;
         }
-        self.activity.iter().filter(|a| self.is_new_activity(a)).count()
+        self.activity.iter().filter(|a| needs_action(a) && self.is_new_activity(a)).count()
     }
 
-    /// `true` when the user did not open the bell of the project after this item (G-159).
+    /// `true` when the user did not open the bell of the project after this item.
     fn is_new_activity(&self, a: &ActivityItem) -> bool {
         self.config.gui.activity_seen(&a.project).is_none_or(|seen| a.created_at > seen)
     }
@@ -64,7 +69,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// The panel under the bell: the last 100 items of the agents, newest first (G-44).
+    /// The panel under the bell: the last 100 items of the agents, newest first.
     pub(super) fn render_activity_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let now_ts = now();
@@ -74,7 +79,7 @@ impl KartaroApp {
             .iter()
             .filter(|a| match filter {
                 ActivityFilter::All => true,
-                ActivityFilter::NeedsAction => matches!(a.status, Status::AwaitingHuman | Status::Review),
+                ActivityFilter::NeedsAction => needs_action(a),
             })
             .collect();
         let all_active = filter == ActivityFilter::All;
@@ -99,10 +104,18 @@ impl KartaroApp {
                     .cursor_pointer()
                     .text_sm()
                     .hover(|d| d.bg(theme.accent))
-                    // The author avatar, the status of the task and the line (G-78).
+                    // The author avatar, the status of the task and the line.
                     .child(avatar(&item.author, 22., cx))
                     .child(theme::status_icon(item.status, cx).xsmall())
-                    .child(div().flex_1().min_w_0().truncate().child(item.text()))
+                    .child(
+                        div().flex_1().min_w_0().truncate().child(
+                            kartaro_core::ActivityItem {
+                                author: theme::agent_display(&item.author).to_string(),
+                                ..item.clone()
+                            }
+                            .text(),
+                        ),
+                    )
                     // The age has its own place, so a long line does not cut it.
                     .child(
                         div()

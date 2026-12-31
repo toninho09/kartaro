@@ -1,4 +1,4 @@
-//! The dialog "Import issues" (P-91, G-165).
+//! The dialog "Import issues".
 //! Doc: docs/gui/settings/dialogs.md
 
 use std::collections::{BTreeMap, HashMap};
@@ -17,6 +17,7 @@ use kartaro_core::journal::OrLog;
 use super::KartaroApp;
 use super::dialogs::{DialogSpec, PendingDiscard};
 use super::merge::count;
+use super::widgets::tooltip_text;
 use crate::theme::px;
 
 const ISSUES_W: f32 = 760.;
@@ -162,9 +163,13 @@ impl KartaroApp {
             );
         let note = |text: String, color| div().p_3().text_sm().text_color(color).child(text).into_any_element();
         let mut more = false;
+        let error = match &form.list {
+            Some(Err(e)) => Some(load_error(&form.settings, e, danger)),
+            _ => None,
+        };
         let rows: Vec<AnyElement> = match &form.list {
             None => vec![note("Reading the issues…".into(), muted)],
-            Some(Err(e)) => vec![note(e.clone(), danger)],
+            Some(Err(_)) => Vec::new(),
             Some(Ok(page)) if page.issues.is_empty() => vec![note("No open issue.".into(), muted)],
             Some(Ok(page)) => {
                 more = page.more;
@@ -228,8 +233,10 @@ impl KartaroApp {
             .gap_3()
             .py_1()
             .child(filters)
-            .child(list)
-            .child(preview)
+            .map(|d| match error {
+                Some(error) => d.child(error),
+                None => d.child(list).child(preview),
+            })
             .child(div().text_xs().text_color(muted).child(
                 "Each issue makes a card in Backlog. The card is a copy: a later change of the issue does not change it.",
             ))
@@ -290,4 +297,17 @@ impl KartaroApp {
             }))
             .into_any_element()
     }
+}
+
+/// A short text for a failed read. The tooltip has the text of the server.
+fn load_error(settings: &ForgeSettings, error: &str, color: gpui::Hsla) -> AnyElement {
+    let login = settings.kind.map(|k| format!(" and `{}`", k.login_command())).unwrap_or_default();
+    div()
+        .id("issues-error")
+        .p_3()
+        .text_sm()
+        .text_color(color)
+        .tooltip(tooltip_text(error.to_string()))
+        .child(format!("Kartaro cannot read {}. Check the repository path{login}.", settings.path))
+        .into_any_element()
 }

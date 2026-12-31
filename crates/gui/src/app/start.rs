@@ -20,7 +20,7 @@ impl KartaroApp {
         let started = opts.started;
         let bench_scroll = opts.bench_scroll;
         let bench_poll = opts.bench_poll;
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter: tag:x status:todo priority:<=P1"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter cards… (for example tag:ux)"));
         let archive_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search archived cards…"));
         let plan_search = cx.new(|cx| InputState::new(window, cx).placeholder("Search plans…").clean_on_escape());
         let project_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Project name"));
@@ -48,8 +48,6 @@ impl KartaroApp {
         let terminal_font_input = cx.new(|cx| InputState::new(window, cx).placeholder("13"));
         let terminal_idle_input = cx.new(|cx| InputState::new(window, cx).placeholder("5"));
         let code_font_input = cx.new(|cx| InputState::new(window, cx).placeholder("13"));
-        let check_command_input = cx.new(|cx| InputState::new(window, cx).placeholder("For example make check"));
-        let check_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("300"));
         let setup_command_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("For example cp \"$KARTARO_REPO/.env\" . && npm ci"));
         let setup_timeout_input = cx.new(|cx| InputState::new(window, cx).placeholder("600"));
@@ -224,7 +222,7 @@ impl KartaroApp {
                     this.add_step(window, cx);
                 }
             }),
-            // The conversation on the screen is seen when the window is active (P-112).
+            // The conversation on the screen is seen when the window is active.
             cx.observe_window_activation(window, |this, window, cx| {
                 this.window_active = window.is_window_active();
                 this.see_chat(cx);
@@ -249,7 +247,7 @@ impl KartaroApp {
         }
         crate::mark("inputs");
 
-        // Complete the filter suggestions before the input handles the keys (G-35).
+        // Complete the filter suggestions before the input handles the keys.
         let weak = cx.weak_entity();
         subs.push(cx.intercept_keystrokes(move |event, window, cx| {
             let Some(key) = autocomplete_key(&event.keystroke) else { return };
@@ -259,7 +257,7 @@ impl KartaroApp {
             }
         }));
 
-        // A key in the main window is a use of the board (P-68).
+        // A key in the main window is a use of the board.
         let (weak_away, own) = (cx.weak_entity(), window.window_handle());
         subs.push(cx.intercept_keystrokes(move |_, window, cx| {
             if window.window_handle() == own {
@@ -267,7 +265,7 @@ impl KartaroApp {
             }
         }));
 
-        // Take the next keys while the Quick add shortcut field waits for them (G-57).
+        // Take the next keys while the Quick add shortcut field waits for them.
         let weak_shortcut = cx.weak_entity();
         subs.push(cx.intercept_keystrokes(move |event, window, cx| {
             // Each board window has this function. Only the window with the key uses it.
@@ -335,14 +333,14 @@ impl KartaroApp {
             project_name_input,
             my_tasks_input,
             wip_limit_input,
-            check_command_input,
+            check_form: settings::CheckForm::default(),
             setup_command_input,
             setup_timeout_input,
-            check_timeout_input,
             instructions_input,
             workflow_form,
             board_runs: HashMap::new(),
             agents_view: Default::default(),
+            overview: Default::default(),
             run_waiting: HashMap::new(),
             queue_order: Vec::new(),
             next_cards: HashSet::new(),
@@ -353,6 +351,7 @@ impl KartaroApp {
             review_progress: HashMap::new(),
             other_runs: Vec::new(),
             merge_form: None,
+            merge_branches_form: None,
             revert_form: None,
             request_form: None,
             issues_form: None,
@@ -366,10 +365,11 @@ impl KartaroApp {
             away: Default::default(),
             merge_queue: Vec::new(),
             memory_form: memory::MemoryForm::new(window, cx),
-            team_form: settings::TeamForm::new(window, cx),
+            team: team::TeamView::new(window, cx),
             sandbox_form: settings::SandboxForm::new(window, cx),
             plans: Vec::new(),
             plan_revisions: None,
+            plan_asks: HashMap::new(),
             goal_form: None,
             plan_page: None,
             guide: Default::default(),
@@ -379,6 +379,8 @@ impl KartaroApp {
             plan_change_requests: Default::default(),
             plan_change_refusals: Default::default(),
             plan_change_errors: Default::default(),
+            plan_change_blocked: Default::default(),
+            plan_diff_scroll: Default::default(),
             plan_updating: None,
             plan_timelines: Default::default(),
             plans_view: None,
@@ -424,6 +426,7 @@ impl KartaroApp {
             answer_form: None,
             inbox: Vec::new(),
             inbox_forms: Vec::new(),
+            inbox_expanded: Default::default(),
             waiting_counts: Vec::new(),
             palette: None,
             project_form: None,
@@ -457,6 +460,7 @@ impl KartaroApp {
             group_edit: None,
             group_name_input,
             delete_project: None,
+            project_confirm: None,
             delete_key_input,
             view_name_input,
             view_query_input,
@@ -541,7 +545,7 @@ impl KartaroApp {
             app.scope = app.projects_by_key(key, cx);
         }
         let projects = app.svc.list_projects().or_log("read.list_projects");
-        // The last project opens. `--project` and `--open` win over it (G-39, G-159).
+        // The last project opens. `--project` and `--open` win over it.
         if opts.project.is_none()
             && opts.open.is_none()
             && let Some(id) =
@@ -623,10 +627,11 @@ impl KartaroApp {
                     this.settings_page = settings::SettingsPage::Log;
                     this.open_settings(window, cx);
                 }
-                "workflow" | "budget" | "git-server" | "sandbox" => {
+                "project" | "workflow" | "budget" | "git-server" | "sandbox" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_project_settings(&key, window, cx);
                         this.settings_page = match target.as_str() {
+                            "project" => settings::SettingsPage::Project,
                             "budget" => settings::SettingsPage::Budget,
                             "git-server" => settings::SettingsPage::Server,
                             "sandbox" => settings::SettingsPage::Sandbox,
@@ -634,27 +639,21 @@ impl KartaroApp {
                         };
                     }
                 }
-                "team" | "team-new" | "team-archive" | "team-memory" | "team-memory-empty" | "team-history" => {
-                    if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
-                        this.open_project_settings(&key, window, cx);
-                        this.settings_page = settings::SettingsPage::Team;
-                        if target == "team-new" {
-                            this.edit_member(None, window, cx);
+                "team" | "team-member" | "team-new" | "team-archive" | "team-memory-empty" | "team-history" => {
+                    // The first member has notes, the second one has none.
+                    let key = this.project().map(|p| p.key.clone());
+                    let team = key.and_then(|key| this.svc.team(&key).ok()).unwrap_or_default();
+                    let member = team.get(usize::from(target == "team-memory-empty")).map(|m| m.id);
+                    this.show_team(member.filter(|_| !["team", "team-new"].contains(&target.as_str())), window, cx);
+                    match target.as_str() {
+                        "team-new" => this.edit_member(None, window, cx),
+                        "team-history" => this.show_member_history(),
+                        "team-archive" => {
+                            if let Some(id) = member {
+                                this.ask_archive_member(id, window, cx);
+                            }
                         }
-                        let first = this.svc.team(&key).ok().and_then(|team| team.first().map(|m| m.id));
-                        if let Some(id) = first.filter(|_| target == "team-archive") {
-                            this.ask_archive_member(id, window, cx);
-                        }
-                        // The first member has notes, the second one has none.
-                        let team = this.svc.team(&key).unwrap_or_default();
-                        let member = team.get(usize::from(target == "team-memory-empty")).map(|m| m.id);
-                        let memory = ["team-memory", "team-memory-empty", "team-history"].contains(&target.as_str());
-                        if let Some(id) = member.filter(|_| memory) {
-                            this.open_member_memory(id, window, cx);
-                        }
-                        if target == "team-history" {
-                            this.show_member_history();
-                        }
+                        _ => {}
                     }
                 }
                 "plan" => {
@@ -662,6 +661,7 @@ impl KartaroApp {
                         this.open_plan_goal(&key, window, cx);
                     }
                 }
+                "merge-branches" => this.open_merge_branches(window, cx),
                 "issues" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_issues(&key, window, cx);
@@ -725,7 +725,7 @@ impl KartaroApp {
                 }
                 "new-window" => this.open_board_window(this.place(), window, cx),
                 "my-tasks" | "waiting" | "review" | "agents" => {
-                    // Without `--project`, the view is of all the projects (G-159).
+                    // Without `--project`, the view is of all the projects.
                     if all_projects {
                         this.current = None;
                     }
@@ -740,8 +740,9 @@ impl KartaroApp {
                     );
                 }
                 "guide" => this.open_view(Scope::Guide, cx),
+                "overview" => this.open_all_projects(cx),
                 "switcher" => this.open_switcher(window, cx),
-                "plan-page" | "plan-page-graph" | "plan-approval" => {
+                "plan-page" | "plan-page-graph" | "plan-page-review" | "plan-page-options" | "plan-page-agent" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone())
                         && let Some(plan) = this
                             .plans
@@ -750,17 +751,25 @@ impl KartaroApp {
                             .find(|p| p.state == kartaro_core::PlanState::Ready)
                             .or_else(|| this.plans.iter().find(|p| p.project == key))
                     {
-                        this.open_plan(plan.id, plan::PlanTab::Card, window, cx);
+                        let tab = match target.as_str() {
+                            "plan-page-review" => plan::PlanTab::Review,
+                            "plan-page-options" => plan::PlanTab::Options,
+                            "plan-page-agent" => plan::PlanTab::Agent,
+                            _ => plan::PlanTab::Card,
+                        };
+                        this.open_plan(plan.id, tab, window, cx);
                         if target == "plan-page-graph" {
                             this.select_draft_mode(plan::DraftMode::Graph, cx);
-                        } else if target == "plan-approval" {
-                            this.confirm_plan_approval(window, cx);
                         }
                     }
                 }
                 "plan-progress" | "plan-timeline" | "plan-graph" => {
+                    // A plan with a proposal has its own target, `plan-change`.
                     let in_progress = |p: &kartaro_core::PlanProgress| {
-                        p.plan.state == kartaro_core::PlanState::Approved && !p.plan.archived && !p.finished()
+                        p.plan.state == kartaro_core::PlanState::Approved
+                            && !p.plan.archived
+                            && !p.finished()
+                            && !this.plan_changes.contains_key(&p.plan.id)
                     };
                     if let Some(plan) = this.project_plans.iter().find(|p| in_progress(p)) {
                         this.show_plans(Some(plan.plan.id), cx);
@@ -844,7 +853,7 @@ impl KartaroApp {
         let (changes, run_changes) = watch_database();
         // The Agents view reads the output of the agents from files. This starts no agent.
         app.start_agent_output(cx);
-        // The menus and the empty state show the installed CLIs (P-74).
+        // The menus and the empty state show the installed CLIs.
         app.refresh_agents(cx);
         // A screenshot or a benchmark starts no agent.
         if !app.is_extra() && opts.screenshot.is_none() && !bench_scroll && !bench_poll {
@@ -887,7 +896,7 @@ impl KartaroApp {
         })
         .detach();
 
-        // The time of work on the cards in Doing changes with no write (G-109). So does the calendar (G-119).
+        // The time of work on the cards in Doing changes with no write. So does the calendar.
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(60)).await;
@@ -904,13 +913,13 @@ impl KartaroApp {
         })
         .detach();
 
-        // The rest is the work of the process. The main window does it (G-158).
+        // The rest is the work of the process. The main window does it.
         if app.is_extra() {
             return app;
         }
 
         // The main window can change, so these loops look for it each time.
-        // Receive requests from the Unix socket, for example `open api#12` or `focus` (M-12).
+        // Receive requests from the Unix socket, for example `open api#12` or `focus`.
         let (order_tx, order_rx) = async_channel::unbounded::<crate::socket::Request>();
         crate::socket::listen(order_tx);
         cx.spawn(async move |_, cx| {
@@ -932,7 +941,7 @@ impl KartaroApp {
                         let _ = reply.send(result.err().unwrap_or_else(|| "ok".into()));
                     }
                     crate::socket::Request::Show(reply) => {
-                        // A second GUI started: this GUI comes to the front (G-65).
+                        // A second GUI started: this GUI comes to the front.
                         cx.update(crate::menubar::show);
                         let _ = reply.send("ok".into());
                     }
@@ -981,13 +990,12 @@ impl KartaroApp {
 
 /// Waits for the changes of the database on its own thread (A-24), so an idle board does not wake the
 /// main thread. Each receiver gets one message for a change and for each `HEARTBEAT`.
-// decisions (G-18, G-05)
 pub(super) fn watch_database() -> (async_channel::Receiver<()>, async_channel::Receiver<()>) {
     let ((board, board_rx), (runs, runs_rx)) = (async_channel::bounded(1), async_channel::bounded(1));
     std::thread::spawn(move || {
         let mut open: Option<(Service, kartaro_core::watch::Watch)> = None;
         let mut version = -1;
-        // The dispatcher lives longer than the window that started it (G-158).
+        // The dispatcher lives longer than the window that started it.
         while !(board.is_closed() && runs.is_closed()) {
             if open.is_none() {
                 open = Service::open(&db::default_db_path()).or_log("watch.open").map(|svc| {

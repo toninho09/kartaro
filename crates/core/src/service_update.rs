@@ -1,11 +1,10 @@
 //! The changes of a task.
-//! Doc: docs/business-rules/tasks/details.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 
 impl Service {
-    /// Changes a task and adds an optional comment in one transaction.
-    // decisions (M-20)
+    /// Changes a task and adds an optional comment in one transaction. The owner agent can move its card out of `awaiting_human`; the question stays without an answer.
     pub fn update_task(&mut self, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
         self.update_task_with_files(actor, reference, up, &[])
     }
@@ -14,7 +13,7 @@ impl Service {
     /// as in `update_task`. The read of the tags and the write are in one transaction, so a
     /// change of the tags that starts at the same time is not lost. When the task has the tag
     /// already (or does not have it), the task does not change and no event is recorded.
-    // decisions (G-72)
+    // The Tag action changes one card in one transaction.
     pub fn toggle_tag(&mut self, actor: &Actor, reference: &str, tag: &str, on: bool) -> Result<Task, Error> {
         let mut cleaned = clean_tags(&[tag.to_string()]);
         if cleaned.len() != 1 {
@@ -157,7 +156,7 @@ impl Service {
 }
 
 /// Checks the changes before a write.
-// decisions (P-20, P-21)
+// A `waits_on` change must not make a cycle. The text fields and the tags have size limits.
 fn check_update(up: &TaskUpdate) -> Result<(), Error> {
     if up.is_empty() {
         return Err(Error::Invalid("nothing to change".into()));
@@ -189,9 +188,9 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
 /// The check of an agent move to `review`.
 pub(super) enum NeededCheck {
     No,
-    /// The update needs a passed check before it writes (P-29): the command and the time limit.
-    Now(String, Duration),
-    /// Kartaro runs the check after the move (P-d20261229-2).
+    /// The update needs a passed check before it writes: the ordered commands.
+    Now(CheckList),
+    /// Kartaro runs the check after the move.
     Later,
 }
 
@@ -208,7 +207,7 @@ pub(super) fn needed_check(
     }
     // A move that the agent cannot make does not run the check or write in the work log.
     check_agent_move(conn, task, me, Status::Review)?;
-    // An agent move to `review` in a linked project needs new code (M-21). This error comes before
+    // An agent move to `review` in a linked project needs new code. This error comes before
     // the check runs, because a check can take minutes.
     if up.code.is_none() && is_linked(conn, task.project_id)? && !has_fresh_round(conn, task.id)? {
         return Err(Error::Invalid(format!(
@@ -216,21 +215,18 @@ pub(super) fn needed_check(
             task.reference
         )));
     }
-    let (command, timeout): (String, i64) =
-        conn.query_row("SELECT check_command, check_timeout_s FROM projects WHERE id = ?1", [task.project_id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })?;
-    if command.is_empty() {
+    let commands = project_checks(conn, task.project_id)?;
+    if commands.is_empty() {
         return Ok(NeededCheck::No);
     }
     if service_check::runs_later(conn, task.id)? {
         return Ok(NeededCheck::Later);
     }
-    Ok(NeededCheck::Now(command, Duration::from_secs(timeout.max(1) as u64)))
+    Ok(NeededCheck::Now(commands))
 }
 
 /// The body of `update_task`, in the transaction `tx`. Does not commit.
-// decisions (A-14, P-49, M-d20261219, P-22)
+// Each changed field writes one row in the history (A-14).
 pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
     actor.check()?;
     let task = find_task(tx, reference)?;
@@ -346,8 +342,8 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         owner = Some(me.clone());
     }
 
-    // An agent move to `review` needs new code (M-21) and, in a project with a check command, a
-    // passed check (P-29).
+    // An agent move to `review` needs new code and, in a project with a check command, a
+    // passed check.
     let check = needed_check(tx, actor, &task, &up)?;
     if matches!(check, NeededCheck::Now(..)) && up.check.is_none() {
         return Err(Error::Invalid(format!("{} needs a passed check", task.reference)));
@@ -362,7 +358,7 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         None => task.position,
     };
     let status_at = if status != task.status { ts } else { task.status_at };
-    // A write of the owner agent renews the lease (P-15). A task without an owner has no lease.
+    // A write of the owner agent renews the lease. A task without an owner has no lease.
     let lease_at = match (&owner, actor) {
         (None, _) => None,
         (Some(o), Actor::Agent(me)) if o == me => Some(ts),
@@ -457,12 +453,21 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     if status != task.status || again {
         service_check::set_pending(tx, task.id, later || again)?;
     }
-    if let (NeededCheck::Now(..) | NeededCheck::Later, Some(secs)) = (&check, up.check) {
-        tx.execute(
-            "UPDATE code_rounds SET check_secs = ?1
-             WHERE id = (SELECT id FROM code_rounds WHERE task_id = ?2 ORDER BY round DESC LIMIT 1)",
-            params![secs, task.id],
-        )?;
+    if let Some(secs) = up.check {
+        let current = match &check {
+            NeededCheck::Now(commands) => Some(commands.clone()),
+            NeededCheck::Later => Some(project_checks(tx, task.project_id)?),
+            NeededCheck::No => None,
+        };
+        if let Some(current) = current {
+            let valid = up.check_commands.as_ref().is_none_or(|used| service_check::same_commands(&current, used));
+            let secs = valid.then_some(secs);
+            tx.execute(
+                "UPDATE code_rounds SET check_secs = ?1
+                 WHERE id = (SELECT id FROM code_rounds WHERE task_id = ?2 ORDER BY round DESC LIMIT 1)",
+                params![secs, task.id],
+            )?;
+        }
     }
     if status != task.status {
         changes.push(("status", task.status.as_str().to_string(), status.as_str().to_string()));
@@ -502,6 +507,15 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
     }
     for (field, old_value, new_value) in &changes {
         record_change(tx, task.id, field, old_value, new_value, actor, ts)?;
+    }
+    match actor {
+        Actor::Human => {
+            tx.execute("UPDATE tasks SET returned_by = '' WHERE id = ?1", [task.id])?;
+        }
+        Actor::Agent(me) if status != task.status && status == Status::Todo => {
+            tx.execute("UPDATE tasks SET returned_by = ?1 WHERE id = ?2", params![me, task.id])?;
+        }
+        Actor::Agent(_) => {}
     }
     if status != task.status && matches!(actor, Actor::Human) {
         record_human_move(tx, &task)?;

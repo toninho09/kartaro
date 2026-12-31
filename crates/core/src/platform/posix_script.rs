@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::run::{RunRequest, command_line, pid_file};
+use crate::run::{RunRequest, ToolProfile, command_line, pid_file};
 
 /// Quotes a shell word when it has characters that are not plain.
 pub(crate) fn quote(word: &str) -> String {
@@ -35,6 +35,10 @@ pub(crate) fn text(
     text += &match req.member {
         Some(id) => format!("export KARTARO_MEMBER={id}\n"),
         None => "unset KARTARO_MEMBER\n".into(),
+    };
+    text += &match req.profile {
+        ToolProfile::All => "unset KARTARO_TOOLS\n".into(),
+        profile => format!("export KARTARO_TOOLS={}\n", profile.as_str()),
     };
     text += &format!("cd {} || exit 1\n", quote(&req.repo.to_string_lossy()));
     // Do not trap a signal here: a closed terminal must stop the script and the agent.

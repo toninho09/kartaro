@@ -1,4 +1,4 @@
-//! The reviewers of one card (P-142): a button with a menu of check boxes, first the reviewers of the
+//! The reviewers of one card: a button with a menu of check boxes, first the reviewers of the
 //! project, then the members of the team. Each change sends `ReviewersPicked`. The core decides which
 //! reviewers a choice gives (`Workflow::card_reviewers`).
 //! Doc: docs/gui/task-dialog/fields.md
@@ -18,7 +18,18 @@ use crate::theme::px;
 /// The human chose the reviewers of a card. `None`: the card follows the project.
 pub(super) struct ReviewersPicked(pub Option<CardReviewers>);
 
-// decisions (G-191)
+/// The review of a plan draft has one reviewer: a new check box replaces the old one.
+pub(super) fn single(old: Option<&CardReviewers>, mut new: CardReviewers) -> CardReviewers {
+    let count = new.project.as_ref().map_or(0, Vec::len) + new.members.len();
+    if let Some(old) = old.filter(|_| count > 1) {
+        if let Some(ids) = &mut new.project {
+            ids.retain(|id| !old.project.as_ref().is_some_and(|o| o.contains(id)));
+        }
+        new.members.retain(|id| !old.members.contains(id));
+    }
+    new
+}
+
 pub(super) struct ReviewerPicker {
     app: WeakEntity<KartaroApp>,
     prefix: &'static str,
@@ -79,7 +90,7 @@ pub(super) fn summary(wf: &Workflow, team: &[Member], choice: Option<&CardReview
         None => {
             let list = wf.card_reviewers(None, team);
             let names = list.iter().map(|r| r.label()).collect::<Vec<_>>().join(", ");
-            let names = if names.is_empty() { "No review".into() } else { names };
+            let names = if names.is_empty() { "No review".into() } else { format!("Uses: {names}") };
             ("Project default".into(), Some(names))
         }
     }
@@ -310,7 +321,7 @@ mod tests {
         assert_eq!(checked(&project), Vec::<i64>::new());
         assert_eq!(
             summary(&workflow(true), &team, None),
-            ("Project default".into(), Some("Reviewer, Security".into()))
+            ("Project default".into(), Some("Uses: Reviewer, Security".into()))
         );
         assert_eq!(summary(&workflow(false), &team, None).1, Some("No review".into()));
     }

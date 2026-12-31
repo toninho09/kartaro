@@ -74,6 +74,7 @@ impl KartaroApp {
     pub(super) fn place(&self) -> Place {
         let view = match self.scope {
             Some(Scope::Project(_)) => "board",
+            Some(Scope::Overview) => "overview",
             Some(Scope::Inbox) => "waiting",
             Some(Scope::Review) => "review",
             Some(Scope::MyTasks) => "my-tasks",
@@ -88,9 +89,10 @@ impl KartaroApp {
         Place { project: self.current, view: view.to_string() }
     }
 
-    /// Shows a saved place. A view that does not exist gives the board, or "Waiting for me" of all projects.
+    /// Shows a saved place. A view that does not exist gives the board, or "Overview" with no project.
     pub(super) fn restore_place(&mut self, place: &Place, cx: &mut Context<Self>) {
         let scope = match place.view.as_str() {
+            "overview" => Some(Scope::Overview),
             "waiting" => Some(Scope::Inbox),
             "review" => Some(Scope::Review),
             "my-tasks" => Some(Scope::MyTasks),
@@ -102,7 +104,7 @@ impl KartaroApp {
                 .map(Scope::View),
         };
         self.current = place.project;
-        self.scope = Some(scope.unwrap_or(place.project.map_or(Scope::Inbox, Scope::Project)));
+        self.set_scope(scope.unwrap_or(place.project.map_or(Scope::Overview, Scope::Project)));
         self.reload(cx);
         cx.notify();
     }
@@ -113,19 +115,27 @@ impl KartaroApp {
             self.remember_page(cx);
         }
         self.hide_terminal(cx);
+        // "Board" of the open project must close the Team page too.
+        self.leave_team();
         self.set_scope(scope);
         self.reload(cx);
         cx.notify();
     }
 
-    /// "All projects": the views of all the projects together. The first one is "Waiting for me" (G-159).
+    /// "All projects": the views of all the projects together. The first one is "Overview".
     pub(super) fn open_all_projects(&mut self, cx: &mut Context<Self>) {
         self.remember_page(cx);
-        self.current = None;
-        self.open_view(Scope::Inbox, cx);
+        self.open_view(Scope::Overview, cx);
     }
 
-    /// Opens the project `id` with the page that it had when the human left it (G-195). For the open project,
+    /// Opens the view `scope` of the project `id`.
+    pub(super) fn open_project_view(&mut self, id: i64, scope: Scope, cx: &mut Context<Self>) {
+        self.remember_page(cx);
+        self.current = Some(id);
+        self.open_view(scope, cx);
+    }
+
+    /// Opens the project `id` with the page that it had when the human left it. For the open project,
     /// this is the item "Board" and shows the board.
     pub(super) fn open_project(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.last_pages.get(&id).cloned().filter(|_| self.current != Some(id));
@@ -156,6 +166,7 @@ impl KartaroApp {
             Some(ProjectPage::Chats(shown)) => self.show_chats(shown, window, cx),
             Some(ProjectPage::Schedules) => self.show_schedules(cx),
             Some(ProjectPage::Costs) => self.show_costs(cx),
+            Some(ProjectPage::Team(member)) => self.show_team(member, window, cx),
         }
     }
 
@@ -177,6 +188,8 @@ impl KartaroApp {
             ProjectPage::Schedules
         } else if self.costs_open() {
             ProjectPage::Costs
+        } else if self.team_open() {
+            ProjectPage::Team(self.team_member())
         } else if self.board_project().is_some() {
             self.last_pages.remove(&project);
             return;
@@ -186,15 +199,17 @@ impl KartaroApp {
         self.last_pages.insert(project, page);
     }
 
-    /// Changes the view. The board of a project makes that project the current one.
+    /// Changes the view. The board of a project makes that project the current one. "Overview" has no project.
     pub(super) fn set_scope(&mut self, scope: Scope) {
         self.scope = Some(scope);
-        if let Scope::Project(id) = scope {
-            self.current = Some(id);
+        match scope {
+            Scope::Project(id) => self.current = Some(id),
+            Scope::Overview => self.current = None,
+            _ => {}
         }
     }
 
-    /// Shows the board of the current project under its pages Plans, Conversations, Schedules and Costs.
+    /// Shows the board of the current project under its pages Plans, Conversations, Team, Schedules and Costs.
     pub(super) fn show_own_board(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.current
             && self.scope != Some(Scope::Project(id))
@@ -209,7 +224,7 @@ impl KartaroApp {
         self.project().is_none_or(|p| p.key == key)
     }
 
-    /// Saves the window bounds and the last project in `config.toml` (G-39, G-159).
+    /// Saves the window bounds and the last project in `config.toml`.
     pub(crate) fn save_window_state(&mut self, bounds: Option<Bounds<Pixels>>) {
         if let Some(b) = bounds {
             self.config.gui.window_x = Some(f32::from(b.origin.x));
@@ -252,7 +267,7 @@ impl KartaroApp {
     }
 
     pub(super) fn select(&mut self, col: usize, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        // A collapsed column opens when the cursor goes into it (G-50). This does not change the saved choice.
+        // A collapsed column opens when the cursor goes into it. This does not change the saved choice.
         let status = Status::ALL[col];
         if self.is_collapsed(status) {
             self.open_collapsed.insert(status);
@@ -261,7 +276,7 @@ impl KartaroApp {
             self.review_scroll.scroll_to_item(row);
         }
         self.cursor = (col, row);
-        // In a small window, the board scrolls to the column of the card (G-122).
+        // In a small window, the board scrolls to the column of the card.
         if let Some(ix) = self.board_columns().0.iter().position(|s| *s == status) {
             self.board_scroll.scroll_to_item(ix);
         }
@@ -316,7 +331,7 @@ impl KartaroApp {
         if window.context_stack().iter().any(|c| c.contains("PopupMenu")) {
             return cx.propagate();
         }
-        // The first Esc in the search of the plans clears its text (G-151).
+        // The first Esc in the search of the plans clears its text.
         let list = self.plans_open() && self.plans_view.is_some_and(|v| v.open.is_none());
         let search = self.plan_search.read(cx);
         if list && search.focus_handle(cx).is_focused(window) && !search.value().is_empty() {
@@ -332,6 +347,8 @@ impl KartaroApp {
             return self.leave_plan_page(window, cx);
         } else if self.terminal_open.is_none() && self.leave_plans(cx) {
             // `leave_plans` closed one level.
+        } else if self.terminal_open.is_none() && self.team_open() {
+            return self.team_back(window, cx);
         } else if self.terminal_open.is_none() {
             self.leave_schedules();
             self.leave_costs();
@@ -343,7 +360,7 @@ impl KartaroApp {
     }
 }
 
-/// The view and the project that a window shows (G-158, G-159).
+/// The view and the project that a window shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Place {
     /// `None` = "All projects".
@@ -352,7 +369,7 @@ pub(super) struct Place {
     pub(super) view: String,
 }
 
-/// The page of a project that is not its board (G-195).
+/// The page of a project that is not its board.
 #[derive(Clone)]
 pub(super) enum ProjectPage {
     /// "Waiting for me", "To review", "My tasks", "Agents", the guide or a saved filter.
@@ -365,6 +382,8 @@ pub(super) enum ProjectPage {
     Chats(Option<i64>),
     Schedules,
     Costs,
+    /// The page "Team", with the open member.
+    Team(Option<i64>),
 }
 
 /// The view and the project after a reload. A project or a saved filter can go away at any time.
@@ -386,7 +405,7 @@ pub(super) fn valid_view(
         None => board(current.or(first)),
         Some(Scope::View(i)) if i >= views => match current {
             Some(_) => board(current),
-            None => (Some(Scope::Inbox), None),
+            None => (Some(Scope::Overview), None),
         },
         _ => (scope, current),
     }
@@ -418,7 +437,7 @@ mod tests {
         assert_eq!(valid_view(Some(Scope::Project(9)), Some(9), &ids, 0), first);
         assert_eq!(valid_view(Some(Scope::Review), Some(9), &ids, 0), first);
         assert_eq!(valid_view(Some(Scope::View(1)), Some(2), &ids, 1), (Some(Scope::Project(2)), Some(2)));
-        assert_eq!(valid_view(Some(Scope::View(1)), None, &ids, 1), (Some(Scope::Inbox), None));
+        assert_eq!(valid_view(Some(Scope::View(1)), None, &ids, 1), (Some(Scope::Overview), None));
         assert_eq!(valid_view(Some(Scope::Project(9)), Some(9), &[], 0), (None, None));
         assert_eq!(valid_view(Some(Scope::Guide), None, &[], 0), (Some(Scope::Guide), None));
     }

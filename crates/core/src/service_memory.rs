@@ -1,6 +1,6 @@
-//! The memory of a project (P-43): short notes that each agent reads. An agent suggests a note and
+//! The memory of a project: short notes that each agent reads. An agent suggests a note and
 //! the human accepts it. The human can also write a note.
-//! Doc: docs/business-rules/projects/general.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 
@@ -49,7 +49,7 @@ fn texts(notes: &[Note]) -> Vec<(i64, &str, bool)> {
 }
 
 /// Checks the text of a note against the other notes of its memory: the memory of a project, or the one of
-/// a member of a team (P-131). `id` is the note that changes.
+/// a member of a team. `id` is the note that changes.
 pub(super) fn check_note(notes: &[(i64, &str, bool)], id: Option<i64>, body: &str, pending: bool) -> Result<(), Error> {
     if body.is_empty() {
         return Err(Error::Invalid("the note is empty".into()));
@@ -97,7 +97,7 @@ pub fn answer_note(question: &Question, answer: &Answer) -> String {
 /// What an agent does with the memory.
 pub const MEMORY_RULE: &str = "decisions of the human; follow them";
 
-/// The memory of a project, for an agent (P-43).
+/// The memory of a project, for an agent.
 pub fn memory_text(key: &str, notes: &[Note]) -> String {
     let notes: String = notes.iter().map(|n| format!("\n- {}", n.body.replace('\n', "\n  "))).collect();
     format!("memory of {key} ({MEMORY_RULE}):{notes}")
@@ -152,7 +152,7 @@ impl Service {
     }
 
     /// Deletes a note, or discards a suggestion. Kartaro keeps the text of a discarded suggestion, so that
-    /// the agents do not suggest it again (P-65).
+    /// the agents do not suggest it again.
     pub fn delete_note(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         need_human(actor)?;
         let tx = self.write()?;
@@ -164,7 +164,7 @@ impl Service {
         Ok(())
     }
 
-    /// What the reviewer needs to see that a problem comes again (P-65). `None` when no review run works on
+    /// What the reviewer needs to see that a problem comes again. `None` when no review run works on
     /// the card, or when the other cards of the project have no notes.
     pub fn review_history(&self, reference: &str) -> Result<Option<ReviewHistory>, Error> {
         let task = find_task(&self.conn, reference)?;
@@ -187,7 +187,7 @@ impl Service {
             Ok(ReviewNote {
                 reference: format!("{}#{}", task.project, r.get::<_, i64>(0)?),
                 path: r.get(1)?,
-                body: short_line(body.strip_prefix(REVIEW_CHANGES).unwrap_or(&body)),
+                body: short_line(body.strip_prefix(REVIEW_CHANGES).unwrap_or(&body), HISTORY_CHARS),
             })
         })?;
         let mut notes: Vec<ReviewNote> = rows.collect::<Result<_, _>>()?;
@@ -200,7 +200,7 @@ impl Service {
         let waiting = load_notes(&self.conn, "n.pending = 1 AND n.project_id = ?1", task.project_id)?;
         let mut suggestions: Vec<String> = waiting.into_iter().rev().map(|n| n.body).collect();
         suggestions.extend(discarded(&self.conn, task.project_id)?);
-        let mut suggestions = suggestions.iter().map(|s| short_line(s)).collect();
+        let mut suggestions = suggestions.iter().map(|s| short_line(s, HISTORY_CHARS)).collect();
         keep_bytes(&mut suggestions, HISTORY_BYTES / 4, String::len);
         Ok(Some(ReviewHistory { notes, suggestions }))
     }
@@ -236,19 +236,6 @@ fn discarded(conn: &Connection, project: i64) -> Result<Vec<String>, Error> {
     let sql = "SELECT body FROM project_notes WHERE project_id = ?1 AND discarded_at IS NOT NULL \
                ORDER BY discarded_at DESC, id DESC";
     column(conn, sql, project)
-}
-
-/// The text in one line of at most `HISTORY_CHARS` characters.
-fn short_line(text: &str) -> String {
-    clip(&text.split_whitespace().collect::<Vec<_>>().join(" "), HISTORY_CHARS)
-}
-
-/// Keeps the first `max` characters. A longer text ends with `…`.
-fn clip(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.into();
-    }
-    text.chars().take(max.saturating_sub(1)).chain(['…']).collect()
 }
 
 /// Keeps the first items that have `max` bytes together.

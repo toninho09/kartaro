@@ -10,34 +10,44 @@ The replies below come from a real server, with a project `checkout` that has a 
 
 The first read of a task in a project ends with the memory.
 A task of a plan has its position in the plan, the goal and the decisions.
-When the plan has one branch (P-73), the line `plan branch` gives it and asks for `code` with `commits`.
+The reply shows the first 1000 characters of the goal.
+When the goal is longer, `plan goal` ends with `… (…)` and `goal_cut` is `true`.
+The text in parentheses and the end of `message` are the same: read the full goal with `get_plan` and the number of the plan, before the agent starts.
+When the plan has one branch, the line `plan branch` gives it and asks for `code` with `commits`.
 The structured content has `branch`.
 
-When the plan has a shared branch (P-152), the line `plan branch` gives the destination branch (P-149).
+When the plan has a shared branch, the line `plan branch` gives the destination branch.
 The card starts from it.
 After approval, the code of the card enters it.
 Send `code` with `branch` and this branch as `base`.
 Do not commit on it.
 The structured content has `branch`, `shared_branch: true` and the same text in `message`.
 
-The final review card of a plan (P-154) has `plan_review: true`.
+The final review card of a plan has `plan_review: true`.
 Its text says that the diff is the whole plan.
 The answer uses `review_task`.
 
-`get_task` and `next_task` show a `finished dependencies:` block for direct `waits_on` cards in `done` or `archived` (P-c144).
+`get_task` and `next_task` show a `finished dependencies:` block for direct `waits_on` cards in `done` or `archived`.
 Reviewers see the same block.
 Open dependencies stay in `waits_on` as references only.
 
-Each result gives the reference, title, and last comment from the owner agent, if there is one.
-Review comments, questions and Kartaro comments do not count.
-The reply cuts a comment at 1 KiB and marks the cut.
-It lists up to 10 commits from the last code round, with short SHAs and subjects.
-It shows the number of commits it does not list.
+Each result gives the reference, the title and up to two comments of the author of the card.
+`Work summary` is the last comment of the author before its first code round.
+`Last comment` comes after it, when the author wrote another comment later.
+The rule is in [business-rules.md](../business-rules.md#tasks).
 
-The structured content has `task.dependency_results`.
-Each result has `id`, `title`, optional `comment` and `comment_cut`, and `commits` when there are commits.
-Each commit has `sha` and `subject`.
-`commits_more` gives the number of commits not listed, when greater than zero.
+```
+finished dependencies:
+- checkout#3 Add the intents table
+  Work summary: The table has a unique index on the idempotency key.
+  Last comment: The review found a race condition. The index is now partial.
+  a12b345 Add the intents table
+```
+
+A comment that is cut at 1 KiB ends with `… (comment cut)`.
+The result lists up to 10 commits of the last code round, with short SHAs and subjects, then `… <n> more commits`.
+
+The structured content has `task.dependency_results` with the fields of [replies.md](replies.md#structured-output).
 
 The task of a plan with one branch:
 
@@ -55,7 +65,7 @@ blocks: checkout#11 (backlog)
 
 finished dependencies:
 - checkout#3 Add the intents table
-  Author comment: The table has a unique index on the idempotency key.
+  Work summary: The table has a unique index on the idempotency key.
   a12b345 Add the intents table
 - checkout#4 Add the intents endpoint
   b23c456 Add the intents endpoint
@@ -69,9 +79,9 @@ steps:
 Log:
 - claude-code 19:25 The happy path and the declined card pass. The duplicate key returns a `500`: the unique index of the intents is missing.
 
-memory of checkout (decisions of the human; follow them):
-- Use `api.acme.dev` for the tests. Never run the tests against production.
-- The `payments_v2` flag is in `src/config/flags.rs`. Ask before you change it.
+  memory of checkout (decisions of the human; follow them):
+  - Use `api.acme.dev` for the tests. Never run the tests against production.
+  - The `payments_v2` flag is in `src/config/flags.rs`. Ask before you change it.
 ```
 
 ### The work loop of an agent without a workflow
@@ -112,9 +122,11 @@ ask_human { id: "checkout#31", timeout_s: 120, questions: [
 update_task { id: "checkout#31", status: "review", comment: "Done. `cargo test` passes.", code: { commits: ["93ba57c"] } }
 → checkout#31 [review] P1 Add a retry to the Stripe webhook sender  tags:infra,payments  owner:codex  comments:2
 
-  (the check command of the project fails:)
-→ error: check failed (exit 101, 0 s):
-  … the end of the output of the check command
+  (the check commands of the project fail:)
+→ error: check failed
+  ✓ make fmt-check: passed (2 s)
+  ✗ make test: failed (exit 101, 12 s)
+  … the last 40 lines of the output of make test
 
 list_tasks { query: "status:review", project: "checkout" }
 → checkout#13 [review] P1 Fix the race in the cart merge  tags:bug,cart  owner:claude-code  comments:5
@@ -132,8 +144,8 @@ A commit that is not in the repository is refused: `error: unknown commit c3f10a
 propose_plan { plan: "Add Stripe payment intents to the checkout",
   summary: "Use the payment_intents API. The flag payments_v2 stays off in this release.",
   tasks: [
-    { title: "Add the payment_intents table", tags: ["payments"], priority: "P1", steps: ["Migration", "Model"] },
-    { title: "Write the Stripe client", tags: ["payments"], waits_on: [1] },
+    { key: "new:1", title: "Add the payment_intents table", tags: ["payments"], priority: "P1", steps: ["Migration", "Model"] },
+    { title: "Write the Stripe client", tags: ["payments"], waits_on: ["new:1"] },
     … ] }
 → plan 3 has 12 tasks and waits for the human
 

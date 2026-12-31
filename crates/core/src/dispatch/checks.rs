@@ -1,9 +1,12 @@
-//! The process that checks the cards in review of one project: `kartaro check-exec` (P-d20261229-2). A check
+//! The process that checks the cards in review of one project: `kartaro check-exec`. A check
 //! can take an hour, so it does not run in a step of the dispatcher.
-//! Doc: docs/business-rules/code/review.md
+//! Doc: docs/business-rules.md
+
+use std::fs::TryLockError;
 
 use super::*;
 use crate::check::CheckOutcome;
+use crate::lock::LockFile;
 use crate::merge::MergeKind;
 use crate::merge_check::Request;
 use crate::service::PendingCheck;
@@ -13,13 +16,34 @@ pub(super) fn check_stem(key: &str) -> String {
     format!("check-{key}")
 }
 
+/// Each board that dispatches (the GUI or `kartaro work`) holds the shared lock of this file while it lives.
+fn board_path(runs: &Path) -> PathBuf {
+    runs.join("board.lock")
+}
+
+/// Takes the shared lock of the board. The caller keeps the file while it is open.
+pub(super) fn hold_board(runs: &Path) -> std::io::Result<LockFile> {
+    std::fs::create_dir_all(runs)?;
+    let file = lock_file(runs, "board")?;
+    // `board_open` holds the exclusive lock only for a moment.
+    file.lock_shared()?;
+    Ok(file)
+}
+
+/// `true` while a board holds its lock. The checks stop without a board, so no check command continues after
+/// Kartaro closes.
+fn board_open(runs: &Path) -> bool {
+    let Ok(file) = File::open(board_path(runs)).map(LockFile::new) else { return false };
+    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+}
+
 /// The next card that Kartaro can check. A card with a merge at work waits.
 pub(super) fn next_check(svc: &Service, home: &Path, key: &str) -> Result<Option<PendingCheck>, Error> {
     Ok(svc.pending_checks(key)?.into_iter().find(|c| !merge_check::working(home, &c.reference)))
 }
 
 /// Checks the cards of a project, one after the other, until no card waits. Only one process works for each
-/// project; a second one ends at once.
+/// project; a second one ends at once. With no open board, the check stops and the card waits.
 pub fn exec_checks(svc: &mut Service, home: &Path, key: &str) -> Result<(), Error> {
     let io = |e: std::io::Error| Error::Invalid(format!("cannot start the check: {e}"));
     let runs = runs_dir(home);
@@ -30,11 +54,13 @@ pub fn exec_checks(svc: &mut Service, home: &Path, key: &str) -> Result<(), Erro
         return Ok(());
     }
     let actor = Actor::Agent("kartaro".into());
-    while let Some(check) = next_check(svc, home, key)? {
+    while board_open(&runs)
+        && let Some(check) = next_check(svc, home, key)?
+    {
         journal::info("check.start", &check.reference, check.commit.as_deref().unwrap_or_default());
         let result = match run_check(svc, home, &check) {
             Ok(Some(outcome)) => Ok(outcome),
-            // A merge stopped the check, or the card changed. The dispatcher starts the process again.
+            // The board closed, a merge stopped the check, or the card changed. The dispatcher starts the process again.
             Ok(None) => {
                 journal::info("check.end", &check.reference, "stopped");
                 return Ok(());
@@ -42,8 +68,13 @@ pub fn exec_checks(svc: &mut Service, home: &Path, key: &str) -> Result<(), Erro
             Err(e) => Err(e.to_string()),
         };
         let text = result.as_ref().map_or_else(|e| format!("error: {e}"), CheckOutcome::summary);
+        if !svc.finish_check(&actor, &check, result)? {
+            // The check is old: the card moved, got new code or has new commands. The dispatcher
+            // starts this process again later, when the card still waits for a check.
+            journal::info("check.end", &check.reference, "stopped");
+            return Ok(());
+        }
         journal::info("check.end", &check.reference, text);
-        svc.finish_check(&actor, &check, result)?;
     }
     Ok(())
 }
@@ -60,11 +91,16 @@ fn run_check(svc: &Service, home: &Path, check: &PendingCheck) -> Result<Option<
         target: String::new(),
         kind: MergeKind::Merge,
         message: String::new(),
-        check: svc.check_for_merge(&check.reference)?.0,
+        check: Some(check.checks.clone()),
+        check_mode: check.check_mode,
+        check_on_failure: check.check_on_failure,
         setup: svc.setup_for(&check.project)?,
         sandbox: svc.project_sandbox(&check.project)?,
         passed: None,
         force: false,
+        again: true,
     };
-    merge_check::check_commit(&request, commit, &|| !svc.check_is_current(check).unwrap_or(true))
+    let runs = runs_dir(home);
+    let stop = || !board_open(&runs) || !svc.check_is_current(check).unwrap_or(true);
+    merge_check::check_commit(&request, commit, &stop)
 }

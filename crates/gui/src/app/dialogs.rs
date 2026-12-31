@@ -1,5 +1,5 @@
 //! Modal dialogs. The board stays open behind them, and only one dialog is open at a time. Only the
-//! question before a delete opens over another dialog (G-162).
+//! question before a delete opens over another dialog.
 //! Doc: docs/gui/settings/dialogs.md
 
 use std::cell::Cell;
@@ -28,7 +28,7 @@ const HELP_W: f32 = 560.;
 pub(super) const CONFIRM_W: f32 = 400.;
 pub(super) const TASK_W: f32 = 640.;
 
-/// The action that the menu of the Done and Archived columns starts (G-58, G-92).
+/// The action that the menu of the Done and Archived columns starts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ColumnAction {
     /// Move the cards of Done to Archived.
@@ -109,6 +109,7 @@ const HELP: &[HelpSection] = &[
             HelpRow { keys: &["secondary-/", "?"], desc: "Keyboard shortcuts" },
             HelpRow { keys: &["secondary-=", "secondary--"], desc: "Zoom in and out" },
             HelpRow { keys: &["secondary-0"], desc: "Normal size" },
+            HelpRow { keys: &["secondary-1", "secondary-9"], desc: "Open the project 1 to 9" },
             HelpRow { keys: &["secondary-q"], desc: "Quit" },
         ],
     },
@@ -171,14 +172,16 @@ pub(super) enum PendingDiscard {
     OpenTask(String),
     /// Close the dialog, then open the plan of a card: the plan and the project of the card.
     Plan(i64, i64),
-    /// Open the merge dialog of the reference (P-34).
+    /// Close the dialog, then open the page of a member of the team.
+    Member(i64),
+    /// Open the merge dialog of the reference.
     Merge(String),
-    /// Open the revert dialog of the reference (P-77).
+    /// Open the revert dialog of the reference.
     Revert(String),
-    /// Move the card of the reference to Done and close the dialog (G-31).
+    /// Move the card of the reference to Done and close the dialog.
     Approve(String),
     OpenDialog(fn(&mut KartaroApp, &mut Window, &mut Context<KartaroApp>)),
-    /// Open the "New card" dialog: the status and the parent of a subtask (P-30).
+    /// Open the "New card" dialog: the status and the parent of a subtask.
     NewCard(Status, Option<String>),
     /// Open the issues of the project.
     Issues(String),
@@ -220,7 +223,7 @@ impl KartaroApp {
 
     /// Opens a dialog. It first closes the open dialog: a dialog never opens on top of another one.
     /// When the dialog closes (any way), `dialog_closed` clears the dialog state.
-    // decisions (G-13)
+    // "Settings" and "New project" are modal dialogs.
     pub(super) fn open_dialog(&mut self, spec: DialogSpec, window: &mut Window, cx: &mut Context<Self>) {
         self.dialog_seq += 1;
         let seq = self.dialog_seq;
@@ -248,7 +251,7 @@ impl KartaroApp {
         let width = spec.width;
         let cancel_app = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, window, cx| {
-            // The task dialog with the code panel is wide and as tall as the window (G-80).
+            // The task dialog with the code panel is wide and as tall as the window.
             let wide = cancel_app.upgrade().map(|a| a.read(cx).dialog_width(seq, width, window, cx));
             let dialog = match wide {
                 Some(w) if w > width => {
@@ -274,7 +277,7 @@ impl KartaroApp {
             dialog
                 // Enter in a one-line field also confirms the dialog, and by default this closes it with no
                 // question. The fields and the buttons that finish a dialog close it.
-                // In the question "Discard changes?", Enter keeps editing (G-37).
+                // In the question "Discard changes?", Enter keeps editing.
                 .on_ok(move |_, window, cx| {
                     let _ = ok_app.update(cx, |app, cx| {
                         if app.discard.is_some() {
@@ -288,7 +291,7 @@ impl KartaroApp {
     }
 
     /// Asks before a delete, or before the stop of a terminal. This dialog opens over the open dialog
-    /// and does not change its state, so its fields stay after "Cancel" (G-162). `run` deletes, after the question closes.
+    /// and does not change its state, so its fields stay after "Cancel". `run` deletes, after the question closes.
     pub(super) fn ask_delete(
         &mut self,
         heading: impl Into<SharedString>,
@@ -359,6 +362,7 @@ impl KartaroApp {
         self.project_subs.clear();
         self.group_edit = None;
         self.merge_form = None;
+        self.merge_branches_form = None;
         self.revert_form = None;
         self.request_form = None;
         self.issues_form = None;
@@ -394,7 +398,7 @@ impl KartaroApp {
             self.keep_editing(window, cx);
             return false;
         }
-        // The large image of the code panel closes before the dialog (G-83).
+        // The large image of the code panel closes before the dialog.
         if self.close_code_image(cx) {
             return false;
         }
@@ -407,7 +411,7 @@ impl KartaroApp {
     }
 
     /// Closes the dialog through the "Discard changes?" guard.
-    // decisions (G-168)
+    // The guard asks before a close drops the text of a field.
     pub(super) fn try_close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dialog_cancel(window, cx) {
             window.close_dialog(cx);
@@ -415,7 +419,7 @@ impl KartaroApp {
     }
 
     /// Shows the "Discard changes?" layer for the action `pending`.
-    // decisions (G-170)
+    // Esc or a click outside must not drop a changed text without a question.
     pub(super) fn open_discard(&mut self, pending: PendingDiscard, window: &mut Window, cx: &mut Context<Self>) {
         self.discard = Some(pending);
         self.discard_focus.focus(window, cx);
@@ -466,6 +470,11 @@ impl KartaroApp {
                 window.close_dialog(cx);
                 self.clear_dialog_state();
                 self.open_plan_of_card(id, project_id, window, cx);
+            }
+            PendingDiscard::Member(id) => {
+                window.close_dialog(cx);
+                self.clear_dialog_state();
+                self.open_member(id, window, cx);
             }
             PendingDiscard::Merge(reference) => {
                 self.clear_dialog_state();
@@ -557,7 +566,7 @@ impl KartaroApp {
         div().child(text).into_any_element()
     }
 
-    /// Opens the dialog that renames the project `key` (G-62).
+    /// Opens the dialog that renames the project `key`.
     pub(super) fn open_rename_project(
         &mut self,
         key: String,
@@ -576,7 +585,7 @@ impl KartaroApp {
         self.open_dialog(spec, window, cx);
     }
 
-    /// The body of the rename dialog: the name field and the buttons (G-62).
+    /// The body of the rename dialog: the name field and the buttons.
     pub(super) fn render_rename_project(&self, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .gap_3()
@@ -613,7 +622,7 @@ impl KartaroApp {
         }
     }
 
-    /// Opens the confirmation of the action of the Done or Archived column (G-58).
+    /// Opens the confirmation of the action of the Done or Archived column.
     /// `count` is the number of cards that the action changes.
     pub(super) fn open_column_confirm(
         &mut self,
@@ -641,7 +650,7 @@ impl KartaroApp {
         self.open_dialog(spec, window, cx);
     }
 
-    /// The body of the confirmation dialog: the count, the effect and the buttons (G-58).
+    /// The body of the confirmation dialog: the count, the effect and the buttons.
     pub(super) fn render_column_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some((action, count, _)) = self.column_action else { return div().into_any_element() };
         let cards = cards_text(count);
@@ -744,7 +753,7 @@ impl KartaroApp {
         }
     }
 
-    /// Opens Settings at the Agents page (G-45, G-94).
+    /// Opens Settings at the Agents page.
     pub(super) fn open_settings_agents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.prepare_dialog(PendingDiscard::OpenDialog(Self::open_settings_agents), window, cx) {
             self.settings_page = super::settings::SettingsPage::Agents;
@@ -752,13 +761,23 @@ impl KartaroApp {
         }
     }
 
-    /// Opens the settings dialog of the project `key`: only the pages Project, Workflow and Columns (G-102).
+    /// Opens the settings dialog of the project `key`: only the pages Project, Workflow and Columns.
     /// The board does not change.
     pub(super) fn open_project_settings(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_dialog_state();
         self.project_edit_key = Some(key.to_string());
         self.settings_page = super::settings::SettingsPage::Project;
         self.open_settings_dialog(window, cx);
+    }
+
+    /// Shows why an agent cannot start and opens the settings where the human links the folder.
+    pub(super) fn need_repo(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let key = project.to_string();
+        if self.in_main(cx, move |app, window, cx| app.need_repo(&key, window, cx)) {
+            return;
+        }
+        self.open_project_settings(project, window, cx);
+        self.error("Link the repository folder first", cx);
     }
 
     /// Opens the Settings dialog at `settings_page`. A page that the board does not have gives General.
@@ -773,24 +792,21 @@ impl KartaroApp {
         self.refresh_command_inputs(window, cx);
         self.refresh_workflow_inputs(window, cx);
         self.refresh_memory_inputs(window, cx);
-        self.refresh_team_inputs();
         self.refresh_server_inputs(window, cx);
         self.refresh_sandbox(window, cx);
         if let Some(name) = self.edited_project().map(|p| p.name.clone()) {
             self.project_name_input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
         if let Some(p) = self.edited_project() {
-            let (limit, command, timeout) =
-                (p.wip_limit.to_string(), p.check_command.clone(), p.check_timeout_s.to_string());
+            let limit = p.wip_limit.to_string();
             let (setup, setup_timeout) = (p.setup_command.clone(), p.setup_timeout_s.to_string());
             let instructions = p.instructions.clone();
             self.instructions_input.update(cx, |s, cx| s.set_value(instructions, window, cx));
             self.setup_command_input.update(cx, |s, cx| s.set_value(setup, window, cx));
             self.setup_timeout_input.update(cx, |s, cx| s.set_value(setup_timeout, window, cx));
             self.wip_limit_input.update(cx, |s, cx| s.set_value(limit, window, cx));
-            self.check_command_input.update(cx, |s, cx| s.set_value(command, window, cx));
-            self.check_timeout_input.update(cx, |s, cx| s.set_value(timeout, window, cx));
         }
+        self.refresh_check_inputs(window, cx);
         self.refresh_alert_inputs(window, cx);
         self.reset_connections(window, cx);
         if self.settings_page == super::settings::SettingsPage::Integrations {
@@ -856,7 +872,7 @@ impl KartaroApp {
     }
 
     /// Opens the "New card" dialog. The status is the column of the card.
-    /// Opens the "New card" dialog. `parent` makes the new card a subtask of that task (P-30).
+    /// Opens the "New card" dialog. `parent` makes the new card a subtask of that task.
     pub(super) fn open_new_card(
         &mut self,
         status: Status,
@@ -974,7 +990,7 @@ impl KartaroApp {
             return cx.notify();
         };
         let setup = self.config.autonomy_setup(mode, &AgentChoice::default());
-        // The project and its link are one write: a bad link creates no project (G-96).
+        // The project and its link are one write: a bad link creates no project.
         let link = match self.project_folder.clone() {
             Some(dir) => match repo::identities(&dir).into_iter().next() {
                 Some(id) => Some((id, dir)),
@@ -997,7 +1013,7 @@ impl KartaroApp {
                 }
                 self.remember_page(cx);
                 self.hide_terminal(cx);
-                // The guide continues with the new project (G-155).
+                // The guide continues with the new project.
                 if self.scope == Some(Scope::Guide) {
                     self.guide.project_id = Some(p.id);
                     self.current = Some(p.id);
@@ -1014,13 +1030,13 @@ impl KartaroApp {
         }
     }
 
-    /// "Open a repository…" of the empty state (G-141): the "New project" dialog and its folder dialog.
+    /// "Open a repository…" of the empty state: the "New project" dialog and its folder dialog.
     pub(super) fn open_repository(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show_project_form(window, cx);
         self.pick_project_folder(window, cx);
     }
 
-    /// Opens the folder dialog for the "New project" dialog (G-96).
+    /// Opens the folder dialog for the "New project" dialog.
     fn pick_project_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = self.project_form.as_ref().map(|(name, _)| name.entity_id()) else { return };
         self.pick_folder(window, cx, move |this, dir, window, cx| {
@@ -1036,7 +1052,7 @@ impl KartaroApp {
         });
     }
 
-    /// The name and the key follow the folder until the user types a different text (G-141).
+    /// The name and the key follow the folder until the user types a different text.
     fn name_from_folder(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let Some((name, key)) = &self.project_form else { return };
         let old = self.project_folder.as_deref().map(folder_name).unwrap_or_default();
@@ -1054,7 +1070,7 @@ impl KartaroApp {
         self.key_suggestion = suggestion;
     }
 
-    /// What the user must know about a preset before the project exists (P-84).
+    /// What the user must know about a preset before the project exists.
     fn autonomy_notes(&self, mode: Autonomy, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let mut notes = Vec::new();

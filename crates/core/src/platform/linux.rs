@@ -24,7 +24,7 @@ fn without_deleted(exe: PathBuf) -> PathBuf {
 /// The login shell when `SHELL` has no value.
 pub(super) const DEFAULT_SHELL: &str = "/bin/sh";
 
-/// The apps that Settings shows. `Terminal` is the default terminal of the desktop (G-95).
+/// The apps that Settings shows. `Terminal` is the default terminal of the desktop.
 pub const TERMINAL_APPS: &[TerminalApp] = &[TerminalApp::Terminal, TerminalApp::Ghostty];
 
 /// The programs that Kartaro can use, and what does not work without them.
@@ -46,7 +46,7 @@ const LINUX_TERMINALS: &[(&str, &[&str])] = &[
     ("xterm", &["-e"]),
 ];
 
-/// Opens a window of the terminal app that runs the script (G-95).
+/// Opens a window of the terminal app that runs the script.
 pub fn open_terminal(app: TerminalApp, script: &Path) -> Result<(), Error> {
     let chosen = std::env::var("TERMINAL").unwrap_or_default();
     open_first(&terminal_list(app, &chosen), app, script)

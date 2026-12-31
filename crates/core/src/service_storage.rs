@@ -1,5 +1,5 @@
-//! The disk space of the data folder and the cleanup of old content (P-53).
-//! Doc: docs/business-rules/projects/services.md
+//! The disk space of the data folder and the cleanup of old content.
+//! Doc: docs/business-rules.md
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
-use super::{ACTIVE_RUNS, Service, all_task_files, record};
+use super::{ACTIVE_RUNS, Service, all_task_files, record, service_plan_change};
 use crate::filter::open_plan_sql;
 use crate::journal::{self, OrLog};
 use crate::model::*;
@@ -102,6 +102,7 @@ impl Service {
             tx.execute("DELETE FROM tasks WHERE id = ?1", [id])?;
             record(&tx, "task.deleted", *project, Some(*id))?;
         }
+        service_plan_change::cancel_for_deleted(&tx)?;
         tx.commit()?;
         for file in &old.files {
             journal::remove_file(file);
@@ -144,7 +145,7 @@ fn old_content(conn: &Connection, files: &Path, home: &Path, days: u32) -> Resul
 /// The archived cards that did not change their status after `before`, with their subtasks, and the
 /// number of cards without the subtasks. A card stays while an agent, a worktree, a branch to delete
 /// or a subtask that is not old needs it. It also stays while its parent or a card that waits on it
-/// or on its plan (P-85) is not finished: the dispatcher checks that its branch is merged.
+/// or on its plan is not finished: the dispatcher checks that its branch is merged.
 fn old_tasks(conn: &Connection, before: i64) -> Result<(Vec<(i64, i64)>, usize), Error> {
     let mut stmt = conn.prepare(&format!(
         "SELECT t.id, t.project_id, t.parent_id FROM tasks t WHERE t.status = 'archived' AND t.status_at < ?1 \
@@ -185,8 +186,8 @@ fn old_run_files(conn: &Connection, runs: &Path) -> Result<Vec<PathBuf>, Error> 
     let mut stmt = conn.prepare(&format!("SELECT id FROM runs WHERE state IN {ACTIVE_RUNS}"))?;
     let active = stmt.query_map([], |r| Ok(format!("run-{}", r.get::<_, i64>(0)?)))?;
     let mut busy: HashSet<String> = active.collect::<Result<_, _>>()?;
-    // The events of an ACP conversation have the name of the conversation, not of its run (P-80).
-    // The human deletes the conversations of a project (P-89).
+    // The events of an ACP conversation have the name of the conversation, not of its run.
+    // The human deletes the conversations of a project.
     let mut stmt = conn.prepare(
         "SELECT id FROM agent_sessions WHERE (acp = 1 AND ended_at IS NULL) OR (kind = 'chat' AND closed = 0)",
     )?;

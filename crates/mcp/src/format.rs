@@ -2,10 +2,11 @@
 //! Doc: docs/mcp/replies.md
 
 use kartaro_core::{
-    Answer, ChangesSince, CodeRound, Comment, CommentKind, DependencyResult, Draft, MAX_CHANGES_BYTES, Member,
-    MemberNote, Note, Plan, PlanContext, ReviewHistory, Status, TalkAnswer, Task, TaskDetail, Workflow, age,
-    lease_expired, memory_text, now, size_text,
+    Answer, CardView, ChangesSince, CodeRound, Comment, CommentKind, DependencyResult, Draft, MAX_CHANGES_BYTES,
+    Member, MemberNote, Note, Plan, PlanContext, ReviewHistory, Status, TalkAnswer, Task, TaskDetail, Workflow, age,
+    lease_expired, memory_text, now, preview, size_text,
 };
+use kartaro_core::{DraftReview, PlanQuestion, answer_text};
 use std::fmt::Write;
 
 /// One line for each task of `wait_for_tasks`: `api#7 doing→review`, or `api#7 timeout`.
@@ -13,14 +14,15 @@ pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
     results
         .iter()
         .map(|(reference, old, new)| match new {
+            Some(new) if new == old => format!("{reference} is {}", new.as_str()),
             Some(new) => format!("{reference} {}→{}", old.as_str(), new.as_str()),
-            None => format!("{reference} timeout"),
+            None => format!("{reference} timeout, still {}", old.as_str()),
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-/// The reply of `focus` (M-12).
+/// The reply of `focus`.
 pub fn focus(reference: Option<&str>) -> String {
     match reference {
         Some(r) => format!("the human is looking at {r}"),
@@ -28,12 +30,12 @@ pub fn focus(reference: Option<&str>) -> String {
     }
 }
 
-/// The reply of `log`: `logged api#12` (P-16).
+/// The reply of `log`: `logged api#12`.
 pub fn logged(reference: &str) -> String {
     format!("logged {reference}")
 }
 
-/// The memory of a project (P-43).
+/// The memory of a project.
 pub fn memory(key: &str, notes: &[Note]) -> String {
     if notes.is_empty() {
         return format!("the memory of {key} is empty");
@@ -49,11 +51,11 @@ pub fn my_memory(notes: &[MemberNote]) -> String {
     notes.iter().fold("your memory:".into(), |text, note| format!("{text}\n- [{}] {}", note.id, note.body))
 }
 
-/// What the reviewer does with the notes of the earlier reviews (P-65).
+/// What the reviewer does with the notes of the earlier reviews.
 pub const REPEAT_RULE: &str = "if this card has the same problem as another card, also call remember with one short rule \
      for the project; do not repeat a suggestion of the list";
 
-/// The review notes of the other cards, for the reviewer (P-65).
+/// The review notes of the other cards, for the reviewer.
 pub fn review_history(key: &str, history: &ReviewHistory) -> String {
     let mut s = format!("review notes of other cards of {key} ({REPEAT_RULE}):");
     for n in &history.notes {
@@ -69,7 +71,7 @@ pub fn review_history(key: &str, history: &ReviewHistory) -> String {
     s
 }
 
-/// The changes since the code round that the reviewer read last (P-c141).
+/// The changes since the code round that the reviewer read last.
 pub fn changes_since(c: &ChangesSince) -> String {
     let head = format!("changes since round {}:", c.base_round);
     let after = if c.base_round + 1 == c.last_round {
@@ -107,7 +109,7 @@ fn one_line(text: &str) -> String {
 
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
 /// Fields with default values are left out.
-// decisions (M-04)
+// Tools return short text, not JSON.
 pub fn task_line(t: &Task) -> String {
     let mut s = format!("{} [{}]", t.reference, t.status);
     if let Some(p) = t.priority {
@@ -172,14 +174,14 @@ const GOAL_CHARS: usize = 1000;
 pub const MAX_CHANGES: usize = 5;
 /// What an agent does with the plan of a task.
 pub const PLAN_CONTEXT: &str = "This is context: do only this task.";
-/// How an agent sends the code of a card whose branch has all the cards of its plan (P-73).
+/// How an agent sends the code of a card whose branch has all the cards of its plan.
 pub const PLAN_BRANCH: &str = "It has the code of all the tasks: send code with the commits of this task.";
-/// How an agent sends the code of a card of a plan with a shared branch (P-149).
+/// How an agent sends the code of a card of a plan with a shared branch.
 pub const PLAN_BRANCH_SHARED: &str = "The card starts from it. After approval, the code of the card enters it. Send `code` with the `branch` of the card. Do not commit on the plan branch.";
-/// What the final review card of a plan checks (P-154).
+/// What the final review card of a plan checks.
 pub const PLAN_REVIEW: &str = "The diff is the whole plan. Send the answer with `review_task`.";
 
-/// The plan context that an agent reads in the structured message.
+/// The plan context that an agent reads in the structured message. A cut goal says how to read the full one.
 pub fn plan_message(p: &PlanContext) -> String {
     let mut message = PLAN_CONTEXT.to_string();
     if p.plan_review {
@@ -189,26 +191,40 @@ pub fn plan_message(p: &PlanContext) -> String {
         message.push(' ');
         message.push_str(if p.shared_branch { PLAN_BRANCH_SHARED } else { PLAN_BRANCH });
     }
+    if goal_is_cut(&p.goal) {
+        message.push(' ');
+        message.push_str(&goal_cut_text(p.id));
+    }
     message
+}
+
+/// `true` when the goal of a plan does not fit in `GOAL_CHARS`.
+fn goal_is_cut(goal: &str) -> bool {
+    goal.chars().count() > GOAL_CHARS
+}
+
+/// How an agent reads the full goal of a cut plan. The text and the structured message give the same text.
+pub fn goal_cut_text(id: i64) -> String {
+    format!("The goal is cut. Read the full goal with `get_plan {id}` before you start.")
 }
 
 /// The start of the goal of a plan, and `true` when it is cut.
 pub fn goal_start(goal: &str) -> (String, bool) {
-    (goal.chars().take(GOAL_CHARS).collect(), goal.chars().count() > GOAL_CHARS)
+    (goal.chars().take(GOAL_CHARS).collect(), goal_is_cut(goal))
 }
 
-/// The owner and its last signal, when the lease is expired. Only for a task in `doing` (P-15).
+/// The owner and its last signal, when the lease is expired. Only for a task in `doing`.
 pub fn no_signal(d: &TaskDetail, now: i64) -> Option<(&str, i64)> {
     let lease = d.task.lease_at.filter(|lease| d.task.status == Status::Doing && lease_expired(*lease, now))?;
     Some((d.task.owner.as_deref()?, lease))
 }
 
 /// The task line, the description and the comments.
-/// What an agent must know about a pull request (P-92).
+/// What an agent must know about a pull request.
 pub const REQUEST: &str = "The human pushes: do not push.";
 
-pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String {
-    let now = now();
+pub fn task_detail(view: &CardView, dependencies: &[DependencyResult]) -> String {
+    let (d, now) = (&view.detail, now());
     let mut s = task_line(&d.task);
     let _ = write!(s, "\ncreated by {} {} ago", d.task.created_by, age(d.task.created_at, now));
     let _ = write!(s, "\nin {} for {}", d.task.status, age(d.task.status_at, now));
@@ -236,7 +252,7 @@ pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String 
         let (goal, cut) = goal_start(&p.goal);
         let _ = write!(s, "\nplan goal: {goal}");
         if cut {
-            let _ = write!(s, "… (get_plan {} has the full text)", p.id);
+            let _ = write!(s, "… ({})", goal_cut_text(p.id));
         }
         if let Some(branch) = &p.branch {
             if p.plan_review {
@@ -274,10 +290,12 @@ pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String 
         s.push_str("\n\nfinished dependencies:");
         for dep in dependencies {
             let _ = write!(s, "\n- {} {}", dep.reference, dep.title);
-            if let Some(comment) = &dep.comment {
-                let _ = write!(s, "\n  Author comment: {comment}");
-                if dep.comment_cut {
-                    s.push_str("… (comment cut)");
+            for (label, comment) in [("Work summary", &dep.work_summary), ("Last comment", &dep.last_comment)] {
+                if let Some(c) = comment {
+                    let _ = write!(s, "\n  {label}: {}", c.body);
+                    if c.cut {
+                        s.push_str("… (comment cut)");
+                    }
                 }
             }
             for (sha, subject) in &dep.commits {
@@ -307,9 +325,10 @@ pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String 
             let _ = write!(s, "\n- [{mark}] {}", step.text);
         }
     }
-    if !d.comment_list.is_empty() {
+    let mut comments = view.comments().peekable();
+    if comments.peek().is_some() {
         s.push_str("\n\ncomments:");
-        for c in &d.comment_list {
+        for (c, cut) in comments {
             let kind = match c.kind {
                 CommentKind::Note => "",
                 CommentKind::Question => " QUESTION",
@@ -325,10 +344,18 @@ pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String 
                 };
                 let severity = c.severity.map(|s| format!(", {}", s.as_str())).unwrap_or_default();
                 let _ = write!(s, " on {}:{} (round {}{severity}, {state}):", at.path, at.lines(), at.round);
+                if cut {
+                    let _ = write!(s, " {} (cut)", preview(&c.body));
+                    continue;
+                }
                 for line in at.code.lines() {
                     let _ = write!(s, "\n  > {}", line.trim_end());
                 }
                 let _ = write!(s, "\n  {}", c.body.trim().replace('\n', "\n  "));
+                continue;
+            }
+            if cut {
+                let _ = write!(s, ": {} (cut)", preview(&c.body));
                 continue;
             }
             // The lines of the comment: the value of each question for an answer, the questions
@@ -365,8 +392,14 @@ pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String 
             }
         }
     }
-    if !d.logs.is_empty() {
+    if let Some(message) = &view.message {
+        let _ = write!(s, "\n\n{message}");
+    }
+    if !d.logs.is_empty() || view.old_logs > 0 {
         s.push_str("\n\nLog:");
+        if view.old_logs > 0 {
+            let _ = write!(s, "\n… {} older lines", view.old_logs);
+        }
         for entry in &d.logs {
             let body = entry.body.trim().replace('\n', "\n  ");
             let _ = write!(s, "\n- {} {} {body}", entry.author, hhmm(entry.created_at));
@@ -405,7 +438,18 @@ pub fn left_awaiting_human(reference: &str) -> String {
     format!("{reference} left awaiting_human without an answer")
 }
 
-/// The task is in `awaiting_human` but has no question comment (M-19).
+/// What the agent does after the end of a wait: the status of the card and the next step.
+pub fn next_step(task: &Task) -> String {
+    let next = match task.status {
+        Status::Todo => "claim it again (update_task status doing)",
+        Status::Doing => "continue if you are the owner, else end your work",
+        Status::Review => "continue if you are its reviewer, else end your work",
+        _ => "end your work",
+    };
+    format!("{} is {}: {next}", task.reference, task.status.as_str())
+}
+
+/// The task is in `awaiting_human` but has no question comment.
 pub fn no_question(reference: &str) -> String {
     format!("{reference} has no question to answer")
 }
@@ -425,7 +469,7 @@ pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String
     s
 }
 
-/// The end of a wait for the question `id` of a conversation (P-83).
+/// The end of a wait for the question `id` of a conversation.
 pub fn chat_answer(id: i64, end: &TalkAnswer, secs: u64) -> String {
     match end {
         TalkAnswer::Answered(questions, answers) => {
@@ -459,11 +503,16 @@ pub fn plan_started(id: i64, instructions: &str) -> String {
     format!("plan {id} started: use plan {id} in propose_plan and get_plan\n\n{instructions}")
 }
 
-/// The draft of a plan for its agent. The numbers are the positions for `was`.
 pub fn plan_change_sent(change: &kartaro_core::PlanChange) -> String {
     format!("plan {} proposal {} waits for the human", change.plan, change.revision)
 }
 
+/// The card numbers of the positions in `waits_on`.
+pub fn card_numbers(draft: &Draft, waits_on: &[usize]) -> Vec<i64> {
+    waits_on.iter().filter_map(|n| draft.items.get(n.checked_sub(1)?)).map(|d| d.item.id).collect()
+}
+
+/// The draft of a plan for its agent.
 pub fn plan(
     p: &Plan,
     team: &[Member],
@@ -487,7 +536,7 @@ pub fn plan(
     }
     for (i, d) in draft.items.iter().enumerate() {
         let item = &d.item;
-        let _ = write!(s, "\n\n{}. {}", i + 1, one_line(&item.title));
+        let _ = write!(s, "\n\n[card {}] {}", item.id, one_line(&item.title));
         if let Some(target) = targets.iter().find(|t| t.position == i + 1) {
             let editable = if target.can_change { "can change" } else { "cannot change" };
             let _ = write!(s, " ({} [{}], {editable})", target.reference, target.status.as_str());
@@ -499,7 +548,7 @@ pub fn plan(
             let _ = write!(s, " #{tag}");
         }
         if !item.waits_on.is_empty() {
-            let list: Vec<_> = item.waits_on.iter().map(usize::to_string).collect();
+            let list: Vec<_> = card_numbers(&draft, &item.waits_on).iter().map(i64::to_string).collect();
             let _ = write!(s, " waits_on:{}", list.join(","));
         }
         if let Some(member) = member_name(team, item.member) {
@@ -534,4 +583,42 @@ pub fn plan(
         s.push_str("\n\nThe human has changes that they did not send yet.");
     }
     s
+}
+
+/// The last review of the draft and the answers of the human, after `plan`.
+pub fn draft_review(review: Option<&DraftReview>, questions: &[PlanQuestion]) -> String {
+    let mut s = String::new();
+    if let Some((r, verdict)) = review.and_then(|r| Some((r, r.verdict?))) {
+        let _ = write!(s, "\n\nREVIEW round {} ({}): {}", r.round, verdict.as_str(), r.comment);
+        for p in &r.points {
+            let _ = write!(s, "\ncard {}: {}", p.card, p.comment);
+        }
+        for p in &r.replies {
+            let _ = write!(s, "\nREPLY of the planner, card {}: {}", p.card, p.comment);
+        }
+    } else if let Some(r) = review.filter(|r| r.round > 1) {
+        let _ = write!(s, "\n\nREVIEW round {}", r.round);
+    }
+    for text in plan_answers(questions) {
+        let _ = write!(s, "\n\nANSWER of the human: {text}");
+    }
+    s
+}
+
+pub fn plan_answers(questions: &[PlanQuestion]) -> Vec<String> {
+    questions
+        .iter()
+        .filter_map(|q| {
+            let answers = q.answers.as_deref()?;
+            let asked: Vec<_> = q.questions.iter().map(|q| q.question.as_str()).collect();
+            Some(format!("{}: {}", asked.join(" / "), answer_text(&q.questions, answers)))
+        })
+        .collect()
+}
+
+pub fn plan_decision(plan: i64, question: Option<&PlanQuestion>) -> String {
+    match question {
+        Some(q) => format!("answer for plan {plan}: {}", plan_answers(std::slice::from_ref(q)).join("\n")),
+        None => format!("no answer yet for plan {plan}; call wait_for_decision"),
+    }
 }

@@ -16,7 +16,7 @@ use crate::model::{
 use crate::platform;
 use crate::service::guess_mime;
 
-/// The limit of the patch of one code round: 2 MB (M-21).
+/// The limit of the patch of one code round: 2 MB.
 pub const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024;
 /// A file with more changed lines than this shows only its counts.
 pub const MAX_FILE_LINES: u32 = 5_000;
@@ -137,12 +137,12 @@ const DIFF: &[&str] = &[
     "--dst-prefix=b/",
 ];
 
-/// Reads the code of `spec` from the repository at `dir` (M-21).
+/// Reads the code of `spec` from the repository at `dir`.
 ///
 /// A list of commits gives only those commits, also on a branch with other work. A branch gives
 /// the commits after the merge base with `base`. A binary file, a file with more than
 /// [`MAX_FILE_LINES`] changed lines, a lock file and the files after [`MAX_PATCH_BYTES`] keep only
-/// their counts. An image file also gives a copy of its new version in `images` (M-22).
+/// their counts. An image file also gives a copy of its new version in `images`.
 pub fn snapshot(dir: &Path, spec: &CodeSpec) -> Result<CodeSnapshot, Error> {
     run(dir, &["rev-parse", "--git-dir"])
         .map_err(|_| Error::Invalid(format!("{} is not a git repository", dir.display())))?;
@@ -221,7 +221,7 @@ pub fn snapshot(dir: &Path, spec: &CodeSpec) -> Result<CodeSnapshot, Error> {
     };
     limit_size(&mut files, &sources);
 
-    // The images: a copy of the new version of each image file, in the limits (M-22). The first
+    // The images: a copy of the new version of each image file, in the limits. The first
     // revision that has the file wins: the end of the range or the last commit. A deleted image
     // gives the version before the range.
     let mut revs: Vec<String> = match &range {
@@ -298,25 +298,32 @@ fn shown_only(files: &[CodeFile], patch: &str) -> String {
     diff::chunks(patch).into_iter().filter(|(path, _)| shown(path)).map(|(_, text)| text).collect()
 }
 
-/// The changes of the round `snap` since the round with the range `last` (P-58).
+/// The changes of the round `snap` since the round with the range `last`.
 ///
 /// After a rebase, git makes the last round again on the new base, so the changes of other cards
-/// do not show. `None` when this gives a conflict, when a commit is not there anymore, when the
-/// commits are not one chain, or when git is older than 2.40.
+/// do not show. A conflict gives a tree with conflict markers: the changes show how the author
+/// solved it. `None` when a commit is not there anymore, when the commits are not one chain, when
+/// git fails, or when git is older than 2.40.
 pub fn since(dir: &Path, last: &(String, String), snap: &CodeSnapshot) -> Option<String> {
     let ((from, to), (new_from, new_to)) = (last, snap.range.as_ref()?);
-    let start = if from == new_from {
-        to.clone()
-    } else {
-        // Exit code 1 is a conflict: then `git` gives `None`.
-        let base = format!("--merge-base={from}");
-        git(dir, &["merge-tree", "--write-tree", &base, new_from, to])?.lines().next()?.to_string()
-    };
+    let start =
+        if from == new_from { to.clone() } else { replayed_tree(dir, &format!("--merge-base={from}"), new_from, to)? };
     let mut files = numstat(dir, &start, new_to).ok()?;
     hide_large(&mut files);
     let text = patch(dir, &start, new_to, &hidden_paths(&files)).ok()?;
     limit_size(&mut files, &[&text]);
     Some(shown_only(&files, &text))
+}
+
+/// The tree of the last round `to` on the new base `new_from`: `git merge-tree --write-tree` makes
+/// the merge with no change to the folder. Git exits with 1 on a conflict: the first line is still
+/// the tree, with the conflict markers in the files. `None` on each other exit code.
+fn replayed_tree(dir: &Path, base: &str, new_from: &str, to: &str) -> Option<String> {
+    let out = command(dir).args(["merge-tree", "--write-tree", base, new_from, to]).output().ok()?;
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        return None;
+    }
+    String::from_utf8_lossy(&out.stdout).lines().next().map(str::to_string)
 }
 
 /// The first revision of `revs` that has the file `path`, with the size of the file in bytes.

@@ -1,4 +1,4 @@
-//! The floating card window: one card in a small window above other apps (G-48).
+//! The floating card window: one card in a small window above other apps.
 //! Doc: docs/gui/system/windows-notifications.md
 
 use gpui::prelude::*;
@@ -125,10 +125,10 @@ impl FloatingWindow {
 }
 
 impl super::KartaroApp {
-    /// Opens the floating window for `reference` (G-48).
+    /// Opens the floating window for `reference`.
     /// `open` updates this entity, so it runs after the current update. A direct call panics.
     pub(super) fn open_floating(&mut self, reference: &str, cx: &mut Context<Self>) {
-        // One floating window for the process: the main window has it (G-158).
+        // One floating window for the process: the main window has it.
         let app = self.main_app().unwrap_or_else(|| cx.entity()).downgrade();
         let reference = reference.to_string();
         cx.defer(move |cx| open(app, &reference, cx));

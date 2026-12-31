@@ -34,7 +34,7 @@ pub fn sandbox_socket() -> Option<PathBuf> {
         .map(|folder| folder.join("mcp.sock"))
 }
 
-/// The MCP server makes the copies of the attachments in its own folder, at the same path (M-43).
+/// The MCP server makes the copies of the attachments in its own folder, at the same path.
 pub const SANDBOX_FILES: Option<&str> = None;
 
 /// The Keychain of macOS stays open, so no socket is necessary.

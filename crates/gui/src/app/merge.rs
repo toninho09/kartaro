@@ -1,4 +1,4 @@
-//! The merge dialog of a card in review (P-34, G-108) and of a plan with one agent (P-73).
+//! The merge dialog of a card in review and of a plan with one agent.
 //! Doc: docs/gui/task-dialog/other.md
 
 use std::path::PathBuf;
@@ -19,8 +19,8 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::{
-    Actor, CardBranch, CheckCommand, Concurrency, MergeOrder, PlanReviewState, RequestOf, RuleKind, Service, Status,
-    TaskUpdate, db,
+    Actor, CardBranch, CardTarget, CheckList, Concurrency, MergeOrder, PlanReviewState, RequestOf, RuleKind, Service,
+    Status, TaskUpdate, db,
 };
 
 use super::dialogs::{DialogSpec, PendingDiscard};
@@ -64,7 +64,7 @@ fn checks_of(
     svc: &Service,
     of: MergeOf,
     reference: &str,
-) -> Result<(Option<CheckCommand>, Option<String>), kartaro_core::Error> {
+) -> Result<(Option<CheckList>, Option<String>), kartaro_core::Error> {
     match of {
         MergeOf::Card(_) => svc.check_for_merge(reference),
         MergeOf::Plan(id) => svc.check_for_plan_merge(id),
@@ -83,6 +83,8 @@ pub(super) struct MergeForm {
     /// The branches that can be the target.
     targets: Vec<String>,
     target: String,
+    /// The only target of a revert card or a merge card.
+    fixed: Option<CardTarget>,
     kind: MergeKind,
     pub(super) message: Entity<InputState>,
     /// The text that Kartaro put in `message`.
@@ -94,7 +96,7 @@ pub(super) struct MergeForm {
     changes_rule: bool,
     /// `None` while git calculates.
     preview: Option<Result<Preview, String>>,
-    /// The project has a check command, which runs on the merged code (P-42).
+    /// The project has a check command, which runs on the merged code.
     checks: bool,
     /// The check needs a new folder, because the worktree of the card is not usable.
     new_folder: bool,
@@ -110,7 +112,7 @@ pub(super) struct MergeForm {
     busy: bool,
     /// The number of the last calculation. An older result is not shown.
     seq: u64,
-    /// The state of the final review of the plan (P-154).
+    /// The state of the final review of the plan.
     plan_review: Option<PlanReviewState>,
     /// `true` when the plan has a final review: one shared branch and many agents.
     plan_final_review: bool,
@@ -203,7 +205,7 @@ impl KartaroApp {
         self.open_merge_form(start, window, cx);
     }
 
-    /// Adds a card of a plan with one branch to the merge queue, without a dialog (P-152).
+    /// Adds a card of a plan with one branch to the merge queue, without a dialog.
     /// Returns `true` when the card is of such a plan and is in review with a branch.
     pub(super) fn queue_plan_card(&mut self, reference: &str, cx: &mut Context<Self>) -> bool {
         let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return false };
@@ -252,7 +254,7 @@ impl KartaroApp {
         true
     }
 
-    /// Opens the dialog for the branch of a plan whose cards are all finished (P-73).
+    /// Opens the dialog for the branch of a plan whose cards are all finished.
     pub(super) fn open_plan_merge(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.svc.plan(id).map(|p| p.project).unwrap_or_default();
         if self.request_name(&project).is_some() {
@@ -274,8 +276,27 @@ impl KartaroApp {
         let Some(Some(repo)) = self.svc.repo_path(&project).or_log("read.repo_path") else {
             return self.error("The repository folder does not exist.", cx);
         };
-        let prefs = self.svc.merge_prefs(&project).or_log("read.merge_prefs").unwrap_or_default();
-        let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
+        let mut prefs = self.svc.merge_prefs(&project).or_log("read.merge_prefs").unwrap_or_default();
+        let mut wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
+        if let MergeOf::Plan(id) = of
+            && let Some(target) = self.plan_target(id)
+        {
+            prefs.target = target.clone();
+            wf.base_branch = target;
+        }
+        // A revert card merges only into the target of its revert, which can be the branch of a plan.
+        // A merge card has one target too, and only a merge commit.
+        let fixed = match of {
+            MergeOf::Card(_) => self.svc.card_target(&reference).or_log("read.card_target").flatten(),
+            MergeOf::Plan(_) => None,
+        };
+        if let Some(fixed) = &fixed {
+            prefs.target = fixed.branch.clone();
+            wf.base_branch = fixed.branch.clone();
+            if fixed.merge_commit {
+                wf.merge_kind = MergeKind::Merge;
+            }
+        }
         let checks = checks_of(&self.svc, of, &reference)
             .or_log("read.check_for_merge")
             .is_some_and(|(check, _)| check.is_some());
@@ -317,10 +338,11 @@ impl KartaroApp {
             card,
             targets: Vec::new(),
             target: String::new(),
-            kind: prefs.kind,
+            fixed,
+            kind: wf.merge_kind,
             first_message: message.read(cx).value(),
             message,
-            delete_branch: true,
+            delete_branch: wf.delete_branch,
             base: None,
             changes_rule: match of {
                 MergeOf::Card(_) => wf.rule(RuleKind::Changes).enabled,
@@ -348,6 +370,7 @@ impl KartaroApp {
             let (targets, current, new_folder) = work.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(form) = this.merge_form.as_mut().filter(|f| Arc::ptr_eq(&f.stop, &stop)) else { return };
+                let targets = form.fixed.as_ref().map_or(targets, |fixed| vec![fixed.branch.clone()]);
                 form.target = merge::default_target(&targets, &prefs.target, current.clone());
                 form.targets = targets;
                 form.new_folder = new_folder;
@@ -399,6 +422,10 @@ impl KartaroApp {
                 Ok(found) => found,
                 Err(e) => return self.error(e.to_string(), cx),
             };
+        let (check_mode, check_on_failure) = match self.svc.project(&form.project) {
+            Ok(p) => (p.check_mode, p.check_on_failure),
+            Err(e) => return self.error(e.to_string(), cx),
+        };
         form.checks = command.is_some();
         form.busy = true;
         self.git_work += 1;
@@ -416,17 +443,29 @@ impl KartaroApp {
             kind: form.kind,
             message: form.message.read(cx).value().to_string(),
             check: command,
+            check_mode,
+            check_on_failure,
             setup,
             sandbox,
             passed,
             force,
+            again: false,
         };
         let run = stop.clone();
         let work = cx.background_executor().spawn(async move {
-            check(&request.repo, &request.card, &request.target)?;
-            // The card can move while the check works.
-            let allowed = || can_merge(&Service::open(&db::default_db_path())?, of, &request.reference);
-            merge_check::run(&request, &|| stop.load(Ordering::Relaxed), allowed).map_err(|e| e.to_string())
+            let mut checks = Vec::new();
+            let result = match check(&request.repo, &request.card, &request.target) {
+                Err(e) => Err(e),
+                Ok(_) => {
+                    // The card can move while the check works.
+                    let allowed = || can_merge(&Service::open(&db::default_db_path())?, of, &request.reference);
+                    merge_check::run_with_checks(&request, &|| stop.load(Ordering::Relaxed), allowed, &mut |o| {
+                        checks.push(o.clone());
+                    })
+                    .map_err(|e| e.to_string())
+                }
+            };
+            (result, checks)
         });
         // Shows the seconds of the check.
         cx.spawn(async move |this, cx| {
@@ -443,10 +482,10 @@ impl KartaroApp {
         })
         .detach();
         cx.spawn_in(window, async move |this, cx| {
-            let result = work.await;
+            let (result, checks) = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.git_work -= 1;
-                this.finish_merge((of, &reference), &run, result, delete, window, cx)
+                this.finish_merge((of, &reference), &run, (result, checks), delete, window, cx)
             });
         })
         .detach();
@@ -456,13 +495,26 @@ impl KartaroApp {
         &mut self,
         (of, reference): (MergeOf, &str),
         run: &Arc<AtomicBool>,
-        result: Result<Outcome, String>,
+        result: (Result<Outcome, String>, Vec<CheckOutcome>),
         delete: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (result, checks) = result;
         // The user can close the dialog during the merge. The card must go to Done all the same.
         let open = self.merge_form.as_ref().is_some_and(|f| f.reference == reference);
+        if !checks.is_empty() {
+            let of = match of {
+                MergeOf::Card(id) => RequestOf::Card(id),
+                MergeOf::Plan(id) => RequestOf::Plan(id),
+            };
+            self.write(cx, |svc| {
+                for outcome in &checks {
+                    svc.record_merge_check(of, outcome)?;
+                }
+                Ok(())
+            });
+        }
         // A dialog that opened again for the same card does not show the result of the old run.
         let own = self.merge_form.as_ref().is_some_and(|f| Arc::ptr_eq(&f.stop, run));
         let saved = match result {
@@ -512,7 +564,7 @@ impl KartaroApp {
         }
     }
 
-    /// Adds the card to the merge queue (P-67) and closes the dialog.
+    /// Adds the card to the merge queue and closes the dialog.
     fn queue_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.merge_form else { return };
         let Some(Ok(preview)) = &form.preview else { return };
@@ -531,7 +583,7 @@ impl KartaroApp {
     }
 
     /// Sends the card back to Todo with a comment about the conflict or the failed check. A plan gets a
-    /// new card for its agent (P-73).
+    /// new card for its agent.
     fn send_conflict(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(form) = &self.merge_form else { return };
         let owner = if matches!(form.target_of, MergeOf::Card(_)) { "this card" } else { "the plan" };
@@ -704,7 +756,7 @@ impl KartaroApp {
             };
             summary = summary.child(small(text.into()).pl_6());
         }
-        // The other card gets the conflict after this merge (P-59).
+        // The other card gets the conflict after this merge.
         let conflicts = match form.target_of {
             MergeOf::Card(id) => self.conflicts.get(&id),
             MergeOf::Plan(_) => None,
@@ -801,7 +853,9 @@ impl KartaroApp {
             .children(review_warning)
             .child(summary)
             .children(other_base)
-            .child(v_flex().gap_1p5().child(section_label("Type", cx)).child(kind).child(small(kind_text.into())))
+            .when(!form.fixed.as_ref().is_some_and(|f| f.merge_commit), |d| {
+                d.child(v_flex().gap_1p5().child(section_label("Type", cx)).child(kind).child(small(kind_text.into())))
+            })
             .child(
                 v_flex().gap_1p5().child(section_label("Commit message", cx)).child(Input::new(&form.message).small()),
             )

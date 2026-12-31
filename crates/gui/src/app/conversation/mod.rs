@@ -1,4 +1,4 @@
-//! The conversations with the ACP agents (P-80). `kartaro run-exec` and `kartaro acp-exec` talk to the
+//! The conversations with the ACP agents. `kartaro run-exec` and `kartaro acp-exec` talk to the
 //! agent. This view reads their event file and writes the messages and the answers with `Service`.
 //! A conversation has an ID of the terminals, so the sidebar, the tabs and the menus show it in the same way.
 //! Doc: docs/gui/agents/conversations.md
@@ -28,6 +28,7 @@ use super::question::AnswerForm;
 use super::terminals::TerminalState;
 use crate::theme::px;
 use events::Log;
+pub(super) use events::Step;
 
 /// The time between two reads of the event file of a conversation that shows.
 const READ: Duration = Duration::from_millis(150);
@@ -42,7 +43,7 @@ pub(in crate::app) struct Conversation {
     pub project: Option<String>,
     status: Option<Status>,
     /// The human answered the question of the card after the end of the turn, so the agent did not get
-    /// the answer (G-169).
+    /// the answer.
     late_answer: bool,
     /// The messages, the permission requests and the questions that are open.
     requests: Vec<AcpRequest>,
@@ -54,7 +55,7 @@ pub(in crate::app) struct Conversation {
     list: ListState,
     /// The tool calls and the thoughts that the user opened.
     open: std::collections::HashSet<usize>,
-    /// The groups that the user opened, by the index of their first item (G-161).
+    /// The groups that the user opened, by the index of their first item.
     open_groups: std::collections::HashSet<usize>,
     detail: TalkDetail,
     /// The first render makes the field, because it needs the window.
@@ -151,6 +152,11 @@ impl Conversation {
         }
     }
 
+    /// The steps of the agent after the last message to it, oldest first.
+    pub(super) fn steps(&self) -> Vec<Step> {
+        events::steps(&self.log.items)
+    }
+
     pub fn running(&self) -> bool {
         self.session.running
     }
@@ -198,7 +204,19 @@ impl Conversation {
         }
     }
 
-    /// `true` for a conversation of a project with no card (P-89).
+    /// The plan whose planner or reviewer waits only for the answer to a question in this conversation.
+    pub fn plan_of_question(&self) -> Option<i64> {
+        let mut waiting = self.requests.iter().filter(|r| r.waits()).peekable();
+        waiting.peek()?;
+        match self.session.owner {
+            SessionOwner::Plan(id) | SessionOwner::DraftReview(id) => {
+                waiting.all(|r| r.kind == AcpRequestKind::Question).then_some(id)
+            }
+            _ => None,
+        }
+    }
+
+    /// `true` for a conversation of a project with no card.
     pub fn chat(&self) -> bool {
         matches!(self.session.owner, SessionOwner::Chat(_))
     }
@@ -245,7 +263,7 @@ impl KartaroApp {
             let title = match (&reference, &project) {
                 _ if matches!(session.owner, SessionOwner::Chat(_)) => session.title.clone(),
                 (r, p) => {
-                    let plan = matches!(session.owner, SessionOwner::Plan(_));
+                    let plan = matches!(session.owner, SessionOwner::Plan(_) | SessionOwner::DraftReview(_));
                     notice::talk_title(&session.agent, r.as_deref(), p.as_deref(), plan)
                 }
             };
@@ -292,7 +310,10 @@ impl KartaroApp {
         let task = match session.owner {
             SessionOwner::Task(id) => Some(id),
             SessionOwner::Run(id) => journal::found("read.run", self.svc.run(id)).map(|r| r.task_id),
-            SessionOwner::Plan(_) | SessionOwner::Schedule(_) | SessionOwner::Chat(_) => {
+            SessionOwner::Plan(_)
+            | SessionOwner::DraftReview(_)
+            | SessionOwner::Schedule(_)
+            | SessionOwner::Chat(_) => {
                 return (None, Some(session.project.clone()), None);
             }
         };
@@ -318,8 +339,12 @@ impl KartaroApp {
             return Some(t.read(cx).id);
         }
         let s = journal::found("read.session", self.svc.session(session)).filter(|s| s.acp)?;
+        let owner = self.talk_owner(&s);
         let id = self.add_talk(s, cx);
-        // The new view must show before `reload_talks`, because that removes the ended ones.
+        // `show_terminal` needs the project before `reload_talks`, which removes an ended view that does not show.
+        if let Some(talk) = self.talk(id, cx) {
+            talk.update(cx, |t, _| (t.reference, t.project, t.status) = owner);
+        }
         Some(id)
     }
 
@@ -365,10 +390,12 @@ impl KartaroApp {
     }
 
     pub(super) fn sync_talks_visible(&self, main: Option<u64>, dialog: Option<u64>, cx: &mut Context<Self>) {
+        // The page of a plan shows the steps of the agent of the review.
+        let review = self.plan_page.as_ref().and_then(|p| p.review.working_session());
         for t in &self.talks {
             t.update(cx, |t, _| {
                 let id = Some(t.id);
-                t.set_visible(main == id || dialog == id);
+                t.set_visible(main == id || dialog == id || review == Some(t.session.id));
             });
         }
     }

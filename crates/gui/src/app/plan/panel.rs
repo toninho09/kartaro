@@ -1,4 +1,4 @@
-//! The panel at the right of the stages (G-113): the selected card, the whole plan, or the terminal
+//! The panel at the right of the stages: the selected card, the whole plan, or the terminal
 //! of the agent.
 //! Doc: docs/gui/agents/plan-draft.md
 
@@ -21,7 +21,13 @@ use super::page::{ItemInputs, PlanTab};
 use crate::theme;
 use crate::theme::px;
 
-const TABS: [(PlanTab, &str); 3] = [(PlanTab::Card, "Card"), (PlanTab::Plan, "Plan"), (PlanTab::Agent, "Agent")];
+const TABS: [(PlanTab, &str); 5] = [
+    (PlanTab::Card, "Card"),
+    (PlanTab::Plan, "Plan"),
+    (PlanTab::Review, "Review"),
+    (PlanTab::Options, "Options"),
+    (PlanTab::Agent, "Agent"),
+];
 
 impl KartaroApp {
     pub(super) fn render_plan_panel(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
@@ -31,7 +37,12 @@ impl KartaroApp {
             .underline()
             .small()
             .selected_index(TABS.iter().position(|(tab, _)| *tab == page.tab).unwrap_or(0))
-            .children(TABS.map(|(_, label)| Tab::new().label(label)))
+            .children(TABS.map(|(tab, label)| {
+                Tab::new().label(match tab {
+                    PlanTab::Review => page.review.tab_label(page.draft.revision),
+                    _ => label.to_string(),
+                })
+            }))
             .on_click(move |ix: &usize, window, cx| {
                 let Some((tab, _)) = TABS.get(*ix) else { return };
                 let _ = app.update(cx, |this, cx| this.select_plan_tab(*tab, window, cx));
@@ -42,6 +53,8 @@ impl KartaroApp {
         let body = match page.tab {
             PlanTab::Card => scroll("plan-panel-card", self.render_plan_card_tab(plan, cx)),
             PlanTab::Plan => scroll("plan-panel-plan", self.render_plan_whole_tab(plan, cx)),
+            PlanTab::Review => scroll("plan-panel-review", self.render_plan_review_tab(plan, cx)),
+            PlanTab::Options => scroll("plan-panel-options", self.render_plan_options_tab(plan, cx)),
             PlanTab::Agent => self.render_plan_terminal(plan.id, cx),
         };
         v_flex()
@@ -93,12 +106,18 @@ impl KartaroApp {
             Button::new("plan-card-menu").icon(IconName::Ellipsis).ghost().small().tooltip("More").dropdown_menu(
                 move |mut menu, _, _| {
                     for (label, other) in [("Move up", above), ("Move down", below)] {
-                        let app = app.clone();
+                        let (app, card) = (app.clone(), removed.clone());
                         menu = menu.item(PopupMenuItem::new(label).disabled(other.is_none()).on_click(
                             move |_, window, cx| {
                                 let Some(other) = other else { return };
+                                let card = card.clone();
                                 let _ = app.update(cx, |this, cx| {
-                                    this.change_plan_list(other, window, cx, |items| swap_items(items, i, other));
+                                    this.change_plan_list(other, window, cx, |items| {
+                                        // The agent can send a new draft while the menu is open.
+                                        if items.get(i) == Some(&card) {
+                                            swap_items(items, i, other)
+                                        }
+                                    });
                                 });
                             },
                         ));
@@ -170,6 +189,7 @@ impl KartaroApp {
             .child(top)
             .child(content)
             .children(changed)
+            .children(self.render_card_review(d.item.id, cx))
             .children(sent_comment(plan.asked.as_ref().map_or("", |asked| asked.comment_on(d)), cx))
             .child(section("Comment for the agent", Textarea::new(&page.comment).into_any_element(), cx))
             .into_any_element()
@@ -266,7 +286,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// A project with no team shows no member (P-138).
+    /// A project with no team shows no member.
     fn shows_member(&self, plan: &Plan, item: &PlanItem) -> bool {
         item.member.is_some() || !self.team_of(&plan.project).is_empty()
     }
@@ -351,7 +371,7 @@ impl KartaroApp {
         self.change_plan_item(cx, i, |d| d.item.reviewers = choice);
     }
 
-    /// Shows the reviewers of the final review of the plan (P-154).
+    /// Shows the reviewers of the final review of the plan.
     pub(in crate::app) fn render_plan_final_reviewers(
         &self,
         project: &str,
@@ -371,7 +391,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// Saves the reviewers of the final review of the open plan (P-154).
+    /// Saves the reviewers of the final review of the open plan.
     pub(in crate::app) fn set_plan_final_reviewers(&mut self, choice: Option<CardReviewers>, cx: &mut Context<Self>) {
         let id = self.plan_page.as_ref().map(|p| p.id).or_else(|| {
             let view = self.plans_view?;

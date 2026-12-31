@@ -1,4 +1,4 @@
-//! The organization of many projects (G-93): pins, groups, the project search and the full delete
+//! The organization of many projects: pins, groups, the project search and the full delete
 //! of a project. The pins and the groups are in `config.toml` (`gui.pinned`, `[[gui.groups]]`).
 //! Doc: docs/gui/layout/views.md
 
@@ -13,7 +13,7 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::{Actor, Project};
 
 use super::KartaroApp;
-use super::dialogs::DialogSpec;
+use super::dialogs::{CONFIRM_W, DialogSpec};
 use super::palette::Cmd;
 
 const DIALOG_W: f32 = 420.;
@@ -25,6 +25,20 @@ pub(super) enum Section {
     Group(String),
     /// The projects with no group (PROJECTS).
     Ungrouped,
+}
+
+pub(super) struct ProjectConfirm {
+    change: ProjectChange,
+    heading: String,
+    note: String,
+}
+
+/// A change of a project that needs a confirmation.
+#[derive(Clone)]
+enum ProjectChange {
+    Archive(String),
+    /// The key of the project and the remote.
+    Unlink(String, String),
 }
 
 /// The project that the delete dialog deletes.
@@ -62,7 +76,7 @@ impl KartaroApp {
         sections(&self.projects, &self.config.gui, &self.project_query(cx))
     }
 
-    /// The projects in the order of the switcher with no search. The number keys use it (G-159).
+    /// The projects in the order of the switcher with no search. The number keys use it.
     pub(super) fn numbered_projects(&self) -> Vec<i64> {
         sections(&self.projects, &self.config.gui, "").into_iter().flat_map(|(_, list)| list).map(|p| p.id).collect()
     }
@@ -76,7 +90,6 @@ impl KartaroApp {
     }
 
     /// Puts the project `key` in `section`. A move to a group or to PROJECTS also unpins it.
-    // decisions (G-21)
     pub(super) fn place_project(&mut self, key: &str, section: &Section, cx: &mut Context<Self>) {
         let gui = &mut self.config.gui;
         match section {
@@ -199,7 +212,90 @@ impl KartaroApp {
         self.config_changed(cx);
     }
 
-    /// Opens the dialog that deletes the project `key` with its tasks (G-93).
+    /// Archives the project `key`. With open work, a dialog shows the list first.
+    pub(super) fn confirm_archive(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pending) = self.svc.archive_pending(key).or_log("read.archive_pending") else { return };
+        let change = ProjectChange::Archive(key.to_string());
+        if pending.is_empty() {
+            return self.apply_project_change(change, window, cx);
+        }
+        let note = format!("These agents and questions stop:\n{}", pending.join("\n"));
+        self.open_project_confirm(change, "Archive the project with open work?".into(), note, window, cx);
+    }
+
+    /// Asks before the project `key` loses the repository `remote`.
+    pub(super) fn confirm_unlink(&mut self, key: &str, remote: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let change = ProjectChange::Unlink(key.to_string(), remote.to_string());
+        let note = "Agents in its folder do not use this project any more.".to_string();
+        self.open_project_confirm(change, format!("Unlink {remote}?"), note, window, cx);
+    }
+
+    fn open_project_confirm(
+        &mut self,
+        change: ProjectChange,
+        heading: String,
+        note: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.project_confirm = Some(ProjectConfirm { change, heading, note });
+        let spec = DialogSpec {
+            width: CONFIRM_W,
+            title: |_, _, _| Self::title_part("Confirm"),
+            body: |app, _, cx| app.render_project_confirm(cx),
+            footer: None,
+        };
+        self.open_dialog(spec, window, cx);
+    }
+
+    fn render_project_confirm(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(c) = &self.project_confirm else { return div().into_any_element() };
+        let button = match c.change {
+            ProjectChange::Archive(_) => "Archive",
+            ProjectChange::Unlink(..) => "Unlink",
+        };
+        v_flex()
+            .gap_4()
+            .py_2()
+            .child(div().text_base().font_weight(FontWeight::MEDIUM).child(c.heading.clone()))
+            .child(div().text_sm().text_color(cx.theme().muted_foreground).child(c.note.clone()))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("project-confirm-cancel")
+                            .label("Cancel")
+                            .ghost()
+                            .small()
+                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
+                    )
+                    .child(Button::new("project-confirm-ok").label(button).danger().small().on_click(cx.listener(
+                        |this, _, window, cx| {
+                            let Some(c) = this.project_confirm.take() else { return };
+                            window.close_dialog(cx);
+                            this.apply_project_change(c.change, window, cx);
+                        },
+                    ))),
+            )
+            .into_any_element()
+    }
+
+    fn apply_project_change(&mut self, change: ProjectChange, window: &mut Window, cx: &mut Context<Self>) {
+        match change {
+            ProjectChange::Archive(key) => {
+                if self.write(cx, |svc| svc.archive_project(&key, true)) {
+                    window.close_dialog(cx);
+                }
+            }
+            ProjectChange::Unlink(key, remote) => {
+                self.write(cx, |svc| svc.unlink_repo(&key, &remote));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Opens the dialog that deletes the project `key` with its tasks.
     pub(super) fn open_delete_project(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.projects.iter().chain(&self.archived_projects).find(|p| p.key == key) else { return };
         let tasks = self.svc.count_tasks(Some(p.id), "").or_log("read.count_tasks").unwrap_or_default();

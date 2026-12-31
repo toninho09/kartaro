@@ -2,6 +2,8 @@
 //! Doc: docs/gui/task-dialog/activity.md
 
 use super::*;
+use crate::app::workflow::member_text;
+use kartaro_core::ToolProfile;
 
 /// The text of a start, with the warning after it.
 fn with_warning(text: String, warning: Option<String>) -> String {
@@ -9,7 +11,7 @@ fn with_warning(text: String, warning: Option<String>) -> String {
 }
 
 impl KartaroApp {
-    /// The instructions of the project `key` from the projects in memory (G-67).
+    /// The instructions of the project `key` from the projects in memory.
     pub(in crate::app) fn project_instructions(&self, key: &str) -> &str {
         self.projects
             .iter()
@@ -18,8 +20,8 @@ impl KartaroApp {
             .map_or("", |p| p.instructions.as_str())
     }
 
-    /// The "Copy prompt for" prompts of the task `reference`, one per agent (G-46). It runs when
-    /// the menu opens, and reads the instructions of the project from memory (G-67, P-69).
+    /// The "Copy prompt for" prompts of the task `reference`, one per agent. It runs when
+    /// the menu opens, and reads the instructions of the project from memory.
     pub(in crate::app) fn task_prompts(&self, reference: &str) -> Vec<(String, String)> {
         let key = reference.split_once('#').map_or("", |(key, _)| key);
         let instructions = self.project_instructions(key);
@@ -32,11 +34,11 @@ impl KartaroApp {
             .collect()
     }
 
-    /// Starts the agent CLI `bin` for a task or a project (G-86, G-91). The command of
-    /// a task runs in the worktree of the card when the project uses worktrees (P-149), else in the repo
+    /// Starts the agent CLI `bin` for a task or a project. The command of
+    /// a task runs in the worktree of the card when the project uses worktrees, else in the repo
     /// folder. A task run gets the prompt of the task; a project run gets no prompt, runs in the repo
     /// folder and has no headless mode. A headless run adds a start line to the work log. A
-    /// Kartaro run opens a terminal in the window (G-87): a task run in the task dialog (G-90),
+    /// Kartaro run opens a terminal in the window: a task run in the task dialog,
     /// a project run in the main area.
     pub(in crate::app) fn run_agent(
         &mut self,
@@ -46,7 +48,7 @@ impl KartaroApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The main window has the terminals (G-158).
+        // The main window has the terminals.
         if mode == config::RunMode::Kartaro && self.is_extra() {
             let (task, name) = match target {
                 RunTarget::Task(reference) => (true, reference.to_string()),
@@ -68,7 +70,7 @@ impl KartaroApp {
         };
         let repo = match self.svc.repo_path(&project) {
             Ok(Some(repo)) => repo,
-            Ok(None) => return self.error("Link the repository folder first", cx),
+            Ok(None) => return self.need_repo(&project, window, cx),
             Err(e) => return self.error(e.to_string(), cx),
         };
         let data = kartaro_core::db::home_dir();
@@ -77,7 +79,7 @@ impl KartaroApp {
             Some(Ok(folder)) => folder,
             Some(Err(e)) => return self.error(e.to_string(), cx),
         };
-        // A warning does not stop the start (P-150).
+        // A warning does not stop the start.
         let warning = reference
             .and_then(|r| kartaro_core::dispatch::missing_code(&self.svc, r).or_log("agent.warning"))
             .flatten();
@@ -105,7 +107,7 @@ impl KartaroApp {
             Ok(exe) => exe,
             Err(e) => return self.error(e.to_string(), cx),
         };
-        // A card with a member can run as the member (P-133). Else the defaults of the CLI (P-44).
+        // A card with a member can run as the member. Else the defaults of the CLI.
         let choice = match task.map(|task| self.svc.run_agent_choice(task, bin)).transpose() {
             Ok(choice) => choice.unwrap_or_else(|| AgentChoice::of(bin)),
             Err(e) => return self.error(e.to_string(), cx),
@@ -131,7 +133,7 @@ impl KartaroApp {
             Ok(sandbox) => sandbox,
             Err(e) => return self.error(e.to_string(), cx),
         };
-        // The task can continue this conversation later (P-45).
+        // The task can continue this conversation later.
         let (template, saved) = match task.map(SessionOwner::Task) {
             None => (template, None),
             Some(owner) => {
@@ -142,6 +144,10 @@ impl KartaroApp {
                     Err(e) => return self.error(e.to_string(), cx),
                 }
             }
+        };
+        let profile = match task.map(SessionOwner::Task).map(|owner| ToolProfile::of(&self.svc, owner)).transpose() {
+            Ok(profile) => profile.unwrap_or_default(),
+            Err(e) => return self.error(e.to_string(), cx),
         };
         let setup = saved.as_ref().is_some_and(|s| s.branch.is_some());
         let saved = saved.map(|s| s.id);
@@ -159,6 +165,7 @@ impl KartaroApp {
             setup,
             sandbox: sandbox.as_ref(),
             member: choice.member,
+            profile,
         };
         match run::start(&request) {
             Ok(started) if mode == config::RunMode::Kartaro => {
@@ -201,7 +208,7 @@ impl KartaroApp {
         }
     }
 
-    /// Starts or continues an ACP conversation of a task (P-80). Returns the ID of its view.
+    /// Starts or continues an ACP conversation of a task. Returns the ID of its view.
     fn start_task_talk(
         &mut self,
         task: i64,
@@ -230,10 +237,10 @@ impl KartaroApp {
         Ok(self.talk_of_session(id, cx))
     }
 
-    /// Shows the terminal `id` in a tab of the task dialog (G-90). Opens the dialog first when it
+    /// Shows the terminal `id` in a tab of the task dialog. Opens the dialog first when it
     /// does not show this task.
     fn show_task_terminal(&mut self, reference: &str, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        // The conversation runs now, so "Continue" must go (P-45).
+        // The conversation runs now, so "Continue" must go.
         self.reload(cx);
         self.detail_tab = crate::app::terminals::DetailTab::Terminal(id);
         let shows = |this: &Self| this.detail.as_ref().is_some_and(|d| d.task.reference == reference);
@@ -246,9 +253,9 @@ impl KartaroApp {
         }
     }
 
-    /// Opens the last conversation of "Run agent" again, in a terminal of the task dialog (P-45).
+    /// Opens the last conversation of "Run agent" again, in a terminal of the task dialog.
     fn continue_agent(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
-        // A conversation shows in each window. A terminal shows only in the main window (G-158).
+        // A conversation shows in each window. A terminal shows only in the main window.
         let acp = self.detail.as_ref().and_then(|d| d.conversation.as_ref()).is_some_and(|s| s.acp);
         let task = reference.to_string();
         if !acp && self.in_main(cx, move |app, window, cx| app.continue_agent(&task, window, cx)) {
@@ -292,6 +299,7 @@ impl KartaroApp {
             setup: s.branch.is_some(),
             sandbox: sandbox.as_ref(),
             member: s.member,
+            profile: ToolProfile::of(&self.svc, s.owner)?,
         };
         let started = run::start(&request).inspect_err(|_| {
             session::end(&mut self.svc, s.id).or_log("conversation.end");
@@ -326,7 +334,7 @@ impl KartaroApp {
         self.terminals.iter().find(runs).map(|t| t.read(cx).id)
     }
 
-    /// The last conversation of "Run agent" (P-45): "Show terminal" while it runs in Kartaro, and
+    /// The last conversation of "Run agent": "Show terminal" while it runs in Kartaro, and
     /// "Continue" after its end.
     pub(super) fn conversation_section(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = d.conversation.as_ref()?;
@@ -354,20 +362,29 @@ impl KartaroApp {
                 .on_click(show);
             ("running", Some(button))
         } else if s.running {
-            ("open outside Kartaro", None)
+            ("open outside Kartaro: close it there to continue here", None)
         } else if s.session.is_empty() {
-            ("cannot continue: conversation not found", None)
+            // A new conversation starts in the mode of the lost one.
+            let (bin, acp) = (s.agent.clone(), s.acp);
+            let start = cx.listener(move |this, _, window, cx| {
+                let mode = if acp { config::RunMode::Acp } else { config::RunMode::Terminal };
+                this.run_agent(RunTarget::Task(&reference), &bin, mode, window, cx);
+            });
+            let button =
+                can_run(&d.task).then(|| Button::new("agent-new").label("Start a new conversation").on_click(start));
+            ("cannot continue: conversation not found", button)
         } else {
             let go = cx.listener(move |this, _, window, cx| this.continue_agent(&reference, window, cx));
             let tip = "Open the conversation with the agent again, in Kartaro";
             ("ended", Some(Button::new("agent-continue").label("Continue").tooltip(tip).on_click(go)))
         };
         let text = format!("{state} · started {} ago", age(s.created_at, now()));
+        let agent = self.agent_name(&s.agent, s.member);
         let row = h_flex()
             .gap_2()
             .text_sm()
             .child(Icon::new(Lucide::Bot).small().text_color(cx.theme().muted_foreground))
-            .child(self.agent_name(&s.agent, s.member))
+            .child(member_text("conversation-member", agent.clone(), &agent, s.member, cx))
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(text))
             .child(div().flex_1())
             .children(button.map(|b| b.outline().xsmall()));
@@ -377,19 +394,19 @@ impl KartaroApp {
         Some(v_flex().gap_2().child(section_label("Conversation", cx)).child(row).children(spent).into_any_element())
     }
 
-    /// Copies the ready prompt of `agent` for the open task (G-46).
+    /// Copies the ready prompt of `agent` for the open task.
     pub(super) fn copy_agent_prompt(&mut self, agent: &str, text: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
         self.notice(format!("Prompt copied for {agent}"), cx);
     }
 }
 
-/// `true` when "Run agent" can start an agent for the task: not human-only and not finished (G-86).
+/// `true` when "Run agent" can start an agent for the task: not human-only and not finished.
 pub(in crate::app) fn can_run(t: &Task) -> bool {
     !t.human && !matches!(t.status, Status::Done | Status::Archived)
 }
 
-/// What a "Run agent" works on (G-91).
+/// What a "Run agent" works on.
 #[derive(Clone, Copy)]
 pub(in crate::app) enum RunTarget<'a> {
     /// A task: the agent gets the prompt of the task.
@@ -398,13 +415,13 @@ pub(in crate::app) enum RunTarget<'a> {
     Project(&'a str),
 }
 
-/// The modes of "Run agent" for the CLI `bin`, in menu order (G-86, G-87, P-80).
+/// The modes of "Run agent" for the CLI `bin`, in menu order.
 pub(in crate::app) fn run_modes(config: &config::Config, bin: &str) -> Vec<config::RunMode> {
     use config::RunMode::{Acp, Headless, Kartaro, Terminal};
     [Terminal, Kartaro, Acp, Headless].into_iter().filter(|m| *m != Acp || config.can_talk(bin)).collect()
 }
 
-/// The label of a "Run agent" item in the palette, for example `Claude Code in terminal` (G-86).
+/// The label of a "Run agent" item in the palette, for example `Claude Code in terminal`.
 pub(in crate::app) fn run_label(name: &str, mode: config::RunMode) -> String {
     match mode {
         config::RunMode::Terminal => format!("{name} in terminal"),
@@ -414,7 +431,7 @@ pub(in crate::app) fn run_label(name: &str, mode: config::RunMode) -> String {
     }
 }
 
-/// The label of a mode in the "Run agent" submenu of an agent (G-89).
+/// The label of a mode in the "Run agent" submenu of an agent.
 pub(in crate::app) fn mode_label(mode: config::RunMode) -> &'static str {
     match mode {
         config::RunMode::Terminal => "In terminal",

@@ -1,4 +1,4 @@
-//! The sidebar (G-159): the project switcher, the pages and the views of the project, the terminals and the
+//! The sidebar: the project switcher, the pages and the views of the project, the terminals and the
 //! settings. "All projects" has the views of all the projects.
 //! Doc: docs/gui/layout/window.md
 
@@ -27,7 +27,7 @@ impl KartaroApp {
         let views = self.render_view_items(cx);
         let terminals = self.render_terminal_items(cx);
         let new_terminal = plain_item("terminal-new", IconName::Plus.into(), "New terminal", cx)
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.new_terminal(window, cx)));
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.run_cmd(Cmd::NewTerminal, window, cx)));
         let project_settings = self.project().map(|_| {
             plain_item("project-settings", IconName::Settings.into(), "Project settings", cx).on_click(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.run_cmd(Cmd::ProjectSettings, window, cx)),
@@ -86,7 +86,7 @@ impl KartaroApp {
                             })
                             .children(attention)
                             .when(!views.is_empty(), |d| d.child(section("FILTERS")).children(views))
-                            // The terminals of the project (G-87, G-159).
+                            // The terminals of the project.
                             .child(section("TERMINALS"))
                             .children(terminals)
                             .child(div().pt_0p5().child(new_terminal)),
@@ -95,7 +95,7 @@ impl KartaroApp {
             )
     }
 
-    /// The guide shows its progress until the user closes it (G-155).
+    /// The guide shows its progress until the user closes it.
     fn render_guide_item(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let open = self.shows(Scope::Guide);
         if !open && !self.guide_active() {
@@ -114,7 +114,7 @@ impl KartaroApp {
         self.scope == Some(scope) && self.terminal_open.is_none() && self.plan_page.is_none()
     }
 
-    /// The pages of the project: Board, Plans, Conversations, Schedules and Costs. "All projects" has none.
+    /// The pages of the project: Board, Plans, Conversations, Team, Schedules and Costs. "All projects" has none.
     fn render_page_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some((id, cards)) = self.project().map(|p| (p.id, p.open_tasks.max(0) as usize)) else {
             return Vec::new();
@@ -122,12 +122,12 @@ impl KartaroApp {
         let shown = self.shows(Scope::Project(id));
         let (plans, schedules, costs) =
             (shown && self.plans_open(), shown && self.schedules_open(), shown && self.costs_open());
-        let chats = shown && self.chats_open();
+        let (chats, team) = (shown && self.chats_open(), shown && self.team_open());
         let plan_page = self.plan_page.is_some() && self.terminal_open.is_none();
-        let board = shown && !plans && !schedules && !costs && !chats;
+        let board = shown && !plans && !schedules && !costs && !chats && !team;
         let muted = cx.theme().muted_foreground;
         let count = |n: usize| (n > 0).then_some((n, muted));
-        let rows: [PageRow; 5] = [
+        let rows: [PageRow; 6] = [
             ("page-board", "Board", Lucide::Kanban.into(), count(cards), board, Cmd::Project(id)),
             (
                 "page-plans",
@@ -138,6 +138,7 @@ impl KartaroApp {
                 Cmd::Plans,
             ),
             ("page-chats", "Conversations", Lucide::MessageSquare.into(), None, chats, Cmd::Chats),
+            ("page-team", "Team", Lucide::Users.into(), None, team, Cmd::Team),
             (
                 "page-schedules",
                 "Schedules",
@@ -160,9 +161,10 @@ impl KartaroApp {
             .collect()
     }
 
-    /// "Waiting for me", "To review", "My tasks" and "Agents", of the project or of all the projects.
+    /// "Overview" for all the projects. Then "Waiting for me", "To review", "My tasks" and "Agents", of the
+    /// project or of all the projects.
     fn render_attention_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        // A question waits for the human: the count has the color of questions (G-78).
+        // A question waits for the human: the count has the color of questions.
         let waiting = self.waiting_here(cx);
         let (agents, agents_failed) = self.agents_count(cx);
         let (muted, danger) = (cx.theme().muted_foreground, cx.theme().danger);
@@ -174,7 +176,13 @@ impl KartaroApp {
             ("my-tasks", "My tasks", IconName::User, self.my_tasks_count, muted, Scope::MyTasks, Cmd::MyTasks),
             ("agents", "Agents", IconName::Bot, agents, doing, Scope::Agents, Cmd::Agents),
         ];
-        rows.into_iter()
+        let overview = self.current.is_none().then(|| {
+            let shown = self.shows(Scope::Overview);
+            nav_item("overview".into(), mark(Lucide::Layers, cx), "Overview".into(), None, shown, Cmd::Overview, cx)
+                .into_any_element()
+        });
+        let rows: Vec<AnyElement> = rows
+            .into_iter()
             .map(|(key, label, icon, count, color, scope, cmd)| {
                 let count = (count > 0).then_some((count, color));
                 nav_item(key.into(), mark(icon, cx), label.into(), count, self.shows(scope), cmd, cx)
@@ -184,7 +192,8 @@ impl KartaroApp {
                     })
                     .into_any_element()
             })
-            .collect()
+            .collect();
+        overview.into_iter().chain(rows).collect()
     }
 }
 
@@ -195,8 +204,7 @@ fn mark(icon: impl Into<Icon>, cx: &gpui::App) -> AnyElement {
 }
 
 impl KartaroApp {
-    /// One sidebar item for each saved filter, with its count and a context menu (G-85).
-    // decisions (G-175)
+    /// One sidebar item for each saved filter, with its count and a context menu.
     fn render_view_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let muted = cx.theme().muted_foreground;
         let weak = cx.entity().downgrade();
@@ -247,7 +255,7 @@ pub(super) fn plain_item(
         .child(label)
 }
 
-/// The mark of a project: its icon or first letter on a gradient of its color (G-59, G-78).
+/// The mark of a project: its icon or first letter on a gradient of its color.
 /// A paused project shows the pause icon.
 pub(super) fn project_mark(p: &kartaro_core::Project, size: f32) -> gpui::Div {
     let letter = p.key.chars().next().unwrap_or('?').to_ascii_uppercase().to_string();
@@ -276,7 +284,7 @@ pub(super) fn project_mark(p: &kartaro_core::Project, size: f32) -> gpui::Div {
 }
 
 /// A sidebar row that runs a command: mark, label and an optional count in a pill on the right.
-/// The active row has a tint of the accent color and a bar on the left (G-78).
+/// The active row has a tint of the accent color and a bar on the left.
 pub(super) fn nav_item(
     id: ElementId,
     mark: AnyElement,

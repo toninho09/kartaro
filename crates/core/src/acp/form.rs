@@ -1,6 +1,6 @@
-//! The questions of an agent in ACP (P-83): a form (`elicitation/create`), or a permission request whose
+//! The questions of an agent in ACP: a form (`elicitation/create`), or a permission request whose
 //! options are the answers.
-//! Doc: docs/business-rules/workflow/acp.md
+//! Doc: docs/business-rules.md
 
 use serde_json::{Map, Value, json};
 
@@ -39,9 +39,9 @@ impl Asks {
 /// a different way does not get the question tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TalkTools {
-    /// `ask_in_chat` and `wait_for_chat_answer` (P-83).
+    /// `ask_in_chat` and `wait_for_chat_answer`.
     pub questions: bool,
-    /// `start_plan`, only in a conversation of a project (P-105). The other agents have a task or a plan already.
+    /// `start_plan`, only in a conversation of a project. The other agents have a task or a plan already.
     pub plan: bool,
 }
 
@@ -185,10 +185,10 @@ impl Form {
     }
 }
 
-/// The option of Cursor CLI to skip a question. Only its questions have it (P-147).
+/// The option of Cursor CLI to skip a question. Only its questions have it.
 const SKIP: &str = "__ask_question_skip__";
 
-/// The question in a permission request: two or more options, and each one permits one time (P-83).
+/// The question in a permission request: two or more options, and each one permits one time.
 /// The human skips a question with the form, so `SKIP` is not an answer.
 pub(super) fn choice(params: &Value) -> Option<TalkQuestion> {
     let all = params["options"].as_array().filter(|l| l.len() > 1)?;

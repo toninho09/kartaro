@@ -5,7 +5,7 @@ Index: [mcp.md](../mcp.md).
 ## Structured output
 
 Each tool declares an `outputSchema`.
-Each reply has two forms of the same data (M-29):
+Each reply has two forms of the same data:
 
 - `content`: the compact text.
   The table of the tools and the section [Reply format](#reply-format) describe it.
@@ -30,7 +30,18 @@ Each reply has two forms of the same data (M-29):
 | `log` | `id`, `message` |
 
 A task line has `id`, `status`, `title`, `priority?`, `tags?`, `owner?`, `human_only?`, `waits_on?`, `waits_on_plans?`, `waiting?`, `parent?`, `subtask_count?` and `comment_count?`.
-A full task adds the parts of the full text: `created_by`, `created_at`, `status_at`, `no_signal_since?`, `workflow?`, `plan?`, `blocks?`, `subtasks?`, `changes?`, `description?`, `files?`, `code?`, `steps?`, `comments?` and `log?`.
+A full task adds the parts of the full text: `created_by`, `created_at`, `status_at`, `no_signal_since?`, `workflow?`, `plan?`, `blocks?`, `subtasks?`, `changes?`, `description?`, `files?`, `code?`, `steps?`, `comments?`, `log?`, `log_older?` and `message?`.
+A comment with `cut` has only its start in `body`. `log_older` is the number of log lines that are not in `log`. `message` says how to read the other parts.
+
+`plan` has `id`, `position`, `total`, `goal`, `goal_cut?`, `decisions?`, `branch?`, `shared_branch?`, `plan_review?` and `message`.
+`message` is the text of the plan context. When `goal_cut` is `true`, it also says to read the full goal with `get_plan` and the number of the plan.
+
+Each result in `dependency_results` has `id`, `title`, `work_summary?`, `work_summary_cut?`, `last_comment?`, `last_comment_cut?`, `commits?` and `commits_more?`.
+`work_summary` is the last comment of the author before the first code round of the card.
+`last_comment` is the last comment of the author, when it is another comment, or when there is no `work_summary`.
+A `*_cut` field is `true` when its comment is cut at 1 KiB.
+Each commit has `sha` and `subject`.
+`commits_more` gives the number of commits not listed, when greater than zero.
 
 An absent field is empty, `false` or 0.
 The times are ISO 8601 in UTC.
@@ -59,7 +70,7 @@ Full task (`get_task`, `next_task`), in this order:
 - the task line.
 - the creator and age.
 - a line `in <status> for <age>` for the time in the current column.
-- a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](../business-rules/tasks/details.md#12-lease-signal-of-the-agent)).
+- a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](../business-rules.md#tasks)).
 - a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it.
 - a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`).
 - the description.
@@ -71,6 +82,7 @@ It is absent when the task has no steps.
 
 Each comment line starts with `#<comment id>`: `- #12 claude 3h ago: note text`.
 An edited comment shows `(edited)` after the age: `- #12 claude 3h ago (edited): note text`.
+An old comment can have one line that ends with `(cut)`: `- #12 claude 3h ago: Start of the text… (cut)` ([Long threads](flows.md#long-threads)).
 A question or answer comment has `QUESTION` or `ANSWER` after the age.
 A question comment lists its questions with `[options: ...]`.
 An answer comment lists the value of each question, in the format of the reply of `ask_human`:
@@ -83,6 +95,7 @@ An answer comment lists the value of each question, in the format of the reply o
 
 When the task has work log lines, the reply ends with a `Log:` block, one line per entry in order: `- <author> <HH:MM UTC> <text>`, for example `- pi 14:02 make check: ok`.
 A text with more than one line shows the next lines with an indent of two spaces, so that they do not look like new entries.
+When the reply leaves out old lines, the block starts with `… <n> older lines`.
 
 When the task has attachments, the reply has a `files:` block, one line per file: `- #<id> <local path> (<name>, <size>)`, for example `- #3 /Users/me/.kartaro/files/1700000000-0.png (shot.png, 120 KB)`.
 The agent reads the local path.

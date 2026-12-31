@@ -1,4 +1,4 @@
-//! The filter box: the suggestions (G-35), the term chips (G-36) and the filter terms.
+//! The filter box: the suggestions, the term chips and the filter terms.
 //! Doc: docs/search.md
 
 use gpui::FontWeight;
@@ -18,7 +18,7 @@ use super::KartaroApp;
 pub(super) const SUGGESTION_PREFIXES: [&str; 11] =
     ["tag", "owner", "member", "project", "status", "priority", "is", "has", "no", "run", "sort"];
 
-/// The autocomplete list under the filter box (G-35).
+/// The autocomplete list under the filter box.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Suggestions {
     /// The prefix before `:`, for example `tag`.
@@ -34,7 +34,7 @@ pub(super) struct Suggestions {
 }
 
 impl KartaroApp {
-    /// Adds `term` to the filter box, or removes it when it is already there, and reloads the board (G-33).
+    /// Adds `term` to the filter box, or removes it when it is already there, and reloads the board.
     pub(super) fn filter_by_term(&mut self, term: &str, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.search.read(cx).value().to_string();
         let next = toggle_filter_term(&current, term);
@@ -45,7 +45,7 @@ impl KartaroApp {
         self.reload(cx);
     }
 
-    /// Writes the filter text that the menu "Member" made, and reloads the board (G-189).
+    /// Writes the filter text that the menu "Member" made, and reloads the board.
     pub(super) fn set_filter(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |s, cx| s.set_value(text, window, cx));
         self.suggestions = None;
@@ -53,7 +53,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Recomputes the filter suggestions for the text and the caret (G-35).
+    /// Recomputes the filter suggestions for the text and the caret.
     pub(super) fn update_suggestions(&mut self, cx: &mut Context<Self>) {
         let (text, caret) = {
             let state = self.search.read(cx);
@@ -232,11 +232,13 @@ impl KartaroApp {
         list
     }
 
-    /// The row of filter terms under the header (G-36). `None` when the filter has no terms.
+    /// The row of filter terms under the header. `None` when the filter has no terms.
     pub(super) fn render_filter_chips(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let text = self.search.read(cx).value().to_string();
         let terms = kartaro_core::filter::groups(&text);
-        if terms.is_empty() || matches!(self.scope, Some(super::Scope::Agents | super::Scope::Guide)) {
+        if terms.is_empty()
+            || matches!(self.scope, Some(super::Scope::Overview | super::Scope::Agents | super::Scope::Guide))
+        {
             return None;
         }
         let theme = cx.theme();
@@ -290,7 +292,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Clears the search box and shows the full board again (G-36).
+    /// Clears the search box and shows the full board again.
     pub(super) fn clear_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |s, cx| s.set_value("", window, cx));
         self.suggestions = None;
@@ -299,7 +301,7 @@ impl KartaroApp {
     }
 }
 
-/// Adds `term` to the filter text, or removes it when it is already a term (G-33).
+/// Adds `term` to the filter text, or removes it when it is already a term.
 pub(super) fn toggle_filter_term(filter: &str, term: &str) -> String {
     let mut terms = kartaro_core::filter::groups(filter);
     if terms.iter().any(|t| t == term) {
@@ -310,7 +312,7 @@ pub(super) fn toggle_filter_term(filter: &str, term: &str) -> String {
     terms.join(" ")
 }
 
-/// The prefix and the typed text when the caret is right after `prefix:` (G-35).
+/// The prefix and the typed text when the caret is right after `prefix:`.
 pub(super) fn suggestion_prefix(text: &str, caret: usize) -> Option<(String, String)> {
     let before = text.get(..caret)?;
     let token = before.rsplit(char::is_whitespace).next().unwrap_or("");
@@ -326,7 +328,7 @@ pub(super) fn term_value(prefix: &str, value: &str) -> String {
     if prefix == "member" { kartaro_core::filter::member_value(value) } else { value.to_string() }
 }
 
-/// The key of the suggestion list, when it has no modifier (G-35).
+/// The key of the suggestion list, when it has no modifier.
 pub(super) fn autocomplete_key(keystroke: &Keystroke) -> Option<&'static str> {
     let m = &keystroke.modifiers;
     if m.control || m.alt || m.platform || m.function {

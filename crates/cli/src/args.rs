@@ -2,6 +2,7 @@
 //! Doc: docs/cli/commands.md
 
 use super::*;
+use kartaro_core::ToolProfile;
 
 #[derive(Parser)]
 #[command(
@@ -21,13 +22,13 @@ pub(super) struct Cli {
     /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `chats` (a new conversation), `chat` (the last conversation of the project), `palette`, `terminal` (a new terminal), `talk` (the first open ACP conversation), or `<task>@<path>` to show the image `path` of the code round large.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
-    // decisions (G-126)
+    // The screenshot targets `agents`, `plan-page` and `plan-progress` exist only for the docs.
     pub(super) open: Option<String>,
     /// With --screenshot: select these tasks first, for example api#1,api#2.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_delimiter = ',', value_name = "IDS")]
     pub(super) select: Vec<String>,
-    /// With --screenshot: group the board by `priority`, `owner` or `tag` (G-29).
+    /// With --screenshot: group the board by `priority`, `owner` or `tag`.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "GROUP")]
     pub(super) group: Option<String>,
@@ -61,7 +62,10 @@ pub(super) enum Cmd {
     Doctor,
     /// Run the MCP server on stdio (agents start this).
     Mcp {
-        /// The ACP conversation of the agent. The server then has only its question tools (P-83).
+        /// The set of board tools: all, work, review or plan. Default: `KARTARO_TOOLS`, else all.
+        #[arg(long, value_name = "PROFILE", value_parser = tool_profile)]
+        tools: Option<ToolProfile>,
+        /// The ACP conversation of the agent. The server then has only its question tools.
         #[arg(long, hide = true)]
         talk: Option<i64>,
     },
@@ -171,6 +175,19 @@ pub(super) enum Cmd {
         id: String,
         /// Log text. Use `-` to read the text from stdin.
         text: String,
+    },
+    /// Show a task, with the question that waits for your answer.
+    Show {
+        /// Task ID, for example api#12.
+        id: String,
+    },
+    /// Answer the question of a task: one answer for each question. A text that is not an option is
+    /// your own answer. For a question with many choices, give the options with commas.
+    Answer {
+        /// Task ID, for example api#12, or plan:3 for the question of a plan.
+        id: String,
+        #[arg(required = true)]
+        answers: Vec<String>,
     },
     /// Move a task to done.
     Done {
@@ -282,20 +299,29 @@ pub(super) enum ProjectCmd {
     },
     /// Link the current repo (or a remote URL) to a project.
     Link { key: String, remote: Option<String> },
+    /// Remove the link of a repository from a project. Without a remote: the current repo.
+    Unlink { key: String, remote: Option<String> },
     /// List projects.
     List,
     /// Let agents move tasks to done/archived in a project (on/off).
     AgentsCanFinish { key: String, value: OnOff },
     /// Change the name of a project. The key does not change.
     Rename { key: String, name: String },
-    /// Set the check that an agent move to review must pass. An empty command removes it.
+    /// Set the ordered checks that an agent move to review must pass. An empty command removes the check.
     Check {
         key: String,
-        /// The shell command, for example "make check". It runs in the folder of the agent.
-        command: String,
-        /// The time limit, in seconds.
+        /// The shell commands, for example "make fmt" "make test". They run in order in the folder of the agent.
+        #[arg(required = true, num_args = 1..)]
+        command: Vec<String>,
+        /// The time limit of each command, in seconds.
         #[arg(long, default_value_t = 300)]
         timeout: i64,
+        /// The order of the commands: sequential or parallel. With no option, the project keeps its mode.
+        #[arg(long, value_name = "MODE", value_parser = CheckMode::parse)]
+        mode: Option<CheckMode>,
+        /// What to do after a failure: stop or run-all. With no option, the project keeps its value.
+        #[arg(long, value_name = "OPTION", value_parser = CheckOnFailure::parse)]
+        on_failure: Option<CheckOnFailure>,
     },
     /// Set the command that prepares each new worktree. An empty command removes it.
     Setup {
@@ -359,7 +385,13 @@ pub(super) enum ProjectCmd {
         test: bool,
     },
     /// Archive or unarchive a project (on/off). The tasks stay.
-    Archive { key: String, value: OnOff },
+    Archive {
+        key: String,
+        value: OnOff,
+        /// Archive a project with open questions, reviews or runs. The runs stop.
+        #[arg(long)]
+        force: bool,
+    },
     /// Delete a project. It needs no tasks, unless --force is given.
     Delete {
         key: String,
@@ -415,4 +447,9 @@ pub(super) enum OnOff {
 pub(super) enum DevCmd {
     /// Create a `seed` project with N tasks, for performance tests.
     Seed { count: usize },
+}
+
+fn tool_profile(name: &str) -> Result<ToolProfile, String> {
+    let names = || ToolProfile::VALUES.map(ToolProfile::as_str).join(", ");
+    ToolProfile::parse(name).ok_or_else(|| format!("write one of: {}", names()))
 }

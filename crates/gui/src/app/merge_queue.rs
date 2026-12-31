@@ -1,4 +1,4 @@
-//! The merge queue in the board (P-67): the marks of the cards and the dialog for some selected cards.
+//! The merge queue in the board: the marks of the cards and the dialog for some selected cards.
 //! Doc: docs/gui/task-dialog/other.md
 
 use std::path::Path;
@@ -32,7 +32,7 @@ struct QueueCard {
 
 /// A selected card that goes in the merge queue.
 enum QueueTarget {
-    /// A card of a plan with one branch: the target is the branch of its plan (P-152).
+    /// A card of a plan with one branch: the target is the branch of its plan.
     Plan { reference: String, commit: String },
     /// Other card: the target and the kind are from the dialog.
     Other { reference: String, order: MergeOrder },
@@ -89,7 +89,7 @@ impl KartaroApp {
         Some(v_flex().gap_2().child(section_label("Merge", cx)).child(row).into_any_element())
     }
 
-    /// `true` when a card uses the merge queue of Kartaro, not a pull request (P-152).
+    /// `true` when a card uses the merge queue of Kartaro, not a pull request.
     fn queues_locally(&self, project: &str, reference: &str) -> bool {
         self.request_name(project).is_none()
             || self.svc.shared_plan_branch_of(reference).or_log("read.shared_plan_branch").flatten().is_some()
@@ -125,6 +125,7 @@ impl KartaroApp {
         let Some(Some(repo)) = self.svc.repo_path(&project).or_log("read.repo_path") else {
             return self.error("The repository folder does not exist.", cx);
         };
+        let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
         let prefs = self.svc.merge_prefs(&project).or_log("read.merge_prefs").unwrap_or_default();
         let spec = DialogSpec {
             width: QUEUE_W,
@@ -139,8 +140,8 @@ impl KartaroApp {
             cards,
             targets: Vec::new(),
             target: String::new(),
-            kind: prefs.kind,
-            delete_branch: true,
+            kind: wf.merge_kind,
+            delete_branch: wf.delete_branch,
         });
         let work = cx.background_executor().spawn(async move { read_branches(&repo, &branches) });
         cx.spawn(async move |this, cx| {

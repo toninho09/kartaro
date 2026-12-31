@@ -1,4 +1,4 @@
-//! Code rounds, the code rule of `review` and line notes (M-21).
+//! Code rounds, the code rule of `review` and line notes.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
@@ -294,7 +294,7 @@ fn review_points_become_line_notes_in_both_verdicts() {
         assert!(review.body.contains("Summary"), "{}", review.body);
         assert!(review.body.contains("missing.rs:8-9"), "{}", review.body);
         assert!(review.body.contains("Not in the diff"), "{}", review.body);
-        // The author closes the note with resolve_notes (P-58).
+        // The author closes the note with resolve_notes.
         let id = note.id;
         if verdict == Verdict::Approve {
             let up = TaskUpdate { resolve_notes: vec![id], ..Default::default() };
@@ -475,18 +475,108 @@ fn agent_move_to_review_needs_a_passed_check() {
     let dir = repo("check");
     let (mut s, t) = setup(true);
     let human = Actor::Human;
-    // Only a human sets the check (P-29).
-    assert!(matches!(s.set_check(&agent(), "api", "make check", 60), Err(Error::Forbidden(_))));
-    assert!(matches!(s.set_check(&human, "api", "make check", 0), Err(Error::Invalid(_))));
-    s.set_check(&human, "api", " make check ", 60).unwrap();
+    // The default mode is sequential and the default option for a failure is stop after the migration.
+    assert_eq!(s.project("api").unwrap().check_mode, CheckMode::Sequential);
+    assert_eq!(s.project("api").unwrap().check_on_failure, CheckOnFailure::Stop);
+    // Only a human sets the check or its mode. Each item has a time limit.
+    assert!(matches!(
+        s.set_check(
+            &agent(),
+            "api",
+            &[CheckItem { command: "make check".into(), timeout_s: 60 }],
+            CheckMode::Parallel,
+            kartaro_core::CheckOnFailure::Stop
+        ),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        s.set_check(
+            &agent(),
+            "api",
+            &[CheckItem { command: "make check".into(), timeout_s: 60 }],
+            CheckMode::Sequential,
+            CheckOnFailure::RunAll
+        ),
+        Err(Error::Forbidden(_))
+    ));
+    assert!(matches!(
+        s.set_check(
+            &human,
+            "api",
+            &[CheckItem { command: "make check".into(), timeout_s: 0 }],
+            kartaro_core::CheckMode::Sequential,
+            kartaro_core::CheckOnFailure::Stop
+        ),
+        Err(Error::Invalid(_))
+    ));
+    assert!(matches!(
+        s.set_check(
+            &human,
+            "api",
+            &[
+                CheckItem { command: "make fmt".into(), timeout_s: 60 },
+                CheckItem { command: "make test".into(), timeout_s: 3601 },
+            ],
+            kartaro_core::CheckMode::Sequential,
+            kartaro_core::CheckOnFailure::Stop
+        ),
+        Err(Error::Invalid(_))
+    ));
+    // The list replaces the old list. Empty commands go away.
+    s.set_check(
+        &human,
+        "api",
+        &[
+            CheckItem { command: " make fmt ".into(), timeout_s: 30 },
+            CheckItem { command: "  ".into(), timeout_s: 60 },
+            CheckItem { command: "make test".into(), timeout_s: 120 },
+        ],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
+    assert_eq!(
+        s.project("api").unwrap().checks,
+        [
+            CheckItem { command: "make fmt".into(), timeout_s: 30 },
+            CheckItem { command: "make test".into(), timeout_s: 120 },
+        ]
+    );
+    s.set_check(
+        &human,
+        "api",
+        &[CheckItem { command: "make check".into(), timeout_s: 60 }],
+        CheckMode::Parallel,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     let p = s.project("api").unwrap();
-    assert_eq!((p.check_command.as_str(), p.check_timeout_s), ("make check", 60));
+    assert_eq!(p.checks, [CheckItem { command: "make check".into(), timeout_s: 60 }]);
+    assert_eq!(p.check_mode, CheckMode::Parallel);
+    s.set_check(
+        &human,
+        "api",
+        &[CheckItem { command: "make check".into(), timeout_s: 60 }],
+        CheckMode::Sequential,
+        CheckOnFailure::RunAll,
+    )
+    .unwrap();
+    assert_eq!(s.project("api").unwrap().check_mode, CheckMode::Sequential);
+    assert_eq!(s.project("api").unwrap().check_on_failure, CheckOnFailure::RunAll);
+    s.set_check(
+        &human,
+        "api",
+        &[CheckItem { command: "make check".into(), timeout_s: 60 }],
+        CheckMode::Sequential,
+        CheckOnFailure::Stop,
+    )
+    .unwrap();
 
     let snap = repo::snapshot(&dir, &CodeSpec::Commits(vec![head(&dir)])).unwrap();
     let up = to_review(Some(CodeChange::Round(snap)));
     assert_eq!(
         s.check_for(&agent(), &t.reference, &up).unwrap(),
-        Some(("make check".into(), std::time::Duration::from_secs(60)))
+        Some(vec![CheckItem { command: "make check".into(), timeout_s: 60 }])
     );
     // A human move and `none: true` skip the check.
     assert_eq!(s.check_for(&human, &t.reference, &up).unwrap(), None);
@@ -494,7 +584,7 @@ fn agent_move_to_review_needs_a_passed_check() {
     let other = Actor::Agent("other".into());
     assert!(matches!(s.check_for(&other, &t.reference, &up), Err(Error::Forbidden(_))));
     assert_eq!(s.check_for(&agent(), &t.reference, &to_review(Some(CodeChange::None))).unwrap(), None);
-    // A move without the needed code gives the error before the check runs (M-21).
+    // A move without the needed code gives the error before the check runs.
     let err = s.check_for(&agent(), &t.reference, &to_review(None)).unwrap_err();
     assert!(err.to_string().contains("needs code"), "{err}");
     // No move to review: no check.
@@ -508,7 +598,11 @@ fn agent_move_to_review_needs_a_passed_check() {
     let outcome = check::run(&dir, "echo boom; exit 3", std::time::Duration::from_secs(10));
     s.record_check_failure(&agent(), &t.reference, &outcome).unwrap();
     let log = s.task_detail(&t.reference).unwrap().logs;
-    assert!(log.last().unwrap().body.starts_with("check failed (exit 3, "), "{}", log.last().unwrap().body);
+    assert!(
+        log.last().unwrap().body.starts_with("check failed\n✗ echo boom; exit 3: failed (exit 3, "),
+        "{}",
+        log.last().unwrap().body
+    );
     assert!(log.last().unwrap().body.ends_with("boom"));
 
     // A pass is saved on the round.
@@ -577,20 +671,11 @@ fn the_changes_since_the_last_round() {
     git(&dir, &["rebase", "-q", "main"]);
     let text = since(&dir, &first, "main").unwrap();
     assert!(text.contains("+second") && !text.contains("ONE") && !text.contains("first"), "{text}");
-    // No change gives an empty patch.
+    // A rebase with no conflict and no change gives an empty patch.
     let second = repo::snapshot(&dir, &spec).unwrap();
     assert_eq!(since(&dir, &second, "main").as_deref(), Some(""));
 
-    // The last round has a conflict with the new base.
-    git(&dir, &["checkout", "-q", "main"]);
-    write(&dir, "b.txt", "different\n");
-    commit(&dir, "Conflict");
-    git(&dir, &["branch", "-q", "-D", "work"]);
-    git(&dir, &["checkout", "-q", "-b", "work"]);
-    write(&dir, "b.txt", "both\n");
-    commit(&dir, "Round 3");
-    assert_eq!(since(&dir, &first, "main"), None);
-    // A commit that is not there.
+    // A commit that is not there: git fails, so the changes are not known.
     let gone = ("1".repeat(40), "2".repeat(40));
     assert_eq!(repo::since(&dir, &gone, &repo::snapshot(&dir, &spec).unwrap()), None);
 
@@ -603,6 +688,67 @@ fn the_changes_since_the_last_round() {
     let saved = s.task_detail(&t.reference).unwrap().rounds.remove(0);
     assert!(saved.since);
     assert_eq!(s.code_patches(saved.id).unwrap().since.as_deref(), Some("diff"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A repository with a conflict in `b.txt`: the branch `work` has `Round 1` and `Fix` on `main`,
+/// then `main` gets `Other card` and `Conflict`. Returns the folder and the round of `work`.
+fn conflict_repo(name: &str) -> (PathBuf, CodeSnapshot) {
+    let dir = repo(name);
+    git(&dir, &["checkout", "-q", "-b", "work"]);
+    write(&dir, "b.txt", "first\n");
+    commit(&dir, "Round 1");
+    write(&dir, "c.txt", "second\n");
+    commit(&dir, "Fix");
+    let spec = CodeSpec::Branch { branch: "work".into(), base: "main".into() };
+    let round = repo::snapshot(&dir, &spec).unwrap();
+    git(&dir, &["checkout", "-q", "main"]);
+    write(&dir, "a.txt", "ONE\n");
+    commit(&dir, "Other card");
+    write(&dir, "b.txt", "different\n");
+    commit(&dir, "Conflict");
+    git(&dir, &["checkout", "-q", "work"]);
+    (dir, round)
+}
+
+/// Runs git and gives its exit code. `git` needs a code 0.
+fn git_code(dir: &Path, args: &[&str]) -> i32 {
+    Command::new("git").arg("-C").arg(dir).args(args).output().unwrap().status.code().unwrap()
+}
+
+/// Solves the conflict in `b.txt` with `both`.
+fn solve(dir: &Path) {
+    write(dir, "b.txt", "both\n");
+    git(dir, &["add", "b.txt"]);
+}
+
+/// `true` when `text` shows only the solution of the conflict: the lines with the markers go and
+/// `both` comes. The change of the other card and the old code of the author do not show.
+fn only_the_solution(text: &str) -> bool {
+    let lines = ["-<<<<<<<", "-different", "-=======", "-first", "->>>>>>>", "+both"];
+    lines.iter().all(|l| text.contains(l)) && !text.contains("ONE") && !text.contains("+second")
+}
+
+#[test]
+fn the_changes_since_the_last_round_show_the_solution_of_a_conflict() {
+    // The author rebases `work` on `main` and solves the conflict. A new commit comes after it.
+    let (dir, round) = conflict_repo("since-rebase");
+    assert_eq!(git_code(&dir, &["rebase", "-q", "main"]), 1);
+    solve(&dir);
+    git(&dir, &["-c", "core.editor=true", "rebase", "--continue"]);
+    write(&dir, "d.txt", "third\n");
+    commit(&dir, "Fix 2");
+    let text = since(&dir, &round, "main").unwrap();
+    assert!(only_the_solution(&text) && text.contains("+third"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // The author merges `main` into `work` and solves the conflict: the same changes.
+    let (dir, round) = conflict_repo("since-merge");
+    assert_eq!(git_code(&dir, &["merge", "-q", "--no-edit", "main"]), 1);
+    solve(&dir);
+    git(&dir, &["commit", "-q", "-m", "Merge main"]);
+    let text = since(&dir, &round, "main").unwrap();
+    assert!(only_the_solution(&text), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

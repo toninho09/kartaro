@@ -1,4 +1,4 @@
-//! More than one board window in one process (G-158). The main window owns the work of the process:
+//! More than one board window in one process. The main window owns the work of the process:
 //! the dispatcher, the terminals, the pages of the plans, the socket, the tray icon and the notifications.
 //! An extra window is a board with its own view, dialogs and Undo.
 //! Doc: docs/gui/system/windows-notifications.md
@@ -78,7 +78,7 @@ pub(super) fn update_main<R>(
     cx.update(|cx| main_board(cx)?.app.update(cx, action).ok())
 }
 
-/// cmd-q and "Quit Kartaro". With running terminals (G-87) or a text that is not saved (G-171), the main
+/// cmd-q and "Quit Kartaro". With running terminals or a text that is not saved, the main
 /// window asks first. Call it after all updates (`defer`), because it updates each board window.
 pub(crate) fn quit(cx: &mut App) {
     let Some(boards) = cx.try_global::<Boards>() else { return cx.quit() };
@@ -247,7 +247,7 @@ impl KartaroApp {
     }
 
     /// `false` when the window must stay: it saves the result of a git command, its draft of a plan
-    /// was not saved, or the user must answer the question about a text that is not saved (G-171).
+    /// was not saved, or the user must answer the question about a text that is not saved.
     fn can_leave(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.git_work > 0 {
             self.notice("Wait for the end of the merge or the revert, then close the window", cx);
@@ -266,7 +266,10 @@ impl KartaroApp {
 
     /// `true` when this window has a text that goes away with it.
     fn has_unsaved_text(&self, cx: &App) -> bool {
-        self.has_unsaved_changes(cx) || self.memory_has_changes(cx) || self.has_message_text(cx)
+        self.has_unsaved_changes(cx)
+            || self.memory_has_changes(cx)
+            || self.team_has_changes(cx)
+            || self.has_message_text(cx)
     }
 
     /// `true` when a board window has a text that is not saved.

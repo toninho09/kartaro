@@ -1,8 +1,8 @@
-//! The limits and estimate of a plan (G-c147).
+//! The limits and estimate of a plan.
 //! Doc: docs/gui/agents/plan-draft.md
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, Window, div};
+use gpui::{AnyElement, App, Context, Entity, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
@@ -14,6 +14,27 @@ use crate::app::settings::budget::Limit;
 use crate::theme::{self, px};
 
 pub(super) type Limits = (Option<i64>, Option<i64>);
+
+/// The fields of the cost limit and of the token limit.
+pub(super) type BudgetFields = [Entity<InputState>; 2];
+
+const LIMITS: [Limit; 2] = [Limit::CardCost, Limit::CardTokens];
+pub(super) const BUDGET_LABELS: [&str; 2] = ["Cost limit ($)", "Token limit"];
+
+/// Makes the fields with the saved limits of the plan.
+pub(super) fn budget_fields(plan: &Plan, window: &mut Window, cx: &mut Context<KartaroApp>) -> BudgetFields {
+    let values = [plan.cost_limit_cents, plan.token_limit];
+    [0, 1].map(|i| {
+        let value = LIMITS[i].text(values[i].unwrap_or_default());
+        cx.new(|cx| InputState::new(window, cx).placeholder("No limit").default_value(value))
+    })
+}
+
+/// The limits in the fields. An empty field or zero is no limit.
+pub(super) fn read_budget(fields: &BudgetFields, cx: &App) -> Result<Limits, &'static str> {
+    let parse = |i: usize| LIMITS[i].parse(&fields[i].read(cx).value()).map(|n| (n != 0).then_some(n));
+    Ok((parse(0)?, parse(1)?))
+}
 
 pub(super) fn estimate_text(estimate: DraftEstimate, cards: usize) -> Option<String> {
     if cards == 0 {
@@ -57,7 +78,7 @@ impl KartaroApp {
                         .xsmall()
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if let Some(p) = this.project_plans.iter().find(|p| p.plan.id == id && !p.plan.archived) {
-                                this.open_plan_budget(&p.plan, None, window, cx);
+                                this.open_plan_budget(&p.plan, window, cx);
                             }
                         })),
                 )
@@ -65,50 +86,27 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    pub(super) fn open_plan_budget(
-        &self,
-        plan: &Plan,
-        creating: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let limits = [Limit::CardCost, Limit::CardTokens];
-        let values = [plan.cost_limit_cents, plan.token_limit];
-        let fields = [0, 1].map(|i| {
-            let value = limits[i].text(values[i].unwrap_or_default());
-            cx.new(|cx| InputState::new(window, cx).default_value(value))
-        });
+    pub(super) fn open_plan_budget(&self, plan: &Plan, window: &mut Window, cx: &mut Context<Self>) {
+        let fields = budget_fields(plan, window, cx);
         let id = plan.id;
         let app = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, cx| {
-            let inputs = h_flex().gap_4().children(fields.iter().zip(["Cost limit ($)", "Token limit"]).map(
-                |(field, label)| {
-                    v_flex().gap_1p5().child(label).child(div().w(px(110.)).child(Input::new(field).small()))
-                },
-            ));
+            let inputs = h_flex().gap_4().children(fields.iter().zip(BUDGET_LABELS).map(|(field, label)| {
+                v_flex().gap_1p5().child(label).child(div().w(px(110.)).child(Input::new(field).small()))
+            }));
             let (app, fields) = (app.clone(), fields.clone());
-            let create = creating.is_some();
-            let title = creating.clone().unwrap_or_else(|| format!("Budget of plan #{id}"));
-            let confirm = Button::new("save-plan-budget")
-                .label(if create { title.clone() } else { "Save".into() })
-                .primary()
-                .small()
-                .on_click(move |_, window, cx| {
-                    let _ = app.update(cx, |this, cx| {
-                        let parse =
-                            |i: usize| limits[i].parse(&fields[i].read(cx).value()).map(|n| (n != 0).then_some(n));
-                        let budget = match (parse(0), parse(1)) {
-                            (Ok(cost), Ok(tokens)) => (cost, tokens),
-                            (Err(hint), _) | (_, Err(hint)) => return this.error(hint, cx),
-                        };
-                        if create {
-                            this.approve_plan(id, budget, window, cx);
-                        } else if this.write(cx, |svc| svc.set_plan_budget(&Actor::Human, id, budget.0, budget.1)) {
-                            window.close_dialog(cx);
+            let save =
+                Button::new("save-plan-budget").label("Save").primary().small().on_click(move |_, window, cx| {
+                    let _ = app.update(cx, |this, cx| match read_budget(&fields, cx) {
+                        Ok((cost, tokens)) => {
+                            if this.write(cx, |svc| svc.set_plan_budget(&Actor::Human, id, cost, tokens)) {
+                                window.close_dialog(cx);
+                            }
                         }
+                        Err(hint) => this.error(hint, cx),
                     });
                 });
-            dialog.title(title).w(px(420.)).on_ok(|_, _, _| false).child(
+            dialog.title(format!("Budget of plan #{id}")).w(px(420.)).on_ok(|_, _, _| false).child(
                 v_flex()
                     .gap_4()
                     .text_sm()
@@ -125,7 +123,7 @@ impl KartaroApp {
                                     .small()
                                     .on_click(|_, window, cx| window.close_dialog(cx)),
                             )
-                            .child(confirm),
+                            .child(save),
                     ),
             )
         });

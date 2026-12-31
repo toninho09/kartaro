@@ -1,4 +1,4 @@
-//! The ACP conversations (P-80), with a small agent in a shell script.
+//! The ACP conversations, with a small agent in a shell script.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
 
@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 use kartaro_core::config::{self, RunMode};
 use kartaro_core::{
     AcpRequest, AcpRequestKind, Actor, AgentChoice, AgentSession, AlertSettings, Answer, Concurrency, CostKind,
-    MemberDraft, NewTask, PlanItem, PlanState, Question, QuestionOption, Rule, RunState, Service, SessionOwner, Status,
-    TalkAnswer, TalkQuestion, TaskUpdate, Workflow, acp, dispatch,
+    DraftReviewState, MemberDraft, NewTask, PlanItem, PlanState, Question, QuestionOption, Rule, RunState, Service,
+    SessionOwner, Status, TalkAnswer, TalkQuestion, TaskUpdate, Verdict, Workflow, acp, dispatch,
 };
 use serde_json::json;
 
@@ -1418,7 +1418,7 @@ fn member_run(mode: RunMode) {
     let ana = member(&mut b, "claude");
     let dir = b.dir.clone();
     let cli = dir.join("cli.sh");
-    let script = "d=${0%/*}\necho \"${KARTARO_MEMBER-none}\" >> \"$d/member\"\nprintf '%s' \"$1\" >> \"$d/prompts\"\n";
+    let script = "d=${0%/*}\necho \"${KARTARO_MEMBER-none}\" >> \"$d/member\"\necho \"${KARTARO_TOOLS-none}\" >> \"$d/tools\"\nprintf '%s' \"$1\" >> \"$d/prompts\"\n";
     std::fs::write(&cli, script).unwrap();
     let command = format!("/bin/sh {} {{prompt}}", cli.display());
     let commands = config::AgentCommands {
@@ -1443,6 +1443,7 @@ fn member_run(mode: RunMode) {
     let (env, prompts) = b.seen();
     assert_eq!((env, has_context(&prompts)), (format!("{ana}\n"), 1), "{prompts}");
     assert!(prompts.ends_with("do it"), "{prompts}");
+    assert_eq!(std::fs::read_to_string(dir.join("tools")).unwrap(), "work\n");
     assert_eq!(b.svc.last_session(SessionOwner::Run(run)).unwrap().unwrap().member, Some(ana));
 }
 
@@ -1554,4 +1555,96 @@ fn a_member_that_plans_gets_its_context() {
     // A plan of this conversation gets the member.
     let chat = b.start_chat(&of(ana, "fake"), "hello").unwrap();
     assert_eq!(b.svc.start_chat_plan(&Actor::Human, chat, "goal").unwrap().choice.member, Some(ana));
+}
+
+/// A board with the review of the drafts on, and one step of the dispatcher.
+fn review_board(name: &str) -> Board {
+    let mut b = Board::new(name);
+    let dir = b.dir.clone();
+    b.svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let mut wf = b.svc.workflow("api").unwrap();
+    wf.draft_review = true;
+    wf.draft_review_rounds = 3;
+    b.svc.set_workflow(&Actor::Human, "api", wf).unwrap();
+    b
+}
+
+fn step(b: &mut Board) {
+    let tick = dispatch::Dispatcher::new(b.dir.clone(), "true".into(), false, None).tick(&mut b.svc, &b.config);
+    assert!(tick.errors.is_empty(), "{:?}", tick.errors);
+}
+
+fn draft(b: &mut Board, plan: i64) {
+    let items = [PlanItem { title: "a".into(), ..Default::default() }];
+    b.svc.propose_plan(&Actor::Agent("fake".into()), plan, None, &items).unwrap();
+}
+
+#[test]
+fn a_reviewer_in_acp_does_one_turn_and_needs_a_verdict() {
+    let mut b = review_board("review-turn");
+    // The words of the goal make the fake agent end its turn.
+    let plan = b.svc.start_plan(&Actor::Human, "api", "it is wrong", AgentChoice::of("fake")).unwrap().id;
+    draft(&mut b, plan);
+    step(&mut b);
+    let s = b.svc.last_session(SessionOwner::DraftReview(plan)).unwrap();
+    let s = s.unwrap_or_else(|| panic!("{:?}", b.svc.draft_reviews(plan)));
+    assert!(s.acp);
+    b.exec(s.id).join().unwrap();
+    let last = b.svc.draft_reviews(plan).unwrap().pop().unwrap();
+    assert_eq!(last.state, DraftReviewState::Failed, "{}", last.error);
+}
+
+#[test]
+fn an_idle_planner_closes_and_starts_again_with_the_review() {
+    let mut b = Board::new("review-idle");
+    let dir = b.dir.clone();
+    b.svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let agent = Actor::Agent("fake".into());
+    let plan = b.svc.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("fake")).unwrap();
+    let (owner, exe) = (SessionOwner::Plan(plan.id), Path::new("true"));
+    let id = dispatch::start_talk(&mut b.svc, &dir, exe, &b.config, owner, &plan.choice, &dir, "hi", false).unwrap();
+    let process = b.exec(id);
+    b.wait(id, "end of the turn", |_, s| s.turn == "idle");
+    draft(&mut b, plan.id);
+
+    b.svc.request_draft_review(&Actor::Human, plan.id, None).unwrap();
+    step(&mut b);
+    b.svc.review_plan(&agent, plan.id, Verdict::Changes, "Split it", &[]).unwrap();
+    step(&mut b);
+    process.join().unwrap();
+    assert!(!b.svc.session(id).unwrap().running);
+    // The round waits 5 seconds after a planner that did not end.
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while b.svc.draft_reviews(plan.id).unwrap().pop().unwrap().state != DraftReviewState::Revising {
+        assert!(std::time::Instant::now() < end, "{:?}", b.svc.draft_reviews(plan.id));
+        std::thread::sleep(Duration::from_millis(200));
+        step(&mut b);
+    }
+    assert!(b.svc.last_session(owner).unwrap().unwrap().running);
+}
+
+#[test]
+fn a_plan_of_a_conversation_gets_the_review_in_the_conversation() {
+    let mut b = review_board("review-chat");
+    let agent = Actor::Agent("fake".into());
+    let chat = b.start_chat(&AgentChoice::of("fake"), "hi").unwrap();
+    let process = b.exec(chat);
+    b.wait(chat, "end of the turn", |_, s| s.turn == "idle");
+    let plan = b.svc.start_chat_plan(&agent, chat, "goal").unwrap().id;
+    draft(&mut b, plan);
+
+    step(&mut b);
+    b.svc.review_plan(&agent, plan, Verdict::Changes, "Split it", &[]).unwrap();
+    step(&mut b);
+    b.wait_text(chat, "revise_draft");
+    b.svc.revise_draft(&agent, plan, &[], &[], None).unwrap();
+
+    // With a closed conversation, the request starts it again.
+    step(&mut b);
+    b.close(chat, process);
+    b.svc.review_plan(&agent, plan, Verdict::Changes, "Again", &[]).unwrap();
+    step(&mut b);
+    assert!(b.svc.session(chat).unwrap().running);
+    let last = b.svc.draft_reviews(plan).unwrap().pop().unwrap();
+    assert_eq!(last.state, DraftReviewState::Revising);
 }

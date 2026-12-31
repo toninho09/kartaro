@@ -1,5 +1,5 @@
-//! One alert and the command of the user that sends it (P-108).
-//! Doc: docs/business-rules/projects/alerts.md
+//! One alert and the command of the user that sends it.
+//! Doc: docs/business-rules.md
 
 use std::ffi::OsStr;
 use std::path::Path;
@@ -93,6 +93,10 @@ pub mod notice {
 
     pub fn plan_change_title(project: &str, plan: i64) -> String {
         format!("{project}: Change to plan #{plan}")
+    }
+
+    pub fn plan_review_failed_title(project: &str) -> String {
+        format!("The review of the plan for {project} failed")
     }
 
     pub fn plan_failed_title(project: &str) -> String {

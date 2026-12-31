@@ -27,7 +27,7 @@ pub use gui::{
 };
 pub use integrations::{Destination, IntegrationsConfig, NtfyConfig, SlackConfig, SlackMode, TelegramConfig};
 
-// decisions (A-06)
+// The settings of one user live in `config.toml` in the data folder, not in the database (A-06).
 const FILE: &str = "config.toml";
 
 /// The limits of `stop_grace_s`.
@@ -45,7 +45,7 @@ fn default_merge_stash_days() -> u32 {
     7
 }
 
-/// The limits of the data folder and the ages of the archived cards that Settings shows (P-53).
+/// The limits of the data folder and the ages of the archived cards that Settings shows.
 pub const STORAGE_LIMITS_MB: [u64; 4] = [500, 1024, 5120, 0];
 pub const CLEANUP_DAYS: [u32; 3] = [30, 90, 180];
 
@@ -88,46 +88,46 @@ impl Default for Config {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
-    /// The binary of the custom agent of "Run agent", for example `aider` (G-89). Empty: none.
+    /// The binary of the custom agent of "Run agent", for example `aider`. Empty: none.
     /// Its commands are in `agent_commands` under this name.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub custom_agent: String,
-    /// The CLI that works when the user selects no other one (P-44). Empty: the first installed one (P-74).
+    /// The CLI that works when the user selects no other one. Empty: the first installed one.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub default_agent: String,
-    /// The binaries of the agents that the lists and the commands of the board do not show (G-104).
+    /// The binaries of the agents that the lists and the commands of the board do not show.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hidden_agents: Vec<String>,
-    /// The binaries of the agents that the user shows, also when they are not connected (G-156).
+    /// The binaries of the agents that the user shows, also when they are not connected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shown_agents: Vec<String>,
-    /// The known CLIs that do not have the tools of the board (G-156). `find_agents` fills it. The file
+    /// The known CLIs that do not have the tools of the board. `find_agents` fills it. The file
     /// does not have it.
     #[serde(skip)]
     pub unconnected_agents: Vec<String>,
-    /// The binaries of the agents that run without permission questions (P-79). Only the human adds one.
+    /// The binaries of the agents that run without permission questions. Only the human adds one.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skip_permissions: Vec<String>,
-    /// The known CLIs that are not on the `PATH` (P-74). `find_agents` fills it. The file does not have it.
+    /// The known CLIs that are not on the `PATH`. `find_agents` fills it. The file does not have it.
     #[serde(skip)]
     pub missing_agents: Vec<String>,
-    /// The agents whose ACP program is not on the `PATH`: they open in a terminal (P-88). `find_agents`
+    /// The agents whose ACP program is not on the `PATH`: they open in a terminal. `find_agents`
     /// fills it. The file does not have it.
     #[serde(skip)]
     pub missing_adapters: Vec<String>,
-    /// The seconds that a cancelled agent has to end, before Kartaro kills it (P-50). `stop_grace()` clamps it.
+    /// The seconds that a cancelled agent has to end, before Kartaro kills it. `stop_grace` clamps it.
     #[serde(default = "default_stop_grace_s")]
     pub stop_grace_s: u64,
-    /// The board warns when a headless agent does nothing for more minutes (P-57). 0: never.
+    /// The board warns when a headless agent does nothing for more minutes. 0: never.
     #[serde(default = "default_quiet_minutes")]
     pub quiet_minutes: u32,
-    /// The days that the changes from the check of a merge stay in `git stash` (P-50). 0: always.
+    /// The days that the changes from the check of a merge stay in `git stash`. 0: always.
     #[serde(default = "default_merge_stash_days")]
     pub merge_stash_days: u32,
-    /// The board warns when the data folder is larger (P-53). 0: no limit.
+    /// The board warns when the data folder is larger. 0: no limit.
     #[serde(default = "default_storage_limit_mb")]
     pub storage_limit_mb: u64,
-    /// The cleanup deletes the cards that are archived for more days (P-53).
+    /// The cleanup deletes the cards that are archived for more days.
     #[serde(default = "default_cleanup_days")]
     pub cleanup_days: u32,
     /// The least important level in the service log (A-29).
@@ -135,25 +135,25 @@ pub struct Config {
     pub log_level: Level,
     #[serde(default)]
     pub gui: GuiConfig,
-    /// The prompt per agent for "Copy prompt for". `{ref}` becomes the task reference (G-46).
+    /// The prompt per agent for "Copy prompt for". `{ref}` becomes the task reference.
     #[serde(default)]
     pub agent_prompts: HashMap<String, String>,
-    /// The default prompts that the user changed, by `PromptKind::as_str` (G-112).
+    /// The default prompts that the user changed, by `PromptKind::as_str`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub prompts: BTreeMap<String, String>,
-    /// The commands of "Run agent" per CLI, for example `[agent_commands.claude]` (G-86).
+    /// The commands of "Run agent" per CLI, for example `[agent_commands.claude]`.
     #[serde(default)]
     pub agent_commands: HashMap<String, AgentCommands>,
-    /// The options per CLI, for example `[agent_defaults.claude]` (P-44).
+    /// The options per CLI, for example `[agent_defaults.claude]`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agent_defaults: BTreeMap<String, AgentDefaults>,
     /// The options that only Windows uses. The other systems keep them.
     #[serde(default, skip_serializing_if = "WindowsConfig::is_default")]
     pub windows: WindowsConfig,
-    /// The alerts that go out of the computer (P-108).
+    /// The alerts that go out of the computer.
     #[serde(default, skip_serializing_if = "AlertsConfig::is_default")]
     pub alerts: AlertsConfig,
-    /// The services that get the alerts (P-116).
+    /// The services that get the alerts.
     #[serde(default, skip_serializing_if = "IntegrationsConfig::is_default")]
     pub integrations: IntegrationsConfig,
 }
@@ -237,14 +237,14 @@ pub fn read(dir: &Path) -> Result<Config, String> {
     for view in &mut config.gui.views {
         view.query = rename_closed(&view.query);
     }
-    // From here the two lists are independent (G-154).
+    // From here the two lists are independent.
     if config.gui.notify_statuses.is_none() {
         config.gui.notify_statuses = Some(config.gui.waiting_statuses.clone());
     }
     Ok(config)
 }
 
-/// Changes the old status `closed` to `archived` in the `status:` terms of a saved query (P-31).
+/// Changes the old status `closed` to `archived` in the `status:` terms of a saved query.
 fn rename_closed(query: &str) -> String {
     query
         .split(' ')
@@ -269,7 +269,8 @@ pub fn save(dir: &Path, cfg: &Config) -> Result<(), Error> {
         .or_else(|_| std::fs::read_link(&file).map(|target| dir.join(target)))
         .unwrap_or(file);
     let text = toml::to_string(cfg).map_err(|e| Error::Invalid(e.to_string()))?;
-    let tmp = file.with_extension("toml.tmp");
+    // The GUI, the CLI and MCP can save at the same time. Each process has its own file.
+    let tmp = file.with_extension(format!("toml.{}.tmp", std::process::id()));
     std::fs::create_dir_all(dir)
         .and_then(|_| {
             let mut f = std::fs::File::create(&tmp)?;

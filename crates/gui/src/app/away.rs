@@ -1,4 +1,4 @@
-//! "While you were away" (P-68): the time with no use of the board, and what happened in it.
+//! "While you were away": the time with no use of the board, and what happened in it.
 //! Doc: docs/gui/layout/look.md
 
 use std::path::PathBuf;
@@ -148,12 +148,12 @@ impl KartaroApp {
 
     /// `true` when the view shows the full digest.
     fn shows_digest(&self) -> bool {
-        self.scope == Some(Scope::Inbox) && self.current.is_none()
+        self.scope == Some(Scope::Overview)
     }
 
     /// The line above a view that opens the digest.
     pub(super) fn render_away_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // The digest is of all the projects, so only "Waiting for me" of all projects shows it (G-159).
+        // The digest is of all the projects, so "Overview" shows it.
         if self.shows_digest() || self.scope == Some(Scope::Guide) {
             return None;
         }
@@ -171,14 +171,16 @@ impl KartaroApp {
             .text_sm()
             .child(Icon::new(Lucide::Clock).xsmall().text_color(accent))
             .child(div().flex_1().min_w_0().truncate().child(text))
-            .child(Button::new("away-show").label("Show").ghost().xsmall().on_click(cx.listener(|this, _, _, cx| {
-                this.open_all_projects(cx);
-            })))
+            .child(Button::new("away-show").label("Show").ghost().xsmall().on_click(cx.listener(
+                |this, _, window, cx| {
+                    this.leave_team_then(|this, _, cx| this.open_all_projects(cx), window, cx);
+                },
+            )))
             .child(dismiss_button("away-line-dismiss", cx));
         Some(line.into_any_element())
     }
 
-    /// The digest at the top of "Waiting for me" of all projects.
+    /// The digest at the top of "Overview".
     pub(super) fn render_away(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.shows_digest() {
             return None;

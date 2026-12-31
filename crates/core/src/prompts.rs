@@ -1,8 +1,8 @@
 //! The default prompts of the agents. The user can change each one in `[prompts]` of
-//! `config.toml` (G-112).
+//! `config.toml`.
 //! Doc: docs/architecture/config.md
 
-/// The instruction for the points of a review. Kartaro adds it to a custom prompt (P-c139).
+/// The instruction for the points of a review. Kartaro adds it to a custom prompt.
 macro_rules! review_points {
     () => {
         "Send each defect in `points` of review_task: give the file, the line, `end_line` for a range, \
@@ -12,7 +12,7 @@ macro_rules! review_points {
 }
 pub const REVIEW_POINTS: &str = review_points!();
 
-/// The instruction to resolve the corrected line notes. Kartaro adds it to a custom prompt (P-c139).
+/// The instruction to resolve the corrected line notes. Kartaro adds it to a custom prompt.
 macro_rules! resolve_notes {
     () => {
         "Resolve the line notes that you solved with their IDs in `resolve_notes` of update_task."
@@ -20,20 +20,29 @@ macro_rules! resolve_notes {
 }
 pub const RESOLVE_NOTES: &str = resolve_notes!();
 
-/// The review of a card that the same reviewer reviewed before (P-c141). Kartaro adds it to the prompt of the
-/// review. `{ref}` is the task and `{run}` the number of the run of the reviewer.
+/// The review of a card that the same reviewer reviewed before. Kartaro adds it to the
+/// prompt of the review. `{ref}` is the task and `{run}` the number of the run of the reviewer.
 macro_rules! review_again {
     () => {
         "You reviewed this card before. Now do a short review. \
          1. Read each point of your last review in the comments of the task. Check that the code solves each point. \
          2. Call get_task with the id of the task and your run: {\"id\": \"{ref}\", \"run\": {run}}. The reply has \
          the changes since the code round that you read last. Read only these changes. \
+         Removed lines with conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`) show how the author solved a \
+         conflict. Check that the solution keeps the two sides. \
+         When the reply shows no new code, check only the points of your last review and give the verdict. \
          3. Read other code only when a change affects it. \
          When the reply does not show the changes, do as the reply says. \
          Then call review_task as the moves of the card say."
     };
 }
 pub const REVIEW_AGAIN: &str = review_again!();
+
+/// The changes of a card in the conversation of its author. Kartaro adds it to the prompt of the changes.
+/// `{ref}` is the task and `{since}` the last comment before the author read the card.
+pub const READ_SINCE: &str = "You read this card before in this conversation, so do not read it all again. Call \
+     get_task {\"id\": \"{ref}\", \"since\": {since}}: the reply has only the new comments and the open line notes. \
+     If you do not have that conversation now, call get_task without `since`.";
 
 /// The instruction that a custom review or changes prompt must also have.
 pub fn custom_instruction(kind: PromptKind) -> Option<&'static str> {
@@ -59,6 +68,8 @@ pub enum PromptKind {
     Continue,
     /// "Plan with agent".
     Plan,
+    /// The agent that reviews the draft of a plan.
+    DraftReview,
     /// "Ask for changes" of a plan.
     PlanChanges,
     /// "Continue" for a plan that has no draft.
@@ -66,7 +77,7 @@ pub enum PromptKind {
 }
 
 impl PromptKind {
-    pub const ALL: [PromptKind; 9] = [
+    pub const ALL: [PromptKind; 10] = [
         Self::Task,
         Self::Work,
         Self::Changes,
@@ -74,6 +85,7 @@ impl PromptKind {
         Self::Resume,
         Self::Continue,
         Self::Plan,
+        Self::DraftReview,
         Self::PlanChanges,
         Self::PlanContinue,
     ];
@@ -88,13 +100,13 @@ impl PromptKind {
             Self::Resume => "resume",
             Self::Continue => "continue",
             Self::Plan => "plan",
+            Self::DraftReview => "plan_review",
             Self::PlanChanges => "plan_changes",
             Self::PlanContinue => "plan_continue",
         }
     }
 
     /// The text of Kartaro.
-    // decisions (M-26, M-31)
     pub fn builtin(self) -> &'static str {
         match self {
             Self::Task => {
@@ -137,8 +149,10 @@ impl PromptKind {
                      review of a plan, the latest code round is the whole plan branch against its base, and \
                      the moves give the goal and the decisions of the plan. Check that the code does all that \
                      the task asks and nothing else, has no bugs, has tests, follows the rules of the \
-                     repository, and solves each point of the reviews before. Run the tests if you can, but do \
-                     not change files. Report only problems that you confirmed in the code. Then call \
+                     repository, and solves each point of the reviews before. Read the whole change and send all \
+                     the defects in the same review, not only the first. Run the tests if you can, but do not change \
+                     files. When the moves say that the check passed, do not run that command again. Report only \
+                     problems that you confirmed in the code. Then call \
                      review_task with the id {ref}: use changes only when something must change before the \
                      merge, else approve. ",
                     review_points!(),
@@ -171,9 +185,19 @@ impl PromptKind {
                  tests.\n- Use waits_on only when a task needs the code of an earlier task or changes the same \
                  files. The other tasks can run at the same time.\n- Do not add work that the goal does not \
                  need.\n\nI review the draft in Kartaro. If I ask for a change here, call propose_plan again \
-                 with the whole list, and give in `was` the old position of each task that you keep. If I \
+                 with the whole list, and give in `card` the card number of get_plan for each task that you keep. If I \
                  decide something that later plans need and the repository does not say, call remember.\n\n\
                  {project_instructions}"
+            }
+            Self::DraftReview => {
+                "Review the draft of plan {plan} in Kartaro. The goal:\n\n{goal}\n\nCall get_plan with plan \
+                 {plan} and get_memory, then read the code that the plan touches. Check that the tasks do all \
+                 that the goal asks and nothing else, that each description is complete for an agent that sees \
+                 only that task, that each task is small and leaves the project in a state that works, and that \
+                 waits_on is right. When the planner replied to a comment, accept a good reason. Do not change \
+                 files. Report only problems that you confirmed. Then call review_plan with plan {plan}: use \
+                 changes only when the plan must change before the human approves it, else approve. Give a \
+                 comment for the whole plan, and points with the card number for one task."
             }
             Self::PlanContinue => {
                 "Continue the plan {plan} in Kartaro: you stopped before you sent it. If a question to me is \
@@ -185,7 +209,7 @@ impl PromptKind {
                  changes and comments. Copy each text that I changed exactly as it is. Do what the comments \
                  ask, also in the other tasks that they touch. If a comment is not clear, ask me here. Then \
                  call propose_plan with plan {plan}, the summary and the whole list, also the tasks that I left \
-                 out, and give in `was` the position of each task in get_plan. A different agent does each task \
+                 out, and give in `card` the card number of get_plan for each task that you keep. A different agent does each task \
                  and sees only that task, the goal and the summary, so each description must stay complete. Do \
                  not change files. At the end, tell me in a few lines what you changed."
             }
@@ -197,6 +221,7 @@ impl PromptKind {
         match self {
             Self::Resume => &[],
             Self::Plan => &["{goal}", "{plan}"],
+            Self::DraftReview => &["{plan}"],
             Self::PlanChanges | Self::PlanContinue => &["{plan}"],
             _ => &["{ref}"],
         }
@@ -204,14 +229,22 @@ impl PromptKind {
 }
 
 #[test]
-// decisions (M-33)
 fn review_prompt_names_review_task_and_the_moves() {
     let text = PromptKind::Review.builtin();
     assert!(text.contains("review_task"), "the review prompt names review_task");
     assert!(text.contains("{moves}"), "the review prompt says what each verdict does");
 }
 
-/// Agents called get_task with `task` in place of `id` (M-35, M-37).
+/// The reviewer reads all the change and sends all the defects at one time; it does not run the check that
+/// the moves say that passed.
+#[test]
+fn review_prompt_reads_the_whole_change_and_does_not_repeat_the_check() {
+    let text = PromptKind::Review.builtin();
+    assert!(text.contains("Read the whole change and send all the defects in the same review, not only the first"));
+    assert!(text.contains("When the moves say that the check passed, do not run that command again"));
+}
+
+/// Agents called get_task with `task` in place of `id`.
 #[test]
 fn card_prompts_show_the_call_of_get_task() {
     let with_call = |kind: &PromptKind| kind.builtin().contains(r#"get_task {"id": "{ref}"}"#);
@@ -220,7 +253,6 @@ fn card_prompts_show_the_call_of_get_task() {
 }
 
 #[test]
-// decisions (M-34)
 fn author_prompts_end_with_the_move_to_review() {
     for kind in [PromptKind::Task, PromptKind::Work, PromptKind::Changes, PromptKind::Continue] {
         let text = kind.builtin().strip_suffix("\n\n{project_instructions}").unwrap_or(kind.builtin());
@@ -256,7 +288,7 @@ fn review_and_changes_prompts_name_points_and_resolution() {
 
 #[test]
 fn continue_prompts_do_not_name_the_first_message() {
-    // A `changes` run can continue the conversation of the author, which starts with another prompt (P-61).
+    // A `changes` run can continue the conversation of the author, which starts with another prompt.
     for kind in [PromptKind::Continue, PromptKind::PlanContinue] {
         assert!(!kind.builtin().contains("first message"), "{}", kind.as_str());
     }

@@ -10,7 +10,7 @@ use super::super::posix_script;
 use super::program_in;
 use crate::config::WindowsShell;
 use crate::connect::{find_on_path, output_with_limit};
-use crate::run::{RunRequest, command_line, pid_file};
+use crate::run::{RunRequest, ToolProfile, command_line, pid_file};
 
 /// `true` when the user selected PowerShell.
 #[cfg(not(test))]
@@ -196,6 +196,10 @@ fn powershell_text(req: &RunRequest, log: Option<&Path>) -> String {
         Some(id) => format!("$env:KARTARO_MEMBER = '{id}'\n"),
         None => "Remove-Item Env:KARTARO_MEMBER -ErrorAction Ignore\n".into(),
     };
+    text += &match req.profile {
+        ToolProfile::All => "Remove-Item Env:KARTARO_TOOLS -ErrorAction Ignore\n".into(),
+        profile => format!("$env:KARTARO_TOOLS = '{}'\n", profile.as_str()),
+    };
     text += &format!("Set-Location -LiteralPath {}\n", path(req.repo));
     let pid_file = req.session.map(|id| path(&pid_file(req.runs, id)));
     if let Some(file) = &pid_file {
@@ -297,6 +301,7 @@ mod tests {
                     session: Some(i as i64),
                     setup: false,
                     sandbox: None,
+                    profile: Default::default(),
                 };
                 let script = script_path(&dir, &format!("s{i}"));
                 std::fs::write(&script, script_text(&request, None, None)).unwrap();

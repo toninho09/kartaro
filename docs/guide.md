@@ -1,4 +1,3 @@
-<!-- (P-27) -->
 # User guide
 
 This guide shows the main flows of Kartaro step by step. The reference docs give the details: [gui.md](gui.md), [mcp.md](mcp.md), [cli.md](cli.md), [search.md](search.md) and [business-rules.md](business-rules.md).
@@ -185,11 +184,11 @@ The sidebar shows the state of each terminal: a green icon while it works, a mut
 
 A project can have a team. A member is an agent with a name, a model, a guideline and its own memory. Without a team, all works as before.
 
-1. Create a member: open "Project settings" → "Team" and click "New member". Give it a name, the text "when to use", the agent and a guideline. Click "Create".
+1. Create a member: open "Team" in the sidebar and click "New member". Give it a name, the text "when to use", the agent and a guideline. Click "Create".
    With "Reserve agent", the member continues with another agent when its agent is at its usage limit.
 2. Use it in a plan: in "Plan with agent", you can select a member as the planner. The planner suggests a member for some cards of the draft. To change it, select the card, click "Edit" and select a member or "No member". With "No member", the workflow decides.
    To choose who reviews, use "Reviewers" below "Member": the reviewers of the project and the members of the team. "Apply to all cards" copies the choice to the other cards of the draft.
-3. See the memory: on the page "Team", click "Memory" on a member. The member writes notes by itself. You can change or delete each note, and "History" shows each change.
+3. Follow the team: the page "Team" shows what each member does now and what it cost. Click a member to see its work, its cost and its memory. The member writes notes by itself. You can change or delete each note, and "History" shows each change.
 
 ## 5. The work loop
 
@@ -218,7 +217,7 @@ The agent calls `ask_human` with 1 to 4 questions: options with a description (o
 </picture>
 
 1. See that a card waits for you: the count of "Waiting for me" in the sidebar, the counter of the menu bar item, a system notification with the title `<id> asks you`, and a sound (when the sounds are on).
-2. Press `i`, or click "Waiting for me". The feed shows the open questions of the project, the newest first. For the questions of all the projects, press `p` and select "All projects".
+2. Press `i`, or click "Waiting for me". The feed shows the open questions of the project, the newest first. For the questions of all the projects, press `p`, select "All projects" and click "Waiting for me".
 3. Answer each question: select the options, or write in "Other answer…". Each question needs one answer at least.
 4. Click "Send answer". The item leaves the feed. The card goes back to `Doing` for the same agent, and the lease starts again. The agent gets the answers from `ask_human` or `wait_for_decision`.
 
@@ -252,7 +251,9 @@ In a project with a linked repository, an agent can move a card to `Review` only
 
 With "Agents can finish" on, an agent can also move a card to `Done` or `Archived` without your review.
 
-Set a check command to stop code that fails your checks: `kartaro project check <key> "make check"`, or Settings → Project → "Check command". At an agent move to `Review`, `kartaro mcp` runs the command in the folder of the agent. When it fails, the card stays, the agent gets the last 40 lines of the output and the work log gets a line. When it passes, the card shows a check icon next to `+a −r`. The same command also runs on the merged code when you approve a card with a branch. If it fails, the target branch does not change.
+Set a check list to stop code that fails your checks: `kartaro project check <key> "make fmt" "make test"`, or Settings → Project → "Check commands". At an agent move to `Review`, `kartaro mcp` runs the commands in order in the folder of the agent, and each command has its own time limit. When one fails, the card stays, the agent gets the last 40 lines of the output of each failed command and the work log gets a line. When all pass, the card shows a check icon next to `+a −r`. The same commands also run on the merged code when you approve a card with a branch. If one fails, the target branch does not change.
+
+By default, the first command that fails stops the check. Select "Run all" under "After a failure" to let each command run to its end, so the agent sees each failure in one check. Select "Parallel" mode to start all check commands together in the same folder. Commands that use the same lock wait for each other, for example two `cargo` commands with one target folder, so parallel mode gives little gain for them. With "Stop", the first command that fails stops the other commands.
 
 ### Start the agents from the board
 
@@ -262,7 +263,7 @@ A workflow starts an agent when a card moves. You write the cards and approve th
    Select how the agents work. You select it too when you create the project:
    - **Off**: no agent starts by itself.
    - **Assisted**: agents write and review the code, and you approve each card.
-   - **Automatic**: agents write, review, approve and merge. Kartaro pushes only when you open or update a pull request. Set a check command and a budget first. A card that cannot continue stops and notifies you.
+   - **Automatic**: agents write, review, approve and merge. Kartaro pushes only when you open or update a pull request. Set a check list and a budget first. A card that cannot continue stops and notifies you.
 
    The next steps are for your own setup.
 2. The diagram shows each agent in the column that starts it. Click "Author", select the agent and where it runs, then turn on its switch. If cards are ready, Kartaro shows how many agents start and asks you first.
@@ -306,7 +307,7 @@ To do work at set times, open the tab "Schedules" of a project and click "New sc
 |---|---|---|
 | Agents can finish (default off) | Settings → Project, the palette, or `kartaro project agents-can-finish <key> on\|off` | Agents can move a card to `Done` or `Archived`. Off, the agent gets `agents cannot finish tasks in project '<key>'; use status review`. |
 | Pause the agents | The pause button of the header, or the palette | `next_task` gives `project '<key>' is paused by the human; no task`. The changes, the questions and the comments on a card continue. |
-| Check command | Settings → Project, or `kartaro project check <key> "<command>"` | An agent move to `Review` must pass the command. |
+| Check commands | Settings → Project, or `kartaro project check <key> "<command>" [--mode sequential\|parallel] [--on-failure stop\|run-all]` | An agent move to `Review` must pass the commands. "After a failure" selects Stop or Run all. |
 | Setup command | Settings → Project, or `kartaro project setup <key> "<command>"` | Prepares each new worktree before the agent starts, for example `cp "$KARTARO_REPO/.env" . && npm ci`. |
 | WIP limit for `Doing` | Settings → Project | At the limit, the header of `Doing` turns amber and `next_task` gives `project '<key>' is at its WIP limit (<doing>/<limit>)`. |
 | Release a task | "Release" next to the owner, or the palette | The card goes to `Todo` and the owner clears. |
@@ -333,7 +334,7 @@ With the sandbox on:
 - An agent writes in the state folders of its CLI and in the caches. Some files there run later with no sandbox.
 - An agent can change or delete other local branches of the repository (see below).
 - The code of an agent that you run is not in the sandbox (see below).
-- Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture/sandbox-ways-out.md#ways-out-of-the-sandbox)).
+- Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture/sandbox.md#ways-out-of-the-sandbox)).
 
 To turn it on, open "Project settings" → "Sandbox", or run `kartaro project sandbox <key> on`. A change applies to the next start of an agent. An agent that runs does not change. When the sandbox cannot start, the agent does not start. `kartaro doctor` shows why.
 
@@ -364,6 +365,7 @@ The reflog is not sufficient when the branch was deleted (git removes its reflog
 | To do this | Do this |
 |---|---|
 | Add a card from any app | Settings → General → "Quick add": record a shortcut, for example `cmd-shift-k`. The shortcut opens a small window: a title, a project, `Enter`. The card is in `Backlog`. |
+| Follow all the projects | Press `p` and select "All projects". "Overview" has one card for each project: what needs you, the agents, the plans and the cost. You can answer and approve there. |
 | Follow the agents | Press `a`. The view "Agents" shows the agents of the project (or of "All projects"), their last output line and the queue. |
 | See your tasks | Press `u`. The view "My tasks" uses the query of Settings → General → "My tasks" (default `is:human is:open`). |
 | Select the notifications | Settings → Notifications: "Notify me about cards", "progress" and "problems". The switch "Notifications" turns them all off. |

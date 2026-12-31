@@ -1,10 +1,10 @@
-//! The process of an ACP conversation (P-80): the start of its files, the agent and the end.
-//! Doc: docs/business-rules/workflow/acp.md
+//! The process of an ACP conversation: the start of its files, the agent and the end.
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::acp::{self, Asks, End, Job, Limits, Talk};
 
-/// The process of a conversation of a project closes after this time with no work (P-114).
+/// The process of a conversation of a project closes after this time with no work.
 const CHAT_IDLE: Duration = Duration::from_secs(60 * 60);
 
 /// The variable of `claude-agent-acp` for the text of the thinking.
@@ -48,7 +48,7 @@ pub(super) fn prepare(
     let s = svc.last_session(owner)?.ok_or_else(|| Error::NotFound("no conversation".into()))?;
     svc.mark_acp(s.id)?;
     // A refused start, for example by the sandbox, must not leave an open conversation.
-    // Only a new conversation gets the context of the member (P-133).
+    // Only a new conversation gets the context of the member.
     let context = if new { svc.member_context(s.member)? } else { String::new() };
     if let Err(e) = write_files(svc, home, exe, config, &s, choice, [&context, ""], prompt) {
         cancel_start(svc, &s, e)?;
@@ -129,6 +129,7 @@ fn write_files(
         setup: false,
         sandbox: sandbox.as_ref(),
         member: s.member,
+        profile: ToolProfile::of(svc, s.owner)?,
     };
     run::write_script(&request, &platform::new_script_path(&runs, &stem), None).map_err(io)
 }
@@ -137,7 +138,9 @@ fn stem_of(s: &AgentSession) -> String {
     match s.owner {
         SessionOwner::Run(id) => run_stem(id),
         SessionOwner::Schedule(id) => schedule_stem(id),
-        SessionOwner::Task(_) | SessionOwner::Plan(_) | SessionOwner::Chat(_) => talk_stem(s.id),
+        SessionOwner::Task(_) | SessionOwner::Plan(_) | SessionOwner::Chat(_) | SessionOwner::DraftReview(_) => {
+            talk_stem(s.id)
+        }
     }
 }
 
@@ -160,7 +163,45 @@ pub fn start_talk(
     Ok(s.id)
 }
 
-/// Starts the process of the conversation `s`. When the process fails, the conversation shows its error (P-107).
+/// `start_talk` that calls `started` before the process of the agent starts.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn start_with(
+    svc: &mut Service,
+    home: &Path,
+    exe: &Path,
+    config: &Config,
+    owner: SessionOwner,
+    choice: &AgentChoice,
+    folder: &Path,
+    prompt: &str,
+    resume: bool,
+    started: impl FnOnce(&mut Service, &AgentSession) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let s = prepare(svc, home, exe, config, owner, choice, folder, prompt, None, resume)?;
+    if let Err(e) = started(svc, &s) {
+        return cancel_start(svc, &s, e);
+    }
+    spawn_talk(svc, home, exe, &s)
+}
+
+/// Starts the ended conversation `s` of a project again with `prompt`, after `started`.
+pub(super) fn resume_chat_for(
+    svc: &mut Service,
+    home: &Path,
+    exe: &Path,
+    config: &Config,
+    s: AgentSession,
+    prompt: &str,
+    started: impl FnOnce(&mut Service, &AgentSession) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let s = prepare_chat_resume(svc, home, exe, config, s, prompt)?;
+    if let Err(e) = started(svc, &s) {
+        return cancel_start(svc, &s, e);
+    }
+    spawn_talk(svc, home, exe, &s)
+}
+
+/// Starts the process of the conversation `s`. When the process fails, the conversation shows its error.
 fn spawn_talk(svc: &mut Service, home: &Path, exe: &Path, s: &AgentSession) -> Result<(), Error> {
     let args = ["acp-exec".to_string(), s.id.to_string()];
     let log = runs_dir(home).join(format!("{}.log", stem_of(s)));
@@ -189,7 +230,7 @@ fn cancel_start(svc: &mut Service, s: &AgentSession, e: Error) -> Result<(), Err
     Err(e)
 }
 
-/// Starts a conversation of the project `project` with no card (P-89). The agent gets only `message`. With
+/// Starts a conversation of the project `project` with no card. The agent gets only `message`. With
 /// `context`, it also gets the instructions and the memory of the project.
 #[allow(clippy::too_many_arguments)]
 pub fn start_chat(
@@ -424,15 +465,33 @@ pub fn exec_talk_with(svc: &mut Service, home: &Path, id: i64, idle: Duration) -
         return Err(Error::Invalid(e));
     }
     let grace = if idle_chat { idle } else { Duration::ZERO };
-    let limits = Limits { stop: &stop, finished: &finished, one_turn: false, fail: false, grace, idle_chat };
-    let (end, _) = talk(svc, home, owner, limits);
+    // The planner and the reviewer of a review do one turn. The dispatcher starts them again.
+    let one_turn = match owner {
+        SessionOwner::DraftReview(_) => true,
+        SessionOwner::Plan(plan) => {
+            svc.draft_review_running(plan)?
+                || (svc.plan(plan)?.state == crate::plan::PlanState::Planning
+                    && svc.draft_review_settings(plan)?.is_some())
+        }
+        _ => false,
+    };
+    let limits = Limits { stop: &stop, finished: &finished, one_turn, fail: false, grace, idle_chat };
+    let (end, output) = talk(svc, home, owner, limits);
     journal::info("agent.end", "", format!("conversation {id}: {end:?}"));
     finish(svc, home, &svc.session(id)?, Some(crate::now()))?;
-    if let SessionOwner::Plan(plan) = owner {
-        let reason = match end {
-            End::Failed(e) => e,
-            _ => "the agent ended".into(),
-        };
+    let failed = matches!(end, End::Failed(_));
+    let reason = match end {
+        End::Failed(e) => e,
+        _ => "the agent ended".into(),
+    };
+    let until = match svc.session(id) {
+        Ok(s) if failed => quota::limit_until(&Stores::from_env(), &s.agent, &s.session, &output),
+        _ => None,
+    };
+    svc.end_draft_review_agent(id, &reason, until)?;
+    if let SessionOwner::Plan(plan) = owner
+        && !svc.plan_waits_for_answer(plan)?
+    {
         svc.fail_plan(plan, &reason)?;
     }
     Ok(())

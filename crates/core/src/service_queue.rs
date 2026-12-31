@@ -1,5 +1,5 @@
-//! The merge queue (P-67): the cards that the human approved, which merge one after the other.
-//! Doc: docs/business-rules/code/queue-revert.md
+//! The merge queue: the cards that the human approved, which merge one after the other.
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::merge::MergeKind;
@@ -26,7 +26,7 @@ pub struct QueuedMerge {
     pub order: MergeOrder,
     /// The merge of this card works now.
     pub working: bool,
-    /// The reviewer agent that approved the card (P-84). Empty = the human.
+    /// The reviewer agent that approved the card. Empty = the human.
     pub approved_by: String,
     /// Why the card did not merge. The queue does not try it again. Empty = it waits.
     pub reason: String,
@@ -112,13 +112,13 @@ pub(super) fn approver(name: &str) -> Actor {
     if name.is_empty() { Actor::Human } else { Actor::Agent(name.into()) }
 }
 
-/// The merge order of a card of a plan that shares one branch (P-152).
-fn plan_card_order(task: &Task, branch: &str, commit: &str) -> MergeOrder {
+/// The merge order of a card of a plan that shares one branch.
+fn plan_card_order(task: &Task, branch: &str, commit: &str, delete_branch: bool) -> MergeOrder {
     MergeOrder {
         target: branch.into(),
         kind: MergeKind::Merge,
         message: crate::merge::message(&task.title, &task.reference),
-        delete_branch: true,
+        delete_branch,
         branch_commit: commit.into(),
     }
 }
@@ -151,7 +151,7 @@ impl Service {
     }
 
     /// Adds a card of a plan that shares one branch to the merge queue, into the branch of the plan
-    /// (P-152). `commit` is the commit of the card that the human saw.
+    /// `commit` is the commit of the card that the human saw.
     pub fn queue_plan_card(&mut self, actor: &Actor, reference: &str, commit: impl AsRef<str>) -> Result<(), Error> {
         need_human(actor)?;
         let tx = self.write()?;
@@ -162,7 +162,8 @@ impl Service {
         if load_queue(&tx, "t.id = ?1", task.id)?.iter().any(|q| q.working) {
             return Err(Error::Invalid(format!("a merge of {} works already", task.reference)));
         }
-        let order = plan_card_order(&task, &branch, commit.as_ref());
+        let wf = service_workflow::load_workflow(&tx, task.project_id)?;
+        let order = plan_card_order(&task, &branch, commit.as_ref(), wf.delete_branch);
         insert_merge_order(&tx, &task, &order, "")?;
         tx.commit()?;
         Ok(())
@@ -262,7 +263,7 @@ impl Service {
 }
 
 /// Sends a card back to `todo` with the history of the return and the comment for the agent. The
-/// return is not a move by the human, so the limits of the card do not start again (P-84). `history` is the
+/// return is not a move by the human, so the limits of the card do not start again. `history` is the
 /// field, the old value and the new value.
 pub(super) fn return_card_tx(
     tx: &Transaction,

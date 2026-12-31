@@ -1,4 +1,4 @@
-//! The calendar of the schedules of a project, by month and by week (G-119).
+//! The calendar of the schedules of a project, by month and by week.
 //! Doc: docs/gui/agents/views.md
 
 use gpui::prelude::*;
@@ -282,7 +282,7 @@ impl KartaroApp {
             format!("{}: {} starts, the first at {} · {result}", e.name, e.count, clock(e.at))
         };
         let mut text = entry_text(e);
-        if let Some((name, cli)) = self.member_label(&e.agent, e.member) {
+        if let Some(crate::app::members::MemberLabel { name, cli, .. }) = self.member_label(&e.agent, e.member) {
             text += &format!(" · {name}");
             tip += &format!(" · {name} · {cli}");
         }

@@ -8,7 +8,6 @@ cask "kartaro" do
   homepage "https://github.com/toninho09/kartaro"
 
   # The release has a binary for macOS arm64 only.
-  # decisions (T-16)
   depends_on arch: :arm64
   depends_on :macos
 

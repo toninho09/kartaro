@@ -1,9 +1,9 @@
 //! The code rounds of a task, their files and the line notes.
-//! Doc: docs/business-rules/code/review.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 
-/// What an agent gives for the code of a task (M-21).
+/// What an agent gives for the code of a task.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CodeSpec {
     /// Only these commits, also on a branch with other work.
@@ -24,7 +24,7 @@ pub struct CodeFile {
     /// `false` when the patch does not hold the file: a binary file, a large file, a lock file,
     /// or a file after the size limit of the round.
     pub shown: bool,
-    /// The file name of the copy of an image in the `files/` directory (M-22). `None` for a file
+    /// The file name of the copy of an image in the `files/` directory. `None` for a file
     /// that is not an image, and for an image past a limit of the round.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
@@ -81,7 +81,7 @@ pub enum CodeChange {
     None,
 }
 
-/// One code round of a task: the code that one send gave (M-21).
+/// One code round of a task: the code that one send gave.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CodeRound {
     #[serde(skip)]
@@ -101,14 +101,14 @@ pub struct CodeRound {
     /// `true` when the round has one patch of all the commits together.
     #[serde(skip)]
     pub combined: bool,
-    /// `true` when Kartaro knows the changes since the last round (P-58).
+    /// `true` when Kartaro knows the changes since the last round.
     #[serde(skip)]
     pub since: bool,
     pub created_at: i64,
-    /// The seconds of the check that passed before the move to review (P-29). `None` = no check.
+    /// The seconds of the check that passed before the move to review. `None` = no check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check_secs: Option<u32>,
-    /// The check after the move to review, when it did not pass (P-d20261229-2).
+    /// The check after the move to review, when it did not pass.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub check: Option<RoundCheck>,
 }
@@ -156,7 +156,7 @@ pub struct CodePatches {
     pub combined: Option<String>,
     /// The patch of each commit, in the order of `CodeRound::commits`.
     pub commits: Vec<String>,
-    /// The changes since the last round, without the changes that a rebase brought (P-58).
+    /// The changes since the last round, without the changes that a rebase brought.
     pub since: Option<String>,
 }
 
@@ -218,7 +218,7 @@ pub struct LineNote {
     pub body: String,
 }
 
-/// How important a point of a review is. It is a guide for the author (P-c139).
+/// How important a point of a review is. It is a guide for the author.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
@@ -246,7 +246,7 @@ impl Severity {
     }
 }
 
-/// One defect that a reviewer found in the code (P-c139).
+/// One defect that a reviewer found in the code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewPoint {
     pub file: String,
@@ -264,17 +264,17 @@ pub const MAX_NOTES: usize = 200;
 /// The limit of the code lines that one line note quotes.
 pub const MAX_NOTE_LINES: usize = 50;
 
-/// The maximum size of one image of a code round: 5 MB (M-22).
+/// The maximum size of one image of a code round: 5 MB.
 pub const MAX_CODE_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 
-/// The maximum size of all the images of one code round: 20 MB (M-22).
+/// The maximum size of all the images of one code round: 20 MB.
 pub const MAX_CODE_ROUND_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 
-/// The maximum size of the changes since a code round that `get_task` shows to a reviewer: 32 KiB (P-c141).
+/// The maximum size of the changes since a code round that `get_task` shows to a reviewer: 32 KiB.
 /// Over the limit, the reply names the command to read the changes.
 pub const MAX_CHANGES_BYTES: usize = 32 * 1024;
 
-/// The changes of the code rounds after the one that a reviewer read last (P-c141).
+/// The changes of the code rounds after the one that a reviewer read last.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangesSince {
     /// The number of the code round that the reviewer read last.

@@ -1,7 +1,7 @@
-//! The plan of an agent (P-35, P-36, G-113): the start of the agent and the items in "Waiting for me".
+//! The plan of an agent: the start of the agent and the items in "Waiting for me".
 //! `goal` is the dialog of the goal. `page` is the page of a draft, with `stages` and `panel`.
-//! `list` is the tab "Plans" of a project, and `progress` the page of a plan with cards (P-38).
-//! `archive` is the archive of a plan. `waits` selects the plans that a plan waits for (P-85).
+//! `list` is the tab "Plans" of a project, and `progress` the page of a plan with cards.
+//! `archive` is the archive of a plan. `waits` selects the plans that a plan waits for.
 //! Doc: docs/gui/agents/plan-draft.md
 //! Doc: docs/gui/agents/plan-progress.md
 
@@ -11,11 +11,14 @@ mod change;
 mod goal;
 mod graph;
 mod list;
+mod options;
 mod page;
 mod panel;
 mod progress;
+mod review;
 mod roadmap;
 mod stages;
+mod target;
 mod timeline;
 mod waits;
 
@@ -34,7 +37,8 @@ use kartaro_core::journal::OrLog;
 use kartaro_core::prompts::PromptKind;
 use kartaro_core::session::{self, Stores};
 use kartaro_core::{
-    AcpRequestKind, Actor, Plan, PlanChange, PlanChangeState, PlanState, SessionOwner, connect, db, dispatch, run,
+    AcpRequestKind, Actor, Plan, PlanChange, PlanChangeOp, PlanChangeState, PlanState, SessionOwner, ToolProfile,
+    connect, db, dispatch, run,
 };
 
 use super::KartaroApp;
@@ -52,11 +56,21 @@ impl KartaroApp {
         let Some(form) = &self.goal_form else { return };
         let (project, goal) = (form.project.clone(), form.goal.read(cx).value().to_string());
         let mut choice = form.picker.read(cx).choice.clone();
-        // A member brings its preset. The defaults here would replace it with the default agent (P-135).
+        // A member brings its preset. The defaults here would replace it with the default agent.
         if choice.member.is_none() {
             choice = self.config.resolve(choice, RunMode::Kartaro);
         }
-        match self.try_write(cx, |svc| svc.start_plan(&Actor::Human, &project, &goal, choice)) {
+        let review = form.review.then(|| form.review_choice.clone());
+        let created = self.try_write(cx, |svc| {
+            let plan = svc.start_plan(&Actor::Human, &project, &goal, choice)?;
+            // Without a reviewer that works, the plan does not stay open.
+            if let Err(e) = svc.set_draft_review(&Actor::Human, plan.id, review.as_ref()) {
+                svc.discard_plan(&Actor::Human, plan.id)?;
+                return Err(e);
+            }
+            Ok(plan)
+        });
+        match created {
             Ok(plan) => {
                 self.goal_form = None;
                 window.close_dialog(cx);
@@ -69,13 +83,22 @@ impl KartaroApp {
     /// Opens the agent of the plan in a terminal, on the page of the plan. With `resume`, the agent
     /// continues its conversation.
     fn run_plan(&mut self, plan: &Plan, prompt: PromptKind, resume: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // The main window has the agents and the pages of the plans (G-158).
+        // The main window has the agents and the pages of the plans.
         let of = plan.clone();
         if self.in_main(cx, move |app, window, cx| app.run_plan(&of, prompt, resume, window, cx)) {
             return;
         }
         if let Some(chat) = plan.chat {
             return self.ask_plan_chat(plan, chat, prompt, window, cx);
+        }
+        // With a review, the planner works with no terminal, thus Kartaro can start it again.
+        if self.svc.plan_reviewed(plan.id).or_log("read.draft_review").unwrap_or_default() {
+            if let Err(e) = self.start_reviewed_planner(plan, prompt) {
+                self.end_plan(plan.id, &e, cx);
+                return self.error(e, cx);
+            }
+            self.reload_plans();
+            return self.open_plan(plan.id, PlanTab::Agent, window, cx);
         }
         let started = self.start_plan_agent(plan, prompt, resume, cx);
         match started {
@@ -89,7 +112,7 @@ impl KartaroApp {
         }
     }
 
-    /// Sends the prompt to the conversation that started the plan (P-105). One that ended starts again.
+    /// Sends the prompt to the conversation that started the plan. One that ended starts again.
     fn ask_plan_chat(
         &mut self,
         plan: &Plan,
@@ -111,6 +134,14 @@ impl KartaroApp {
         }
         self.reload_plans();
         self.open_plan(plan.id, PlanTab::Agent, window, cx);
+    }
+
+    fn start_reviewed_planner(&mut self, plan: &Plan, prompt: PromptKind) -> Result<(), String> {
+        let text = self.svc.plan_prompt(&self.config, prompt, plan).map_err(|e| e.to_string())?;
+        let exe = connect::kartaro_exe().map_err(|e| e.to_string())?;
+        dispatch::Dispatcher::new(db::home_dir(), exe, false, None)
+            .start_planner(&mut self.svc, &self.config, plan.id, &text)
+            .map_err(|e| e.to_string())
     }
 
     fn start_plan_agent(
@@ -151,7 +182,7 @@ impl KartaroApp {
         let template =
             session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume, plan.choice.member)
                 .map_err(|e| e.to_string())?;
-        // Only a new conversation gets the context of the member (P-135). A conversation keeps its member.
+        // Only a new conversation gets the context of the member. A conversation keeps its member.
         let text =
             if resume { text } else { self.svc.member_prompt(plan.choice.member, &text).map_err(|e| e.to_string())? };
         let member = self.svc.last_session(owner).map_err(|e| e.to_string())?.and_then(|s| s.member);
@@ -169,6 +200,7 @@ impl KartaroApp {
             setup: false,
             sandbox: sandbox.as_ref(),
             member,
+            profile: ToolProfile::of(&self.svc, owner).map_err(|e| e.to_string())?,
         };
         let started = run::start(&request).map_err(|e| e.to_string())?;
         let program = kartaro_core::platform::script_program(&started.script);
@@ -220,9 +252,12 @@ impl KartaroApp {
         }
         let mut running: Vec<i64> =
             self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running()).filter_map(|t| t.plan).collect();
-        // A plan whose terminal is closing keeps its running mark until all its processes end
-        // (P-40). The wait reads the use of the agent before this fails the plan.
+        // A plan whose terminal is closing keeps its running mark until all its processes end.
+        // The wait reads the use of the agent before this fails the plan.
         running.extend(self.plan_finishing.iter().copied());
+        // The dispatcher ends the planner of a plan with a review: it has no terminal.
+        let reviewed = |p: &&Plan| self.svc.plan_reviewed(p.id).or_log("read.draft_review").unwrap_or_default();
+        running.extend(self.plans.iter().filter(reviewed).map(|p| p.id));
         // The process of an ACP conversation works without the GUI. The dispatcher ends a dead one.
         let Some(talks) = self.svc.open_talks().or_log("read.open_talks") else { return };
         running.extend(talks.iter().filter_map(|s| match s.owner {
@@ -250,9 +285,18 @@ impl KartaroApp {
     /// Reads the open plans. A new draft sends a notification.
     pub(in crate::app) fn reload_plans(&mut self) {
         let Some(plans) = self.svc.open_plans().or_log("read.open_plans") else { return };
-        let revisions: HashMap<i64, i64> = plans.iter().map(|p| (p.id, p.revision)).collect();
-        if let Some(old) = self.plan_revisions.replace(revisions) {
-            for p in plans.iter().filter(|p| p.revision > old.get(&p.id).copied().unwrap_or(0)) {
+        // A draft under review is not for the human yet: its notification waits for the end of the review.
+        let old = self.plan_revisions.as_ref();
+        let revisions: HashMap<i64, i64> = plans
+            .iter()
+            .map(|p| {
+                let running = self.svc.draft_review_running(p.id).or_log("read.draft_review").unwrap_or_default();
+                let seen = old.and_then(|old| old.get(&p.id)).copied().unwrap_or_default();
+                (p.id, if running { seen } else { p.revision })
+            })
+            .collect();
+        if let Some(old) = self.plan_revisions.replace(revisions.clone()) {
+            for p in plans.iter().filter(|p| revisions[&p.id] > old.get(&p.id).copied().unwrap_or(0)) {
                 let (title, body) = notice::plan_ready(&p.project, p.items.len());
                 self.notify_if(NotificationKind::PlanReady, title, body);
             }
@@ -274,6 +318,8 @@ impl KartaroApp {
         let key = self.project().map(|p| p.key.clone());
         self.current_workflow =
             key.and_then(|key| self.svc.workflow(&key).or_log("read.workflow").map(|workflow| (key, workflow)));
+        self.plan_asks = self.plans.iter().filter_map(|p| Some((p.id, self.plan_asker(p.id)?))).collect();
+        self.load_plan_review();
         self.project_plans = match self.current {
             Some(id) => self.svc.project_plans(id).or_log("read.project_plans").unwrap_or_default(),
             None => Vec::new(),
@@ -291,6 +337,7 @@ impl KartaroApp {
         self.plan_changes.clear();
         self.plan_change_requests.clear();
         self.plan_change_refusals.clear();
+        self.plan_change_blocked.clear();
         let mut pending: Vec<(Plan, PlanChange)> = Vec::new();
         for plan in &self.approved_plans {
             match self.svc.plan_change(plan.id) {
@@ -311,9 +358,24 @@ impl KartaroApp {
                 let title = notice::plan_change_title(&plan.project, plan.id);
                 self.notify_if(NotificationKind::PlanChange, title, change.reason.clone());
             }
+            if self.blocks_approval(&change) {
+                self.plan_change_blocked.insert(plan.id);
+            }
             self.plan_changes.insert(plan.id, change);
         }
         self.plan_change_errors.retain(|id, _| self.plan_changes.contains_key(id));
+    }
+
+    /// True when the proposal changes or removes a card that a person or an agent started.
+    fn blocks_approval(&self, change: &PlanChange) -> bool {
+        let targets = self.svc.plan_change_targets(change.plan).or_log("read.plan_change_targets").unwrap_or_default();
+        change.operations.iter().any(|op| {
+            let reference = match op {
+                PlanChangeOp::Change { reference, .. } | PlanChangeOp::Remove { reference } => reference,
+                PlanChangeOp::Create { .. } => return false,
+            };
+            targets.iter().any(|t| &t.reference == reference && !t.can_change)
+        })
     }
 
     pub(in crate::app) fn load_plan_timelines(&mut self) {
@@ -321,9 +383,27 @@ impl KartaroApp {
         self.plan_timelines = lines.unwrap_or_default();
     }
 
-    /// The plans of all the projects that wait for the user.
+    /// The plans of all the projects that wait for the user: a draft, a plan that failed or a question.
     pub(in crate::app) fn waiting_plans(&self) -> impl Iterator<Item = &Plan> {
-        self.plans.iter().filter(|p| p.state != PlanState::Planning)
+        self.plans.iter().filter(|p| p.state != PlanState::Planning || self.plan_asks.contains_key(&p.id))
+    }
+
+    /// Opens the progress page of the plan `id` of the project `key`.
+    pub(in crate::app) fn open_plan_progress(
+        &mut self,
+        key: &str,
+        id: i64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project = self.projects.iter().find(|p| p.key == key).map(|p| p.id);
+        let open = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            if let Some(project) = project {
+                this.open_project(project, window, cx);
+            }
+            this.show_plans(Some(id), cx);
+        };
+        self.leave_team_then(open, window, cx);
     }
 
     /// The plans in "Waiting for me": the drafts and the plans that failed.
@@ -336,14 +416,16 @@ impl KartaroApp {
             plans
                 .map(|p| {
                     let id = p.id;
-                    let ready = p.state == PlanState::Ready;
+                    let ready = p.state != PlanState::Failed;
+                    let asks = self.plan_asks.get(&id);
                     let (icon, color, text) = if ready {
                         (
                             Lucide::ListOrdered,
                             theme::question_color(),
-                            match &p.asked {
-                                Some(_) => "You asked the agent for changes.".to_string(),
-                                None => format!("A draft of {} waits for you.", cards(p.items.len())),
+                            match (asks, &p.asked) {
+                                (Some(text), _) => text.to_string(),
+                                (None, Some(_)) => "You asked the agent for changes.".to_string(),
+                                (None, None) => format!("A draft of {} waits for you.", cards(p.items.len())),
                             },
                         )
                     } else {
@@ -394,7 +476,7 @@ impl KartaroApp {
                         .into_any_element()
                 })
                 .collect();
-        // The change proposals of approved plans wait here too (G-c150).
+        // The change proposals of approved plans wait here too.
         for p in &self.approved_plans {
             let Some(change) = self.plan_changes.get(&p.id) else { continue };
             if !self.in_view(&p.project) {
@@ -433,11 +515,7 @@ impl KartaroApp {
                     )
                     .child(Button::new(("plan-change-open", id as u64)).label("Open").primary().small().on_click(
                         cx.listener(move |this, _, window, cx| {
-                            if let Some(project) = this.projects.iter().find(|p| p.key == open_key) {
-                                let project_id = project.id;
-                                this.open_project(project_id, window, cx);
-                            }
-                            this.show_plans(Some(id), cx);
+                            this.open_plan_progress(&open_key, id, window, cx);
                         }),
                     ))
                     .into_any_element(),

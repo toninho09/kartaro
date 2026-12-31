@@ -1,14 +1,15 @@
-//! The change proposal of an approved plan (G-c150): ask for changes, see the difference, approve or refuse it.
+//! The change proposal of an approved plan: ask for changes, see the difference, approve or refuse it.
 //! Doc: docs/gui/agents/plan-draft.md
 
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Context, FontWeight, Window, div};
+use gpui::{AnyElement, Context, FontWeight, Window, div, linear_color_stop, linear_gradient};
 use gpui_component::WindowExt;
 use gpui_component::button::{Button, ButtonVariants};
 use gpui_component::input::{Textarea, TextareaState};
-use gpui_component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::{
     Actor, PlanChange, PlanChangeCard, PlanChangeDependency, PlanChangeOp, PlanChangeRequestState, PlanProgress,
@@ -113,7 +114,7 @@ impl KartaroApp {
         }
 
         (!blocks.is_empty())
-            .then(|| v_flex().gap_2().child(section_label("Change", cx)).children(blocks).into_any_element())
+            .then(|| v_flex().gap_2().child(section_label("Change the plan", cx)).children(blocks).into_any_element())
     }
 
     /// The pending proposal: the author, the reason, the difference and the two actions.
@@ -182,9 +183,10 @@ impl KartaroApp {
         }
 
         let author = match &change.source {
-            Some(source) => format!("Proposed by {} from {source}", change.author),
-            None => format!("Proposed by {}", change.author),
+            Some(source) => format!("Proposed by {} from {source}", theme::agent_display(&change.author)),
+            None => format!("Proposed by {}", theme::agent_display(&change.author)),
         };
+        let blocked = self.plan_change_blocked.contains(&id);
         v_flex()
             .gap_2()
             .p_3()
@@ -192,23 +194,64 @@ impl KartaroApp {
             .border_1()
             .border_color(border)
             .child(div().text_xs().text_color(theme::question_color()).child(author))
-            .child(div().text_sm().child(change.reason.clone()))
-            .children(diff)
+            .child(self.diff_box(change.reason.clone(), diff, cx))
+            .children(blocked.then(|| {
+                div()
+                    .text_xs()
+                    .text_color(theme.danger)
+                    .child("A card of this change has work now. Refuse the change and ask for a new one.")
+            }))
             .child(
                 h_flex()
                     .gap_2()
                     .pt_1()
-                    .child(Button::new("approve-plan-change").label("Approve all changes").primary().small().on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.open_plan_change_approve(id, revision, window, cx);
-                        }),
-                    ))
+                    .child(
+                        Button::new("approve-plan-change")
+                            .label("Approve all changes")
+                            .primary()
+                            .small()
+                            .disabled(blocked)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_plan_change_approve(id, revision, window, cx);
+                            })),
+                    )
                     .child(Button::new("refuse-plan-change").label("Refuse…").danger().small().on_click(cx.listener(
                         move |this, _, window, cx| {
                             this.open_plan_change_refuse(id, revision, window, cx);
                         },
                     ))),
             )
+            .into_any_element()
+    }
+
+    /// The difference of a proposal. A scrollbar and a shade at the bottom show that there is more.
+    fn diff_box(&self, reason: String, diff: Vec<AnyElement>, cx: &Context<Self>) -> AnyElement {
+        let handle = &self.plan_diff_scroll;
+        let background = cx.theme().background;
+        let more = handle.max_offset().y > px(0.) && -handle.offset().y < handle.max_offset().y;
+        v_flex()
+            .relative()
+            .flex_none()
+            .child(
+                v_flex()
+                    .id("plan-change-diff")
+                    .flex_none()
+                    .max_h(px(360.))
+                    .overflow_y_scroll()
+                    .track_scroll(handle)
+                    .gap_2()
+                    .pr_3()
+                    .child(div().text_sm().child(reason))
+                    .children(diff),
+            )
+            .child(Scrollbar::vertical(handle).id("plan-change-bar").mode(ScrollbarMode::Always))
+            .children(more.then(|| {
+                div().absolute().bottom_0().left_0().right_0().h(px(24.)).bg(linear_gradient(
+                    180.,
+                    linear_color_stop(background.opacity(0.), 0.),
+                    linear_color_stop(background, 1.),
+                ))
+            }))
             .into_any_element()
     }
 
@@ -234,7 +277,14 @@ impl KartaroApp {
                             .gap_0p5()
                             .flex_1()
                             .child(div().text_sm().child("The agent prepares the change to this plan."))
-                            .child(div().text_xs().text_color(muted).child(request.text.clone())),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .child(request.text.clone()),
+                            ),
                     )
                     .into_any_element()
             }
@@ -286,6 +336,8 @@ impl KartaroApp {
                         div()
                             .text_xs()
                             .text_color(muted)
+                            .line_clamp(2)
+                            .text_ellipsis()
                             .child(format!("You refused the last proposal: {comment}"))
                             .into_any_element(),
                     );
@@ -346,10 +398,13 @@ impl KartaroApp {
                 self.plan_change_errors.remove(&id);
                 true
             }
+            // The page of the plan shows the approval error, thus the dialog closes.
+            Err(e) if approve => {
+                self.plan_change_errors.insert(id, e.to_string());
+                cx.notify();
+                true
+            }
             Err(e) => {
-                if approve {
-                    self.plan_change_errors.insert(id, e.to_string());
-                }
                 self.error(e.to_string(), cx);
                 false
             }

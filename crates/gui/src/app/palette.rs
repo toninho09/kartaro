@@ -17,46 +17,52 @@ use crate::theme::px;
 
 #[derive(Clone)]
 pub(crate) enum Cmd {
-    /// Open the card with this reference (G-132).
+    /// Open the card with this reference.
     Card(String),
     Move(Status),
-    /// The board of a project (G-04).
+    /// The board of a project.
     Project(i64),
-    /// The views of all the projects together (G-159).
+    /// The views of all the projects together.
     AllProjects,
-    /// The project switcher (G-159).
+    /// The state of each project.
+    Overview,
+    /// The project switcher.
     Switcher,
-    /// The settings of the current project (G-102).
+    /// The settings of the current project.
     ProjectSettings,
     Inbox,
-    /// The "To review" view (G-135).
+    /// The "To review" view.
     Review,
     MyTasks,
-    /// The "Agents" view (G-110).
+    /// The "Agents" view.
     Agents,
-    /// The guide "Getting started" (G-155).
+    /// The guide "Getting started".
     Guide,
-    /// Open the saved filter `n` as a view (G-85).
+    /// Open the saved filter `n` as a view.
     View(usize),
-    /// Put the query of the saved filter `n` in the filter box (G-85).
+    /// Put the query of the saved filter `n` in the filter box.
     ApplyFilter(usize),
-    /// Start the agent CLI for the selected task (G-86).
+    /// Start the agent CLI for the selected task.
     RunAgent(String, kartaro_core::config::RunMode),
-    /// Show the terminal with this ID (G-87).
+    /// Show the terminal with this ID.
     Terminal(u64),
     NewTerminal,
-    /// "Plan with agent…" for the current project (G-111).
+    /// "Plan with agent…" for the current project.
     Plan,
-    /// The tab "Plans" of the current project (P-38).
+    /// "Merge branches…" for the current project.
+    MergeBranches,
+    /// The tab "Plans" of the current project.
     Plans,
-    /// The page "Conversations" of the current project, with the fields of a new one (P-89).
+    /// The page "Conversations" of the current project, with the fields of a new one.
     Chats,
-    /// The tab "Schedules" of the current project (P-47).
+    /// The tab "Schedules" of the current project.
     Schedules,
     NewSchedule,
-    /// The tab "Costs" of the current project (P-52).
+    /// The tab "Costs" of the current project.
     Costs,
-    /// The dialog "Import issues" of the current project (P-91).
+    /// The page "Team" of the current project.
+    Team,
+    /// The dialog "Import issues" of the current project.
     Issues,
     NewCard,
     Release,
@@ -71,17 +77,40 @@ pub(crate) enum Cmd {
     Help,
     Undo,
     Floating,
-    /// Open another board window with the current view (G-158).
+    /// Open another board window with the current view.
     NewWindow,
 }
 
 impl Cmd {
+    /// `true` when the command shows another page in the main area.
+    fn leaves_page(&self) -> bool {
+        matches!(
+            self,
+            Cmd::Project(_)
+                | Cmd::AllProjects
+                | Cmd::Overview
+                | Cmd::Inbox
+                | Cmd::Review
+                | Cmd::MyTasks
+                | Cmd::Agents
+                | Cmd::Guide
+                | Cmd::View(_)
+                | Cmd::Terminal(_)
+                | Cmd::NewTerminal
+                | Cmd::Plans
+                | Cmd::Chats
+                | Cmd::Schedules
+                | Cmd::Costs
+                | Cmd::Team
+        )
+    }
+
     fn icon(&self) -> Icon {
         match self {
             Cmd::Card(_) => gpui_kit_assets::IconName::Kanban.into(),
             Cmd::Move(_) => gpui_kit_assets::IconName::CircleDot.into(),
             Cmd::Project(_) => IconName::Folder.into(),
-            Cmd::AllProjects => gpui_kit_assets::IconName::Layers.into(),
+            Cmd::AllProjects | Cmd::Overview => gpui_kit_assets::IconName::Layers.into(),
             Cmd::Switcher => IconName::ChevronsUpDown.into(),
             Cmd::ProjectSettings => IconName::Settings.into(),
             Cmd::Inbox => IconName::Inbox.into(),
@@ -97,7 +126,9 @@ impl Cmd {
             Cmd::Schedules | Cmd::NewSchedule => IconName::Calendar.into(),
             Cmd::Issues => gpui_kit_assets::IconName::Download.into(),
             Cmd::Costs => gpui_kit_assets::IconName::Coins.into(),
+            Cmd::Team => gpui_kit_assets::IconName::Users.into(),
             Cmd::Plan => gpui_kit_assets::IconName::ListOrdered.into(),
+            Cmd::MergeBranches => gpui_kit_assets::IconName::GitMerge.into(),
             Cmd::NewCard => IconName::Plus.into(),
             Cmd::Release => gpui_kit_assets::IconName::CornerUpLeft.into(),
             Cmd::ToggleHuman => IconName::User.into(),
@@ -139,7 +170,7 @@ pub(super) struct PaletteState {
     pub selected: usize,
     /// The reference and the title of the cards that match the text.
     cards: Vec<(String, String)>,
-    /// The current project has a git server with issues (G-165).
+    /// The current project has a git server with issues.
     issues: bool,
     scroll: ScrollHandle,
     _sub: Subscription,
@@ -164,8 +195,31 @@ const ROW_H: f32 = 34.;
 /// The largest number of cards that the palette shows.
 const PALETTE_CARDS: usize = 8;
 
+/// The commands of the selected card. A command that changes nothing does not show.
+fn card_commands(status: Status, owned: bool, priority: Option<u8>) -> Vec<(String, Cmd)> {
+    let mut card: Vec<(String, Cmd)> = Status::ALL
+        .into_iter()
+        .filter(|s| *s != status)
+        .map(|s| (format!("Move to {}", s.label()), Cmd::Move(s)))
+        .collect();
+    if owned {
+        card.push(("Release task (back to Todo)".into(), Cmd::Release));
+    }
+    card.push(("Toggle human-only".into(), Cmd::ToggleHuman));
+    for p in (0..4u8).map(Some).chain([None]).filter(|p| *p != priority) {
+        let name = p.map_or_else(|| "none".to_string(), |p| format!("P{p}"));
+        card.push((format!("Priority {name}"), Cmd::Priority(p)));
+    }
+    card.push(("Open in floating window".into(), Cmd::Floating));
+    card
+}
+
 impl KartaroApp {
     pub(crate) fn run_cmd(&mut self, cmd: Cmd, window: &mut Window, cx: &mut Context<Self>) {
+        let again = cmd.clone();
+        if cmd.leaves_page() && self.ask_leave_team(move |this, w, cx| this.run_cmd(again, w, cx), window, cx) {
+            return;
+        }
         self.palette = None;
         self.switcher_open = false;
         self.focus_main(window, cx);
@@ -180,7 +234,7 @@ impl KartaroApp {
                 }
             }
             Cmd::Project(id) => self.open_project(id, window, cx),
-            Cmd::AllProjects => self.open_all_projects(cx),
+            Cmd::AllProjects | Cmd::Overview => self.open_all_projects(cx),
             Cmd::Switcher => self.open_switcher(window, cx),
             Cmd::ProjectSettings => {
                 if let Some(key) = self.project().map(|p| p.key.clone()) {
@@ -206,6 +260,7 @@ impl KartaroApp {
                     self.open_plan_goal(&key, window, cx);
                 }
             }
+            Cmd::MergeBranches => self.open_merge_branches(window, cx),
             Cmd::Plans => {
                 self.hide_terminal(cx);
                 self.show_plans(None, cx);
@@ -218,6 +273,10 @@ impl KartaroApp {
             Cmd::Costs => {
                 self.hide_terminal(cx);
                 self.show_costs(cx);
+            }
+            Cmd::Team => {
+                self.hide_terminal(cx);
+                self.show_team(None, window, cx);
             }
             Cmd::Issues => {
                 if let Some(key) = self.project().map(|p| p.key.clone()) {
@@ -294,22 +353,13 @@ impl KartaroApp {
         self.write(cx, |svc| svc.reorder_project(&cur.1, before.as_deref()));
     }
 
-    /// The commands that match the text, in groups, then the cards that match it (G-132).
+    /// The commands that match the text, in groups, then the cards that match it.
     pub(super) fn palette_items(&self, cx: &App) -> Vec<PaletteItem> {
         let mut card: Vec<(String, Cmd)> = Vec::new();
         let (mut go, mut create) = (Vec::new(), Vec::new());
         let (mut project, mut app) = (Vec::new(), Vec::new());
-        if self.selected().is_some() {
-            for s in Status::ALL {
-                card.push((format!("Move to {}", s.label()), Cmd::Move(s)));
-            }
-            card.push(("Release task (back to Todo)".into(), Cmd::Release));
-            card.push(("Toggle human-only".into(), Cmd::ToggleHuman));
-            for p in 0..4u8 {
-                card.push((format!("Priority P{p}"), Cmd::Priority(Some(p))));
-            }
-            card.push(("Priority none".into(), Cmd::Priority(None)));
-            card.push(("Open in floating window".into(), Cmd::Floating));
+        if let Some(task) = self.selected() {
+            card.extend(card_commands(task.status, task.owner.is_some(), task.priority));
         }
         if self.selected().is_some_and(super::detail::can_run) {
             for (bin, name) in self.config.run_agents() {
@@ -346,8 +396,10 @@ impl KartaroApp {
         if let Some(p) = self.project() {
             project.push((format!("Plans of {}", p.name), Cmd::Plans));
             project.push((format!("Plan with agent in {}", p.name), Cmd::Plan));
+            project.push((format!("Merge branches in {}", p.name), Cmd::MergeBranches));
             project.push((format!("Conversations of {}", p.name), Cmd::Chats));
             project.push((format!("New conversation in {}", p.name), Cmd::Chats));
+            project.push((format!("Team of {}", p.name), Cmd::Team));
             project.push((format!("Schedules of {}", p.name), Cmd::Schedules));
             project.push((format!("Costs of {}", p.name), Cmd::Costs));
             if self.palette.as_ref().is_some_and(|palette| palette.issues) {
@@ -496,7 +548,7 @@ impl KartaroApp {
                 );
             }
             list = list.child(
-                // The selected row has a tint of the accent color and a bar on the left (G-78).
+                // The selected row has a tint of the accent color and a bar on the left.
                 h_flex()
                     .id(("cmd", i))
                     .relative()
@@ -558,5 +610,18 @@ impl KartaroApp {
                     )
                     .child(list),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_command_that_changes_nothing_does_not_show() {
+        let labels: Vec<String> =
+            super::card_commands(kartaro_core::Status::Todo, false, Some(1)).into_iter().map(|c| c.0).collect();
+        for hidden in ["Move to Todo", "Release task (back to Todo)", "Priority P1"] {
+            assert!(!labels.iter().any(|l| l == hidden), "{hidden}");
+        }
+        assert!(labels.iter().any(|l| l == "Priority none"));
     }
 }

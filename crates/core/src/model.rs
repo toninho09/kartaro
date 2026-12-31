@@ -2,14 +2,18 @@
 //! Doc: docs/data-model/general.md
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::Error;
+use crate::schedule::Date;
+use crate::usage::Spent;
 use crate::workflow::{AgentChoice, CardReviewers};
 
 mod activity;
 mod code;
 mod question;
+mod reading;
 mod time;
 
 pub use activity::{ActivityItem, Event, TaskChange, WorkLogEntry};
@@ -22,12 +26,13 @@ pub use question::{
     Answer, MAX_HEADER_CHARS, MAX_OPTIONS, MAX_QUESTIONS, Question, QuestionOption, answer_of, answer_text,
     check_answers, check_questions, open_question, question_of,
 };
+pub use reading::{CardRead, CardView, preview};
+pub(crate) use reading::{clip, short_line};
 pub use time::{age, civil_time, now, parse_date};
 
 /// The fixed columns of a board, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-// decisions (P-03)
 pub enum Status {
     Backlog,
     Todo,
@@ -35,7 +40,7 @@ pub enum Status {
     AwaitingHuman,
     Review,
     Done,
-    /// `closed` is the old name (P-31). The alias lets an old `config.toml` load.
+    /// `closed` is the old name. The alias lets an old `config.toml` load.
     #[serde(alias = "closed")]
     Archived,
 }
@@ -146,7 +151,6 @@ impl Actor {
     /// Returns the agent with `name`, without the spaces at the ends. The name has 1 to
     /// `MAX_AGENT_NAME_BYTES` bytes of letters, digits, `.`, `_` or `-`. The case stays.
     /// `human` is not a valid name: it is the name of the human.
-    // decisions (M-15)
     pub fn agent(name: &str) -> Result<Actor, Error> {
         let name = name.trim();
         if name.is_empty() {
@@ -175,6 +179,77 @@ impl Actor {
     }
 }
 
+/// One check command of a project and its time limit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckItem {
+    pub command: String,
+    /// The time limit, in seconds.
+    pub timeout_s: i64,
+}
+
+/// The ordered check commands of a project.
+pub type CheckList = Vec<CheckItem>;
+
+/// The order of the check commands of a project.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckMode {
+    /// One command at a time, in the order of the list.
+    #[default]
+    Sequential,
+    /// All commands start together.
+    Parallel,
+}
+
+impl CheckMode {
+    pub const ALL: [CheckMode; 2] = [CheckMode::Sequential, CheckMode::Parallel];
+
+    /// The value in the CLI and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckMode::Sequential => "sequential",
+            CheckMode::Parallel => "parallel",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|m| m.as_str() == s)
+            .ok_or_else(|| Error::Invalid(format!("unknown check mode '{s}'; use sequential or parallel")))
+    }
+}
+
+/// The option of a project for a failed check command.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CheckOnFailure {
+    /// The run stops at the first command that does not pass.
+    #[default]
+    Stop,
+    /// Each command runs to its end.
+    RunAll,
+}
+
+impl CheckOnFailure {
+    pub const ALL: [CheckOnFailure; 2] = [CheckOnFailure::Stop, CheckOnFailure::RunAll];
+
+    /// The value in the CLI and the database.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CheckOnFailure::Stop => "stop",
+            CheckOnFailure::RunAll => "run-all",
+        }
+    }
+
+    pub fn parse(s: &str) -> Result<Self, Error> {
+        Self::ALL
+            .into_iter()
+            .find(|o| o.as_str() == s)
+            .ok_or_else(|| Error::Invalid(format!("unknown check on-failure option '{s}'; use stop or run-all")))
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Project {
     pub id: i64,
@@ -190,22 +265,24 @@ pub struct Project {
     pub paused: bool,
     /// Maximum cards in `doing` of the project. 0 = no limit.
     pub wip_limit: i64,
-    /// The icon of the project from `PROJECT_ICONS`. Empty = the first letter (G-59).
+    /// The icon of the project from `PROJECT_ICONS`. Empty = the first letter.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub icon: String,
-    /// The color of the project from `PROJECT_COLORS`. Empty = the color from the key (G-62).
+    /// The color of the project from `PROJECT_COLORS`. Empty = the color from the key.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub color: String,
-    /// The command that an agent move to review must pass (P-29). Empty = no check.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub check_command: String,
-    /// The time limit of the check, in seconds (P-29).
-    pub check_timeout_s: i64,
-    /// The command that prepares each new worktree (P-64). Empty = no setup.
+    /// The ordered check commands that an agent move to review must pass.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: CheckList,
+    /// The mode of the check list.
+    pub check_mode: CheckMode,
+    /// The option for a failed check command.
+    pub check_on_failure: CheckOnFailure,
+    /// The command that prepares each new worktree. Empty = no setup.
     pub setup_command: String,
     /// The time limit of the setup command, in seconds.
     pub setup_timeout_s: i64,
-    /// The instructions of the project that the prompts of the agents get (P-69). Empty = none.
+    /// The instructions of the project that the prompts of the agents get. Empty = none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub instructions: String,
     /// The sandbox of the agents of the project (A-38).
@@ -249,7 +326,7 @@ pub struct SandboxChange {
     pub unblock: Vec<String>,
 }
 
-/// The icons that a project can use (G-59). The names match the icon assets of the GUI.
+/// The icons that a project can use. The names match the icon assets of the GUI.
 pub const PROJECT_ICONS: [&str; 12] = [
     "folder",
     "kanban",
@@ -265,7 +342,7 @@ pub const PROJECT_ICONS: [&str; 12] = [
     "shield",
 ];
 
-/// The colors that a project can use (G-62), as `#rrggbb`.
+/// The colors that a project can use, as `#rrggbb`.
 pub const PROJECT_COLORS: [&str; 8] =
     ["#5e6ad2", "#4cb782", "#f2994a", "#eb5757", "#26b5ce", "#bb87fc", "#f2c94c", "#95a2b3"];
 
@@ -295,19 +372,19 @@ pub struct Task {
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on: Vec<String>,
-    /// The plan that made the card. Only the GUI shows it (G-179).
+    /// The plan that made the card. Only the GUI shows it.
     #[serde(skip)]
     pub plan: Option<i64>,
-    /// The plans that hold the plan of the task: they are not finished (P-85).
+    /// The plans that hold the plan of the task: they are not finished.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub waits_on_plans: Vec<i64>,
     /// The checklist steps of the task.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
-    /// The parent task of a subtask, for example `api#3` (P-30). `None` for a task with no parent.
+    /// The parent task of a subtask, for example `api#3`. `None` for a task with no parent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    /// The subtasks: the finished count and the total (P-30). (0, 0) for a task with no subtasks.
+    /// The subtasks: the finished count and the total. (0, 0) for a task with no subtasks.
     #[serde(skip)]
     pub children: (i64, i64),
     /// Why a pending change to the plan holds the card.
@@ -323,25 +400,25 @@ pub struct Task {
     /// The time of the last signal from the owner agent. NULL when there is none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lease_at: Option<i64>,
-    /// The added and removed lines of the latest code round (M-21). `None` without a round.
+    /// The added and removed lines of the latest code round. `None` without a round.
     #[serde(skip)]
     pub code_stat: Option<(u32, u32)>,
-    /// `true` when the latest code round has a passed check (P-29).
+    /// `true` when the latest code round has a passed check.
     #[serde(skip)]
     pub checked: bool,
-    /// The check of the latest code round, when it did not pass (P-d20261229-2).
+    /// The check of the latest code round, when it did not pass.
     #[serde(skip)]
     pub check: Option<RoundCheck>,
-    /// The start of the last work log line. Only for a task in `doing` (G-109).
+    /// The start of the last work log line. Only for a task in `doing`.
     #[serde(skip)]
     pub last_log: Option<String>,
-    /// The agent that the human selected for the card (P-41). `None`: the workflow decides.
+    /// The agent that the human selected for the card. `None`: the workflow decides.
     #[serde(skip)]
     pub agent: Option<AgentChoice>,
-    /// The reviewers that the human chose for the card (P-142). `None`: the card follows the project.
+    /// The reviewers that the human chose for the card. `None`: the card follows the project.
     #[serde(skip)]
     pub reviewers: Option<CardReviewers>,
-    /// The card is the final review card of its plan (P-154).
+    /// The card is the final review card of its plan.
     #[serde(skip)]
     pub plan_review: bool,
 }
@@ -363,8 +440,8 @@ impl Task {
 }
 
 /// One step of the checklist of a task.
+/// A task has a list of steps as JSON; the write sets the whole list (A-15).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-// decisions (A-15)
 pub struct Step {
     pub text: String,
     #[serde(default)]
@@ -402,7 +479,7 @@ impl CommentKind {
 pub enum WaitEnd {
     /// The question and its answer.
     Answer(Box<Comment>, Box<Comment>),
-    /// The task has no question comment (M-19).
+    /// The task has no question comment.
     NoQuestion,
     /// The task left `awaiting_human` without an answer.
     Left,
@@ -427,30 +504,40 @@ pub struct Comment {
     pub created_at: i64,
     /// The time the comment was edited. `None` when the comment is not edited.
     pub edited_at: Option<i64>,
-    /// The code line of a line note (M-21). `None` for a comment on the task.
+    /// The code line of a line note. `None` for a comment on the task.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<LineRef>,
-    /// Who marked the line note as resolved, and when (P-58). `None`: the note is open.
+    /// Who marked the line note as resolved, and when. `None`: the note is open.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved: Option<(String, i64)>,
-    /// The severity of a point of a review (P-c139). `None` for older and human notes.
+    /// The severity of a point of a review. `None` for older and human notes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub severity: Option<Severity>,
 }
 
 impl Comment {
-    /// `true` for a line note that nobody resolved (P-58).
+    /// `true` for a line note that nobody resolved.
     pub fn open_note(&self) -> bool {
         self.note.is_some() && self.resolved.is_none()
     }
 }
 
-/// The result of a finished direct dependency (P-c144).
+/// A comment of the author of a finished dependency, cut at 1 KiB.
+pub struct DependencyComment {
+    pub body: String,
+    /// `true` when Kartaro cut `body`.
+    pub cut: bool,
+}
+
+/// The result of a finished direct dependency.
 pub struct DependencyResult {
     pub reference: String,
     pub title: String,
-    pub comment: Option<String>,
-    pub comment_cut: bool,
+    /// The summary of the work: the last comment of the author at or before its first code round.
+    /// A card without code gives its last comment.
+    pub work_summary: Option<DependencyComment>,
+    /// The last comment of the author, when it is not the work summary.
+    pub last_comment: Option<DependencyComment>,
     pub commits: Vec<(String, String)>,
     pub commits_more: i64,
 }
@@ -469,30 +556,30 @@ pub struct TaskDetail {
     pub logs: Vec<WorkLogEntry>,
     /// The files attached to the task, oldest first.
     pub attachments: Vec<Attachment>,
-    /// The code rounds of the task, oldest first (M-21).
+    /// The code rounds of the task, oldest first.
     pub rounds: Vec<CodeRound>,
-    /// The subtasks, in board order (P-30).
+    /// The subtasks, in board order.
     pub subtasks: Vec<Task>,
-    /// The runs of the workflow, newest first (P-32).
+    /// The runs of the workflow, newest first.
     pub runs: Vec<crate::Run>,
-    /// The issue that made the task (P-91).
+    /// The issue that made the task.
     #[serde(skip)]
     pub issue: Option<crate::IssueLink>,
-    /// The last pull request of the task, or of its plan (P-92).
+    /// The last pull request of the task, or of its plan.
     #[serde(skip)]
     pub request: Option<crate::CardRequest>,
-    /// The plan that made the task (P-37).
+    /// The plan that made the task.
     pub plan: Option<crate::plan::PlanContext>,
-    /// The time and the tokens of each run, by the ID of the run (P-40).
+    /// The time and the tokens of each run, by the ID of the run.
     pub spent: std::collections::HashMap<i64, crate::Spent>,
-    /// The use of all the agents of the card: the runs and "Run agent" (P-52).
+    /// The use of all the agents of the card: the runs and "Run agent".
     pub total_spent: crate::Spent,
-    /// The last conversation of "Run agent" (P-45).
+    /// The last conversation of "Run agent".
     #[serde(skip)]
     pub conversation: Option<crate::AgentSession>,
 }
 
-/// One item of the inbox (the "Waiting for me" feed, G-64): a task that waits for a human
+/// One item of the inbox (the "Waiting for me" feed): a task that waits for a human
 /// decision, with its open question.
 #[derive(Clone, Debug, Serialize)]
 pub struct InboxItem {
@@ -500,7 +587,7 @@ pub struct InboxItem {
     pub question: Comment,
 }
 
-/// What waits for the human in one project (G-159).
+/// What waits for the human in one project.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Attention {
     /// The open questions of the agents.
@@ -509,7 +596,61 @@ pub struct Attention {
     pub reviews: usize,
 }
 
-/// A file attached to a task (P-19).
+/// The state of one project in the page "Overview".
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ProjectOverview {
+    pub todo: usize,
+    pub doing: usize,
+    /// The approved plans with open cards, newest first.
+    pub plans: Vec<PlanCount>,
+    /// The work of each day of the period. A day with no work is not here.
+    pub days: BTreeMap<Date, DayWork>,
+    /// The newest card, change, comment or work log line.
+    pub last_activity: Option<i64>,
+}
+
+/// The work of one day.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DayWork {
+    /// The cards that moved to done on this day, the last time, and are still finished.
+    pub done: usize,
+    /// The conversations that started on this day.
+    pub spent: Spent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverviewEventKind {
+    Finished,
+    PlanApproved,
+    Failed,
+}
+
+/// One line of the activity of all the projects.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OverviewEvent {
+    pub at: i64,
+    pub kind: OverviewEventKind,
+    /// The project key.
+    pub project: String,
+    /// The card. `None` for a plan, and for a failed schedule with no card.
+    pub reference: Option<String>,
+    pub plan: Option<i64>,
+    /// The title of the card, the goal of the plan or the name of the schedule.
+    pub title: String,
+    /// Why it failed.
+    pub detail: String,
+}
+
+/// The finished cards and all the cards of a plan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanCount {
+    pub id: i64,
+    pub goal: String,
+    pub done: usize,
+    pub total: usize,
+}
+
+/// A file attached to a task.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Attachment {
     #[serde(skip)]
@@ -568,9 +709,9 @@ pub struct NewTask {
     pub waits_on: Vec<String>,
     pub human: bool,
     pub steps: Vec<Step>,
-    /// The parent task, for example `api#3` (P-30).
+    /// The parent task, for example `api#3`.
     pub parent: Option<String>,
-    /// The reviewers of the card (P-142). Only a human can set it.
+    /// The reviewers of the card. Only a human can set it.
     pub reviewers: Option<CardReviewers>,
 }
 
@@ -590,21 +731,24 @@ pub struct TaskUpdate {
     pub steps: Option<Vec<Step>>,
     /// Only the GUI sets this (drag and drop).
     pub position: Option<f64>,
-    /// A new code round, or `CodeChange::None` to move to `review` without code (M-21).
+    /// A new code round, or `CodeChange::None` to move to `review` without code.
     pub code: Option<CodeChange>,
-    /// The line notes of a review (M-21). Each note becomes one comment.
+    /// The line notes of a review. Each note becomes one comment.
     pub notes: Vec<LineNote>,
-    /// The comment IDs of the line notes that are resolved now (P-58).
+    /// The comment IDs of the line notes that are resolved now.
     pub resolve_notes: Vec<i64>,
-    /// The parent task (P-30). `Some(None)` removes the parent.
+    /// The parent task. `Some(None)` removes the parent.
     pub parent: Option<Option<String>>,
-    /// The agent of the card (P-41). Only a human can set it. `Some(None)`: the workflow decides.
+    /// The agent of the card. Only a human can set it. `Some(None)`: the workflow decides.
     pub agent: Option<Option<AgentChoice>>,
-    /// The reviewers of the card (P-142). Only a human can set it. `Some(None)`: the card follows the
+    /// The reviewers of the card. Only a human can set it. `Some(None)`: the card follows the
     /// project.
     pub reviewers: Option<Option<CardReviewers>>,
-    /// The seconds of a passed check (P-29). Only the MCP server sets this, after it runs the check.
+    /// The seconds of a passed check. Only the MCP server sets this, after it runs the check.
     pub check: Option<u32>,
+    /// The check commands that produced `check`. The service saves the pass only while the
+    /// project has the same commands.
+    pub check_commands: Option<CheckList>,
 }
 
 impl TaskUpdate {
@@ -637,7 +781,7 @@ impl TaskUpdate {
 pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 /// The limit of one tag.
 pub const MAX_TAG_BYTES: usize = 64;
-/// The limit of the project instructions, in bytes (P-69).
+/// The limit of the project instructions, in bytes.
 pub const MAX_PROJECT_INSTRUCTIONS_BYTES: usize = 8 * 1024;
 /// The limit of the steps of one task.
 pub const MAX_STEPS: usize = 500;

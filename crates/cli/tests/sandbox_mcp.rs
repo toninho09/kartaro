@@ -80,16 +80,34 @@ impl Setup {
 
     /// `kartaro mcp-serve` for the process `sandbox`, and the path of its socket.
     fn server(&self, sandbox: u32, talk: Option<i64>, member: Option<i64>) -> (Child, PathBuf) {
+        self.server_with(sandbox, talk, member, None)
+    }
+
+    /// `server` with `KARTARO_TOOLS`.
+    fn server_with(
+        &self,
+        sandbox: u32,
+        talk: Option<i64>,
+        member: Option<i64>,
+        tools: Option<&str>,
+    ) -> (Child, PathBuf) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kartaro"));
         command.args(["mcp-serve", "--sandbox", &sandbox.to_string()]);
         if let Some(talk) = talk {
             command.args(["--talk", &talk.to_string()]);
         }
-        command.current_dir(self.path("repo")).env("KARTARO_HOME", self.path("board")).env_remove("KARTARO_TALK");
+        command
+            .current_dir(self.path("repo"))
+            .env("KARTARO_HOME", self.path("board"))
+            .env_remove("KARTARO_TALK")
+            .env_remove("KARTARO_TOOLS");
         match member {
             Some(id) => command.env("KARTARO_MEMBER", id.to_string()),
             None => command.env_remove("KARTARO_MEMBER"),
         };
+        if let Some(tools) = tools {
+            command.env("KARTARO_TOOLS", tools);
+        }
         let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
         let mut socket = String::new();
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut socket).unwrap();
@@ -331,6 +349,52 @@ fn the_server_opens_no_path_and_ends_with_the_sandbox() {
     sandbox.wait().unwrap();
     assert!(ended(&mut server).success());
     assert!(!folder.exists());
+}
+
+/// The profile of the agent comes from its server outside the sandbox; `--tools` of the client wins.
+#[test]
+fn the_socket_gives_the_tools_of_the_profile() {
+    if !serves("profile") {
+        return;
+    }
+    let setup = Setup::new("profile");
+    let mut sandbox = sleeper();
+    let (mut server, socket) = setup.server_with(sandbox.id(), None, None, Some("review"));
+    let tools = |hello: &str| {
+        let mut stream = UnixStream::connect(&socket).unwrap();
+        let mut replies = BufReader::new(stream.try_clone().unwrap()).lines();
+        writeln!(stream, "{hello}\t\n{}", initialize()).unwrap();
+        assert_eq!(replies.next().unwrap().unwrap(), "ok");
+        replies.next().unwrap().unwrap();
+        writeln!(stream, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
+        writeln!(stream, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
+        let reply = replies.next().unwrap().unwrap();
+        stream.shutdown(std::net::Shutdown::Both).unwrap();
+        reply
+    };
+    let review = tools("board");
+    assert!(review.contains("\"review_task\"") && !review.contains("\"next_task\""), "{review}");
+    let all = tools("board:all");
+    assert!(all.contains("\"next_task\""), "{all}");
+
+    // The relay sends `--tools`.
+    let mut relay = Command::new(env!("CARGO_BIN_EXE_kartaro"));
+    relay.args(["mcp", "--tools", "plan"]).current_dir(setup.path("repo"));
+    relay.env("KARTARO_HOME", setup.path("board")).env(SOCKET_VAR, &socket);
+    let mut relay = relay.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut input = relay.stdin.take().unwrap();
+    let mut replies = BufReader::new(relay.stdout.take().unwrap()).lines();
+    writeln!(input, "{}", initialize()).unwrap();
+    replies.next().unwrap().unwrap();
+    writeln!(input, "{}", json!({"jsonrpc": "2.0", "method": "notifications/initialized"})).unwrap();
+    writeln!(input, "{}", json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})).unwrap();
+    let plan = replies.next().unwrap().unwrap();
+    assert!(plan.contains("\"propose_plan\"") && !plan.contains("\"review_task\""), "{plan}");
+    drop(input);
+    assert!(relay.wait().unwrap().success());
+    sandbox.kill().unwrap();
+    sandbox.wait().unwrap();
+    assert!(ended(&mut server).success());
 }
 
 /// Some CLIs, such as Grok through ACP, start their MCP servers with none of our variables.

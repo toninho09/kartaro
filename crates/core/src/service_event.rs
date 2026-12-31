@@ -1,5 +1,5 @@
 //! The events, the task history and the wait for a change.
-//! Doc: docs/business-rules/tasks/lifecycle.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::journal::{self, Level};
@@ -7,7 +7,7 @@ use crate::journal::{self, Level};
 /// Number of events to keep.
 const EVENT_RETENTION: i64 = 5_000;
 
-// decisions (P-08)
+// Each write records an event with a cursor, so a later HTTP transport can serve the same feed.
 pub(super) fn record(tx: &Transaction, kind: &str, project_id: i64, task_id: Option<i64>) -> Result<(), Error> {
     tx.execute(
         "INSERT INTO events (kind, project_id, task_id, created_at, project_key)
@@ -23,6 +23,8 @@ pub(super) fn record_human_move(tx: &Transaction, task: &Task) -> Result<(), Err
          VALUES ('task.moved', ?1, ?2, ?3, 1, (SELECT key FROM projects WHERE id = ?1))",
         params![task.project_id, task.id, now()],
     )?;
+    // The human moved the card: each agent can get it again with `next_task`.
+    tx.execute("UPDATE tasks SET returned_by = '' WHERE id = ?1", [task.id])?;
     Ok(())
 }
 
@@ -99,7 +101,7 @@ fn new_events(conn: &Connection, seq: i64) -> Result<Vec<(String, String, String
 
 impl Service {
     /// SQLite changes this value when another connection commits.
-    // decisions (A-04)
+    // Readers compare this value to detect changes (A-24).
     pub fn data_version(&self) -> Result<i64, Error> {
         Ok(self.conn.query_row("PRAGMA data_version", [], |r| r.get(0))?)
     }

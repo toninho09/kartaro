@@ -1,4 +1,4 @@
-//! The pull request or the merge request of a card or a plan (P-92, G-164): the dialog that opens it, its
+//! The pull request or the merge request of a card or a plan: the dialog that opens it, its
 //! mark on the card and its section in the task dialog.
 //! Doc: docs/gui/task-dialog/other.md
 
@@ -50,11 +50,13 @@ pub(super) struct RequestForm {
     default_branch: Option<String>,
     draft: bool,
     squash: bool,
+    /// The code merges only with a merge commit.
+    merge_commit: bool,
     /// `None` while git calculates.
     preview: Option<Result<Preview, String>>,
     failed: Option<CheckOutcome>,
     busy: bool,
-    /// The state of the final review of the plan (P-154).
+    /// The state of the final review of the plan.
     plan_review: Option<PlanReviewState>,
     /// `true` when the plan has a final review: one shared branch and many agents.
     plan_final_review: bool,
@@ -147,7 +149,17 @@ impl KartaroApp {
             return self.error("The repository folder does not exist.", cx);
         };
         let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
-        let base = wf.base_branch.clone();
+        // A revert card or a merge card has one target. A squash loses the merge of a merge card.
+        let fixed = match of {
+            RequestOf::Card(_) => self.svc.card_target(&reference).or_log("read.card_target").flatten(),
+            RequestOf::Plan(_) => None,
+        };
+        let merge_commit = fixed.as_ref().is_some_and(|f| f.merge_commit);
+        let target = match of {
+            RequestOf::Plan(id) => self.plan_target(id),
+            RequestOf::Card(_) => fixed.as_ref().map(|f| f.branch.clone()),
+        };
+        let base = target.unwrap_or_else(|| wf.base_branch.clone());
         let title = cx.new(|cx| InputState::new(window, cx).default_value(start.title.clone()));
         let body = cx.new(|cx| TextareaState::new(window, cx).auto_grow(5, 12));
         let spec = DialogSpec {
@@ -190,7 +202,8 @@ impl KartaroApp {
             project,
             reference,
             draft: settings.draft,
-            squash: settings.squash,
+            squash: settings.squash && !merge_commit,
+            merge_commit,
             start,
             repo: repo.clone(),
             first: [title.read(cx).value(), SharedString::default()],
@@ -206,7 +219,7 @@ impl KartaroApp {
             plan_final_review,
         });
         let work = cx.background_executor().spawn(async move {
-            let targets = merge::targets(&repo);
+            let targets = fixed.map_or_else(|| merge::targets(&repo), |fixed| vec![fixed.branch]);
             let default = request::default_branch(&repo, &settings.remote);
             let base = if base.is_empty() { default.clone().unwrap_or_default() } else { base };
             let target = opened.unwrap_or_else(|| merge::default_target(&targets, &base, merge::current_branch(&repo)));
@@ -261,9 +274,11 @@ impl KartaroApp {
         let (of, reference) = (form.of, form.reference.clone());
         let found = self.svc.can_request(of).and_then(|start| {
             let setup = (self.svc.setup_for(&form.project)?, self.svc.project_sandbox(&form.project)?);
-            Ok((start, self.svc.check_for_request(of)?, setup))
+            let p = self.svc.project(&form.project)?;
+            let (check_mode, check_on_failure) = (p.check_mode, p.check_on_failure);
+            Ok((start, self.svc.check_for_request(of)?, setup, check_mode, check_on_failure))
         });
-        let (start, (check, passed), (setup, sandbox)) = match found {
+        let (start, (check, passed), (setup, sandbox), check_mode, check_on_failure) = match found {
             Ok(found) => found,
             Err(e) => return self.error(e.to_string(), cx),
         };
@@ -288,10 +303,13 @@ impl KartaroApp {
             kind: if form.squash { MergeKind::Squash } else { MergeKind::Merge },
             message: new.title.clone(),
             check,
+            check_mode,
+            check_on_failure,
             setup,
             sandbox,
             passed,
             force,
+            again: false,
         };
         form.busy = true;
         form.failed = None;
@@ -302,15 +320,23 @@ impl KartaroApp {
         let (target, squash) = (form.target.clone(), form.squash);
         let order = OpenRequest { repo: form.repo.clone(), branch: start.card.branch, settings: start.settings, new };
         let work = cx.background_executor().spawn(async move {
-            match merge_check::only_check(&check, &|| flag.load(Ordering::Relaxed))? {
-                None => return Ok(Sent::Stopped),
-                Some(outcome) if !outcome.passed => return Ok(Sent::Failed(outcome)),
-                Some(_) => {}
+            let outcome = match merge_check::only_check(&check, &|| flag.load(Ordering::Relaxed)) {
+                Ok(Some(outcome)) => outcome,
+                Ok(None) => return (Ok(Sent::Stopped), None),
+                Err(e) => return (Err(e), None),
+            };
+            let ended = outcome.ran().then(|| outcome.clone());
+            if !outcome.passed {
+                return (Ok(Sent::Failed(outcome)), ended);
             }
-            request::open(&Client::new(&order.settings)?, &order).map(Sent::Opened)
+            let client = match Client::new(&order.settings) {
+                Ok(client) => client,
+                Err(e) => return (Err(e), ended),
+            };
+            (request::open(&client, &order).map(Sent::Opened), ended)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let result: Result<Sent, kartaro_core::Error> = work.await;
+            let (result, outcome) = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.git_work -= 1;
                 let own = this.request_form.as_mut().filter(|f| Arc::ptr_eq(&f.mark, &mark));
@@ -320,6 +346,9 @@ impl KartaroApp {
                     if let Ok(Sent::Failed(outcome)) = &result {
                         form.failed = Some(outcome.clone());
                     }
+                }
+                if let Some(outcome) = &outcome {
+                    this.write(cx, |svc| svc.record_merge_check(of, outcome));
                 }
                 match result {
                     Ok(Sent::Opened(opened)) => {
@@ -505,7 +534,7 @@ impl KartaroApp {
                         .gap_4()
                         .child(toggle("request-draft", "Draft", form.draft, |f, on| f.draft = on))
                         // On GitHub, the person who merges selects it.
-                        .when(gitlab, |d| {
+                        .when(gitlab && !form.merge_commit, |d| {
                             d.child(toggle("request-squash", "Squash the commits", form.squash, |f, on| f.squash = on))
                         }),
                 )

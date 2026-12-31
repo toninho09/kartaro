@@ -1,6 +1,6 @@
-//! The Telegram Bot API: the connection to a chat and the send of one alert (P-119). Each call blocks.
+//! The Telegram Bot API: the connection to a chat and the send of one alert. Each call blocks.
 //! The token is in the URL, so no error has a URL or a text of the service.
-//! Doc: docs/business-rules/projects/alerts.md
+//! Doc: docs/business-rules.md
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;

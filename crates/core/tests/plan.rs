@@ -1,4 +1,4 @@
-//! The plans of the agents (P-35).
+//! The plans of the agents.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
@@ -226,7 +226,7 @@ fn the_changes_of_the_human_stay_and_go_to_the_agent() {
     let mut wrong = first.to_vec();
     wrong[0].was = Some(1);
     let e = s.propose_plan(&agent(), id, None, &wrong).unwrap_err().to_string();
-    assert!(e.contains("task 1: was 1 is not a position"), "{e}");
+    assert!(e.contains("task 1: position 1 is not in the last draft"), "{e}");
     let plan = s.propose_plan(&agent(), id, None, &first).unwrap();
     assert_eq!(plan.changes(), (vec![Change::Same; 3], vec![]));
 
@@ -241,6 +241,8 @@ fn the_changes_of_the_human_stay_and_go_to_the_agent() {
     s.save_draft(&Actor::Human, id, Some(&mine)).unwrap();
     drop(s);
     let mut s = Service::open(&db).unwrap();
+    // The service gives a number to the card that the human added.
+    mine.items[3].item.id = 4;
     assert_eq!(s.plan(id).unwrap().draft(), mine);
     let mut bad = mine.clone();
     bad.items[0].item.waits_on = vec![9];
@@ -295,13 +297,13 @@ fn the_changes_of_the_human_stay_and_go_to_the_agent() {
 fn a_card_knows_its_plan() {
     let mut s = setup();
     let id = s.start_plan(&Actor::Human, "api", "Add a login", AgentChoice::of("claude")).unwrap().id;
-    let e = s.propose_plan(&agent(), id, Some(&"x".repeat(5000)), &[item("a", &[])]).unwrap_err().to_string();
+    let e = s.propose_plan(&agent(), id, Some(&"x".repeat(16 * 1024 + 1)), &[item("a", &[])]).unwrap_err().to_string();
     assert!(e.contains("summary is larger"), "{e}");
     let items = [item("a", &[]), item("b", &[1])];
     assert_eq!(s.propose_plan(&agent(), id, Some(" Use JWT "), &items).unwrap().draft().summary, "Use JWT");
     // The agent gets the text of the human. A draft with no summary keeps it.
     let mut mine = s.plan(id).unwrap().draft();
-    mine.summary = "x".repeat(5000);
+    mine.summary = "x".repeat(16 * 1024 + 1);
     assert!(s.save_draft(&Actor::Human, id, Some(&mine)).is_err());
     mine.summary = "Use cookies".into();
     assert!(s.plan(id).unwrap().has_news(&mine));
@@ -315,7 +317,10 @@ fn a_card_knows_its_plan() {
     s.save_draft(&Actor::Human, id, Some(&mine)).unwrap();
     s.approve_plan(&Actor::Human, id, "Use tokens", &mine.selected(), Status::Todo, false).unwrap();
     let plan = s.plan(id).unwrap();
-    assert_eq!((plan.items, plan.edits, plan.summary.as_str()), (vec![item("b", &[])], None, "Use tokens"));
+    assert_eq!(
+        (plan.items, plan.edits, plan.summary.as_str()),
+        (vec![PlanItem { id: 2, ..item("b", &[]) }], None, "Use tokens")
+    );
     let context = s.task_detail("api#1").unwrap().plan.unwrap();
     let expected = PlanContext {
         id,
@@ -1425,6 +1430,77 @@ fn plan_change_applies_all_operations_and_keeps_positions() {
 }
 
 #[test]
+fn plan_ops_change_only_their_fields_and_keep_the_card_numbers() {
+    let mut s = setup();
+    let (id, cards) = approved(&mut s, &["A", "B"]);
+    let up = TaskUpdate {
+        description: Some("Text".into()),
+        priority: Some(Some(1)),
+        waits_on: Some(vec![cards[0].reference.clone()]),
+        ..Default::default()
+    };
+    s.update_task(&Actor::Human, &cards[1].reference, up).unwrap();
+    let numbers: Vec<i64> = s.plan(id).unwrap().items.iter().map(|i| i.id).collect();
+    let change = PlanOp { card: Some(numbers[1]), title: Some("B2".into()), ..Default::default() };
+    let add = PlanOp { title: Some("C".into()), ..Default::default() };
+    let sent = s.propose_plan_ops(&agent(), id, None, "Rename", &[change, add]).unwrap();
+    s.approve_plan_change(&Actor::Human, id, sent.revision, "ok").unwrap();
+    let b = s.task(&cards[1].reference).unwrap();
+    assert_eq!((b.title.as_str(), b.description.as_str(), b.priority), ("B2", "Text", Some(1)));
+    assert_eq!(b.waits_on, [cards[0].reference.clone()]);
+    let after: Vec<i64> = s.plan(id).unwrap().items.iter().map(|i| i.id).collect();
+    assert_eq!(after[..2], numbers[..]);
+    assert!(!numbers.contains(&after[2]));
+
+    // An empty value clears.
+    let clear = PlanOp {
+        card: Some(numbers[1]),
+        description: Some(String::new()),
+        priority: Some(None),
+        waits_on: Some(vec![]),
+        ..Default::default()
+    };
+    let sent = s.propose_plan_ops(&agent(), id, None, "Clear", &[clear]).unwrap();
+    s.approve_plan_change(&Actor::Human, id, sent.revision, "ok").unwrap();
+    let b = s.task(&cards[1].reference).unwrap();
+    assert_eq!((b.description.as_str(), b.priority, b.waits_on.len()), ("", None, 0));
+
+    let remove = PlanOp { card: Some(numbers[0]), remove: true, title: Some("x".into()), ..Default::default() };
+    let unknown = PlanOp { card: Some(99), ..Default::default() };
+    let lost =
+        PlanOp { card: Some(numbers[0]), waits_on: Some(vec![PlanDep::New("new:9".into())]), ..Default::default() };
+    let no_card = PlanOp { remove: true, ..Default::default() };
+    let bad_key = PlanOp { key: Some("a".into()), title: Some("x".into()), ..Default::default() };
+    for (op, text) in [
+        (remove, "takes only the card"),
+        (unknown, "no card 99"),
+        (lost, "no new card new:9"),
+        (no_card, "`remove` needs a card"),
+        (bad_key, "must start with new:"),
+    ] {
+        let e = s.propose_plan_ops(&agent(), id, None, "Bad", &[op]).unwrap_err().to_string();
+        assert!(e.contains(text), "{e}");
+    }
+}
+
+#[test]
+fn a_new_card_never_gets_the_number_of_a_removed_card() {
+    let mut s = setup();
+    let (id, _) = approved(&mut s, &["A", "B"]);
+    let gone = s.plan(id).unwrap().items[1].id;
+    let remove = PlanOp { card: Some(gone), remove: true, ..Default::default() };
+    let add = PlanOp { title: Some("C".into()), ..Default::default() };
+    for op in [remove, add] {
+        let sent = s.propose_plan_ops(&agent(), id, None, "Change", &[op]).unwrap();
+        s.approve_plan_change(&Actor::Human, id, sent.revision, "ok").unwrap();
+    }
+    assert_eq!(s.plan(id).unwrap().items[1].id, gone + 1);
+    let old = PlanOp { card: Some(gone), title: Some("X".into()), ..Default::default() };
+    let e = s.propose_plan_ops(&agent(), id, None, "Old", &[old]).unwrap_err().to_string();
+    assert!(e.contains(&format!("no card {gone}")), "{e}");
+}
+
+#[test]
 fn plan_change_holds_affected_cards_until_refusal() {
     let mut s = setup();
     s.link_repo("api", "https://example.com/example/api", Some(std::path::Path::new("/"))).unwrap();
@@ -1619,4 +1695,17 @@ fn plan_change_holds_the_merge_and_archive_cancels_it() {
     drop(db);
     drop(s);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_delete_of_a_card_cancels_the_proposal_that_names_it() {
+    let mut s = setup();
+    let (id, cards) = approved(&mut s, &["a", "b"]);
+    let ops = [PlanChangeOp::Remove { reference: cards[1].reference.clone() }];
+    let sent = s.propose_plan_change(&agent(), id, None, "Drop b", &ops).unwrap();
+    s.delete_task(&Actor::Human, &cards[1].reference).unwrap();
+    let change = s.plan_change(id).unwrap().unwrap();
+    assert_eq!(change.state, PlanChangeState::Cancelled);
+    assert_eq!(change.comment, format!("{} was deleted", cards[1].reference));
+    assert!(s.approve_plan_change(&Actor::Human, id, sent.revision, "").is_err());
 }

@@ -15,7 +15,7 @@ shift 2
 # Empty: all the images. The `if` keeps a run without names safe with `set -u` on the bash 3.2
 # of macOS.
 if [ $# -gt 0 ]; then
-# decisions (T-20)
+# `ONLY` names the images to make, for example `ONLY="board task-dark"`.
     only="$*"
 else
     only=""
@@ -61,6 +61,7 @@ run_captures() {
         capture task --project api --open api#2
         capture code --project api --open api#5
         capture settings --project api --open settings
+        capture overview --open overview
         capture waiting --open waiting
         capture review --open review
         capture group --project api --group priority
@@ -75,11 +76,14 @@ run_captures() {
         capture code-image --project api --open api#5@assets/icon.png
         # The team of agents on "checkout".
         capture team-board --project checkout
+        capture team --project checkout --open team
+        capture team-member --project checkout --open team-member
         capture agents --open agents
         capture workflow --open workflow
         capture plan-goal --open plan
         capture plan --project checkout --open plan-page
-        capture plan-approval --project checkout --open plan-approval
+        capture plan-review --project checkout --open plan-page-review
+        capture plan-options --project checkout --open plan-page-options
         capture plans --project checkout --open plans
         capture plans-timeline --project checkout --open plans-timeline
         capture plan-progress --project checkout --open plan-progress
@@ -397,7 +401,7 @@ run_captures
 for image in $made; do
     if command -v sips >/dev/null; then
         width=$(sips -g pixelWidth "$image" | awk '/pixelWidth/{print $2}')
-        # decisions (T-10)
+        # Keep a width of 1400 px.
         if [ "$width" -gt 1400 ]; then sips --resampleWidth 1400 "$image" >/dev/null; fi
     else
         # ImageMagick, on Linux. `>` changes only a larger image.

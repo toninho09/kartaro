@@ -1,6 +1,7 @@
-//! The tab "Plans" of a project (P-38): the drafts, the plans in progress and the finished plans.
+//! The tab "Plans" of a project: the drafts, the plans in progress and the finished plans.
 //! Doc: docs/gui/agents/plan-progress.md
 
+use crate::app::widgets::cost_label;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Hsla, Window, div};
 use gpui_component::button::{Button, ButtonVariants};
@@ -37,6 +38,8 @@ pub(in crate::app) struct PlansView {
     pub open: Option<i64>,
     /// The view of the progress page.
     pub mode: PlansMode,
+    /// The progress page shows the full goal and the decisions.
+    pub details: bool,
 }
 
 impl KartaroApp {
@@ -56,7 +59,8 @@ impl KartaroApp {
         self.leave_schedules();
         self.leave_costs();
         self.leave_chats();
-        self.plans_view = Some(PlansView { project, open, mode: PlansMode::Stages });
+        self.leave_team();
+        self.plans_view = Some(PlansView { project, open, mode: PlansMode::Stages, details: false });
         self.load_plan_timelines();
         self.plan_zoom.go_to_end();
         self.plan_zoom.unhover();
@@ -92,6 +96,12 @@ impl KartaroApp {
             window.close_dialog(cx);
         }
         self.clear_dialog_state();
+        let again = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            this.open_plan_of_card(id, project_id, window, cx)
+        };
+        if self.ask_leave_team(again, window, cx) {
+            return;
+        }
         if self.current != Some(project_id) {
             self.remember_page(cx);
         }
@@ -316,7 +326,10 @@ impl KartaroApp {
                     .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(goal))
                     .children(p.plan.held_by().map(|plans| badge(format!("Waits for {plans}"), muted, cx)))
                     .children(mark.map(|(text, color)| badge(text, color, cx)))
-                    .children(p.spent.cost_text().map(|c| div().flex_none().text_xs().text_color(muted).child(c)))
+                    .children(
+                        cost_label(format!("plan-cost-{}", p.plan.id), p.spent.cost_text())
+                            .map(|c| c.flex_none().text_xs().text_color(muted)),
+                    )
                     .child(
                         div()
                             .flex_none()
@@ -349,7 +362,7 @@ impl KartaroApp {
 }
 
 /// "#14": the number that the agents use for the plan. It does not shrink beside a long goal.
-// decisions (G-148)
+// The agents say "plan 14", so the human must see the same number.
 pub(super) fn plan_number(id: i64, cx: &gpui::App) -> gpui::Div {
     let theme = cx.theme();
     let mono = theme.mono_font_family.clone();

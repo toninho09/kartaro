@@ -1,4 +1,4 @@
-//! The Sidebar page of Settings (G-94): the saved filters (G-85) and the project groups (G-93).
+//! The Sidebar page of Settings: the saved filters and the project groups.
 //! Doc: docs/gui/settings/general.md
 
 use gpui::prelude::*;

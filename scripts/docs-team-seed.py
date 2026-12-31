@@ -45,10 +45,11 @@ def choice(agent, model="", effort="high"):
 # The project is the first one, so the screenshot targets that take "the first project" use it.
 cur.execute("UPDATE projects SET position = position + 1")
 cur.execute(
-    "INSERT INTO projects (key, name, position, agents_can_finish, next_number, workflow, check_command, icon, color) \
-     VALUES ('checkout', 'Checkout', 0, 0, 40, '{}', 'cargo test', 'credit-card', 'green')"
+    "INSERT INTO projects (key, name, position, agents_can_finish, next_number, workflow, icon, color) \
+     VALUES ('checkout', 'Checkout', 0, 0, 40, '{}', 'credit-card', 'green')"
 )
 P = project_id("checkout")
+cur.execute("INSERT INTO project_checks (project_id, position, command, timeout_s) VALUES (?, 0, 'cargo test', 300)", (P,))
 remote = git("remote", "get-url", "origin").strip()
 cur.execute("INSERT INTO project_repos (project_id, remote, path) VALUES (?, ?, ?)", (P, remote, str(REPO)))
 
@@ -127,6 +128,9 @@ PLAN_B_ITEMS = [
     item("Load test the login endpoint", [3, 5], tags=["tests"], description="500 logins a second for 10 minutes, with 50 000 tenants.", was=8),
     item("Write the runbook for the migration", [3, 5], tags=["docs"], description="The steps of the migration night, with the rollback."),
 ]
+# The numbers of the cards: the comments of the reviewer use them.
+for n, it in enumerate(PLAN_B_ITEMS, 1):
+    it["id"] = n
 PLAN_B_PREVIOUS = [previous_of(it) for it in PLAN_B_ITEMS[:8]]
 PLAN_B_HUMAN_CARD = item("Tell the support team about the change", tags=["docs"], priority=1, description="A short page in the support guide: what changes for the user, and what to do when a session ends.")
 PLAN_B_EDITS = {
@@ -186,9 +190,30 @@ def insert_plan(project, goal, items, agent, state, created, updated, *, summary
 PLAN_A = insert_plan(P, PLAN_A_GOAL, PLAN_A_ITEMS, "claude", "approved", ago(days=2, hours=3), ago(days=2, hours=3), summary=PLAN_A_SUMMARY, revision=2)
 PLAN_B = insert_plan(P, PLAN_B_GOAL, PLAN_B_ITEMS, "codex", "ready", ago(hours=5), ago(hours=4, minutes=50), revision=2, edits=PLAN_B_EDITS, previous=PLAN_B_PREVIOUS)
 PLAN_C = insert_plan(P, PLAN_C_GOAL, PLAN_C_ITEMS, "claude", "approved", ago(days=12), ago(days=12), summary="- The limit is per API key, not per IP.\n- Free keys: 60 requests a minute. Paid keys: 600.")
+# An agent reviewed the draft of plan B and asks for changes.
+PLAN_B_POINTS = [
+    {"card": 1, "comment": "The backfill needs an index on `tokens.owner_id`. Without it, the job reads the full table."},
+    {"card": 4, "comment": "Tell what the job does with a session that ends during the backfill."},
+]
+cur.execute("INSERT INTO draft_reviews (plan_id, revision, round, manual, reviewer, state, verdict, comment, points) \
+             VALUES (?, 2, 1, 0, ?, 'done', 'changes', ?, ?)",
+            (PLAN_B, json.dumps({"project": [0], "members": []}),
+             "The order of the cards is right. Two cards do not have all that an agent needs.", json.dumps(PLAN_B_POINTS)))
+# The plan with the change proposal. Its ID is before the ID of plan D: `plan-change` opens the first proposal and
+# `plan-change-error` the last one.
+PLAN_F_ITEMS = [
+    item("Show the tip button", tags=["payments"]),
+    item("Charge the tip with the intent", [1], ["payments"]),
+    item("Show the tips in the monthly report", [2], ["payments"]),
+]
+PLAN_F = insert_plan(P, "Add tips to the checkout page", PLAN_F_ITEMS, "claude", "approved", ago(days=1), ago(hours=2),
+                     summary="- The tip joins the intent total.")
 PLAN_D = insert_plan(project_id("web"), PLAN_D_GOAL, PLAN_D_ITEMS, "pi", "approved", ago(days=5), ago(days=5))
 PLAN_E = insert_plan(project_id("api"), PLAN_E_GOAL, PLAN_E_ITEMS, "pi", "ready", ago(hours=1, minutes=20), ago(hours=1, minutes=10), summary="- Subscriptions use the `graphql-transport-ws` protocol only.\n- A subscription ends after 1 hour. The client connects again.")
 
+# The target branch of the draft and of the approved plan.
+git("branch", "feat/checkout-v2", "main")
+cur.execute("UPDATE plans SET target_branch = 'feat/checkout-v2' WHERE id IN (?, ?)", (PLAN_A, PLAN_B))
 # A budget with some use on the progress page.
 cur.execute("UPDATE plans SET cost_limit_cents = 1500, token_limit = 3000000 WHERE id = ?", (PLAN_A,))
 
@@ -278,28 +303,28 @@ for i, it in enumerate(PLAN_D_ITEMS, 1):
     card(WEB, 3 + i, it["title"], status, owner="pi" if i <= 3 else None, created_by="human", tags=it["tags"], plan=(PLAN_D, i), created=ago(days=5),
          status_at=ago(days=4, hours=3 * i) if status == "done" else None)
 
-# The change proposals of the approved plans (P-c150). One waits in checkout; the one in web changes a done card.
-checkout8 = PLAN_A_ITEMS[7]
-checkout12 = PLAN_A_ITEMS[11]
-before_a = {
-    "checkout#8": change_card(checkout8["title"], ["checkout#3"], checkout8["tags"], checkout8["priority"], checkout8["steps"], checkout8["description"]),
-    "checkout#12": change_card(checkout12["title"], ["checkout#10", "checkout#11"], checkout12["tags"], checkout12["priority"], checkout12["steps"], checkout12["description"]),
+# The change proposals of the approved plans (A-48). One waits in checkout; the one in web changes a done card.
+F = {i: card(P, 32 + i, it["title"], "backlog", tags=it["tags"], plan=(PLAN_F, i), created=ago(days=1)) for i, it in enumerate(PLAN_F_ITEMS, 1)}
+cur.executemany("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", [(F[2], F[1]), (F[3], F[2])])
+before_f = {
+    "checkout#34": change_card(PLAN_F_ITEMS[1]["title"], ["checkout#33"], ["payments"]),
+    "checkout#35": change_card(PLAN_F_ITEMS[2]["title"], ["checkout#34"], ["payments"]),
 }
-ops_a = [
-    {"op": "create", "card": change_card("Reconcile the refunds at midnight", ["checkout#7"], ["payments"], None,
-                                          ["Match each refund with its intent", "Report the differences"],
-                                          "The nightly job compares each refund with its intent and reports the differences.")},
-    {"op": "change", "reference": "checkout#8", "card": change_card("Delete expired intents in the nightly job", ["checkout#3"], ["payments", "infra"], 1,
-                                                                      ["Write the query", "Run it once at night", "Log the deleted intents"],
-                                                                      "The job deletes the intents with status `requires_payment_method` after 24 hours.")},
-    {"op": "remove", "reference": "checkout#12"},
+ops_f = [
+    {"op": "create", "card": change_card("Refund the tip with the payment", ["checkout#34"], ["payments"], None,
+                                          ["Add the tip to the refund total", "Test a partial refund"],
+                                          "A full refund includes the tip. A partial refund keeps it.")},
+    {"op": "change", "reference": "checkout#34", "card": change_card("Charge the tip in the same intent", ["checkout#33"], ["payments"], 1,
+                                                                       ["Add the tip to the total", "Store the tip in its own column"],
+                                                                       "The customer sees one charge on the bank statement.")},
+    {"op": "remove", "reference": "checkout#35"},
 ]
 cur.execute("INSERT INTO plan_changes (plan_id, revision, author, source_id, source, reason, operations, before, state, comment) "
             "VALUES (?, 1, 'claude-code', NULL, NULL, ?, ?, ?, 'pending', '')",
-            (PLAN_A, "The refund needs its own nightly reconciliation, and the rollout card leaves this plan.",
-             json.dumps(ops_a), json.dumps(before_a)))
-cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'checkout#8', 0), (?, ?, 'checkout#12', 0)",
-            (PLAN_A, T[8], PLAN_A, T[12]))
+            (PLAN_F, "A refund must include the tip, and the monthly report leaves this plan.",
+             json.dumps(ops_f), json.dumps(before_f)))
+cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'checkout#34', 0), (?, ?, 'checkout#35', 0)",
+            (PLAN_F, F[2], PLAN_F, F[3]))
 # A request in progress in plan C.
 cur.execute("INSERT INTO plan_change_requests (plan_id, text, refusal, state, error, claimed_at) VALUES (?, ?, '', 'running', '', ?)",
             (PLAN_C, "The settlement report needs a card for the monthly close.", ago(minutes=3)))
@@ -315,16 +340,6 @@ cur.execute("INSERT INTO plan_changes (plan_id, revision, author, source_id, sou
             (PLAN_D, "The customers also need the wishlist at the checkout.", json.dumps(ops_d), json.dumps(before_d)))
 cur.execute("INSERT INTO plan_change_cards (plan_id, task_id, reference, stale) VALUES (?, ?, 'web#6', 0)",
             (PLAN_D, web6_id))
-# A clean approved plan, without a proposal or a request, for the request dialog capture (P-c150).
-PLAN_F = insert_plan(P, "Add tips to the checkout page",
-                     [item("Show the tip button", tags=["payments"]),
-                      item("Charge the tip with the intent", [1], ["payments"])],
-                     "claude", "approved", ago(days=1), ago(hours=2),
-                     summary="- The tip joins the intent total.")
-f1 = card(P, 33, "Show the tip button", "backlog", tags=["payments"], plan=(PLAN_F, 1))
-f2 = card(P, 34, "Charge the tip with the intent", "backlog", tags=["payments"], plan=(PLAN_F, 2))
-cur.execute("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", (f2, f1))
-
 # The cards that are not from a plan.
 T[13] = card(P, 13, "Fix the race in the cart merge", "review", owner="claude-code", created_by="support", priority=1, tags=["cart", "bug"],
              description="Two tabs that add the same item at the same time make a cart with the item two times.\n\nThe support team sees it on `cart.merge` of the web client.", status_at=ago(minutes=41))
@@ -410,7 +425,7 @@ for task, agent, hours in [(1, "claude", 26), (2, "codex", 24), (3, "claude", 20
     RUNS[task] = run(task, "work", agent, "done", ago(hours=hours), ended=ago(hours=hours, minutes=-40), branch=f"kartaro/checkout-{task}", log=LOGS["done-webhooks"] if task == 4 else None)
     run(task, "review", "codex", "done", ago(hours=hours, minutes=-35), ended=ago(hours=hours, minutes=-30), verdict="approve", entry=2)
 # The seed fills no task_changes, so the last status change of a card is 0. Entry 0 makes the
-# approval of the reviewer count on the board (G-138).
+# approval of the reviewer count on the board.
 RUNS[13] = run(13, "review", "codex", "done", ago(minutes=38), ended=ago(minutes=31), log="● Review checkout#13\n  ⎿  Read src/cart/merge.rs\n  ⎿  3 minor notes. The fix and test are correct.\n✓ Done.", entry=0, verdict="approve")
 
 # Code rounds of the cards in review: a branch with commits after `main`.
@@ -438,7 +453,7 @@ ROUND_14 = code_round(14, "codex", "fix/coupon-below-zero", ago(minutes=24), git
                       [("src/coupons/apply.rs", 15, 0), ("tests/coupons_test.rs", 6, 0)], 21, 0, commits=[("c3f10ab", "Reject a coupon below zero")])
 
 # Line notes of the reviewer, comments and the question of checkout#15. The last value of a note is
-# its severity (P-c139). The approved review of checkout#13 has only minor points (P-c140).
+# its severity. The approved review of checkout#13 has only minor points.
 # The notes of checkout#14 are from an older review and have none.
 NOTES = [
     (13, ROUND_13, "src/cart/merge.rs", 18, "    sqlx::query(\"SELECT id FROM carts WHERE id = $1 FOR UPDATE\").bind(cart.id).execute(&mut *tx).await?;",
@@ -621,6 +636,35 @@ EVENTS = [
     {"kind": "update", "update": {"sessionUpdate": "available_commands_update", "availableCommands": [{"name": n, "description": d} for n, d in COMMANDS]}},
 ]
 (HOME / "runs" / f"acp-{cur.lastrowid}.jsonl").write_text("".join(json.dumps(e) + "\n" for e in EVENTS))
+
+# The team of "checkout": the members get the runs of their agent. The approval of checkout#13 keeps
+# the reviewer of the workflow, else it does not count on the board.
+def member(name, use_for, agent, model, guideline, runs, notes=()):
+    cur.execute(
+        "INSERT INTO team_members (project_id, name, use_for, agent, model, effort, profile, guideline, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, '', '', ?, ?, ?)",
+        (P, name, use_for, agent, model, guideline, ago(days=30), ago(days=30)),
+    )
+    mid = cur.lastrowid
+    for author, body, created in notes:
+        cur.execute("INSERT INTO member_notes (member_id, body, author, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                    (mid, body, author, created, created))
+    cur.execute(f"UPDATE runs SET member_id = ? WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?) AND task_id != ? AND {runs}",
+                (mid, P, T[13]))
+    cur.execute("UPDATE agent_sessions SET member_id = ? WHERE run_id IN (SELECT id FROM runs WHERE member_id = ?)", (mid, mid))
+    return mid
+
+
+ANA = member("Ana", "Payments and webhooks", "claude", "sonnet",
+             "Write the test first. Keep the amounts in cents.", "rule = 'work' AND agent = 'claude'", [
+                 ("Ana", "Stripe sends the same webhook more than one time: use the event ID as the key.", ago(days=6)),
+                 ("human", "Ask before you change the public API of the checkout.", ago(days=3)),
+             ])
+member("Bruno", "The cart, the prices and the taxes", "codex", "gpt-5", "", "rule = 'work' AND agent = 'codex'", [
+    ("Bruno", "The tax tables are in `config/taxes.toml`.", ago(days=4)),
+])
+member("Carla", "Reviews", "codex", "gpt-5", "Look for errors in the rounding of money.", "rule = 'review'")
+cur.execute("UPDATE agent_sessions SET member_id = ? WHERE session = 'claude-commands'", (ANA,))
 
 cur.execute("UPDATE projects SET next_number = (SELECT max(number) + 1 FROM tasks WHERE tasks.project_id = projects.id)")
 conn.commit()

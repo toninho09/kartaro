@@ -11,14 +11,29 @@ KHOME ?= /tmp/kartaro-dev-$(notdir $(CURDIR))
 N ?= 5000
 
 CARGO_SHORT := --quiet --message-format short
-.PHONY: help check fmt fmt-check platform-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions docs-check docs-for
+.PHONY: help check check-lite static fmt fmt-check platform-check migration-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions docs-check docs-for
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-# decisions (T-05)
-check: fmt-check platform-check docs-check lint test ## Run all checks (format, platform code, docs, clippy, tests). Run before you finish.
+# Test files that start many processes (git, agents, sandbox). `make check-lite` does not build or run them.
+# A new test file is in `make check-lite` until you add its name here.
+SLOW_TESTS := acp alerts autonomy cli merge request revert sandbox sandbox_check sandbox_escape sandbox_mcp \
+  sandbox_member sandbox_start workflow
+LITE_TESTS = unit $(filter-out $(SLOW_TESTS),$(sort $(basename $(notdir $(wildcard crates/*/tests/*.rs)))))
+
+# One `make` target wraps each cargo command; it prints one line on success (T-05).
+check: static test ## Run all checks (format, platform code, migrations, docs, clippy, all tests). Run before a commit.
 	@echo "check: ok"
+
+# The slow test files use most of the time of `make check`, because each one starts thousands of processes.
+# Only `make check` finds an error that needs them.
+check-lite: static ## The checks of `make check` without the slow test files (SLOW_TESTS). Run while you work.
+	@FILE="$(LITE_TESTS)" scripts/test.sh --workspace
+	@echo "check-lite: ok (run 'make check' before a commit)"
+
+static: ## Format, platform code, migrations, docs and clippy, at the same time
+	@$(MAKE) --no-print-directory -j5 fmt-check platform-check migration-check docs-check lint
 
 fmt: ## Format the code
 	@cargo fmt --all && echo "fmt: ok"
@@ -28,6 +43,9 @@ fmt-check: ## Fail if the code is not formatted (prints the file names)
 
 platform-check: ## Fail if code for one system is outside the `platform` folders
 	@scripts/platform-check.sh
+
+migration-check: ## Fail if a migration of `main` changes its text or its position
+	@scripts/migration-check.sh
 
 docs-check: ## Fail on a broken doc link, a missing or wrong `//! Doc:` line, or a large reference doc or line
 	@scripts/docs-check.sh
@@ -61,7 +79,7 @@ test-cli: ## CLI tests only (builds the binary, thus the GUI)
 test-gui: ## GUI tests only
 	@scripts/test.sh -p kartaro-gui
 
-# decisions (T-12)
+# The coverage fails when a file of core, MCP or CLI is under 90% covered (T-12).
 coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails when a file is under 90%
 	@# Without llvm-tools, cargo-llvm-cov waits for an answer that `2>/dev/null` hides.
 	@rustup component list --installed | grep -q '^llvm-tools' || { echo "coverage: run 'rustup component add llvm-tools-preview'"; exit 1; }
@@ -94,7 +112,7 @@ OUT ?= screenshots/kartaro.png
 OPEN ?=
 ACTIVITY ?=
 SHOT := cargo build $(CARGO_SHORT) -p kartaro --features screenshot
-# On Linux, only an X11 window gives its pixels (T-18). macOS does not have this variable.
+# On Linux, only an X11 window gives its pixels. macOS does not have this variable.
 X11 := env -u WAYLAND_DISPLAY
 
 shot: ## Save a PNG of the GUI with the data in KHOME to OUT (OPEN=api#1 opens a task dialog, FILTER=tag:api sets the filter, ACTIVITY=1 opens the activity panel)

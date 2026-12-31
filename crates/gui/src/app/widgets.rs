@@ -13,7 +13,7 @@ pub(super) fn split_list(text: &str) -> Vec<String> {
     text.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect()
 }
 
-/// A title without the Markdown marks of its code words: `` `ring` `` shows as `ring` (G-133).
+/// A title without the Markdown marks of its code words: `` `ring` `` shows as `ring`.
 /// A mark with no pair stays.
 pub(crate) fn plain_title(title: &str) -> String {
     let parts: Vec<&str> = title.split('`').collect();
@@ -33,7 +33,7 @@ pub(super) fn section_label(text: &'static str, cx: &gpui::App) -> impl IntoElem
     div().text_xs().font_weight(FontWeight::MEDIUM).text_color(cx.theme().muted_foreground).child(text)
 }
 
-/// A small rounded count, in `color` on a tint of `color` (G-78).
+/// A small rounded count, in `color` on a tint of `color`.
 pub(crate) fn count_pill(count: usize, color: gpui::Hsla, cx: &gpui::App) -> gpui::Div {
     div()
         .flex_none()
@@ -52,7 +52,7 @@ pub(crate) fn count_pill(count: usize, color: gpui::Hsla, cx: &gpui::App) -> gpu
         .child(count.to_string())
 }
 
-/// The mark of an agent, `size` px high: two letters on the color of its CLI (G-130). The human has
+/// The mark of an agent, `size` px high: two letters on the color of its CLI. The human has
 /// a round gray mark with the `User` icon.
 pub(crate) fn avatar(name: &str, size: f32, cx: &gpui::App) -> gpui::Div {
     let human = name == HUMAN;
@@ -79,7 +79,7 @@ pub(crate) fn avatar(name: &str, size: f32, cx: &gpui::App) -> gpui::Div {
         .child(letters)
 }
 
-/// The priority as three bars of signal, in the priority color. P0 is a red square with "!" (G-78).
+/// The priority as three bars of signal, in the priority color. P0 is a red square with "!".
 pub(crate) fn priority_bars(priority: u8, cx: &gpui::App) -> AnyElement {
     let color = theme::priority_color(Some(priority), cx);
     if priority == 0 {
@@ -112,8 +112,8 @@ pub(crate) fn priority_bars(priority: u8, cx: &gpui::App) -> AnyElement {
         .into_any_element()
 }
 
-/// The owner of a task or the author of a comment: the mark and the name in gray (G-130).
-/// `id` gives the tooltip its element ID (G-42).
+/// The owner of a task or the author of a comment: the mark and the name in gray.
+/// `id` gives the tooltip its element ID.
 pub(crate) fn owner_chip(owner: &str, id: impl Into<gpui::ElementId>, cx: &gpui::App) -> AnyElement {
     let muted = cx.theme().muted_foreground;
     owner_mark(owner, id, cx)
@@ -126,14 +126,14 @@ pub(crate) fn owner_chip(owner: &str, id: impl Into<gpui::ElementId>, cx: &gpui:
                 .text_color(muted)
                 .min_w_0()
                 .truncate()
-                .child(owner.to_string()),
+                .child(theme::agent_display(owner)),
         )
         .into_any_element()
 }
 
 /// Only the mark of an owner, for the cards. The tooltip has the name.
 pub(crate) fn owner_mark(owner: &str, id: impl Into<gpui::ElementId>, cx: &gpui::App) -> gpui::Stateful<gpui::Div> {
-    let tooltip = if owner == HUMAN { "Human".to_string() } else { format!("Agent: {owner}") };
+    let tooltip = if owner == HUMAN { "Human".to_string() } else { format!("Agent: {}", theme::agent_display(owner)) };
     h_flex()
         .id(id)
         .flex_none()
@@ -144,7 +144,18 @@ pub(crate) fn owner_mark(owner: &str, id: impl Into<gpui::ElementId>, cx: &gpui:
         .child(avatar(owner, 16., cx))
 }
 
-/// The gpui-component tooltip builder for a plain text (G-42).
+/// The note of a cost with `+`.
+pub(crate) const PARTIAL_COST: &str = "Some conversations do not report the cost.";
+
+/// A cost. A cost with `+` has a tooltip with the meaning of the mark. `None`: no known cost.
+pub(crate) fn cost_label(id: impl Into<SharedString>, cost: Option<String>) -> Option<gpui::Stateful<gpui::Div>> {
+    let cost = cost?;
+    let partial = cost.ends_with('+');
+    let label = div().id(id.into()).child(cost);
+    Some(if partial { label.tooltip(tooltip_text(PARTIAL_COST)) } else { label })
+}
+
+/// The gpui-component tooltip builder for a plain text.
 pub(crate) fn tooltip_text(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
     let text: SharedString = text.into();
     move |window, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(window, cx)

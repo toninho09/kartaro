@@ -2,7 +2,6 @@
   <img src="crates/gui/assets/icon.png" width="128" alt="Kartaro">
 </p>
 
-<!-- decisions (P-26) -->
 <h1 align="center">Kartaro</h1>
 
 <p align="center"><strong>The command center for a team of AI agents.</strong></p>
@@ -88,12 +87,7 @@ The page of the plan shows the draft by stages. A card waits for the cards of th
 - **Ask for changes**: the draft with your changes and your comments goes back to the agent. It sends a new draft.
 - **Create in `Todo`** or in **`Backlog`**: the approval creates all the cards and their dependencies in one step. No agent can claim a card before its dependencies exist.
 
-Set optional cost and token limits before you confirm the approval.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/plan-approval-dark.png">
-  <img src="docs/images/plan-approval-light.png" alt="Plan approval with fields for the cost limit and token limit">
-</picture>
+The bar below the stages has optional fields for a cost limit and a token limit of the plan.
 
 The tab **Plans** lists the drafts, the plans in progress and the plans that are finished, with the cost and the progress of each one:
 
@@ -190,7 +184,8 @@ When an agent needs a decision, it asks 1 to 4 questions. The card goes to `Awai
 - The menu bar item counts the cards that wait for you. A click opens a small answer window. The board window can stay closed.
 - A system notification and a sound (optional) tell you that a card waits for you.
 - Away from the computer, the alert can go to Telegram, Slack, ntfy or a command of yours ([guide](docs/guide.md#alerts-away-from-the-computer)). It is off by default.
-- **Send answer** moves the card back to `Doing` for the same agent, in the same conversation.
+- **Send answer** moves the card back to `Doing` for the same agent, in the same conversation. With no agent left to continue, the card goes to `Todo`.
+- In a terminal, `kartaro show <id>` and `kartaro answer <id> <answer>` do the same. Review and merge stay in the board.
 - **Save to memory** makes a note of the project from the question and the answer.
 
 ### 4. Follow the costs

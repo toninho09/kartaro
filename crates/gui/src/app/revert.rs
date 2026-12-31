@@ -1,4 +1,4 @@
-//! The revert dialog of a card in done (P-77) and of a merged plan (P-94).
+//! The revert dialog of a card in done and of a merged plan.
 //! Doc: docs/gui/task-dialog/other.md
 
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, WindowEx
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::journal::{self, OrLog};
 use kartaro_core::revert::{self, Preview, Reverted};
-use kartaro_core::{Actor, CardRevert, PlanRevert, Service};
+use kartaro_core::{Actor, CardRevert, PlanRevert, RevertSource, Service};
 
 use super::dialogs::{DialogSpec, PendingDiscard};
 use super::merge::{PLAN_TITLE_CHARS, count};
@@ -58,6 +58,13 @@ impl RevertOf {
         match self {
             Self::Card(c) => &c.dependents,
             Self::Plan(_, p) => &p.dependents,
+        }
+    }
+
+    fn source(&self, name: &str) -> RevertSource {
+        match self {
+            Self::Card(_) => RevertSource::Card(name.to_string()),
+            Self::Plan(id, _) => RevertSource::Plan(*id),
         }
     }
 
@@ -145,7 +152,6 @@ impl KartaroApp {
         }
     }
 
-    // decisions (G-147)
     pub(super) fn open_revert(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = journal::found("read.task", self.svc.task(reference)) else { return };
         let card = match self.svc.can_revert(reference) {
@@ -165,8 +171,7 @@ impl KartaroApp {
         self.open_revert_form(RevertStart { of, name, title: task.title, repo, checks, message }, window, cx);
     }
 
-    /// "Revert plan…" of the page of a plan (P-94).
-    // decisions (G-166)
+    /// "Revert plan…" of the page of a plan.
     pub(super) fn open_plan_revert(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
         let (plan, revert) = match self.svc.plan(id).and_then(|plan| Ok((plan, self.svc.can_revert_plan(id)?))) {
             Ok(found) => found,
@@ -274,6 +279,30 @@ impl KartaroApp {
         .detach();
     }
 
+    /// Makes a card whose agent reverts and resolves the conflicts.
+    fn send_revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(form) = &self.revert_form else { return };
+        let Some(Ok(preview)) = &form.preview else { return };
+        let conflicts = preview.conflicts.clone();
+        let name = form.name.clone();
+        // The cards can change while the dialog is open.
+        let of = match form.of.read_again(&self.svc, &name) {
+            Ok(of) => of.source(&name),
+            Err(e) => return self.error(e, cx),
+        };
+        let reason = form.reason.read(cx).value().to_string();
+        let mut card = None;
+        if self.write(cx, |svc| {
+            card = Some(svc.create_revert_card(&Actor::Human, &of, &conflicts, &reason)?.reference);
+            Ok(())
+        }) && let Some(card) = card
+        {
+            self.notice(format!("{card} reverts {name}"), cx);
+            window.close_dialog(cx);
+        }
+        cx.notify();
+    }
+
     /// `true` when the user changed the commit message or gave a reason.
     pub(super) fn revert_has_changes(&self, cx: &gpui::App) -> bool {
         self.revert_form.as_ref().is_some_and(|f| {
@@ -310,10 +339,12 @@ impl KartaroApp {
 
         let mut summary = v_flex().gap_1().p_3().rounded(cx.theme().radius).bg(cx.theme().muted.opacity(0.5));
         let mut ready = false;
+        let mut conflict = false;
         match &form.preview {
             None => summary = summary.child(line(Lucide::Clock.into(), muted, "Calculating the revert…".into())),
             Some(Err(e)) => summary = summary.child(line(IconName::TriangleAlert.into(), danger, e.clone())),
             Some(Ok(p)) if !p.conflicts.is_empty() => {
+                conflict = true;
                 let text = format!("Conflict with {} in {}", form.of.target(), count(p.conflicts.len(), "file"));
                 summary = summary.child(line(IconName::TriangleAlert.into(), danger, text));
                 for file in p.conflicts.iter().take(CONFLICTS_SHOWN) {
@@ -364,7 +395,12 @@ impl KartaroApp {
         } else {
             "Kartaro does not push."
         };
-        let after = format!("{cards} {push}");
+        let after = if conflict {
+            let what = "An agent reverts the code and resolves the conflict in a new card.";
+            format!("{what} After the merge of that card: {cards} {push}")
+        } else {
+            format!("{cards} {push}")
+        };
         let busy = self.reverting.contains(&form.name);
         let field = |label: &'static str, state: &Entity<TextareaState>, cx: &mut Context<Self>| {
             v_flex().gap_1p5().child(section_label(label, cx)).child(Textarea::new(state))
@@ -376,12 +412,21 @@ impl KartaroApp {
             .outline()
             .small()
             .on_click(cx.listener(|this, _, window, cx| this.try_close_dialog(window, cx)));
-        let run = Button::new("revert-run")
-            .label(if busy { "Reverting…" } else { "Revert" })
-            .primary()
-            .small()
-            .disabled(!ready || busy)
-            .on_click(cx.listener(|this, _, window, cx| this.run_revert(window, cx)));
+        let run = if conflict {
+            Button::new("revert-send")
+                .label("Send to agent")
+                .primary()
+                .small()
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, window, cx| this.send_revert(window, cx)))
+        } else {
+            Button::new("revert-run")
+                .label(if busy { "Reverting…" } else { "Revert" })
+                .primary()
+                .small()
+                .disabled(!ready || busy)
+                .on_click(cx.listener(|this, _, window, cx| this.run_revert(window, cx)))
+        };
 
         v_flex()
             .gap_4()
@@ -395,7 +440,8 @@ impl KartaroApp {
             )
             .child(target)
             .child(summary)
-            .child(message)
+            // The agent writes its own message.
+            .when(!conflict, |d| d.child(message))
             .child(reason)
             .child(div().text_xs().text_color(muted).child(after))
             .child(h_flex().gap_2().child(div().flex_1()).child(cancel).child(run))

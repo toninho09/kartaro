@@ -1,5 +1,5 @@
-//! The conflicts between the branches of the cards at work (P-59). It changes no branch and no folder.
-//! Doc: docs/business-rules/workflow/runs.md
+//! The conflicts between the branches of the cards at work. It changes no branch and no folder.
+//! Doc: docs/business-rules.md
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -65,12 +65,13 @@ impl Detector {
             }
             let branches = svc.open_branches(&project.key)?;
             let Some(repo) = svc.repo_path(&project.key)?.filter(|_| branches.len() > 1) else { continue };
-            let base = if wf.base_branch.is_empty() { "HEAD" } else { &wf.base_branch };
             // A card with no branch in git has no changes.
             let mut cards = Vec::new();
             for (task, card) in branches {
-                // The cards of a plan with one branch start there, not at the base of the project (P-152).
+                // The cards of a plan with one branch start there, not at the base of the project.
                 let plan = svc.shared_plan(task.id)?.map(|plan| worktree::branch(&plan));
+                let base = svc.card_base(task.id)?;
+                let base = if base.is_empty() { "HEAD" } else { &base };
                 let start = plan.as_deref().filter(|plan| merge::branch_commit(&repo, plan).is_some()).unwrap_or(base);
                 let Some(commit) = merge::branch_commit(&repo, &card.branch) else { continue };
                 let saved = names(&repo, &["diff", "--name-only", "-z", &format!("{start}...{commit}")]);
@@ -78,7 +79,7 @@ impl Detector {
                 cards.push((task, card.branch, commit, saved, open));
             }
             for (i, a) in cards.iter().enumerate() {
-                // The cards of a plan with one agent have the same branch (P-73).
+                // The cards of a plan with one agent have the same branch.
                 for b in cards[i + 1..].iter().filter(|b| b.1 != a.1) {
                     let mut files = Vec::new();
                     if !a.3.is_disjoint(&b.3) {

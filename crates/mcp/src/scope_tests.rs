@@ -51,13 +51,21 @@ fn cases(plan: i64) -> Vec<(&'static str, Case)> {
         (
             "propose_plan_change",
             Refused(vec![json!({"plan": plan, "reason": "x", "operations": [
-                {"op": "create", "card": {"title": "x"}}
+                {"op": "create", "title": "x"}
             ]})]),
         ),
         ("get_plan", Refused(vec![json!({"plan": plan})])),
+        ("review_plan", Refused(vec![json!({"plan": plan, "verdict": "approve"})])),
+        ("revise_draft", Refused(vec![json!({"plan": plan})])),
         ("log", Refused(vec![json!({"id": "web#1", "text": "x"})])),
-        ("ask_human", Refused(vec![json!({"id": "web#1", "questions": question})])),
-        ("wait_for_decision", Refused(vec![json!({"id": "web#1", "timeout_s": 1})])),
+        (
+            "ask_human",
+            Refused(vec![json!({"id": "web#1", "questions": question}), json!({"plan": plan, "questions": question})]),
+        ),
+        (
+            "wait_for_decision",
+            Refused(vec![json!({"id": "web#1", "timeout_s": 1}), json!({"plan": plan, "timeout_s": 1})]),
+        ),
         ("wait_for_tasks", Refused(vec![json!({"ids": ["api#1", "web#1"], "timeout_s": 1})])),
         ("list_projects", Own("the test reads its reply")),
         ("focus", Own("`can_use` removes a card of another project")),
@@ -93,7 +101,7 @@ async fn each_tool_stays_in_the_project_of_the_agent() {
         (result.is_error == Some(true), text)
     };
 
-    let all = schema::talk_router(true, TalkTools { questions: true, plan: true }).list_all();
+    let all = schema::talk_router(Some(Default::default()), TalkTools { questions: true, plan: true }).list_all();
     let all: BTreeSet<String> = all.iter().map(|t| t.name.to_string()).collect();
     let cases = cases(plan);
     let covered: BTreeSet<String> = cases.iter().map(|(tool, _)| tool.to_string()).collect();

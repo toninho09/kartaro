@@ -4,7 +4,7 @@
 use super::*;
 
 impl KartaroApp {
-    /// The list of each column for the grouped board (G-70). A lane header and a card do not have
+    /// The list of each column for the grouped board. A lane header and a card do not have
     /// the same height, thus the list measures the rows that it shows.
     pub(in crate::app) fn new_lane_scrolls() -> Vec<ListState> {
         Status::ALL
@@ -13,7 +13,7 @@ impl KartaroApp {
             .collect()
     }
 
-    /// Sets the grouping of the board (G-29) and builds the lanes of each column.
+    /// Sets the grouping of the board and builds the lanes of each column.
     pub(in crate::app) fn set_group_by(&mut self, value: GroupBy, cx: &mut Context<Self>) {
         self.group_by = value;
         self.rebuild_lanes();
@@ -53,12 +53,13 @@ impl KartaroApp {
         None
     }
 
-    /// The "Group" menu of the header: None, Priority, Owner or Tag (G-29).
+    /// The "Group" menu of the header: None, Priority, Owner or Tag.
     pub(in crate::app) fn render_group_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let weak = cx.entity().downgrade();
         let value = self.group_by.label();
         let label = match (self.narrow, self.group_by) {
             (true, GroupBy::None) => "Group".to_string(),
+            (false, GroupBy::None) => "Group by".to_string(),
             (true, _) => value.to_string(),
             _ => format!("Group: {value}"),
         };

@@ -142,8 +142,10 @@ fn the_review_alert_waits_for_the_check() {
         passed: true,
         exit: Some(0),
         timed_out: false,
+        timed_out_again: false,
         secs: 3,
         tail: String::new(),
+        commands: Vec::new(),
     };
     let kartaro = Actor::Agent("kartaro".into());
     assert!(s.finish_check(&kartaro, &check, Ok(outcome.clone())).unwrap());

@@ -1,4 +1,4 @@
-//! The stages of a plan (G-113): one column for each stage. The cards of a stage do not wait for
+//! The stages of a plan: one column for each stage. The cards of a stage do not wait for
 //! each other, so agents can work on them at the same time.
 //! Doc: docs/gui/agents/plan-draft.md
 
@@ -129,6 +129,9 @@ impl KartaroApp {
             Some(Change::Changed(_)) => badges.push(badge("Changed", question, cx)),
             _ => {}
         }
+        if !page.review.comments_on(page.draft.revision, d.item.id).is_empty() {
+            badges.push(badge("Reviewer", theme.warning, cx));
+        }
         if d.origin.is_none() {
             badges.push(badge("Yours", muted, cx));
         } else if page.draft.edited(plan, i) {
@@ -137,7 +140,7 @@ impl KartaroApp {
         if d.item.description.trim().is_empty() {
             badges.push(badge("No description", muted, cx));
         }
-        // An archived member does not get the card (P-135).
+        // An archived member does not get the card.
         let member = d.item.member.map(|id| {
             let name = self.active_member(Some(id)).map_or("No member", |m| m.name.as_str());
             pill(name.to_string().into(), muted, cx).max_w(px(96.))

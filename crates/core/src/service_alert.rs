@@ -1,6 +1,6 @@
-//! The queue of the alerts that go out of the computer (P-109). The GUI and `kartaro work` collect the
+//! The queue of the alerts that go out of the computer. The GUI and `kartaro work` collect the
 //! events in it. The table is internal: its writes record no event, else each collect would wake another.
-//! Doc: docs/business-rules/projects/alerts.md
+//! Doc: docs/business-rules.md
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -348,6 +348,9 @@ impl Service {
             Ok(self.conn.query_row(&format!("SELECT EXISTS ({sql})"), params, |r| r.get(0))?)
         };
         match kind {
+            AlertKind::Question if queued.key.starts_with("plan_question:") => {
+                Ok(self.plan_states()?.iter().any(|f| f.key == queued.key))
+            }
             AlertKind::Question | AlertKind::Review => {
                 let status = if kind == AlertKind::Question { Status::AwaitingHuman } else { Status::Review };
                 let Some(id) = queued.task_id else { return Ok(false) };
@@ -464,7 +467,7 @@ impl Service {
                     body: notice::PLAN_NOT_MERGED.1.into(),
                     mark: 0,
                 }),
-                // The end of the check makes the card ready for the review (P-d20261229-2).
+                // The end of the check makes the card ready for the review.
                 ("check.passed", Some(t)) if t.status == Status::Review => {
                     moves.insert(t.id, (ev, t));
                 }
@@ -612,7 +615,7 @@ impl Service {
         Ok(found)
     }
 
-    /// The runs that wait for the end of a usage limit (P-56). One CLI and one time are one limit.
+    /// The runs that wait for the end of a usage limit. One CLI and one time are one limit.
     fn usage_limits(&self) -> Result<Vec<Found>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT r.agent, r.resume_at, r.reason, p.key FROM runs r JOIN tasks t ON t.id = r.task_id \
@@ -634,7 +637,7 @@ impl Service {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The ACP conversations that wait for the human: a permission, a question or a message (P-80). A
+    /// The ACP conversations that wait for the human: a permission, a question or a message. A
     /// chat of a project sends none. A question or a review of the card covers its conversation.
     fn waiting_talks(&self) -> Result<Vec<Found>, Error> {
         let mut found = Vec::new();
@@ -643,7 +646,7 @@ impl Service {
                 SessionOwner::Chat(_) => continue,
                 SessionOwner::Task(id) => Some(id),
                 SessionOwner::Run(id) => Some(self.run(id)?.task_id),
-                SessionOwner::Plan(_) | SessionOwner::Schedule(_) => None,
+                SessionOwner::Plan(_) | SessionOwner::DraftReview(_) | SessionOwner::Schedule(_) => None,
             };
             let task = match task_id {
                 Some(id) => self.task_by_id(id)?,
@@ -656,7 +659,7 @@ impl Service {
                 &s.agent,
                 task.as_ref().map(|t| t.reference.as_str()),
                 Some(&s.project),
-                matches!(s.owner, SessionOwner::Plan(_)),
+                matches!(s.owner, SessionOwner::Plan(_) | SessionOwner::DraftReview(_)),
             );
             let alert = |key: String, body: String| Found {
                 key,
@@ -693,8 +696,30 @@ impl Service {
     /// that a project that comes back sends nothing old.
     fn plan_states(&self) -> Result<Vec<Found>, Error> {
         let mut found = Vec::new();
-        for p in load_plans(&self.conn, "l.id > ?1 AND l.state IN ('ready', 'failed') ORDER BY l.id", 0)? {
-            let (key, kind, title, body) = if p.state == PlanState::Ready {
+        for p in load_plans(&self.conn, "l.id > ?1 AND l.state IN ('planning', 'ready', 'failed') ORDER BY l.id", 0)? {
+            if let Some(q) = self.open_plan_question(p.id)? {
+                found.push(Found {
+                    key: format!("plan_question:{}", q.id),
+                    kind: AlertKind::Question,
+                    title: notice::talk_title(&p.choice.agent, None, Some(&p.project), true),
+                    body: q.questions.first().map_or_else(String::new, |q| q.question.clone()),
+                    mark: p.id,
+                    task_id: None,
+                    project: p.project,
+                });
+                continue;
+            }
+            // The draft goes to the human when its review ends.
+            if p.state == PlanState::Planning || self.draft_review_running(p.id)? {
+                continue;
+            }
+            let failed = self.draft_reviews(p.id)?.pop().filter(|r| r.state == DraftReviewState::Failed);
+            let (key, kind, title, body) = if p.state == PlanState::Ready
+                && let Some(r) = failed
+            {
+                let title = notice::plan_review_failed_title(&p.project);
+                (format!("plan_review_failed:{}", r.id), AlertKind::PlanFailed, title, r.error)
+            } else if p.state == PlanState::Ready {
                 let (title, body) = notice::plan_ready(&p.project, p.items.len());
                 (format!("plan_ready:{}:{}", p.id, p.revision), AlertKind::PlanReady, title, body)
             } else {

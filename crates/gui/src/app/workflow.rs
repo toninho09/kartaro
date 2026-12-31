@@ -1,4 +1,4 @@
-//! The workflow in the board (P-32, G-103): the dispatcher, the mark of a card and the runs in
+//! The workflow in the board: the dispatcher, the mark of a card and the runs in
 //! the task dialog.
 //! Doc: docs/gui/agents/workflow.md
 
@@ -48,9 +48,9 @@ struct StepResult {
     queue_order: Vec<i64>,
     /// The cards that the workflow starts next, by task ID.
     next_cards: HashSet<i64>,
-    /// The open conversations that a new run continues (P-61).
+    /// The open conversations that a new run continues.
     close: Vec<AgentSession>,
-    /// The runs with no sign of work, and the time of the last sign (P-57).
+    /// The runs with no sign of work, and the time of the last sign.
     /// `None` when the look failed.
     quiet: Option<HashMap<i64, i64>>,
     /// `None` when the look failed.
@@ -80,7 +80,7 @@ impl Worker {
         }
         // After an error, the next call tries again.
         (self.version, self.next) = (version, None);
-        // The default agent must be an installed one (P-74). The first read of the PATH can take some seconds.
+        // The default agent must be an installed one. The first read of the PATH can take some seconds.
         let mut config = config.clone();
         config.find_agents(platform::login_shell_path());
         let config = &config;
@@ -185,7 +185,7 @@ impl KartaroApp {
     /// Starts the loop of the dispatcher. `changes` has a message for each change of the database and
     /// each few seconds (`watch_database`).
     pub(super) fn start_dispatcher(&self, changes: async_channel::Receiver<()>, cx: &mut Context<Self>) {
-        // The main window can change (G-158), so each step looks for it.
+        // The main window can change, so each step looks for it.
         cx.spawn(async move |_, cx| {
             let mut worker: Option<Worker> = None;
             let mut last_error = String::new();
@@ -327,7 +327,7 @@ impl KartaroApp {
         self.board_runs.values().chain(&self.other_runs)
     }
 
-    /// Sends a notification for each run that is quiet now and was not at the last step (P-57).
+    /// Sends a notification for each run that is quiet now and was not at the last step.
     fn warn_quiet(&self, quiet: &HashMap<i64, i64>) {
         for run in self.all_runs().filter(|r| !self.quiet_runs.contains_key(&r.id)) {
             if let Some(since) = quiet.get(&run.id) {
@@ -343,7 +343,7 @@ impl KartaroApp {
         self.quiet_runs.get(&run.id).map(|since| format!("no activity for {}", age(*since, now())))
     }
 
-    /// The mark of a card whose branch changes the same files as another card (P-59).
+    /// The mark of a card whose branch changes the same files as another card.
     pub(super) fn conflict_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
         let list = self.conflicts.get(&task_id)?;
         let color = if list.iter().any(|c| c.real) { cx.theme().danger } else { cx.theme().muted_foreground };
@@ -354,7 +354,7 @@ impl KartaroApp {
     }
 
     /// The mark of the review of a card. With 2 or more reviewers, the count of approvals, for example
-    /// `1/3`. The green `BadgeCheck` shows only when all of them approved (G-138). It sits on a tint of
+    /// `1/3`. The green `BadgeCheck` shows only when all of them approved. It sits on a tint of
     /// green, so it is not the check of the code next to it.
     pub(super) fn approval_mark(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
         let progress = self.review_progress.get(&task_id);
@@ -409,9 +409,9 @@ impl KartaroApp {
         )
     }
 
-    /// "Send to author" and "Send to reviewer" of the card menu (G-145).
+    /// "Send to author" and "Send to reviewer" of the card menu.
     pub(super) fn send_to_agent(&mut self, reference: &str, rule: RuleKind, cx: &mut Context<Self>) {
-        // The default agent must be an installed one (P-74), as for a start by the dispatcher.
+        // The default agent must be an installed one, as for a start by the dispatcher.
         let mut config = self.config.clone();
         config.find_agents(platform::login_shell_path());
         self.write(cx, |svc| svc.send_to_agent(&Actor::Human, reference, rule, &config));
@@ -422,7 +422,7 @@ impl KartaroApp {
         let id = run.id;
         let mut buttons = Vec::new();
         let log = dispatch::log_path(&db::home_dir(), id);
-        // The cleanup deletes old logs (P-53).
+        // The cleanup deletes old logs.
         if run.mode == RunMode::Acp && run.state != RunState::Queued {
             let button = Button::new(("run-talk", id as u64)).label("Conversation").ghost().xsmall();
             let show = cx.listener(move |this, _, window, cx| this.show_talk_of(SessionOwner::Run(id), window, cx));
@@ -449,7 +449,7 @@ impl KartaroApp {
             });
             buttons.push(button.on_click(stop).into_any_element());
         } else if latest && matches!(run.state, RunState::Failed | RunState::Cancelled) {
-            // A review run keeps its values (P-151). Only the author calculates them again.
+            // A review run keeps its values. Only the author calculates them again.
             let over = if run.rule == RuleKind::Review {
                 "The agent starts with a new conversation"
             } else {
@@ -457,8 +457,8 @@ impl KartaroApp {
             };
             let mut add = |key: &'static str, label: &'static str, tip: &'static str, fresh: bool| {
                 let retry = cx.listener(move |this, _, _, cx| {
-                    // The present configuration gives the agent and its options (P-151).
-                    // The default agent must be an installed one (P-74), as for `send_to_agent`.
+                    // The present configuration gives the agent and its options.
+                    // The default agent must be an installed one, as for `send_to_agent`.
                     let config = fresh.then(|| {
                         let mut config = this.config.clone();
                         config.find_agents(platform::login_shell_path());
@@ -492,16 +492,22 @@ impl KartaroApp {
             list = list.child(h_flex().gap_2().text_sm().child(icon).child(format!("Not started: {reason}")));
         }
         for r in self.review_progress.get(&d.task.id).into_iter().flatten() {
-            let text = self.reviewer_text(r);
+            let agent = self.agent_name(&r.agent, r.member);
+            let id = SharedString::from(format!("reviewer-member-{}", r.name));
+            let text = member_text(id, self.reviewer_text(r), &agent, r.member, cx);
             let row = h_flex().gap_2().text_sm().child(reviewer_icon(r.state, cx));
             list = list.child(row.child(div().min_w_0().child(text)));
         }
         for (i, run) in d.runs.iter().enumerate() {
+            let member = run.choice.member;
+            let agent = self.agent_name(&run.choice.agent, member);
+            let id = SharedString::from(format!("run-member-{}", run.id));
+            let text = member_text(id, self.run_text(run), &agent, member, cx);
             let mut row = h_flex()
                 .gap_2()
                 .text_sm()
                 .child(run_icon(run.state, cx))
-                .child(div().min_w_0().child(self.run_text(run)))
+                .child(div().min_w_0().child(text))
                 .child(div().flex_none().text_xs().text_color(muted).child(format!("{} ago", age(run.started_at, now))))
                 .children(run.sandbox.then(|| sandbox_mark(cx)))
                 .child(div().flex_1());
@@ -522,6 +528,27 @@ impl KartaroApp {
         }
         Some(v_flex().gap_2().child(section_label("Workflow", cx)).child(list).into_any_element())
     }
+}
+
+/// `text`, where the name `agent` of a member opens the page of the member.
+pub(super) fn member_text(
+    id: impl Into<gpui::ElementId>,
+    text: String,
+    agent: &str,
+    member: Option<i64>,
+    cx: &mut Context<KartaroApp>,
+) -> AnyElement {
+    let place = member.and_then(|m| Some((m, text.find(agent)?)));
+    let Some((member, start)) = place else { return div().child(text).into_any_element() };
+    let range = start..start + agent.len();
+    let style = gpui::HighlightStyle { color: Some(cx.theme().primary), ..Default::default() };
+    let styled = gpui::StyledText::new(text).with_highlights([(range.clone(), style)]);
+    let app = cx.entity().downgrade();
+    gpui::InteractiveText::new(id, styled)
+        .on_click(vec![range], move |_, window, cx| {
+            let _ = app.update(cx, |this, cx| this.open_member(member, window, cx));
+        })
+        .into_any_element()
 }
 
 /// The mark of a run whose agent started in the sandbox.

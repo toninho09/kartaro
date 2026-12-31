@@ -4,11 +4,11 @@ Index: [layout.md](../layout.md).
 
 ## Themes
 
-- Light, Dark and System (G-09).
+- Light, Dark and System.
   The default is System: it follows the appearance of the desktop and changes with it.
 - Change it in Settings → Appearance, or with the palette commands "Theme: Light", "Theme: Dark", "Theme: System".
 - The GUI saves the choice in `config.toml` (see [architecture.md](../../architecture/config.md#config-file)).
-- **Zoom** (G-98): Settings → Appearance has "−", the percent and "+".
+- **Zoom**: Settings → Appearance has "−", the percent and "+".
   `cmd-=` and `cmd--` change the zoom by 10%, and `cmd-0` or a click on the percent gives 100%.
   The limits are 80% and 200%.
   The zoom changes all the windows and the terminals at once, and the GUI saves it in `config.toml` (`[gui] zoom`).
@@ -19,7 +19,7 @@ Index: [layout.md](../layout.md).
 
 ## Swimlanes
 
-The "Group" menu of the header groups the cards of each column into lanes (G-29):
+The "Group by" menu of the header groups the cards of each column into lanes:
 
 - **None** (default): no lanes.
 - **Priority**: P0, P1, P2, P3, No priority.
@@ -33,12 +33,12 @@ A card with two tags counts in each of its lanes.
 Cards keep the order of the column inside a lane.
 Drag and drop still works in the column.
 The choice is not saved: the next start shows None.
-The grouped column is one virtual list (G-70): the lane headers and the cards are its rows, and only the rows in view render.
+The grouped column is one virtual list: the lane headers and the cards are its rows, and only the rows in view render.
 The cursor keys scroll to the selected card in its lane.
 
 ![Swimlanes by priority](../../images/group-light.png)
 
-## Colors (G-129, G-130, G-131)
+## Colors
 
 - A color on a tint of the same color, or on a card, uses `theme::text_color(base, cx)` for its text.
   The table `TEXT_COLORS` has a text color for each base color and theme, with a contrast of 4.5:1 or more.
@@ -53,7 +53,7 @@ The cursor keys scroll to the selected card in its lane.
 
 ## Tooltips
 
-A hover over some parts of the board and the task dialog shows a short text (G-41):
+A hover over some parts of the board and the task dialog shows a short text:
 
 - The mark of an agent: `Agent: claude`.
   The user icon: `Human`.
@@ -73,17 +73,17 @@ A hover over some parts of the board and the task dialog shows a short text (G-4
 
 ## Empty state
 
-With no projects and the guide closed, the board shows "No projects yet" with "Open a repository…", "Project without a repository" and "Open the guide" (G-155).
+With no projects and the guide closed, the board shows "No projects yet" with "Open a repository…", "Project without a repository" and "Open the guide".
 "Open a repository…" opens the New project dialog and the folder dialog.
-The folder gives the name and the key (G-141).
+The folder gives the name and the key.
 
-A project with no cards shows "Plan with agent…" in the Todo column (G-111).
+A project with no cards shows the button "Plan" (tooltip "Plan with agent…") in the Todo column. In a wide window, the pause button of the header shows "Pause" or "Paused".
 
 With a filter that matches no card, the board shows "No card matches the filter" and a "Clear filter" button in the center.
-"Clear filter" empties the search box (G-36).
+"Clear filter" empties the search box.
 The same message shows in the "Waiting for me" feed when the filter matches no item.
 
-## Getting started (G-155)
+## Getting started
 
 ![Getting started](../../images/guide-dark.png)
 
@@ -114,16 +114,16 @@ The steps come from the data, not from the clicks:
 
 ## Narrow window
 
-When the window is less than 1200 px wide at 100% zoom, the header shows less: "Plan with agent" has only its icon and its arrow, the group button has a short text and the `Ctrl+K` button is hidden.
+When the window is less than 1200 px wide at 100% zoom, the header shows less: "Plan with agent" shows as "Plan" with its icon and its arrow, the group button has a short text and the `Ctrl+K` button is hidden.
 The controls of the header never cover the window buttons.
-The task dialog shows the task and the code in two tabs (G-136).
+The task dialog shows the task and the code in two tabs.
 
-## While you were away (P-68)
+## While you were away
 
 `crates/gui/src/app/away.rs`.
 An absence is 30 minutes with no key and no mouse in the main window, or with the app closed.
 
-- The top of "Waiting for me" of "All projects" shows the finished cards, the failures, the cost of the agents and the cards to review.
+- The top of "Overview" of "All projects" shows the finished cards, the failures, the cost of the agents and the cards to review.
   A click opens the card.
   Each group shows 8 cards at most.
 - A line above a board has the counts, "Show" and "Dismiss".

@@ -1,5 +1,5 @@
-//! "Run agent" (G-86): starts an agent CLI for a task, in a terminal window or with no window.
-//! In `RunMode::Kartaro` (G-87) it only writes the script. The GUI runs it in its own terminal.
+//! "Run agent": starts an agent CLI for a task, in a terminal window or with no window.
+//! In `RunMode::Kartaro` it only writes the script. The GUI runs it in its own terminal.
 //! The agent claims the task itself. Kartaro only starts the command.
 //! Doc: docs/gui/task-dialog/fields.md
 
@@ -12,6 +12,47 @@ use crate::Error;
 use crate::config::{RunMode, TerminalApp};
 use crate::platform::{self, quote, script_text};
 use crate::sandbox::Policy;
+use crate::{RuleKind, Service, SessionOwner};
+
+/// The set of board tools that the MCP server gives an agent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolProfile {
+    #[default]
+    All,
+    Work,
+    Review,
+    Plan,
+    DraftReview,
+}
+
+impl ToolProfile {
+    pub const VALUES: [Self; 5] = [Self::All, Self::Work, Self::Review, Self::Plan, Self::DraftReview];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Work => "work",
+            Self::Review => "review",
+            Self::Plan => "plan",
+            Self::DraftReview => "plan_review",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::VALUES.into_iter().find(|p| p.as_str() == name)
+    }
+
+    /// The profile of the agent that Kartaro starts for `owner`.
+    pub fn of(svc: &Service, owner: SessionOwner) -> Result<Self, Error> {
+        Ok(match owner {
+            SessionOwner::Run(id) if svc.run(id)?.rule == RuleKind::Review => Self::Review,
+            SessionOwner::Run(_) | SessionOwner::Task(_) => Self::Work,
+            SessionOwner::Plan(_) => Self::Plan,
+            SessionOwner::DraftReview(_) => Self::DraftReview,
+            SessionOwner::Schedule(_) | SessionOwner::Chat(_) => Self::All,
+        })
+    }
+}
 
 /// One start of an agent.
 #[derive(Clone, Copy)]
@@ -32,14 +73,16 @@ pub struct RunRequest<'a> {
     /// The `kartaro` binary. A headless run calls `kartaro log` at the end.
     pub exe: &'a Path,
     pub terminal: TerminalApp,
-    /// The conversation of "Run agent" (P-45). The script saves its end.
+    /// The conversation of "Run agent". The script saves its end.
     pub session: Option<i64>,
-    /// The script runs the setup of the worktree of `session` before the agent (P-149).
+    /// The script runs the setup of the worktree of `session` before the agent.
     pub setup: bool,
     /// The sandbox of the agent, from `Service::sandbox_policy`. Only the command of the agent is in it.
     pub sandbox: Option<&'a Policy>,
-    /// The member of the team of the agent. The script sets `KARTARO_MEMBER`, else it removes it (P-133).
+    /// The member of the team of the agent. The script sets `KARTARO_MEMBER`, else it removes it.
     pub member: Option<i64>,
+    /// The script sets `KARTARO_TOOLS`, else (`All`) it removes it.
+    pub profile: ToolProfile,
 }
 
 /// The files of a start.
@@ -51,8 +94,8 @@ pub struct Started {
 }
 
 /// The command line: the template with the quoted prompt in place of `{prompt}`. An empty
-/// prompt (the agent of a project, G-91) removes `{prompt}` and the flag in front of it, for
-/// example `gemini -i {prompt}` becomes `gemini`. The option that skips the permissions stays (P-79).
+/// prompt (the agent of a project) removes `{prompt}` and the flag in front of it, for
+/// example `gemini -i {prompt}` becomes `gemini`. The option that skips the permissions stays.
 pub fn command_line(template: &str, prompt: &str) -> String {
     if !prompt.is_empty() {
         return template.replace("{prompt}", &quote(prompt));
@@ -71,7 +114,7 @@ pub fn command_line(template: &str, prompt: &str) -> String {
     words.join(" ")
 }
 
-/// The process ID of the script of a conversation of "Run agent" (P-45).
+/// The process ID of the script of a conversation of "Run agent".
 pub(crate) fn pid_file(runs: &Path, session: i64) -> PathBuf {
     runs.join(format!("session-{session}.pid"))
 }
@@ -101,7 +144,7 @@ pub(crate) fn process_runs(pid: u32, script: &Path) -> bool {
     platform::command_of(pid).is_ok_and(|command| command.contains(&*script.to_string_lossy()))
 }
 
-/// Asks the process tree `group` to end, and kills it after `grace` (P-50).
+/// Asks the process tree `group` to end, and kills it after `grace`.
 pub(crate) fn stop_group(group: u32, grace: Duration) {
     let end = Instant::now() + grace;
     platform::ask_tree_to_stop(group);
@@ -113,8 +156,8 @@ pub(crate) fn stop_group(group: u32, grace: Duration) {
     }
 }
 
-/// Waits for the end of the process tree `group`, `limit` at most. It does not stop the tree
-/// (P-40): a CLI can write its cost when it leaves, so the caller waits before it reads the use.
+/// Waits for the end of the process tree `group`, `limit` at most. It does not stop the tree.
+/// The use comes from the files of the CLI: a CLI can write its cost when it leaves, so the caller waits before it reads the use.
 pub fn wait_tree(group: u32, limit: Duration) {
     let end = Instant::now() + limit;
     while platform::tree_alive(group) {
@@ -125,12 +168,12 @@ pub fn wait_tree(group: u32, limit: Duration) {
     }
 }
 
-/// A headless agent of "Run agent" that works now (G-120).
+/// A headless agent of "Run agent" that works now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadlessAgent {
     /// The process, and the ID of its process tree.
     pub pid: u32,
-    /// The task reference, or the key of the project (G-91).
+    /// The task reference, or the key of the project.
     pub reference: String,
     pub agent: String,
     pub started_at: i64,
@@ -250,7 +293,7 @@ pub fn start(req: &RunRequest) -> Result<Started, Error> {
             let mut command = Command::new(program);
             command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             let mut child = platform::spawn_tree(&mut command).map_err(io)?;
-            // The view "Agents" finds the agent with this file (G-120).
+            // The view "Agents" finds the agent with this file.
             let file = script.with_extension("agent");
             let member = req.member.map(|id| id.to_string()).unwrap_or_default();
             let text = format!("{}\n{}\n{}\n{}\n{member}\n", child.id(), req.reference, req.bin, crate::now());
@@ -342,7 +385,26 @@ mod tests {
             setup: false,
             sandbox: None,
             member: None,
+            profile: ToolProfile::All,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_script_sets_or_removes_the_profile() {
+        let dir = std::env::temp_dir().join(format!("kartaro-run-profile-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("run-1.sh");
+        let mut req = request(RunMode::Headless, &dir, &dir);
+        for (profile, line) in
+            [(ToolProfile::All, "unset KARTARO_TOOLS"), (ToolProfile::Review, "export KARTARO_TOOLS=review")]
+        {
+            req.profile = profile;
+            write_script(&req, &script, None).unwrap();
+            let text = std::fs::read_to_string(&script).unwrap();
+            assert!(text.contains(line), "{text}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

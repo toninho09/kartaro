@@ -26,6 +26,64 @@ fn the_time_limit_stops_an_agent_and_frees_the_slot() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Starts a headless run with an open conversation and lets the process stop.
+fn stopped_with_session(name: &str, file: bool) -> (PathBuf, Service, Run) {
+    let dir = std::env::temp_dir().join(format!("kartaro-stopped-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+    svc.create_project("api", "API").unwrap();
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let work = crate::Rule { enabled: true, mode: Some(RunMode::Headless), ..Default::default() };
+    svc.set_workflow(&Actor::Human, "api", crate::Workflow { work, ..Default::default() }).unwrap();
+    svc.create_task(&Actor::Human, "api", crate::NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    let c = svc.run_candidates("api").unwrap().remove(0);
+    let run = svc.claim_run(&c, &Config::default()).unwrap().unwrap();
+    assert!(svc.begin_run(run.id).unwrap());
+    svc.open_session(SessionOwner::Run(run.id), "claude", None, "s1", &dir).unwrap();
+    svc.settle_runs(|_| false).unwrap();
+    let open = svc.last_session(SessionOwner::Run(run.id)).unwrap().unwrap();
+    if file {
+        std::fs::create_dir_all(dir.join("projects/-api")).unwrap();
+        std::fs::write(dir.join("projects/-api/s1.jsonl"), "").unwrap();
+    }
+    let mut stores = Stores::from_env();
+    stores.claude = dir.join("projects");
+    session::finish(&mut svc, &stores, &open, None).unwrap();
+    let ended = svc.run(run.id).unwrap();
+    (dir, svc, ended)
+}
+
+#[test]
+fn a_stopped_headless_run_retries_after_its_conversation_ends() {
+    let (dir, mut svc, failed) = stopped_with_session("retry-file", true);
+    assert_eq!((failed.state, failed.retried), (RunState::Failed, false));
+    assert!(failed.can_continue);
+    svc.retry_stopped_runs().unwrap();
+    let queued = svc.run(failed.id).unwrap();
+    assert_eq!(
+        (queued.id, queued.state, queued.reason.as_str(), queued.retried),
+        (failed.id, RunState::Queued, "the agent stopped; one automatic retry", true)
+    );
+    assert_eq!(svc.runs(failed.task_id).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_stopped_headless_run_without_a_conversation_file_stays_failed() {
+    let (dir, mut svc, failed) = stopped_with_session("retry-missing", false);
+    assert_eq!((failed.state, failed.retried), (RunState::Failed, false));
+    assert!(!failed.can_continue);
+    svc.retry_stopped_runs().unwrap();
+    let failed = svc.run(failed.id).unwrap();
+    assert_eq!(
+        (failed.state, failed.reason.as_str(), failed.retried),
+        (RunState::Failed, "the agent process stopped", false)
+    );
+    assert_eq!(svc.runs(failed.task_id).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_run_waits_for_the_usage_limit_of_its_agent() {
     let dir = std::env::temp_dir().join(format!("kartaro-usage-limit-{}", std::process::id()));
@@ -60,6 +118,7 @@ fn a_run_waits_for_the_usage_limit_of_its_agent() {
     let waiting = svc.run(run.id).unwrap();
     assert_eq!((waiting.state, waiting.resume_at), (RunState::Queued, Some(until)));
     assert!(waiting.reason.starts_with("claude: usage limit until "), "{}", waiting.reason);
+    assert!(!waiting.retried, "a usage limit does not spend the automatic retry (P-c158)");
     // The shared folder can have changes, so the slot is not free.
     assert_eq!(reasons(&svc), [waiting.reason.as_str(), "waits for a free slot", "waits for a free slot"]);
     // With more slots, the cards of the same agent wait too. The other agent starts.
@@ -170,7 +229,7 @@ fn the_reserve_agent_continues_a_run_at_its_limit() {
     assert_eq!((next.folder.as_deref(), next.branch.as_deref()), (dir.to_str(), Some("kartaro/api-1")));
     assert!(!next.can_continue, "the conversation of claude is lost");
     // The prompt tells the new agent to look at the work that is done.
-    let prompt = run_prompt(&svc, &config, &next, &c, false).unwrap();
+    let prompt = run_prompt(&svc, &config, &next, &c, None, false).unwrap();
     assert!(prompt.contains(config.prompt(PromptKind::Resume)), "{prompt}");
     let detail = svc.task_detail("api#1").unwrap();
     assert_eq!(detail.task.owner, None);
@@ -303,7 +362,7 @@ fn custom_review_and_changes_prompts_get_the_instruction_of_kartaro_once() {
     let c = queue(&svc, "api", &config).unwrap().remove(0);
     assert_eq!(c.rule, crate::RuleKind::Review);
     let run = svc.claim_run(&c, &config).unwrap().unwrap();
-    let prompt = run_prompt(&svc, &config, &run, &c, false).unwrap();
+    let prompt = run_prompt(&svc, &config, &run, &c, None, false).unwrap();
     let instruction = custom_instruction(PromptKind::Review).unwrap();
     assert!(prompt.starts_with("My own check of api#1\n\nInstructions of the project:\nKeep it short."), "{prompt}");
     assert_eq!(prompt.matches(instruction).count(), 1, "{prompt}");
@@ -314,12 +373,26 @@ fn custom_review_and_changes_prompts_get_the_instruction_of_kartaro_once() {
     let mut changes_run = run;
     changes_run.rule = crate::RuleKind::Changes;
     changes_run.prompt = "Handle {ref}".into();
-    let prompt = run_prompt(&svc, &config, &changes_run, &c, false).unwrap();
+    let prompt = run_prompt(&svc, &config, &changes_run, &c, None, false).unwrap();
     assert!(prompt.starts_with("Handle api#1"), "{prompt}");
     assert_eq!(prompt.matches(changes).count(), 1, "{prompt}");
     changes_run.prompt = format!("Handle {{ref}}\n\n{changes}");
-    let prompt = run_prompt(&svc, &config, &changes_run, &c, false).unwrap();
+    let prompt = run_prompt(&svc, &config, &changes_run, &c, None, false).unwrap();
     assert_eq!(prompt.matches(changes).count(), 1, "{prompt}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_prompt_of_a_plan_card_names_the_id_argument() {
+    let (dir, mut svc, _, config) = with_reserve("plan-prompt", Concurrency::Sequential);
+    let plan = svc.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [crate::PlanItem { title: "a".into(), ..Default::default() }];
+    svc.propose_plan(&Actor::Agent("claude".into()), plan, None, &items).unwrap();
+    svc.approve_plan(&Actor::Human, plan, "", &items, crate::Status::Todo, false).unwrap();
+    let c = queue(&svc, "api", &config).unwrap().remove(0);
+    let run = svc.claim_run(&c, &config).unwrap().unwrap();
+    let prompt = run_prompt(&svc, &config, &run, &c, None, false).unwrap();
+    assert!(prompt.contains(&format!("propose_plan_change with id {} ", run.reference)), "{prompt}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -332,7 +405,7 @@ fn the_reserve_agent_does_the_work_of_a_schedule() {
     // A CLI with a command of the user counts as installed, also on a computer with no Codex.
     let command = crate::config::AgentCommands { headless: "codex exec {prompt}".into(), ..Default::default() };
     config.agent_commands.insert("codex".into(), command);
-    // The choice of the user shows Codex, also on a computer where it is not connected (G-156).
+    // The choice of the user shows Codex, also on a computer where it is not connected.
     config.shown_agents = vec!["codex".into()];
     crate::config::save(&dir, &config).unwrap();
     let action = crate::ScheduleAction::Agent {
@@ -553,7 +626,7 @@ fn last_output_reads_the_end_of_the_log() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The time of an open question does not count (P-83).
+/// The time of an open question does not count.
 #[cfg(unix)]
 #[test]
 fn a_question_stops_the_time_of_a_conversation() {
@@ -741,5 +814,61 @@ done
         assert!(request.error.contains("without a proposal"), "{request:?}");
     }
     assert_eq!(std::fs::read_to_string(dir.join("calls")).unwrap(), "new\nprompt\nresume\nprompt\nresume\nprompt\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A planner with no ACP runs headless. The end of its process ends the request.
+#[cfg(unix)]
+#[test]
+fn an_approved_plan_request_runs_a_headless_agent() {
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-change-headless-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("agent.sh"), "printf '%s' \"$*\" > prompt.tmp && mv prompt.tmp prompt\n").unwrap();
+    let mut config = Config::default();
+    config.agent_defaults.insert("claude".into(), crate::config::AgentDefaults { acp: false, ..Default::default() });
+    let headless = format!("/bin/sh {} {{prompt}}", dir.join("agent.sh").display());
+    config.agent_commands.insert("claude".into(), crate::config::AgentCommands { headless, ..Default::default() });
+    let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let dispatcher = Dispatcher::new(dir.clone(), "true".into(), false, None);
+    let plan = svc.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [crate::plan::PlanItem { title: "Keep this card".into(), ..Default::default() }];
+    svc.propose_plan(&Actor::agent("claude").unwrap(), plan, None, &items).unwrap();
+    svc.approve_plan(&Actor::Human, plan, "", &items, crate::Status::Todo, false).unwrap();
+    let request = |svc: &mut Service| {
+        svc.request_plan_change(&Actor::Human, plan, "Check the plan").unwrap();
+        dispatcher.start_plan_changes(svc, &config, "api").unwrap();
+        let request = svc.plan_change_request(plan).unwrap().unwrap();
+        (request.state, request.error)
+    };
+
+    let (state, error) = request(&mut svc);
+    assert_eq!(
+        (state, error.as_str()),
+        (crate::PlanChangeRequestState::Failed, "the repository folder does not exist")
+    );
+
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let (state, error) = request(&mut svc);
+    assert_eq!((state, error.as_str()), (crate::PlanChangeRequestState::Running, ""));
+    let mut session = svc.last_session(SessionOwner::Plan(plan)).unwrap().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !dir.join("prompt").exists() {
+        assert!(Instant::now() < end, "the agent did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The agent started. Do not wait for the time that a new process has to save its ID.
+    session.started_at = 0;
+    while svc.plan_change_request(plan).unwrap().unwrap().state == crate::PlanChangeRequestState::Running {
+        assert!(Instant::now() < end, "the request did not end");
+        std::thread::sleep(Duration::from_millis(20));
+        settle_session(&mut svc, &dir, &session).unwrap();
+    }
+    let ended = svc.plan_change_request(plan).unwrap().unwrap();
+    assert_eq!(ended.state, crate::PlanChangeRequestState::Failed);
+    assert!(ended.error.contains("without a proposal"), "{ended:?}");
+    let prompt = std::fs::read_to_string(dir.join("prompt")).unwrap();
+    assert!(prompt.contains("Request: Check the plan"), "{prompt}");
     let _ = std::fs::remove_dir_all(&dir);
 }

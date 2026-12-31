@@ -1,4 +1,4 @@
-//! The presets of a project and the automatic approval (P-84), with real git repositories.
+//! The presets of a project and the automatic approval, with real git repositories.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
@@ -118,6 +118,39 @@ impl Bench {
         self.tick();
         dispatch::exec_merges(&mut self.s, &self.dir, "api").unwrap();
     }
+
+    /// Sets the merge options of the project.
+    fn merge_options(&mut self, kind: merge::MergeKind, delete: bool) {
+        let mut wf = self.s.workflow("api").unwrap();
+        (wf.merge_kind, wf.delete_branch) = (kind, delete);
+        self.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    }
+
+    /// All rules are headless and use claude.
+    fn headless_claude(&mut self) {
+        let mut wf = self.s.workflow("api").unwrap();
+        for kind in RuleKind::ALL {
+            let rule = wf.rule_mut(kind);
+            rule.choice = AgentChoice::of("claude");
+            rule.mode = Some(RunMode::Headless);
+        }
+        self.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    }
+
+    /// Saves an ended conversation that the headless run can continue.
+    fn conversation(&mut self, run: &Run) -> String {
+        let folder = self.dir.join("sessions");
+        std::fs::create_dir_all(folder.join("projects/-api")).unwrap();
+        let owner = SessionOwner::Run(run.id);
+        session::prepare(&mut self.s, owner, "claude", "claude {prompt}", RunMode::Headless, &folder, false, None)
+            .unwrap();
+        let open = self.s.last_session(owner).unwrap().unwrap();
+        std::fs::write(folder.join(format!("projects/-api/{}.jsonl", open.session)), "").unwrap();
+        let mut stores = session::Stores::from_env();
+        stores.claude = folder.join("projects");
+        session::finish(&mut self.s, &stores, &open, None).unwrap();
+        open.session
+    }
 }
 
 #[test]
@@ -174,6 +207,73 @@ fn an_approval_merges_the_card() {
     assert_eq!(done.actor_name, "codex");
     let digest = b.s.digest(now() - 60, now() + 60).unwrap();
     assert_eq!(digest.finished.len(), 1);
+}
+
+#[test]
+fn a_failed_headless_reviewer_retries_in_its_conversation_and_gives_one_verdict() {
+    let mut b = Bench::new("retry-review", Autonomy::Automatic);
+    b.headless_claude();
+    let r = b.card("a");
+    b.work(&r, "f", "x\n");
+    let c = b.s.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()).unwrap();
+    assert_eq!(c.rule, RuleKind::Review);
+    let failed = b.s.claim_run(&c, &config()).unwrap().unwrap();
+    assert!(b.s.begin_run(failed.id).unwrap());
+    let session = b.conversation(&failed);
+    b.s.end_run(failed.id, "the agent ended (exit 3) and did not finish the card").unwrap();
+    let queued = b.s.run(failed.id).unwrap();
+    assert_eq!(
+        (queued.state, queued.reason.as_str(), queued.can_continue),
+        (RunState::Queued, "the agent stopped; one automatic retry", true)
+    );
+    let c = b.s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).unwrap();
+    assert_eq!((c.resume, c.blocked.as_deref()), (Some(failed.id), None));
+    let again = b.s.claim_run(&c, &config()).unwrap().unwrap();
+    assert_eq!((again.id, again.reviewer, again.rule), (failed.id, 0, RuleKind::Review));
+    assert!(b.s.begin_run(again.id).unwrap());
+    assert_eq!(b.s.last_session(SessionOwner::Run(again.id)).unwrap().unwrap().session, session);
+    b.s.review_task(&Actor::Agent("codex".into()), &r, Verdict::Approve, "text", None, &[]).unwrap();
+    b.s.end_run(again.id, "exit 0").unwrap();
+    assert_eq!(b.s.run(again.id).unwrap().state, RunState::Done);
+    assert_eq!(
+        b.s.runs(b.s.task(&r).unwrap().id).unwrap().iter().filter(|r| r.verdict == Some(Verdict::Approve)).count(),
+        1
+    );
+    b.merge();
+    assert_eq!(b.status(&r), Status::Done);
+}
+
+#[test]
+fn a_budget_blocks_the_automatic_retry_of_a_headless_run() {
+    let mut b = Bench::new("retry-budget", Autonomy::Automatic);
+    b.headless_claude();
+    let r = b.card("a");
+    let c = b.s.run_candidates("api").unwrap().into_iter().find(|c| c.blocked.is_none()).unwrap();
+    let run = b.s.claim_run(&c, &config()).unwrap().unwrap();
+    assert!(b.s.begin_run(run.id).unwrap());
+    b.conversation(&run);
+    let conn = rusqlite::Connection::open(b.dir.join("kartaro.db")).unwrap();
+    conn.execute("UPDATE agent_sessions SET cost = 5.10 WHERE run_id = ?1", [run.id]).unwrap();
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.card_cost_cents = 500;
+    b.s.set_workflow(&Actor::Human, "api", wf.clone()).unwrap();
+    b.s.end_run(run.id, "the agent ended (exit 3) and did not finish the card").unwrap();
+    assert_eq!(b.s.run(run.id).unwrap().state, RunState::Queued);
+    let blocked =
+        |b: &Bench| b.s.run_candidates("api").unwrap().into_iter().find(|c| c.reference == r).unwrap().blocked;
+    assert_eq!(blocked(&b).as_deref(), Some("card budget ($5.10/$5.00); move the card to start again"));
+    b.tick();
+    assert_eq!(b.s.run(run.id).unwrap().state, RunState::Queued);
+    assert_eq!(b.s.runs(b.s.task(&r).unwrap().id).unwrap().len(), 1);
+
+    wf.card_cost_cents = 0;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    assert_eq!(blocked(&b), None);
+    assert_eq!(b.s.run_candidates("api").unwrap()[0].resume, Some(run.id));
+    b.tick();
+    let started = b.s.run(run.id).unwrap();
+    assert_eq!((started.id, started.state), (run.id, RunState::Starting));
+    assert_eq!(b.s.runs(b.s.task(&r).unwrap().id).unwrap().len(), 1);
 }
 
 #[test]
@@ -325,7 +425,14 @@ fn a_reviewer_that_never_approves_stops_the_card() {
 fn a_check_that_always_fails_has_an_end() {
     let mut b = Bench::new("check", Autonomy::Automatic);
     // The merged code always fails: the target has a commit that the branch does not have.
-    b.s.set_check(&Actor::Human, "api", "exit 3", 20).unwrap();
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("exit 3").to_string(), timeout_s: 20 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     let r = b.card("a");
     let mut merges = 0;
     while b.s.stalled_cards().unwrap().is_empty() {
@@ -342,6 +449,156 @@ fn a_check_that_always_fails_has_an_end() {
     assert!(reason.starts_with("run limit (12/12)"), "{reason}");
     b.tick();
     assert!(!b.last_run(&r).state.active());
+}
+
+#[test]
+fn a_merge_that_passes_the_time_limit_runs_the_check_again() {
+    let mut b = Bench::new("check-again", Autonomy::Automatic);
+    // The command is slow only the first time that it runs.
+    let ran = b.dir.join("ran");
+    let check = format!("test -f '{}' || {{ touch '{}'; sleep 30; }}", ran.display(), ran.display());
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: check, timeout_s: 1 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
+    let r = b.card("a");
+    approve(&mut b, &r, "f", "x\n");
+}
+
+#[test]
+fn a_plan_merge_that_passes_the_time_limit_twice_adds_a_card() {
+    let mut b = Bench::new("plan-twice", Autonomy::Automatic);
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("sleep 30").to_string(), timeout_s: 1 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
+    plan(&mut b);
+    approve(&mut b, "api#1", "f1", "x\n");
+    commit(&b.repo, "base", "x\n");
+    b.work("api#2", "f2", "x\n");
+    b.verdict("api#2", Verdict::Approve);
+    b.merge();
+    // The plan does not merge. The new card has the report of the two runs.
+    assert!(!b.repo.join("f1").exists());
+    let fix = b.s.task("api#3").unwrap();
+    assert_eq!(fix.title, "Fix the merge into main");
+    assert!(fix.description.contains("passed the time limit two times"), "{}", fix.description);
+}
+
+/// The check command of the tests of the two runs: it makes `ran` in `dir`, then it sleeps.
+fn slow_check(dir: &Path) -> String {
+    format!("touch '{}'; sleep 30", dir.join("ran").display())
+}
+
+/// Writes a hook that stops the first checkout after the check command made `ran`: the return to the
+/// branch at the end of the first run of the check. The hook goes on when `go` exists. The hook counts
+/// its calls in `checkouts`.
+fn hook_after_the_first_run(b: &Bench) {
+    let hook = format!(
+        "#!/bin/sh\nn=$(( $(cat '{d}/checkouts' 2>/dev/null || echo 0) + 1 ))\necho $n > '{d}/checkouts'\n\
+         if [ -f '{d}/ran' ] && [ ! -f '{d}/go' ]; then\n  touch '{d}/waiting'\n  i=0\n  \
+         while [ ! -f '{d}/go' ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done\nfi\n",
+        d = b.dir.display()
+    );
+    let path = b.repo.join(".git/hooks/post-checkout");
+    std::fs::write(&path, hook).unwrap();
+    platform::make_executable(&path).unwrap();
+}
+
+/// Runs the merges of the queue of `dir` in a thread. When the hook stops at the end of the first run
+/// of the check, `act` runs. Then the hook goes on.
+fn during_the_first_run(dir: &Path, act: impl FnOnce()) {
+    let waiting = dir.join("waiting");
+    std::thread::scope(|scope| {
+        let home = dir.to_path_buf();
+        let work = scope.spawn(move || {
+            let mut s = Service::open(&home.join("kartaro.db")).unwrap();
+            dispatch::exec_merges(&mut s, &home, "api").unwrap();
+        });
+        while !waiting.exists() && !work.is_finished() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!work.is_finished(), "the hook did not stop the first run");
+        act();
+        std::fs::write(dir.join("go"), "").unwrap();
+        work.join().unwrap();
+    });
+}
+
+/// The checkouts that the hook saw when the second run of the check did not start: one for the
+/// worktree of the author, then the checkout of the first run and its return to the branch.
+const FIRST_RUN_CHECKOUTS: &str = "3";
+
+/// Makes `api#1` with the check `check`, approves it and puts it in the merge queue. The target has a
+/// new commit, so the merge runs its own check in the worktree of the card.
+fn queued_card(b: &mut Bench, check: &str) -> (String, PathBuf) {
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: (check).to_string(), timeout_s: 1 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
+    let r = b.card("a");
+    let folder = b.work(&r, "f", "x\n");
+    b.verdict(&r, Verdict::Approve);
+    commit(&b.repo, "base", "x\n");
+    b.tick();
+    (r, folder)
+}
+
+/// The human moves the card between the two runs of the check of a merge that passed the time limit.
+/// The second run does not start. The card gets no comment and no failed check.
+#[test]
+#[cfg_attr(windows, ignore = "the test uses a git hook with a shell")]
+fn a_move_between_the_two_runs_stops_the_check() {
+    let mut b = Bench::new("move-between", Autonomy::Automatic);
+    hook_after_the_first_run(&b);
+    let check = slow_check(&b.dir);
+    let (r, _) = queued_card(&mut b, &check);
+    during_the_first_run(&b.dir, || {
+        let to = TaskUpdate { status: Some(Status::Todo), ..Default::default() };
+        b.s.update_task(&Actor::Human, &r, to).unwrap();
+    });
+    let d = b.s.task_detail(&r).unwrap();
+    assert_eq!((d.task.status, d.task.check), (Status::Todo, None));
+    // The only comment is the one of the reviewer: the check adds nothing.
+    assert!(
+        d.comment_list.iter().all(|c| !c.body.contains("check timed out")),
+        "{:?}",
+        d.comment_list.iter().map(|c| &c.body).collect::<Vec<_>>()
+    );
+    assert!(d.logs.is_empty());
+    let checkouts = std::fs::read_to_string(b.dir.join("checkouts")).unwrap();
+    assert_eq!(checkouts.trim(), FIRST_RUN_CHECKOUTS);
+}
+
+/// The branch gets a new commit between the two runs of the check of a merge that passed the time
+/// limit. The second run does not start. The card stays in `review` with the reason of the new commit.
+#[test]
+#[cfg_attr(windows, ignore = "the test uses a git hook with a shell")]
+fn a_new_commit_between_the_two_runs_keeps_the_reason() {
+    let mut b = Bench::new("late-between", Autonomy::Automatic);
+    hook_after_the_first_run(&b);
+    let check = slow_check(&b.dir);
+    let (r, folder) = queued_card(&mut b, &check);
+    during_the_first_run(&b.dir, || {
+        commit(&folder, "late", "y\n");
+    });
+    assert_eq!(b.status(&r), Status::Review);
+    let q = b.s.merge_queue().unwrap().remove(0);
+    assert_eq!(q.reason, "kartaro/api-1 changed after the approval; approve the card again");
+    let checkouts = std::fs::read_to_string(b.dir.join("checkouts")).unwrap();
+    assert_eq!(checkouts.trim(), FIRST_RUN_CHECKOUTS);
 }
 
 /// A plan with one agent and the cards `api#1` and `api#2`.
@@ -365,6 +622,81 @@ fn progress(b: &Bench) -> PlanProgress {
     b.s.project_plans(project).unwrap().remove(0)
 }
 
+/// A plan `api#1` → `api#2` in Ready, with the target `target`.
+fn plan_to(b: &mut Bench, target: &str) -> (i64, [PlanItem; 2]) {
+    let id = b.s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
+    let items = ["a", "b"].map(|t| PlanItem { title: t.into(), ..Default::default() });
+    b.s.propose_plan(&Actor::Agent("claude".into()), id, None, &items).unwrap();
+    b.s.set_plan_target(&Actor::Human, id, target).unwrap();
+    (id, items)
+}
+
+#[test]
+fn a_plan_starts_at_its_target_and_merges_into_it() {
+    for same_agent in [true, false] {
+        let mut b = Bench::new(&format!("plan-target-{same_agent}"), Autonomy::Automatic);
+        // The target has a commit that the base does not have.
+        git(&b.repo, &["checkout", "-q", "-b", "dev"]);
+        commit(&b.repo, "only-dev", "x\n");
+        git(&b.repo, &["checkout", "-q", "main"]);
+        let main = git(&b.repo, &["rev-parse", "main"]);
+        let (id, items) = plan_to(&mut b, "dev");
+        b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, same_agent).unwrap();
+
+        let folder = b.work("api#1", "f1", "x\n");
+        assert!(folder.join("only-dev").exists(), "the plan does not start at its target");
+        b.verdict("api#1", Verdict::Approve);
+        b.merge();
+        approve(&mut b, "api#2", "f2", "x\n");
+        // With many agents, the final review of the plan is one more card.
+        if b.s.task("api#3").is_ok() {
+            b.verdict("api#3", Verdict::Approve);
+        }
+        for _ in 0..3 {
+            b.merge();
+        }
+        assert_eq!(git(&b.repo, &["rev-parse", "main"]), main, "the base changed");
+        let files = git(&b.repo, &["ls-tree", "--name-only", "dev"]);
+        assert!(["f1", "f2", "only-dev"].iter().all(|f| files.lines().any(|l| l == *f)), "{files}");
+        // The next merge dialog of the project does not start at the target of this plan.
+        assert_ne!(b.s.merge_prefs("api").unwrap().target, "dev");
+    }
+}
+
+#[test]
+fn the_approval_makes_a_new_target_at_the_base() {
+    let mut b = Bench::new("plan-new-target", Autonomy::Automatic);
+    let (id, items) = plan_to(&mut b, " feat/new ");
+    assert_eq!(b.s.plan(id).unwrap().target_branch, "feat/new");
+    assert!(merge::branch_commit(&b.repo, "feat/new").is_none(), "the draft makes no branch");
+    for bad in ["kartaro/api-1", "a b", "-x", "a..b"] {
+        assert!(b.s.set_plan_target(&Actor::Human, id, bad).is_err(), "{bad}");
+    }
+    let agent = Actor::Agent("claude".into());
+    assert!(matches!(b.s.set_plan_target(&agent, id, "dev"), Err(Error::Forbidden(_))));
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    assert_eq!(merge::branch_commit(&b.repo, "feat/new"), merge::branch_commit(&b.repo, "main"));
+    assert!(b.s.set_plan_target(&Actor::Human, id, "").is_err(), "the plan is approved");
+}
+
+#[test]
+fn a_target_that_git_refuses_keeps_the_draft_and_no_worktrees_remove_it() {
+    let mut b = Bench::new("plan-target-errors", Autonomy::Automatic);
+    git(&b.repo, &["branch", "feat"]);
+    // Git cannot make `feat/x` when the branch `feat` exists.
+    let (id, items) = plan_to(&mut b, "feat/x");
+    assert!(b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).is_err());
+    assert_eq!(b.s.plan(id).unwrap().state, PlanState::Ready);
+    assert!(b.s.list_tasks(None, "", None).unwrap().is_empty());
+
+    let mut wf = b.s.workflow("api").unwrap();
+    wf.concurrency = Concurrency::Sequential;
+    b.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    assert!(b.s.set_plan_target(&Actor::Human, id, "feat").is_err());
+    b.s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, true).unwrap();
+    assert_eq!(b.s.plan(id).unwrap().target_branch, "");
+}
+
 #[test]
 fn a_plan_merges_when_its_last_card_is_done() {
     let mut b = Bench::new("plan", Autonomy::Automatic);
@@ -386,7 +718,14 @@ fn a_plan_that_does_not_merge_stops_after_three_cards() {
     let mut b = Bench::new("plan-fix", Autonomy::Automatic);
     // The output is larger than the description of a card can be.
     let check = "i=0; while [ $i -lt 700 ]; do printf '──────────'; i=$((i+1)); done; exit 3";
-    b.s.set_check(&Actor::Human, "api", check, 20).unwrap();
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: (check).to_string(), timeout_s: 20 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     let id = plan(&mut b);
     approve(&mut b, "api#1", "f1", "x\n");
     commit(&b.repo, "base", "x\n");
@@ -399,7 +738,14 @@ fn a_plan_that_does_not_merge_stops_after_three_cards() {
     assert!(p.merge_stopped.ends_with("3 cards did not fix it"), "{}", p.merge_stopped);
     assert!(p.merge.is_some());
     // A card of the human starts the count again.
-    b.s.set_check(&Actor::Human, "api", "", 20).unwrap();
+    b.s.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: ("").to_string(), timeout_s: 20 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     b.s.add_plan_card(&Actor::Human, id, "Mine", "").unwrap();
     assert_eq!(progress(&b).merge_stopped, "");
     approve(&mut b, "api#6", "f6", "x\n");
@@ -561,7 +907,7 @@ fn a_card_that_goes_back_to_the_author_is_not_stalled_by_a_failed_reviewer() {
     assert!(b.s.stalled_cards().unwrap().is_empty());
 }
 
-// The whole path of the reviewers of a card, from the draft of a plan to the merge (P-142 to P-144).
+// The whole path of the reviewers of a card, from the draft of a plan to the merge.
 
 /// The reviewers "Reviewer" (0), "Security" (1) and "Docs" (2) of the project, and the members Ana and Bia.
 fn team_of_reviewers(b: &mut Bench, order: ReviewOrder) -> (i64, i64) {
@@ -777,12 +1123,12 @@ fn an_automatic_project_merges_the_cards_of_a_plan_into_the_plan_branch() {
     assert!(!b.repo.join("f1").exists() && !b.repo.join("f2").exists());
     let prefs = b.s.merge_prefs("api").unwrap();
     assert_ne!(prefs.target, plan_branch);
-    // The plan merges into the base branch with the type of the project.
-    rusqlite::Connection::open(b.dir.join("kartaro.db"))
-        .unwrap()
-        .execute("UPDATE projects SET merge_prefs = '{\"target\":\"main\",\"kind\":\"squash\"}' WHERE key = 'api'", [])
-        .unwrap();
+    // The plan merges into the base branch with the method of the project, and keeps its branch.
+    b.merge_options(merge::MergeKind::Squash, false);
     b.merge();
+    assert_eq!(git(&b.repo, &["log", "-1", "--format=%P", "main"]).split(' ').count(), 1);
+    b.tick();
+    assert!(merge::branch_commit(&b.repo, &plan_branch).is_some());
     assert_eq!(std::fs::read_to_string(b.repo.join("f1")).unwrap(), "x\n");
     assert_eq!(std::fs::read_to_string(b.repo.join("f2")).unwrap(), "x\n");
     for n in [1, 2] {
@@ -1347,4 +1693,49 @@ fn a_new_card_after_the_approval_starts_a_new_review() {
     let new = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
     assert_ne!(new.id, old.id);
     assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::InProgress);
+}
+
+/// The automatic merge of a card uses the options of the project.
+#[test]
+fn an_automatic_merge_uses_the_method_and_the_deletion_of_the_project() {
+    for (name, kind, delete, parents) in
+        [("options-on", merge::MergeKind::Merge, true, 2), ("options-off", merge::MergeKind::Squash, false, 1)]
+    {
+        let mut b = Bench::new(name, Autonomy::Automatic);
+        b.merge_options(kind, delete);
+        let card = b.card("a");
+        b.work(&card, "f", "x\n");
+        b.verdict(&card, Verdict::Approve);
+        b.merge();
+        assert_eq!(b.status(&card), Status::Done);
+        assert_eq!(git(&b.repo, &["log", "-1", "--format=%P", "main"]).split(' ').count(), parents);
+        b.tick();
+        assert_eq!(merge::branch_commit(&b.repo, "kartaro/api-1").is_none(), delete);
+    }
+}
+
+/// A merge card in an automatic project merges into its own target, not into the base branch, and always
+/// with a merge commit.
+#[test]
+fn an_automatic_merge_card_merges_into_its_target() {
+    let mut b = Bench::new("merge-card", Autonomy::Automatic);
+    b.merge_options(merge::MergeKind::Squash, true);
+    git(&b.repo, &["branch", "dev"]);
+    git(&b.repo, &["checkout", "-q", "-b", "feat"]);
+    commit(&b.repo, "f", "x\n");
+    git(&b.repo, &["checkout", "-q", "main"]);
+    // The base branch has a conflict with the source. The target has none, so the review starts.
+    commit(&b.repo, "f", "main\n");
+    let card = b.s.create_merge_card(&Actor::Human, "api", "feat", "dev", true).unwrap().reference;
+    b.tick();
+    let folder = PathBuf::from(b.last_run(&card).folder.unwrap());
+    git(&folder, &["merge", "-q", "--no-ff", "-m", "merge", "feat"]);
+    b.work(&card, "g", "y\n");
+    b.verdict(&card, Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status(&card), Status::Done);
+    assert_eq!(b.s.last_merge("api", 1).unwrap().unwrap().target, "dev");
+    assert_eq!(git(&b.repo, &["log", "-1", "--format=%P", "dev"]).split(' ').count(), 2);
+    assert_eq!(git(&b.repo, &["show", "dev:f"]), "x");
+    assert!(merge::branch_commit(&b.repo, "feat").is_none());
 }

@@ -1,4 +1,4 @@
-//! The chart "Timeline" of all the plans of a project (G-186).
+//! The chart "Timeline" of all the plans of a project.
 //! Doc: docs/gui/agents/plan-progress.md
 
 use std::rc::Rc;
@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, div};
 use gpui_component::ActiveTheme;
-use kartaro_core::timeline::{Span, newest_first, roadmap};
+use kartaro_core::timeline::{Span, roadmap};
 use kartaro_core::{PlanProgress, Status, now};
 
 use super::super::KartaroApp;
@@ -44,9 +44,7 @@ impl KartaroApp {
             rows.push(self.plan_row(p, bar, open, cx));
             if open {
                 // A deleted card has no row.
-                let mut cards: Vec<_> = p.cards.iter().flatten().collect();
-                newest_first(&mut cards, &self.plan_timelines, |t| t.id);
-                for t in cards {
+                for t in p.cards.iter().flatten() {
                     let mut row = self.card_row(t, cx);
                     row.faint |= p.plan.archived;
                     rows.push(row);

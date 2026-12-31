@@ -1,7 +1,10 @@
 //! The reads of the board: the lists, the inbox and the activity.
-//! Doc: docs/business-rules/tasks/details.md
+//! Doc: docs/business-rules.md
 
+use super::service_session::{SPENT_COLUMNS, spent_row};
 use super::*;
+use crate::schedule::local_date;
+use jiff::tz::TimeZone;
 
 impl Service {
     /// The tags in use in the project `project_id`, or in all visible projects when `None`.
@@ -32,7 +35,7 @@ impl Service {
     }
 
     /// The agent names of the board: owners and authors with kind `agent`, without repetition
-    /// and without the human (G-46).
+    /// and without the human.
     pub fn agents(&self) -> Result<Vec<String>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT name FROM (
@@ -63,7 +66,7 @@ impl Service {
     }
 
     /// The tasks whose `waiting` or count of subtasks can change when the task `id` changes:
-    /// the tasks that wait on it, its parent, and the cards of the plans that wait for its plan (P-85).
+    /// the tasks that wait on it, its parent, and the cards of the plans that wait for its plan.
     pub fn linked_tasks(&self, id: i64) -> Result<Vec<i64>, Error> {
         let sql = "SELECT task_id FROM task_deps WHERE waits_on_id = ?1
                    UNION SELECT parent_id FROM tasks WHERE id = ?1 AND parent_id IS NOT NULL
@@ -72,21 +75,42 @@ impl Service {
         column(&self.conn, sql, id)
     }
 
-    /// Returns the results of the finished cards in `waits_on` (P-c144).
+    /// Returns the results of the finished cards in `waits_on`.
+    /// The author of a card is the actor of its first code round. A card without a round has the owner.
     pub fn dependency_results(&self, task_id: i64) -> Result<Vec<DependencyResult>, Error> {
         const COMMENT_BYTES: usize = 1024;
         const COMMIT_LIMIT: i64 = 10;
         let mut dependencies = self.conn.prepare_cached(
-            "SELECT p.key || '#' || t.number, t.title,
-                    (SELECT c.body FROM comments c WHERE c.task_id = t.id
-                     AND c.author_kind = 'agent' AND c.author = t.owner AND c.kind = 'note'
-                     AND c.path IS NULL AND c.body NOT LIKE 'Review: approve' || char(10, 10) || '%'
-                     AND c.body NOT LIKE 'Review: changes' || char(10, 10) || '%'
-                     ORDER BY c.id DESC LIMIT 1),
+            "SELECT t.id, p.key || '#' || t.number, t.title,
+                    coalesce((SELECT r.author_kind FROM code_rounds r WHERE r.task_id = t.id ORDER BY r.round LIMIT 1),
+                             'agent'),
+                    coalesce((SELECT r.author FROM code_rounds r WHERE r.task_id = t.id ORDER BY r.round LIMIT 1), t.owner),
+                    (SELECT r.created_at FROM code_rounds r WHERE r.task_id = t.id ORDER BY r.round LIMIT 1),
                     (SELECT r.id FROM code_rounds r WHERE r.task_id = t.id ORDER BY r.round DESC LIMIT 1)
              FROM task_deps d JOIN tasks t ON t.id = d.waits_on_id JOIN projects p ON p.id = t.project_id
              WHERE d.task_id = ?1 AND t.status IN ('done', 'archived') ORDER BY p.key, t.number",
         )?;
+        // The last comment of the author at or before `?4`. Review comments, line notes and questions do not count.
+        let mut last_comment = self.conn.prepare_cached(
+            "SELECT c.id, c.body FROM comments c
+             WHERE c.task_id = ?1 AND c.author_kind = ?2 AND c.author = ?3 AND c.kind = 'note' AND c.path IS NULL
+             AND c.body NOT LIKE 'Review: approve' || char(10, 10) || '%'
+             AND c.body NOT LIKE 'Review: changes' || char(10, 10) || '%'
+             AND c.created_at <= ?4 ORDER BY c.id DESC LIMIT 1",
+        )?;
+        // The last comment of the author of the card `id` at or before `time`, with its ID.
+        let mut comment =
+            |id: i64, kind: &str, author: Option<&str>, time: i64| -> Result<Option<(i64, DependencyComment)>, Error> {
+                let row: Option<(i64, String)> = last_comment
+                    .query_row(params![id, kind, author, time], |r| Ok((r.get(0)?, r.get(1)?)))
+                    .optional()?;
+                Ok(row.map(|(id, body)| {
+                    let cut = body.len() > COMMENT_BYTES;
+                    let mut body = body;
+                    body.truncate(body.floor_char_boundary(COMMENT_BYTES));
+                    (id, DependencyComment { body, cut })
+                }))
+            };
         let mut round_commits = self.conn.prepare_cached(
             "SELECT substr(sha, 1, 7), subject, count(*) OVER () FROM code_commits
              WHERE round_id = ?1 ORDER BY ord LIMIT ?2",
@@ -94,12 +118,23 @@ impl Service {
         let mut rows = dependencies.query([task_id])?;
         let mut results = Vec::new();
         while let Some(row) = rows.next()? {
-            let mut comment: Option<String> = row.get(2)?;
-            let comment_cut = comment.as_ref().is_some_and(|body| body.len() > COMMENT_BYTES);
-            if let Some(body) = &mut comment {
-                body.truncate(body.floor_char_boundary(COMMENT_BYTES));
-            }
-            let round: Option<i64> = row.get(3)?;
+            let id: i64 = row.get(0)?;
+            let kind: String = row.get(3)?;
+            let author: Option<String> = row.get(4)?;
+            let first_round: Option<i64> = row.get(5)?;
+            let round: Option<i64> = row.get(6)?;
+            let author = author.as_deref();
+            // The summary of the work is the last comment before the first code round.
+            // A card without code gives its last comment as the work summary.
+            let work_summary = comment(id, &kind, author, first_round.unwrap_or(i64::MAX))?;
+            let last = comment(id, &kind, author, i64::MAX)?;
+            // The last comment is in the result when it is another comment.
+            // Without a work summary, the last comment is the only comment in the result.
+            let last_comment = match (&work_summary, last) {
+                (None, Some((_, c))) => Some(c),
+                (Some((summary, _)), Some((id, c))) if summary != &id => Some(c),
+                _ => None,
+            };
             let mut commits = Vec::new();
             let mut commits_more = 0;
             if let Some(round) = round {
@@ -110,10 +145,10 @@ impl Service {
                 }
             }
             results.push(DependencyResult {
-                reference: row.get(0)?,
-                title: row.get(1)?,
-                comment,
-                comment_cut,
+                reference: row.get(1)?,
+                title: row.get(2)?,
+                work_summary: work_summary.map(|(_, c)| c),
+                last_comment,
                 commits,
                 commits_more,
             });
@@ -163,7 +198,7 @@ impl Service {
         })
     }
 
-    /// The open questions of the agents, newest question first (G-64). `project_id = None` means all projects.
+    /// The open questions of the agents, newest question first. `project_id = None` means all projects.
     /// A task is in the list only when it waits for a decision and its question has no answer.
     /// `query` is the search syntax, for example a word of the title.
     pub fn inbox(&self, project_id: Option<i64>, query: &str) -> Result<Vec<InboxItem>, Error> {
@@ -197,7 +232,7 @@ impl Service {
     }
 
     /// What waits for the human in each project that is not archived, by the ID of the project
-    /// (G-64, G-159). A project where nothing waits is not in the map. It loads no task or comment.
+    /// A project where nothing waits is not in the map. It loads no task or comment.
     pub fn attention(&self) -> Result<HashMap<i64, Attention>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.project_id, count(*) FILTER (WHERE t.status = 'awaiting_human'),
@@ -222,7 +257,112 @@ impl Service {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// Marks the task as seen by the human. The unread dot goes out (G-43).
+    /// The state of each project that is not archived, by the ID of the project. `days` has the work from
+    /// `since`, by the day in `tz`.
+    // "All projects" opens the overview page with one card for each project.
+    pub fn overview(&self, since: i64, tz: &TimeZone) -> Result<HashMap<i64, ProjectOverview>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT p.id, count(*) FILTER (WHERE t.status = 'todo'), count(*) FILTER (WHERE t.status = 'doing'),
+                    max(max(t.created_at,
+                      COALESCE((SELECT MAX(created_at) FROM task_changes WHERE task_id = t.id), 0),
+                      COALESCE((SELECT MAX(created_at) FROM comments WHERE task_id = t.id), 0),
+                      COALESCE((SELECT MAX(created_at) FROM work_log WHERE task_id = t.id), 0)))
+             FROM projects p LEFT JOIN tasks t ON t.project_id = p.id WHERE p.archived = 0 GROUP BY p.id",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let (todo, doing): (i64, i64) = (r.get(1)?, r.get(2)?);
+            let (todo, doing) = (todo as usize, doing as usize);
+            Ok((r.get(0)?, ProjectOverview { todo, doing, last_activity: r.get(3)?, ..Default::default() }))
+        })?;
+        let mut all: HashMap<i64, ProjectOverview> = rows.collect::<Result<_, _>>()?;
+
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT l.project_id, l.id, l.goal, sum(t.status IN ('done', 'archived')), count(*)
+             FROM plans l JOIN tasks t ON t.plan_id = l.id AND t.plan_review = 0
+             WHERE l.state = 'approved' AND l.archived_at IS NULL GROUP BY l.id
+             HAVING sum(t.status NOT IN ('done', 'archived')) > 0 ORDER BY l.id DESC",
+        )?;
+        let plans = stmt.query_map([], |r| {
+            let (done, total): (i64, i64) = (r.get(3)?, r.get(4)?);
+            let plan = PlanCount { id: r.get(1)?, goal: r.get(2)?, done: done as usize, total: total as usize };
+            Ok((r.get::<_, i64>(0)?, plan))
+        })?;
+        for row in plans {
+            let (project, plan) = row?;
+            if let Some(p) = all.get_mut(&project) {
+                p.plans.push(plan);
+            }
+        }
+
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT t.project_id, max(c.created_at) FROM task_changes c JOIN tasks t ON t.id = c.task_id
+             WHERE c.field = 'status' AND c.new_value = 'done' AND c.created_at >= ?1
+               AND t.status IN ('done', 'archived') GROUP BY t.id",
+        )?;
+        for row in stmt.query_map([since], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))? {
+            let (project, at) = row?;
+            if let Some(p) = all.get_mut(&project) {
+                p.days.entry(local_date(at, tz)).or_default().done += 1;
+            }
+        }
+
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT {SPENT_COLUMNS}, s.project_id, s.created_at FROM agent_sessions s \
+             WHERE s.project_id IS NOT NULL AND s.created_at >= ?1 GROUP BY s.id"
+        ))?;
+        for row in stmt.query_map([since], |r| Ok((r.get::<_, i64>(9)?, r.get(10)?, spent_row(r)?)))? {
+            let (project, at, spent) = row?;
+            if let Some(p) = all.get_mut(&project) {
+                p.days.entry(local_date(at, tz)).or_default().spent.add(&spent);
+            }
+        }
+        Ok(all)
+    }
+
+    /// The finished cards, the approved plans and the failures of all visible projects from `since`, newest
+    /// first. The cards of a plan start at its approval, thus the first one gives the time.
+    // The overview page reads this activity feed.
+    pub fn overview_events(&self, since: i64, limit: usize) -> Result<Vec<OverviewEvent>, Error> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT e.at, e.kind, p.key, e.number, e.plan, e.title, e.detail FROM (
+               SELECT max(c.created_at) AS at, 'done' AS kind, t.project_id AS project, t.number AS number,
+                      NULL AS plan, t.title AS title, '' AS detail
+               FROM task_changes c JOIN tasks t ON t.id = c.task_id
+               WHERE c.field = 'status' AND c.new_value = 'done' AND c.created_at >= ?1
+                 AND t.status IN ('done', 'archived') GROUP BY t.id
+               UNION ALL
+               SELECT min(t.created_at), 'plan', l.project_id, NULL, l.id, l.goal, ''
+               FROM plans l JOIN tasks t ON t.plan_id = l.id AND t.plan_review = 0
+               WHERE l.state = 'approved' GROUP BY l.id HAVING min(t.created_at) >= ?1
+               UNION ALL
+               SELECT r.ended_at, 'failed', t.project_id, t.number, NULL, t.title, r.reason
+               FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.state = 'failed' AND r.ended_at >= ?1
+               UNION ALL
+               SELECT r.ended_at, 'failed', s.project_id, t.number, NULL, s.name, r.reason
+               FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id LEFT JOIN tasks t ON t.id = r.task_id
+               WHERE r.state = 'failed' AND r.ended_at >= ?1
+             ) e JOIN projects p ON p.id = e.project WHERE p.archived = 0 ORDER BY e.at DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![since, limit as i64], |r| {
+            let project: String = r.get(2)?;
+            Ok(OverviewEvent {
+                at: r.get(0)?,
+                kind: match r.get::<_, String>(1)?.as_str() {
+                    "done" => OverviewEventKind::Finished,
+                    "plan" => OverviewEventKind::PlanApproved,
+                    _ => OverviewEventKind::Failed,
+                },
+                reference: r.get::<_, Option<i64>>(3)?.map(|n| format!("{project}#{n}")),
+                project,
+                plan: r.get(4)?,
+                title: r.get(5)?,
+                detail: r.get::<_, Option<String>>(6)?.unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Marks the task as seen by the human. The unread dot goes out.
     pub fn mark_seen(&mut self, reference: &str) -> Result<(), Error> {
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
@@ -232,7 +372,7 @@ impl Service {
         Ok(())
     }
 
-    /// The IDs of the tasks with unseen agent changes, comments, or work log lines (G-43).
+    /// The IDs of the tasks with unseen agent changes, comments, or work log lines.
     pub fn unread(&self, project_id: i64) -> Result<HashSet<i64>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT t.id FROM tasks t
@@ -252,7 +392,7 @@ impl Service {
         Ok(rows.collect::<Result<HashSet<_>, _>>()?)
     }
 
-    /// The recent activity of the agents: changes and comments, newest first (G-44).
+    /// The recent activity of the agents: changes and comments, newest first.
     /// `project_id = None` means all projects.
     pub fn activity(&self, project_id: Option<i64>, limit: usize) -> Result<Vec<ActivityItem>, Error> {
         let mut stmt = self.conn.prepare_cached(
@@ -295,7 +435,7 @@ impl Service {
     /// Lists tasks that match `query`. `project_id = None` means all projects.
     /// The order is board order (status, then position), or the `sort:` order of the query.
     /// `limit` is the maximum number of tasks.
-    // decisions (A-07)
+    // With no limit, the rows sort in Rust; with a limit, SQLite sorts and cuts (A-07).
     pub fn list_tasks(&self, project_id: Option<i64>, query: &str, limit: Option<usize>) -> Result<Vec<Task>, Error> {
         if limit == Some(0) {
             return Err(Error::Invalid("limit must be 1 or more".into()));
@@ -357,7 +497,7 @@ impl Service {
     }
 
     /// The state of each open task in a project that is not archived, for the sounds of the
-    /// GUI (G-42). It reads no title, description or tag, so it costs less than `list_tasks`.
+    /// GUI. It reads no title, description or tag, so it costs less than `list_tasks`.
     pub fn open_task_states(&self) -> Result<Vec<TaskState>, Error> {
         let filter = self.task_filter(None, "is:open")?;
         let mut stmt = self.conn.prepare_cached(&format!(

@@ -1,5 +1,5 @@
-//! The tab "Schedules" of a project, the dialog of a schedule, and its rows in "Agents" (P-47, G-118).
-//! `form` is the dialog. `calendar` shows the starts by month and by week (G-119).
+//! The tab "Schedules" of a project, the dialog of a schedule, and its rows in "Agents".
+//! `form` is the dialog. `calendar` shows the starts by month and by week.
 //! Doc: docs/gui/agents/views.md
 
 mod calendar;
@@ -89,6 +89,7 @@ impl KartaroApp {
         self.plans_view = None;
         self.leave_costs();
         self.leave_chats();
+        self.leave_team();
         self.schedules.open = Some(project);
         // The board and its selection are not on the screen.
         self.selection.clear();
@@ -253,7 +254,7 @@ impl KartaroApp {
     }
 
     /// The name of the member that the schedule `id` uses, and the name of its CLI.
-    fn schedule_member(&self, id: i64) -> Option<(String, String)> {
+    fn schedule_member(&self, id: i64) -> Option<crate::app::members::MemberLabel> {
         let (schedule, _) = self.schedules.list.iter().find(|(s, _)| s.id == id)?;
         let choice = schedule.draft.action.choice();
         self.member_label(&choice.agent, choice.member)
@@ -274,14 +275,16 @@ impl KartaroApp {
         let open = self.schedules.history == Some(id);
         let action = match &s.draft.action {
             ScheduleAction::Card(card) => match self.schedule_member(id) {
-                Some((name, cli)) => format!("Card: {} · {name} · {cli}", card.title),
+                Some(m) => format!("Card: {} · {} · {}", card.title, m.name, m.cli),
                 None => format!("Card: {}", card.title),
             },
             ScheduleAction::Agent { choice, .. } if choice.member.is_some() => {
                 format!("Agent: {}", self.agent_name(&choice.agent, choice.member))
             }
             ScheduleAction::Agent { choice, .. } if choice.agent.is_empty() => "Agent: the default agent".into(),
-            ScheduleAction::Agent { choice, .. } => format!("Agent: {}", choice.text()),
+            ScheduleAction::Agent { choice, .. } => {
+                format!("Agent: {}", choice.text().replacen(&choice.agent, &self.agent_label(&choice.agent), 1))
+            }
         };
         let next = match s.next_at {
             Some(at) if !matches!(s.draft.timing, Timing::Once(_)) => format!(" · next {}", local_text(at, &tz)),

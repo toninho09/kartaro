@@ -1,4 +1,4 @@
-//! The page Budget of the project settings (P-55, P-57, G-124).
+//! The page Budget of the project settings.
 //! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
@@ -12,7 +12,7 @@ use super::{SettingsPage, hint, page, rows, settings_group};
 use crate::app::KartaroApp;
 use crate::theme::px;
 
-/// A limit that the user types (P-55, P-57). An empty field is no limit.
+/// A limit that the user types. An empty field is no limit.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum Limit {
     CardCost,
@@ -111,6 +111,11 @@ impl KartaroApp {
         page([
             settings_group(Icon::new(Lucide::Wallet), "Budget", rows(budget, cx), cx),
             settings_group(Icon::new(Lucide::Clock), "Time", rows(time, cx), cx),
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child("Kartaro saves a field when you leave it.")
+                .into_any_element(),
         ])
     }
 
@@ -139,7 +144,14 @@ impl KartaroApp {
         let text = self.workflow_form.limits[limit as usize].read(cx).value().to_string();
         let saved = *limit.field(&mut self.workflow_form.saved.clone());
         let done = match limit.parse(&text) {
-            Ok(value) => value == saved || self.change_workflow(|wf| *limit.field(wf) = value, cx),
+            Ok(value) => {
+                let changed = value != saved;
+                let done = !changed || self.change_workflow(|wf| *limit.field(wf) = value, cx);
+                if done && changed {
+                    self.notice("Saved", cx);
+                }
+                done
+            }
             Err(hint) => {
                 self.error(hint, cx);
                 false

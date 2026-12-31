@@ -1,5 +1,5 @@
-//! The check that Kartaro runs after an author of the workflow moved its card to `review` (P-d20261229-2).
-//! Doc: docs/business-rules/code/review.md
+//! The check that Kartaro runs after an author of the workflow moved its card to `review`.
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::check::CheckOutcome;
@@ -24,6 +24,12 @@ pub(crate) struct PendingCheck {
     /// The last commit of the code round. `None`: the round has no commit.
     pub commit: Option<String>,
     pub card: CardBranch,
+    /// The check commands that this check must run.
+    pub checks: CheckList,
+    /// The mode of the check list.
+    pub check_mode: CheckMode,
+    /// The option for a failed check command.
+    pub check_on_failure: CheckOnFailure,
 }
 
 /// `true` when Kartaro runs the check of the card after the move to `review`: an author of the workflow
@@ -56,13 +62,24 @@ pub(super) fn set_pending(tx: &Transaction, task_id: i64, pending: bool) -> Resu
     Ok(())
 }
 
-/// After a change of the check command: no command ends the checks that wait. A command starts again the
-/// checks that Kartaro could not run.
+/// `true` when both lists have the same commands in the same order. The time limits do not count.
+pub(super) fn same_commands(a: &[CheckItem], b: &[CheckItem]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.command == b.command)
+}
+
+/// After a change of the check commands: no command ends the checks that wait. A command starts again the
+/// checks that Kartaro could not run. The passed checks of the unfinished cards stop being valid.
 pub(super) fn restart_checks(tx: &Transaction, project_id: i64, removed: bool) -> Result<(), Error> {
     tx.execute(
         "UPDATE code_rounds SET check_state = ?2, check_note = '' WHERE check_state IN (?3, ?4) \
          AND task_id IN (SELECT id FROM tasks WHERE project_id = ?1)",
         params![project_id, if removed { "" } else { RoundCheck::PENDING }, RoundCheck::PENDING, RoundCheck::ERROR],
+    )?;
+    tx.execute(
+        "UPDATE code_rounds SET check_secs = NULL WHERE check_secs IS NOT NULL \
+         AND round = (SELECT MAX(x.round) FROM code_rounds x WHERE x.task_id = code_rounds.task_id) \
+         AND task_id IN (SELECT id FROM tasks WHERE project_id = ?1 AND status NOT IN ('done', 'archived'))",
+        [project_id],
     )?;
     Ok(())
 }
@@ -73,7 +90,7 @@ pub(super) fn obstacle(conn: &Connection, task: &Task) -> Result<Option<(String,
         (Status::Review, Some(RoundCheck::Pending)) => Some(("waits for the check".into(), false)),
         (Status::Review, Some(check @ RoundCheck::Error(_))) => Some((check.text(), true)),
         (Status::Todo, Some(RoundCheck::Failed(_))) if failures(conn, task.id)? >= MAX_FAILURES => {
-            Some((format!("check failed {MAX_FAILURES} times; move the card to start again"), true))
+            Some((format!("check failed {MAX_FAILURES} times; select Run check again on the card"), true))
         }
         _ => None,
     })
@@ -105,9 +122,12 @@ pub(super) fn stopped_checks(conn: &Connection, project_id: i64) -> Result<Vec<(
     Ok(found)
 }
 
-/// The report of a failed check for the work log. It keeps the end of a long output: the errors are
-/// usually there.
+/// The report of a check or setup for the work log. The setup text does not change.
+/// A check text keeps the end of a long output: the errors are usually there.
 pub(super) fn failure_log(outcome: &CheckOutcome) -> String {
+    if outcome.name != "setup" {
+        return crate::check::log_text(outcome, MAX_TEXT_BYTES);
+    }
     let text = outcome.report();
     if text.len() <= MAX_TEXT_BYTES {
         return text;
@@ -120,10 +140,35 @@ pub(super) fn failure_log(outcome: &CheckOutcome) -> String {
 }
 
 impl Service {
+    /// The human starts the check again with no agent: on a card in `review` whose check
+    /// could not run, and on a card in `todo` after a failed check.
+    pub fn rerun_check(&mut self, actor: &Actor, reference: &str) -> Result<Task, Error> {
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("agents cannot start the check again".into()));
+        }
+        let tx = self.write()?;
+        let task = find_task(&tx, reference)?;
+        match (task.status, &task.check) {
+            (Status::Review, Some(RoundCheck::Error(_))) => {
+                record(&tx, "task.updated", task.project_id, Some(task.id))?;
+            }
+            (Status::Todo, Some(RoundCheck::Failed(_))) => {
+                let up = TaskUpdate { status: Some(Status::Review), ..Default::default() };
+                update_task_tx(&tx, actor, &task.reference, up)?;
+            }
+            _ => return Err(Error::Invalid(format!("{} has no check to start again", task.reference))),
+        }
+        set_pending(&tx, task.id, true)?;
+        let task = load_task(&tx, task.id)?;
+        tx.commit()?;
+        Ok(task)
+    }
+
     /// The cards of the project that wait for a check, oldest first. A card in the merge queue is not in the
     /// list: the merge runs its own check. A card with an author process that still works waits.
     pub(crate) fn pending_checks(&self, key: &str) -> Result<Vec<PendingCheck>, Error> {
         let project = find_project(&self.conn, key)?;
+        let checks = project.checks.clone();
         let queued: HashSet<i64> =
             service_queue::load_queue(&self.conn, "t.project_id = ?1 AND q.reason = ''", project.id)?
                 .into_iter()
@@ -155,7 +200,17 @@ impl Service {
                 card.folder = None;
             }
             let reference = format!("{}#{number}", project.key);
-            found.push(PendingCheck { task_id, reference, project: project.key.clone(), round_id, commit, card });
+            found.push(PendingCheck {
+                task_id,
+                reference,
+                project: project.key.clone(),
+                round_id,
+                commit,
+                card,
+                checks: checks.clone(),
+                check_mode: project.check_mode,
+                check_on_failure: project.check_on_failure,
+            });
         }
         Ok(found)
     }
@@ -198,11 +253,14 @@ impl Service {
             Ok(outcome) if outcome.passed => {
                 set("", "", Some(outcome.secs))?;
                 record_change(&tx, check.task_id, "check", "", &outcome.summary(), actor, now())?;
+                insert_log(&tx, check.task_id, (actor.kind(), actor.name()), &failure_log(&outcome), now())?;
                 "check.passed"
             }
             // No exit code and no time limit: the command did not start, or a signal stopped it.
             Ok(outcome) if outcome.exit.is_none() && !outcome.timed_out => {
-                error(&outcome.report())?;
+                let summary = outcome.summary();
+                set(RoundCheck::ERROR, service_forge::start(&summary, MAX_NOTE_BYTES), None)?;
+                insert_log(&tx, check.task_id, (actor.kind(), actor.name()), &failure_log(&outcome), now())?;
                 "check.error"
             }
             Ok(outcome) => {
@@ -233,5 +291,12 @@ fn is_current(conn: &Connection, check: &PendingCheck) -> Result<bool, Error> {
         params![check.round_id, RoundCheck::PENDING],
         |r| r.get(0),
     )?;
-    Ok(waits && service_queue::load_queue(conn, "t.id = ?1 AND q.reason = ''", check.task_id)?.is_empty())
+    if !waits {
+        return Ok(false);
+    }
+    let project_id: i64 =
+        conn.query_row("SELECT project_id FROM tasks WHERE id = ?1", [check.task_id], |r| r.get(0))?;
+    let current = service_project::project_checks(conn, project_id)?;
+    Ok(same_commands(&current, &check.checks)
+        && service_queue::load_queue(conn, "t.id = ?1 AND q.reason = ''", check.task_id)?.is_empty())
 }

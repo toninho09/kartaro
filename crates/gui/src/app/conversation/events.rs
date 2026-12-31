@@ -1,4 +1,4 @@
-//! The content of an ACP conversation (P-80): the lines of its event file become the items of the view.
+//! The content of an ACP conversation: the lines of its event file become the items of the view.
 //! Doc: docs/gui/agents/conversations.md
 
 use std::collections::{HashMap, HashSet};
@@ -18,7 +18,7 @@ const MAX_TEXT: usize = 20_000;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Item {
     User(String),
-    /// The text of the project that the agent got before the first message (P-89).
+    /// The text of the project that the agent got before the first message.
     Context(String),
     Agent(String),
     Thought(String),
@@ -27,7 +27,7 @@ pub(super) enum Item {
     Plan(Vec<(String, String)>),
     /// The end of a turn that is not normal, or an error.
     Note(String),
-    /// A question of the agent with its answers (P-83).
+    /// A question of the agent with its answers.
     Question {
         state: String,
         questions: Vec<Question>,
@@ -160,7 +160,7 @@ impl Log {
         self.run(ix, |item| matches!(item, Item::Tool(_) | Item::Thought(_)))
     }
 
-    /// The items that show as one line with `ix` (G-161). `None`: the item shows itself.
+    /// The items that show as one line with `ix`. `None`: the item shows itself.
     pub fn group(&self, ix: usize, detail: TalkDetail) -> Option<Range<usize>> {
         let range = self.run(ix, |item| match item {
             Item::Thought(_) => detail != TalkDetail::Full,
@@ -317,7 +317,48 @@ pub(super) fn summary(items: &[Item]) -> String {
     parts.collect::<Vec<_>>().join(" · ")
 }
 
+/// One step of the agent in a short list. `done`: `None` for a text.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Step {
+    pub done: Option<bool>,
+    pub failed: bool,
+    pub text: String,
+}
+
+/// The steps after the last message to the agent, oldest first.
+pub(super) fn steps(items: &[Item]) -> Vec<Step> {
+    let from = items.iter().rposition(|i| matches!(i, Item::User(_))).map_or(0, |n| n + 1);
+    let last = items.len().saturating_sub(1);
+    let step = |(ix, item): (usize, &Item)| {
+        let text = |text: &str| Some(Step { done: None, failed: false, text: text.into() });
+        match item {
+            // The tool of Pi that has the other tools in it.
+            Item::Tool(t) if t.title == "codemode" => None,
+            Item::Tool(t) => Some(Step { done: Some(!t.open()), failed: t.status == "failed", text: t.label() }),
+            Item::Agent(message) => message.lines().rev().find(|l| !l.trim().is_empty()).and_then(|l| text(l.trim())),
+            Item::Thought(_) if ix == last => text("Thinking…"),
+            Item::Note(note) => text(note),
+            _ => None,
+        }
+    };
+    items.iter().enumerate().skip(from).filter_map(step).collect()
+}
+
 impl Tool {
+    /// The title on one line. The tools of the review of a plan have a clear name.
+    fn label(&self) -> String {
+        let has = |name: &str| self.title.ends_with(name);
+        match () {
+            _ if has("get_plan") => "Read the plan".into(),
+            _ if has("get_memory") => "Read the memory of the project".into(),
+            _ if has("review_plan") => "Send the verdict".into(),
+            _ if has("revise_draft") => "Send the new draft".into(),
+            _ if has("ask_in_chat") || has("wait_for_chat_answer") || has("ask_human") => "Ask you a question".into(),
+            _ if self.title.is_empty() => "Tool".into(),
+            _ => self.title.split_whitespace().collect::<Vec<_>>().join(" "),
+        }
+    }
+
     /// `true` when the call shows the changes of a file.
     pub fn has_diff(&self) -> bool {
         self.parts.iter().any(|p| matches!(p, Part::Diff { .. }))
@@ -531,6 +572,27 @@ mod tests {
         assert_eq!(summary(&log_of.items), "Read 1 file · Changed 1 file");
         // The line is never empty.
         assert_eq!(summary(&log(&[call("a", "execute", ""), failed("a")]).items), "Used 1 tool");
+    }
+
+    #[test]
+    fn the_steps_start_after_the_last_message_to_the_agent() {
+        let tool = |title: &str, status: &str| {
+            Item::Tool(Tool { title: title.into(), status: status.into(), ..Default::default() })
+        };
+        let items = [
+            Item::User("Round 1".into()),
+            tool("old", "completed"),
+            Item::User("Round 2".into()),
+            tool("codemode", "pending"),
+            tool("mcp__kartaro__get_plan", "completed"),
+            Item::Thought("Hm".into()),
+            Item::Agent("One\n\nTwo\n".into()),
+            tool("cat  a.rs\nb.rs", "in_progress"),
+        ];
+        let found = steps(&items);
+        let found: Vec<_> = found.iter().map(|s| (s.done, s.text.as_str())).collect();
+        assert_eq!(found, [(Some(true), "Read the plan"), (None, "Two"), (Some(false), "cat a.rs b.rs")]);
+        assert_eq!(steps(&items[..6]).last().unwrap().text, "Thinking…");
     }
 
     #[test]

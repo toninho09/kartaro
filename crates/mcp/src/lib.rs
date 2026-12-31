@@ -1,7 +1,7 @@
 //! kartaro-mcp: the MCP server for agents.
 //!
 //! The server talks stdio. It opens the same SQLite file as the GUI.
-//! Each reply has a compact text and the same data as structured content (M-29).
+//! Each reply has a compact text and the same data as structured content.
 //! Doc: docs/mcp/tools.md
 //! Doc: docs/mcp/flows.md
 
@@ -17,12 +17,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use kartaro_core::ToolProfile;
 use kartaro_core::acp::TalkTools;
 use kartaro_core::{
-    Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_OPTIONS, MAX_PLAN_ITEMS,
-    MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, ReviewPoint,
-    RoundCheck, Service, Severity, Status, Step, TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions,
-    parse_priority, plan::MAX_SUMMARY_BYTES, repo,
+    Actor, CardRead, CardView, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_OPTIONS,
+    MAX_PLAN_ITEMS, MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanDep, PlanOp, Project, Question,
+    QuestionOption, ReviewPoint, RoundCheck, Service, Severity, Status, Step, TalkQuestion, TaskUpdate, Verdict,
+    WaitEnd, check, check_questions, parse_priority, repo,
 };
 use kartaro_core::{gui_client, journal};
 use output::{
@@ -47,12 +48,12 @@ mod args;
 mod share;
 
 pub use args::{
-    AskArgs, AskChatArgs, CodeArg, CreateArgs, CreateStatusArg, DetailArgs, GetPlanArgs, IdArg, ListArgs, LogArgs,
-    MemoryArgs, MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanTaskArg, PointArg, QuestionArg,
-    RememberArgs, ReviewArgs, SeverityArg, StartPlanArgs, StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs,
-    WaitChatArgs, WaitTasksArgs,
+    AskArgs, AskChatArgs, CardPointArg, CodeArg, CreateArgs, CreateStatusArg, DetailArgs, GetPlanArgs, IdArg, ListArgs,
+    LogArgs, MemoryArgs, MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanOpArg, PlanTaskArg, PointArg,
+    QuestionArg, RememberArgs, ReviewArgs, ReviewPlanArgs, ReviseDraftArgs, SeverityArg, StartPlanArgs, StepArg,
+    UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
 };
-use args::{FileArg, ProposePlanChangeArgs, plan_item};
+use args::{FileArg, ProposePlanChangeArgs};
 use share::Copies;
 
 /// Maximum wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
@@ -77,16 +78,17 @@ pub struct KartaroMcp {
     db_path: PathBuf,
     cwd: PathBuf,
     svc: Arc<Mutex<Service>>,
-    /// The projects whose memory this connection got already (P-43).
+    /// The projects whose memory this connection got already.
     remembered: Arc<Mutex<HashSet<i64>>>,
+    profile: ToolProfile,
     chat: Option<Talk>,
-    /// The member of the team of the agent, and the tools with `my_memory` (M-44).
+    /// The member of the team of the agent, and the tools with `my_memory`.
     member: Option<(i64, Arc<ToolRouter<KartaroMcp>>)>,
     /// The agent is in a sandbox, and this server is not: it opens no path that the agent sends.
     remote: bool,
     /// The only project of an agent in a sandbox (M-42).
     scope: Option<String>,
-    /// The folder of the copies of the attachments, and its path in the sandbox (M-43).
+    /// The folder of the copies of the attachments, and its path in the sandbox.
     copies: Option<Copies>,
 }
 
@@ -98,7 +100,7 @@ struct Talk {
     router: Arc<ToolRouter<KartaroMcp>>,
 }
 
-/// The conversation of the agent (P-83), with its ID. `TalkTools` selects the tools that the server gets.
+/// The conversation of the agent, with its ID. `TalkTools` selects the tools that the server gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Chat {
     /// The server has only the tools of the conversation. The agent has the board tools from its own settings.
@@ -116,17 +118,24 @@ fn err(e: Error) -> String {
 
 /// The name of the client agent, from `clientInfo.name`. An empty name is `agent`.
 /// A name that is not valid gives an error (`Actor::agent`).
-// decisions (M-06)
 fn agent_name(peer: &Peer<RoleServer>) -> Result<String, String> {
     let name = peer.peer_info().map(|info| info.client_info.name.clone()).unwrap_or_default();
     let name = if name.trim().is_empty() { "agent".into() } else { name };
     Actor::agent(&name).map(|actor| actor.name().to_string()).map_err(err)
 }
 
+/// A question is about one card or about one plan.
+fn one_target(id: Option<&str>, plan: Option<i64>, run: Option<i64>) -> Result<(), String> {
+    match plan {
+        Some(_) if id.is_some() => Err("error: give id or plan, not both".into()),
+        Some(_) if run.is_some() => Err("error: run is for the review of a card, not for a plan".into()),
+        _ => Ok(()),
+    }
+}
+
 /// Replaces the `is:mine` and `owner:me` tokens with `owner:"<agent>"`.
 /// The replacement works on tokens, not on substrings: `xis:mine` does not change.
 /// The name is in double quotes, thus a name with spaces stays one token.
-// decisions (M-08)
 fn replace_mine(query: &str, agent: &str) -> String {
     let mut tokens = Vec::new();
     let mut cur = String::new();
@@ -171,6 +180,7 @@ impl KartaroMcp {
             cwd,
             svc: Arc::new(Mutex::new(svc)),
             remembered: Arc::default(),
+            profile: ToolProfile::All,
             chat: None,
             member: None,
             remote: false,
@@ -179,17 +189,22 @@ impl KartaroMcp {
         })
     }
 
+    /// The same server with the board tools of `profile`. Call it before `with_chat` and `with_member`.
+    pub fn with_profile(self, profile: ToolProfile) -> KartaroMcp {
+        KartaroMcp { profile, ..self }
+    }
+
     /// The same server with the tools of a conversation.
     pub fn with_chat(self, chat: Option<Chat>) -> Result<KartaroMcp, Error> {
         let Some(chat) = chat else { return Ok(self) };
         let (Chat::Only(id) | Chat::Also(id)) = chat;
         let session = self.svc.lock().unwrap_or_else(std::sync::PoisonError::into_inner).session(id)?;
         let tools = TalkTools::of(&session);
-        let router = Arc::new(schema::talk_router(matches!(chat, Chat::Also(_)), tools));
+        let router = Arc::new(schema::talk_router(matches!(chat, Chat::Also(_)).then_some(self.profile), tools));
         Ok(KartaroMcp { chat: Some(Talk { chat, tools, router }), ..self })
     }
 
-    /// The same server with `my_memory`, when `member` is a member of a team that is not archived (M-44).
+    /// The same server with `my_memory`, when `member` is a member of a team that is not archived.
     /// A server with only the tools of a conversation does not get it: the agent has a board server too.
     pub fn with_member(self, member: Option<i64>) -> KartaroMcp {
         if matches!(&self.chat, Some(Talk { chat: Chat::Only(_), .. })) {
@@ -234,7 +249,7 @@ impl KartaroMcp {
     }
 
     fn router(&self) -> &ToolRouter<KartaroMcp> {
-        let tools = self.chat.as_ref().map_or(&*schema::ROUTER, |talk| &talk.router);
+        let tools = self.chat.as_ref().map_or_else(|| schema::router(self.profile), |talk| &talk.router);
         self.member.as_ref().map_or(tools, |(_, router)| router)
     }
 
@@ -265,20 +280,40 @@ impl KartaroMcp {
     }
 
     /// The reply with a full task. The first task of a project in this connection also has the memory of the
-    /// project (P-43). With `run`, the run of a reviewer that reviewed the card before, the reply has the changes
-    /// since the code round that the reviewer read last (P-c141).
-    fn detail(&self, svc: &Service, reference: &str, run: Option<i64>) -> Result<Reply<DetailOut>, Error> {
-        let d = svc.task_detail(reference)?;
-        let branch = svc.card_branch(reference)?;
-        let dependencies = svc.dependency_results(d.task.id)?;
-        let mut text = format::task_detail(&d, &dependencies);
-        if let Some((name, base)) = &branch {
-            text += &format!("\n\nbranch: {name} (base {base})");
-        }
+    /// project. With `run`, the run of a reviewer that reviewed the card before, the reply has the changes
+    /// since the code round that the reviewer read last. With `since`, it has only what is new, and with
+    /// `comments` only these comments.
+    fn detail(&self, svc: &Service, args: DetailArgs) -> Result<Reply<DetailOut>, Error> {
+        let DetailArgs { id: reference, run, since, comments } = args;
+        let reference = reference.as_str();
         let changes_since = match run {
             Some(run) => svc.run_changes_since(reference, run)?,
             None => None,
         };
+        let read = match (since, comments) {
+            (Some(_), Some(_)) => return Err(Error::Invalid("send `since` or `comments`, not the two".into())),
+            (Some(since), None) => CardRead::Since(since),
+            (None, Some(ids)) => CardRead::Comments(ids),
+            (None, None) => CardRead::Recent { reviewed: changes_since.as_ref().map(|c| c.base_round) },
+        };
+        let view = CardView::new(svc.task_detail(reference)?, &read)?;
+        let d = &view.detail;
+        if let CardRead::Comments(_) = read {
+            let text = format::task_detail(&view, &[]);
+            return Ok(Reply::new(
+                text,
+                DetailOut { task: Some(TaskFull::new(&view, Vec::new())), ..Default::default() },
+            ));
+        }
+        let branch = svc.card_branch(reference)?;
+        let dependencies = match read {
+            CardRead::Since(_) => Vec::new(),
+            _ => svc.dependency_results(d.task.id)?,
+        };
+        let mut text = format::task_detail(&view, &dependencies);
+        if let Some((name, base)) = &branch {
+            text += &format!("\n\nbranch: {name} (base {base})");
+        }
         if let Some(c) = &changes_since {
             text += &format!("\n\n{}", format::changes_since(c));
         }
@@ -300,7 +335,7 @@ impl KartaroMcp {
         Ok(Reply::new(
             text,
             DetailOut {
-                task: Some(TaskFull::new(&d, dependencies)),
+                task: Some(TaskFull::new(&view, dependencies)),
                 branch: branch.map(|(name, base)| BranchOut { name, base }),
                 memory,
                 review_history,
@@ -316,26 +351,45 @@ impl KartaroMcp {
         let path = self.db_path.clone();
         let reference = id.clone();
         let scope = self.scope.clone();
-        let end = tokio::task::spawn_blocking(move || -> Result<WaitEnd, String> {
-            Self::connection(&path, scope.as_deref())?.wait_for_decision(&reference, limit).map_err(err)
+        let (end, task) = tokio::task::spawn_blocking(move || -> Result<(WaitEnd, kartaro_core::Task), String> {
+            let mut svc = Self::connection(&path, scope.as_deref())?;
+            let end = svc.wait_for_decision(&reference, limit).map_err(err)?;
+            let task = svc.task(&reference).map_err(err)?;
+            Ok((end, task))
         })
         .await
         .map_err(|e| format!("error: {e}"))??;
         let text = match &end {
-            WaitEnd::Answer(question, answer) => format::decision(&id, question, answer),
+            WaitEnd::Answer(question, answer) => {
+                format!("{}\n{}", format::decision(&id, question, answer), format::next_step(&task))
+            }
             WaitEnd::NoQuestion => format::no_question(&id),
             WaitEnd::Timeout => format!(
                 "no answer after {}s; {id} waits in awaiting_human; call wait_for_decision",
                 limit.unwrap_or_default().as_secs()
             ),
-            WaitEnd::Left => format::left_awaiting_human(&id),
+            WaitEnd::Left => format!("{}. {}", format::left_awaiting_human(&id), format::next_step(&task)),
         };
-        let data = DecisionOut::new(id, &end, &text);
+        let data = DecisionOut::new(id, &end, &text, task.status);
+        Ok(Reply::new(text, data))
+    }
+
+    /// `wait` for a question about a plan.
+    async fn wait_plan(&self, plan: i64, timeout_s: Option<u64>) -> ToolResult<DecisionOut> {
+        let limit = wait_time(timeout_s);
+        let (path, scope) = (self.db_path.clone(), self.scope.clone());
+        let question = tokio::task::spawn_blocking(move || -> Result<_, String> {
+            let mut svc = Self::connection(&path, scope.as_deref())?;
+            svc.wait_for_plan_answer(plan, limit).map_err(err)
+        })
+        .await
+        .map_err(|e| format!("error: {e}"))??;
+        let text = format::plan_decision(plan, question.as_ref());
+        let data = DecisionOut::plan(plan, question.as_ref(), &text);
         Ok(Reply::new(text, data))
     }
 
     /// Waits until all the tasks changed status, or the limit. Uses a separate connection, like `wait`.
-    // decisions (M-11)
     async fn wait_tasks(&self, ids: Vec<String>, timeout_s: Option<u64>) -> ToolResult<WaitedOut> {
         if ids.is_empty() {
             return Err("give at least one task ID".into());
@@ -351,7 +405,9 @@ impl KartaroMcp {
                     Ok((t, cursor)) => {
                         if !checkpoints.iter().any(|&(id, _)| id == t.id) {
                             checkpoints.push((t.id, cursor));
-                            waiting.push((t.reference, t.status, None));
+                            // A finished task does not change its status, so the wait does not include it.
+                            let new = matches!(t.status, Status::Done | Status::Archived).then_some(t.status);
+                            waiting.push((t.reference, t.status, new));
                         }
                     }
                     Err(Error::NotFound(_)) => return Err(format!("{id} not found")),
@@ -390,7 +446,7 @@ impl KartaroMcp {
         Ok(Reply::new(format::waited_tasks(&results), WaitedOut::new(&results)))
     }
 
-    // decisions (M-05)
+    // The project comes from the git remote of the folder; fallback `path:<repo root>`.
     fn project(&self, svc: &Service, key: Option<&str>) -> Result<Project, Error> {
         match key.map(str::trim).filter(|k| !k.is_empty()) {
             Some(k) => svc.project(k),
@@ -451,9 +507,16 @@ impl KartaroMcp {
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
             match svc.next_task(&agent, p.id, &filter) {
-                Ok(Some(t)) => self.detail(svc, &t.reference, None),
-                Ok(None) if query.is_empty() => Ok(DetailOut::no_task(format!("no task ready in {}", p.key))),
-                Ok(None) => Ok(DetailOut::no_task(format!("no task ready in {} for {query}", p.key))),
+                Ok(Some(t)) => self.detail(svc, DetailArgs { id: t.reference, run: None, since: None, comments: None }),
+                Ok(None) => {
+                    let what = if query.is_empty() { String::new() } else { format!(" for {query}") };
+                    let own = svc.list_tasks(Some(p.id), &format!("status:doing owner:{agent}"), None)?;
+                    let next = match own.iter().map(|t| t.reference.as_str()).collect::<Vec<_>>() {
+                        own if own.is_empty() => "end your work".to_string(),
+                        own => format!("you have {} in doing: continue", own.join(", ")),
+                    };
+                    Ok(DetailOut::no_task(format!("no task ready in {}{what}; {next}", p.key)))
+                }
                 // A paused project and the WIP limit are replies, not errors, for the agent.
                 Err(e @ (Error::Paused(_) | Error::WipLimit { .. })) => Ok(DetailOut::no_task(e.to_string())),
                 Err(e) => Err(e),
@@ -465,7 +528,7 @@ impl KartaroMcp {
         description = "List tasks, one line each.",
         output_schema = schema_for_output::<TasksOut>()
     )]
-    // decisions (M-17)
+    // `list_tasks` cuts the list at 200 rows and says how many more exist.
     async fn list_tasks(&self, peer: Peer<RoleServer>, Parameters(args): Parameters<ListArgs>) -> ToolResult<TasksOut> {
         let agent = agent_name(&peer)?;
         self.with(|svc| {
@@ -493,12 +556,11 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Get one task with description and comments. `id` is the task reference: {\"id\": \"api#12\"}. With `run`, a reviewer gets the changes since the code round that it read last.",
+        description = "Get one task with description and comments. `id` is the task reference: {\"id\": \"api#12\"}. With `run`, a reviewer gets the changes since the code round that it read last. Old comments are cut: `comments` gives their full text. With `since`, you get only what is new after that comment.",
         output_schema = schema_for_output::<DetailOut>()
     )]
-    // decisions (M-10)
     async fn get_task(&self, Parameters(args): Parameters<DetailArgs>) -> ToolResult<DetailOut> {
-        self.with(|svc| self.detail(svc, &args.id, args.run))
+        self.with(|svc| self.detail(svc, args))
     }
 
     #[tool(
@@ -523,7 +585,7 @@ impl KartaroMcp {
         description = "Read the decisions and rules that the human accepted. The first task of a project already shows them.",
         output_schema = schema_for_output::<MemoryOut>()
     )]
-    // decisions (M-27)
+    // The first read of each project in a connection ends with the memory.
     async fn get_memory(&self, Parameters(args): Parameters<MemoryArgs>) -> ToolResult<MemoryOut> {
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
@@ -543,10 +605,7 @@ impl KartaroMcp {
     ) -> ToolResult<TaskReply> {
         let actor = Actor::Agent(agent_name(&peer)?);
         let status = args.status.map(Status::from);
-        let priority = match args.priority.as_deref().map(str::trim) {
-            None | Some("") => None,
-            Some(p) => Some(parse_priority(p).map_err(err)?),
-        };
+        let priority = args.priority.as_deref().map(args::priority).transpose().map_err(err)?.flatten();
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
             let new = NewTask {
@@ -567,23 +626,19 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Change a task and add a comment in one call. In a project linked to a repo, status review needs `code`. It can run the check command of the project first: on a failure the task does not move and you get the end of the output. Status todo gives the task back.",
+        description = "Change a task and add a comment in one call. In a project linked to a repo, status review needs `code`. It can run the check command of the project first: on a failure the task does not move and you get the end of the output. Status todo gives the task back. After a timeout, see get_task.",
         output_schema = schema_for_output::<TaskReply>()
     )]
-    // decisions (M-18)
+    // `update_task` reads the attachments before the service lock.
     async fn update_task(
         &self,
         peer: Peer<RoleServer>,
         Parameters(args): Parameters<UpdateArgs>,
     ) -> ToolResult<TaskReply> {
         let actor = Actor::Agent(agent_name(&peer)?);
-        let priority = match args.priority.as_deref().map(str::trim) {
-            None => None,
-            Some("none") | Some("") => Some(None),
-            Some(p) => Some(Some(parse_priority(p).map_err(err)?)),
-        };
+        let priority = args.priority.as_deref().map(args::priority).transpose().map_err(err)?;
         let up = TaskUpdate {
-            // Only a human selects the agent of a card (P-41).
+            // Only a human selects the agent of a card.
             agent: None,
             reviewers: None,
             status: args.status.map(Status::from),
@@ -601,6 +656,7 @@ impl KartaroMcp {
             resolve_notes: args.resolve_notes.unwrap_or_default(),
             parent: args.parent.map(|p| Some(p).filter(|p| !p.trim().is_empty())),
             check: None,
+            check_commands: None,
         };
         // The service lock does not wait for git: read the code before the lock.
         let mut notice = None;
@@ -632,24 +688,31 @@ impl KartaroMcp {
             .collect::<Result<Vec<_>, _>>()
             .map_err(err)?;
         let mut up = TaskUpdate { code, ..up };
-        // The check of the project runs before the lock (P-29). A failure does not move the card.
-        if let Some((command, timeout)) = self.with(|svc| svc.check_for(&actor, &args.id, &up))? {
+        // The check of the project runs before the lock. A failure does not move the card.
+        if let Some(commands) = self.with(|svc| svc.check_for(&actor, &args.id, &up))? {
+            let used = commands.clone();
             let dir = self.cwd.clone();
             // The check runs code of the agent, so it has the sandbox of the project (A-41).
             let data = self.db_path.parent().unwrap_or(Path::new("")).to_path_buf();
-            let sandbox = self.with(|svc| svc.project_sandbox(&svc.task_detail(&args.id)?.task.project))?;
+            let (sandbox, check_mode, check_on_failure) = self.with(|svc| {
+                let project = svc.task_detail(&args.id)?.task.project;
+                let p = svc.project(&project)?;
+                Ok((svc.project_sandbox(&project)?, p.check_mode, p.check_on_failure))
+            })?;
             let outcome = tokio::task::spawn_blocking(move || {
                 let sandbox = sandbox.map(|s| s.policy(&dir, "", &data, None)).transpose().map_err(err)?;
-                let run = check::run_with(&dir, &command, &[], sandbox.as_ref(), timeout, || false);
+                let run =
+                    check::run_commands(&dir, &commands, check_mode, check_on_failure, sandbox.as_ref(), || false);
                 run.ok_or_else(|| "error: the check stopped".to_string())
             })
             .await
             .map_err(|e| format!("error: {e}"))??;
+            self.with(|svc| svc.record_check_failure(&actor, &args.id, &outcome))?;
             if !outcome.passed {
-                self.with(|svc| svc.record_check_failure(&actor, &args.id, &outcome))?;
-                return Err(format!("error: {}", outcome.report()));
+                return Err(format!("error: {}", check::log_text(&outcome, MAX_TEXT_BYTES)));
             }
             up.check = Some(outcome.secs);
+            up.check_commands = Some(used);
         }
         // The service lock does not wait for the disk: read the files before the lock. The check can make them.
         let mut files = args
@@ -677,7 +740,7 @@ impl KartaroMcp {
         description = "Give the verdict of your code review. Only when Kartaro started you as the reviewer. approve: the human decides next, or Kartaro merges the task if the project is automatic. changes: the task goes back to the author if the project permits it, else it stays in review with your comment.",
         output_schema = schema_for_output::<TaskReply>()
     )]
-    // decisions (M-23)
+    // `review_task` works only during an active review run.
     async fn review_task(
         &self,
         peer: Peer<RoleServer>,
@@ -687,7 +750,8 @@ impl KartaroMcp {
         let verdict = Verdict::from(args.verdict);
         let points: Vec<ReviewPoint> = args.points.unwrap_or_default().into_iter().map(ReviewPoint::from).collect();
         self.with(|svc| {
-            let task = svc.review_task(&actor, &args.id, verdict, &args.comment, args.run, &points)?;
+            let comment = args.comment.as_deref().unwrap_or_default();
+            let task = svc.review_task(&actor, &args.id, verdict, comment, args.run, &points)?;
             Ok(TaskReply::reply(format::task_line(&task), &task))
         })
     }
@@ -696,26 +760,17 @@ impl KartaroMcp {
         description = "Send the draft of a plan, or a new draft after a request for changes. It needs the plan number from your prompt or from start_plan. It creates no task: the human changes and approves the draft. A new call replaces the whole draft.",
         output_schema = schema_for_output::<PlanSent>()
     )]
-    // decisions (M-24)
+    // `propose_plan` sends the full draft in one call.
     async fn propose_plan(
         &self,
         peer: Peer<RoleServer>,
         Parameters(args): Parameters<PlanArgs>,
     ) -> ToolResult<PlanSent> {
         let actor = Actor::Agent(agent_name(&peer)?);
-        let names: Vec<Option<String>> = args.tasks.iter().map(|t| t.member.clone()).collect();
-        let reviewers: Vec<Option<Vec<String>>> = args.tasks.iter().map(|t| t.reviewers.clone()).collect();
-        let mut items = args.tasks.into_iter().map(plan_item).collect::<Result<Vec<_>, _>>()?;
         self.with(|svc| {
-            for (item, name) in items.iter_mut().zip(&names) {
-                if let Some(name) = name.as_deref().filter(|n| !n.trim().is_empty()) {
-                    item.member = Some(svc.plan_member(args.plan, name)?);
-                }
-            }
-            for (item, names) in items.iter_mut().zip(&reviewers) {
-                item.reviewers = names.as_deref().map(|names| svc.plan_reviewers(args.plan, names)).transpose()?;
-            }
-            let plan = svc.propose_plan(&actor, args.plan, args.summary.as_deref(), &items)?;
+            let tasks =
+                args.tasks.into_iter().map(|task| task.into_task(svc, args.plan)).collect::<Result<Vec<_>, _>>()?;
+            let plan = svc.propose_plan_tasks(&actor, args.plan, args.summary.as_deref(), &tasks)?;
             let task_count = plan.items.len();
             let text = format!("plan {} has {task_count} tasks and waits for the human", plan.id);
             Ok(Reply::new(text.clone(), PlanSent { plan: plan.id, task_count, message: text }))
@@ -723,7 +778,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Send a proposal for an approved plan without waiting for the human. Read get_plan first. Give source if you work on a card. Only the planner can omit source. Do not send another proposal after a refusal unless the human asks again.",
+        description = "Send a proposal for an approved plan without waiting for the human. Read get_plan first. Give id, the reference of your card, if you work on a card. Only the planner can omit id. Do not send another proposal after a refusal unless the human asks again.",
         output_schema = schema_for_output::<output::PlanChangeSent>()
     )]
     async fn propose_plan_change(
@@ -738,8 +793,7 @@ impl KartaroMcp {
                 .into_iter()
                 .map(|op| op.into_operation(svc, args.plan))
                 .collect::<Result<Vec<_>, _>>()?;
-            let change =
-                svc.propose_plan_change(&actor, args.plan, args.source.as_deref(), &args.reason, &operations)?;
+            let change = svc.propose_plan_ops(&actor, args.plan, args.id.as_deref(), &args.reason, &operations)?;
             let text = format::plan_change_sent(&change);
             Ok(Reply::new(
                 text.clone(),
@@ -749,13 +803,62 @@ impl KartaroMcp {
     }
 
     #[tool(
+        description = "Give the verdict of your review of a plan draft. Only when Kartaro started you as the reviewer of the plan. approve: the human decides next. changes: the planner answers.",
+        output_schema = schema_for_output::<PlanSent>()
+    )]
+    async fn review_plan(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<ReviewPlanArgs>,
+    ) -> ToolResult<PlanSent> {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let verdict = Verdict::from(args.verdict);
+        let points: Vec<_> = args.points.unwrap_or_default().into_iter().map(Into::into).collect();
+        self.with(|svc| {
+            svc.review_plan(&actor, args.plan, verdict, args.comment.as_deref().unwrap_or_default(), &points)?;
+            let task_count = svc.plan(args.plan)?.items.len();
+            let text = format!("plan {} has the verdict {}. Your work is done", args.plan, verdict.as_str());
+            Ok(Reply::new(text.clone(), PlanSent { plan: args.plan, task_count, message: text }))
+        })
+    }
+
+    #[tool(
+        description = "Change your draft of a plan after a review of the reviewer agent, and reply to the comments. Only the planner. Read get_plan first. One call for each review.",
+        output_schema = schema_for_output::<PlanSent>()
+    )]
+    async fn revise_draft(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<ReviseDraftArgs>,
+    ) -> ToolResult<PlanSent> {
+        let actor = Actor::Agent(agent_name(&peer)?);
+        let replies: Vec<_> = args.replies.unwrap_or_default().into_iter().map(Into::into).collect();
+        self.with(|svc| {
+            let ops = args
+                .operations
+                .unwrap_or_default()
+                .into_iter()
+                .map(|op| op.into_operation(svc, args.plan))
+                .collect::<Result<Vec<_>, _>>()?;
+            let plan = svc.revise_draft(&actor, args.plan, &ops, &replies, args.summary.as_deref())?;
+            let task_count = plan.items.len();
+            let text = format!("plan {} has {task_count} tasks and goes back to the reviewer", plan.id);
+            Ok(Reply::new(text.clone(), PlanSent { plan: plan.id, task_count, message: text }))
+        })
+    }
+
+    #[tool(
         description = "Read a plan with the changes and the comments of the human. Use it when the human asks for changes, or to see the whole plan of your task.",
         output_schema = schema_for_output::<PlanOut>()
     )]
-    // decisions (M-25)
+    // `get_plan` gives the draft with the changes and the comments of the human.
     async fn get_plan(&self, Parameters(args): Parameters<GetPlanArgs>) -> ToolResult<PlanOut> {
         self.with(|svc| {
-            let plan = svc.plan(args.plan)?;
+            let mut plan = svc.plan(args.plan)?;
+            // The reviewer reads the draft that the human sees.
+            if svc.draft_review_running(plan.id)? {
+                plan = plan.with_news_sent();
+            }
             let team = svc.team(&plan.project)?;
             let wf = svc.workflow(&plan.project)?;
             let targets = svc.plan_change_targets(plan.id)?;
@@ -764,10 +867,14 @@ impl KartaroMcp {
             });
             let proposal =
                 change.as_ref().map(serde_json::to_value).transpose().map_err(|e| Error::Invalid(e.to_string()))?;
-            Ok(Reply::new(
-                format::plan(&plan, &team, &wf, &targets, proposal.as_ref()),
-                PlanOut::new(&plan, &team, &wf, &targets, proposal),
-            ))
+            let review = svc.draft_reviews(plan.id)?.pop();
+            let questions = svc.plan_questions(plan.id)?;
+            let mut text = format::plan(&plan, &team, &wf, &targets, proposal.as_ref());
+            text.push_str(&format::draft_review(review.as_ref(), &questions));
+            let mut data = PlanOut::new(&plan, &team, &wf, &targets, proposal);
+            data.review = review.as_ref().and_then(output::DraftReviewOut::new);
+            data.answers = format::plan_answers(&questions);
+            Ok(Reply::new(text, data))
         })
     }
 
@@ -785,18 +892,30 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Ask the human 1 to 4 questions about a task that you own in doing. Blocks until the answer or timeout_s. After the answer, the task is back in doing. On a timeout, call wait_for_decision.",
+        description = "Ask 1 to 4 questions that stay on the board: about your doing task (give id), one you review (give id and run), or the plan that you make (give plan). Blocks. On timeout, call wait_for_decision.",
         output_schema = schema_for_output::<DecisionOut>()
     )]
-    // decisions (M-07)
+    // `ask_human` takes 1–4 questions with options, like the question tool of agent harnesses.
     async fn ask_human(
         &self,
         peer: Peer<RoleServer>,
         Parameters(args): Parameters<AskArgs>,
     ) -> ToolResult<DecisionOut> {
+        one_target(args.id.as_deref(), args.plan, args.run)?;
         let agent = agent_name(&peer)?;
         let questions: Vec<Question> = args.questions.into_iter().map(Question::from).collect();
-        let reference = self.with(|svc| Ok(svc.ask_human(&agent, &args.id, &questions)?.reference))?;
+        if let Some(plan) = args.plan {
+            self.with(|svc| svc.ask_plan_question(&agent, plan, &questions).map(drop))?;
+            return self.wait_plan(plan, args.timeout_s).await;
+        }
+        let id = args.id.ok_or("error: give id or plan")?;
+        let reference = self.with(|svc| {
+            let task = match args.run {
+                Some(run) => svc.ask_reviewer(&agent, &id, run, &questions)?,
+                None => svc.ask_human(&agent, &id, &questions)?,
+            };
+            Ok(task.reference)
+        })?;
         self.wait(reference, args.timeout_s).await
     }
 
@@ -805,7 +924,12 @@ impl KartaroMcp {
         output_schema = schema_for_output::<DecisionOut>()
     )]
     async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult<DecisionOut> {
-        self.wait(args.id, args.timeout_s).await
+        one_target(args.id.as_deref(), args.plan, None)?;
+        match (args.plan, args.id) {
+            (Some(plan), _) => self.wait_plan(plan, args.timeout_s).await,
+            (None, Some(id)) => self.wait(id, args.timeout_s).await,
+            (None, None) => Err("error: give id or plan".into()),
+        }
     }
 
     #[tool(
@@ -817,7 +941,7 @@ impl KartaroMcp {
     }
 }
 
-/// The tools of a conversation (P-83).
+/// The tools of a conversation.
 #[tool_router(router = chat_router, vis = "pub(crate)")]
 impl KartaroMcp {
     #[tool(
@@ -850,7 +974,7 @@ impl KartaroMcp {
     }
 }
 
-/// The tool of a conversation of a project (P-105). It is the only way for an agent to open a plan.
+/// The tool of a conversation of a project. It is the only way for an agent to open a plan.
 #[tool_router(router = plan_router, vis = "pub(crate)")]
 impl KartaroMcp {
     #[tool(
@@ -873,7 +997,7 @@ impl KartaroMcp {
     }
 }
 
-/// The tool of a member of a team (M-44). The member comes from `KARTARO_MEMBER`, never from an argument.
+/// The tool of a member of a team. The member comes from `KARTARO_MEMBER`, never from an argument.
 #[tool_router(router = member_router, vis = "pub(crate)")]
 impl KartaroMcp {
     #[tool(
@@ -904,12 +1028,17 @@ impl KartaroMcp {
     }
 }
 
+/// The profile that `KARTARO_TOOLS` names. `All` when the variable is absent or not known.
+pub fn profile_from_env() -> ToolProfile {
+    std::env::var("KARTARO_TOOLS").ok().and_then(|name| ToolProfile::parse(&name)).unwrap_or_default()
+}
+
 /// The member of the team that `KARTARO_MEMBER` names.
 pub fn member_from_env() -> Option<i64> {
     std::env::var("KARTARO_MEMBER").ok()?.parse().ok()
 }
 
-/// Sends `focus` on the GUI socket `path` and reads the reply line (M-12).
+/// Sends `focus` on the GUI socket `path` and reads the reply line.
 /// `None` when the GUI is closed, the socket is absent or no card dialog is open.
 fn gui_focus_at(path: &std::path::Path) -> Option<String> {
     match gui_client::request(path, "focus") {
@@ -918,9 +1047,92 @@ fn gui_focus_at(path: &std::path::Path) -> Option<String> {
     }
 }
 
-/// What the client tells the model about the server.
-// decisions (M-45)
-const INSTRUCTIONS: &str = "Kartaro is the task board you share with humans. Work loop: next_task claims a task (status doing). If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task. If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices. When done, set status review (humans approve) and send code: the commits of the task, or the branch of the task, or none: true when there is no code. Each new code replaces the one that the task shows: always send all the commits of the task, also those of earlier rounds (after a rebase or amend, their new SHAs), never only the new ones. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. If the reply says `check pending`, end your work: Kartaro runs the check, and a failure sends the card back to todo. Never take tasks marked human. The first task of a project shows its memory: follow it. Suggest a new note with remember when the human decides something that later tasks need. The project comes from the current git repo; pass project only to override. To open a task in the board for the human, print `kartaro open <id>`. Call focus to know the task the human has open in the board.";
+// What the client tells the model about the server. Each profile takes the sentences of its tools.
+macro_rules! intro {
+    () => {
+        "Kartaro is the task board you share with humans."
+    };
+}
+macro_rules! progress {
+    () => {
+        " If the task has steps, mark each one done with update_task (steps) as soon as you finish it, and write a short line with log when you start a new part: the human sees them on the card. Comment on progress with update_task."
+    };
+}
+macro_rules! ask {
+    () => {
+        " If you need a human decision, call ask_human: it shows your questions on the card and blocks until the answer (on timeout or when your client ends the call, call wait_for_decision). Ask only what you cannot decide; give options when there are clear choices."
+    };
+}
+macro_rules! done {
+    () => {
+        " When done, set status review (humans approve) and send code: the commits of the task, or the branch of the task, or none: true when there is no code. Each new code replaces the one that the task shows: always send all the commits of the task, also those of earlier rounds (after a rebase or amend, their new SHAs), never only the new ones. If the project has a check command, that move runs it first and fails when the check fails: fix the code and try again. If the reply says `check pending`, end your work: Kartaro runs the check, and a failure sends the card back to todo. Never take tasks marked human."
+    };
+}
+macro_rules! memory {
+    () => {
+        " The first task of a project shows its memory: follow it."
+    };
+}
+macro_rules! note {
+    () => {
+        " Suggest a new note with remember when the human decides something that later tasks need."
+    };
+}
+macro_rules! project {
+    () => {
+        " The project comes from the current git repo; pass project only to override."
+    };
+}
+macro_rules! open {
+    () => {
+        " To open a task in the board for the human, print `kartaro open <id>`."
+    };
+}
+// The agent sends all the commits of the task, not only the new ones.
+const INSTRUCTIONS: &str = concat!(
+    intro!(),
+    " Work loop: next_task claims a task (status doing).",
+    progress!(),
+    ask!(),
+    done!(),
+    memory!(),
+    note!(),
+    project!(),
+    open!(),
+    " Call focus to know the task the human has open in the board."
+);
+// The profiles `all`, `work`, `review` and `plan` select the tools and the instructions.
+const WORK_INSTRUCTIONS: &str = concat!(
+    intro!(),
+    " Read your card with get_task and move it to doing with update_task.",
+    progress!(),
+    ask!(),
+    done!(),
+    memory!(),
+    note!()
+);
+const REVIEW_INSTRUCTIONS: &str = concat!(
+    intro!(),
+    " You review a card. Read it with get_task. Decide only with review_task, and do not change the status of the card.",
+    ask!(),
+    memory!(),
+    note!()
+);
+const PLAN_PROFILE_INSTRUCTIONS: &str = concat!(
+    intro!(),
+    " You make a plan. Read the project memory with get_memory and read the repository. Send the plan with propose_plan; \
+     for a change to an approved plan, use propose_plan_change; \
+     after a review of your draft, use revise_draft. Ask the human with ask_human and the plan number. Do not create cards: the human approves the plan first.",
+    note!(),
+    project!()
+);
+const DRAFT_REVIEW_INSTRUCTIONS: &str = concat!(
+    intro!(),
+    " You review the draft of a plan. Read it with get_plan and read the repository. Do not change files. \
+     End with review_plan.",
+    note!(),
+    project!()
+);
 const CHAT_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. When you need an answer from them to continue, call ask_in_chat, and do not end your turn with a question.";
 /// The agent gets `propose_plan` from the MCP server in its own settings.
 const NO_PROPOSE_PLAN: &str =
@@ -929,11 +1141,17 @@ const PLAN_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. W
 
 #[tool_handler(router = self.router())]
 impl rmcp::ServerHandler for KartaroMcp {
-    // decisions (M-36)
+    // The instructions differ for each type of server, so `get_info` is written by hand.
     fn get_info(&self) -> ServerConfig {
         let mut parts = Vec::new();
         if !matches!(&self.chat, Some(Talk { chat: Chat::Only(_), .. })) {
-            parts.push(INSTRUCTIONS);
+            parts.push(match self.profile {
+                ToolProfile::All => INSTRUCTIONS,
+                ToolProfile::Work => WORK_INSTRUCTIONS,
+                ToolProfile::Review => REVIEW_INSTRUCTIONS,
+                ToolProfile::Plan => PLAN_PROFILE_INSTRUCTIONS,
+                ToolProfile::DraftReview => DRAFT_REVIEW_INSTRUCTIONS,
+            });
         } else if self.chat.as_ref().is_some_and(|t| t.tools.questions) {
             parts.push(CHAT_INSTRUCTIONS);
         }
@@ -995,10 +1213,15 @@ fn call_target(args: Option<&JsonObject>) -> (String, String) {
 }
 
 /// Runs the MCP server on stdin/stdout until the client closes it.
-// decisions (M-01)
-pub fn serve_stdio(db_path: PathBuf, chat: Option<Chat>, member: Option<i64>) -> anyhow::Result<()> {
+// Each agent CLI starts its own MCP process on stdio (M-01).
+pub fn serve_stdio(
+    db_path: PathBuf,
+    profile: ToolProfile,
+    chat: Option<Chat>,
+    member: Option<i64>,
+) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
-    let server = KartaroMcp::new(db_path, cwd)?.with_chat(chat)?.with_member(member);
+    let server = KartaroMcp::new(db_path, cwd)?.with_profile(profile).with_chat(chat)?.with_member(member);
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     let result = rt.block_on(async move {
         let running = server.serve(rmcp::transport::stdio()).await?;

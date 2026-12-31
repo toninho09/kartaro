@@ -1,4 +1,4 @@
-//! The page "Integrations" (P-108, G-180): the external alerts and the git servers.
+//! The page "Integrations": the external alerts and the git servers.
 //! Doc: docs/gui/settings/general.md
 
 use gpui::prelude::*;

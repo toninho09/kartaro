@@ -1,4 +1,4 @@
-//! The "Agents" view (G-110): each agent at work in all the projects, the runs that need the
+//! The "Agents" view: each agent at work in all the projects, the runs that need the
 //! human, the cards in the queue and the last ended runs.
 //! Doc: docs/gui/agents/views.md
 
@@ -18,6 +18,7 @@ use kartaro_core::{
 };
 
 use super::terminals::TerminalState;
+use super::widgets::cost_label;
 use super::workflow::run_icon;
 use super::{KartaroApp, Scope, count_pill, owner_chip, tooltip_text};
 use crate::theme;
@@ -47,9 +48,9 @@ pub(super) struct AgentsView {
     output: HashMap<Source, String>,
     /// Wakes the loop of the output when the view opens.
     wake: Option<async_channel::Sender<()>>,
-    /// The headless agents of "Run agent" (G-120). The loop of the output reads them.
+    /// The headless agents of "Run agent". The loop of the output reads them.
     headless: Vec<HeadlessAgent>,
-    /// The runs whose card is complete while the process still works (P-51).
+    /// The runs whose card is complete while the process still works.
     ending: HashSet<i64>,
     /// The index in `USAGE_DAYS`.
     usage_range: usize,
@@ -73,7 +74,7 @@ pub(super) struct Row {
     pub(super) icon: AnyElement,
     pub(super) agent: String,
     /// The member of the team and the name of its CLI. With it, the row shows them in place of `agent`.
-    pub(super) member: Option<(String, String)>,
+    pub(super) member: Option<super::members::MemberLabel>,
     pub(super) reference: Option<String>,
     pub(super) title: String,
     pub(super) project: String,
@@ -86,6 +87,17 @@ pub(super) struct Row {
     pub(super) detail: Option<String>,
     pub(super) danger: bool,
     pub(super) actions: Vec<AnyElement>,
+}
+
+/// The rows of the agents, by what they do now.
+pub(super) struct AgentRows {
+    /// A failure, or an agent that waits for the human.
+    pub(super) attention: Vec<Row>,
+    pub(super) working: Vec<Row>,
+    /// The rows of `working` that wait for a free slot.
+    pub(super) queued: HashSet<SharedString>,
+    /// The agents of the schedules that did not start.
+    scheduled: Vec<Row>,
 }
 
 /// The cards, the time, the tokens and the cost of each agent CLI.
@@ -103,7 +115,7 @@ pub(super) fn usage_rows(usage: &[AgentUsage], cx: &gpui::App) -> Vec<AnyElement
             .py_2()
             .child(div().flex_none().w(px(120.)).child(owner_chip(&u.agent, ("usage-agent", i), cx)))
             .child(v_flex().flex_1().min_w_0().child(div().text_sm().child(facts.join(" · "))).child(tokens))
-            .child(div().flex_none().text_sm().children(u.spent.cost_text()))
+            .child(div().flex_none().text_sm().children(cost_label(format!("usage-cost-{i}"), u.spent.cost_text())))
             .into_any_element()
     };
     usage.iter().enumerate().map(row).collect()
@@ -115,6 +127,11 @@ fn key_of(reference: &str) -> &str {
 }
 
 impl KartaroApp {
+    /// `true` when the open view has rows of agents.
+    fn shows_agents(&self) -> bool {
+        matches!(self.scope, Some(Scope::Agents | Scope::Overview))
+    }
+
     /// Starts the loop that reads the last output lines while the view is open.
     pub(super) fn start_agent_output(&mut self, cx: &mut Context<Self>) {
         let (wake, opened) = async_channel::bounded(1);
@@ -122,7 +139,7 @@ impl KartaroApp {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(OUTPUT).await;
-                let sources = this.update(cx, |this, cx| (this.output_sources(cx), this.scope == Some(Scope::Agents)));
+                let sources = this.update(cx, |this, cx| (this.output_sources(cx), this.shows_agents()));
                 let Ok((sources, open)) = sources else { break };
                 let Some((runs, mut output)) = sources else {
                     // Without the view, the loop has no timer.
@@ -164,7 +181,7 @@ impl KartaroApp {
 
     /// The headless runs to read, and the last lines of the terminals. `None` when the view is not open.
     fn output_sources(&self, cx: &gpui::App) -> Option<(Vec<i64>, HashMap<Source, String>)> {
-        if self.scope != Some(Scope::Agents) || self.terminal_open.is_some() || self.plan_page.is_some() {
+        if !self.shows_agents() || self.terminal_open.is_some() || self.plan_page.is_some() {
             return None;
         }
         let runs = self.all_runs().filter(|r| r.headless()).map(|r| r.id).collect();
@@ -181,7 +198,7 @@ impl KartaroApp {
     /// Reads the data of the view. `reload_counts` calls it after the runs.
     pub(super) fn reload_agents(&mut self) {
         self.agents_view.at_work = self.svc.agents_at_work().or_log("read.agents_at_work").unwrap_or_default();
-        if self.scope != Some(Scope::Agents) {
+        if !self.shows_agents() {
             return;
         }
         if let Some(wake) = &self.agents_view.wake {
@@ -246,10 +263,11 @@ impl KartaroApp {
         (runs_at_work + cards.len() + projects + runs().filter(|r| r.state.active()).count(), failed)
     }
 
-    pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
-        let now = now();
+    /// The rows of the agents in the view.
+    pub(super) fn agent_rows(&self, now: i64, cx: &mut Context<Self>) -> AgentRows {
         let mut attention = Vec::new();
         let mut working = Vec::new();
+        let mut queued = HashSet::new();
         let mut shown: HashSet<String> = HashSet::new();
         let mut runs: Vec<&Run> = self.all_runs().filter(|r| self.in_view(&r.project)).collect();
         runs.sort_by_key(|r| std::cmp::Reverse(r.id));
@@ -262,6 +280,9 @@ impl KartaroApp {
                 });
             let needs_human = asks || matches!(run.state, RunState::Failed | RunState::Waiting);
             let row = self.run_row(run, now, cx);
+            if run.state == RunState::Queued {
+                queued.insert(row.id.clone());
+            }
             if needs_human { attention.push(row) } else { working.push(row) }
         }
         let mut scheduled = Vec::new();
@@ -373,6 +394,12 @@ impl KartaroApp {
                 actions: Vec::new(),
             });
         }
+        AgentRows { attention, working, queued, scheduled }
+    }
+
+    pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> AnyElement {
+        let now = now();
+        let AgentRows { attention, working, scheduled, .. } = self.agent_rows(now, cx);
         let cards = self.agents_view.queue.iter().filter(|(t, _)| self.in_view(&t.project)).map(|(t, reason)| Row {
             id: format!("agent-queue-{}", t.id).into(),
             icon: run_icon(RunState::Queued, cx).into_any_element(),
@@ -445,7 +472,7 @@ impl KartaroApp {
         h_flex().flex_1().min_w_0().h_full().min_h_0().justify_center().child(list).into_any_element()
     }
 
-    /// The time, the tokens and the cost of each agent CLI (P-40). `None`: no agent ran in the longest range.
+    /// The time, the tokens and the cost of each agent CLI. `None`: no agent ran in the longest range.
     fn render_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = &self.agents_view;
         // With an empty short range, the user can still select the long one.
@@ -564,7 +591,7 @@ impl KartaroApp {
         }
     }
 
-    /// The "Log" and "Stop" buttons of a headless "Run agent" (G-120).
+    /// The "Log" and "Stop" buttons of a headless "Run agent".
     fn headless_buttons(&self, agent: &HeadlessAgent, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (log, agent, pid) = (agent.log(), agent.clone(), agent.pid as u64);
         let log = Button::new(("headless-log", pid))
@@ -649,16 +676,20 @@ pub(super) fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) ->
                     })))
                 }),
         )
-        // Each cell has a fixed width, so the cells of all the rows are in line (G-133).
+        // Each cell has a fixed width, so the cells of all the rows are in line.
         .child(div().flex_none().w(px(96.)).truncate().text_right().text_xs().text_color(muted).child(row.label))
         .child(h_flex().flex_none().w(px(104.)).map(|d| {
             let id = SharedString::from(format!("{}-agent", row.id));
             match row.member {
                 // The name of the member first, then the CLI as a smaller text.
-                Some((name, cli)) => d.child(
+                Some(super::members::MemberLabel { id: member, name, cli }) => d.child(
                     v_flex()
+                        .id(SharedString::from(format!("{}-member", row.id)))
                         .w_full()
                         .min_w_0()
+                        .cursor_pointer()
+                        .hover(|d| d.opacity(0.7))
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_member(member, window, cx)))
                         .child(owner_chip(&name, id, cx))
                         .child(div().truncate().text_xs().text_color(muted).child(cli)),
                 ),

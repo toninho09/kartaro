@@ -1,5 +1,5 @@
 //! The processes of the runs: locks, orphans and quiet agents.
-//! Doc: docs/business-rules/workflow/runs.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::lock::{self, LockFile};
@@ -51,7 +51,7 @@ fn stop_orphan_of(home: &Path, stem: &str) {
     }
 }
 
-/// The headless runs with no sign of work for `minutes` (P-57): the ID of the run and the time of the
+/// The headless runs with no sign of work for `minutes`: the ID of the run and the time of the
 /// last sign. A sign is a write in the log, in the conversation or on the card. A run whose card
 /// waits for the human is not in the list. 0 minutes gives an empty list.
 pub fn quiet_runs(svc: &Service, home: &Path, minutes: u32) -> Result<HashMap<i64, i64>, Error> {

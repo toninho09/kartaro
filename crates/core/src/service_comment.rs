@@ -1,5 +1,5 @@
 //! The comments and the work log of the tasks.
-//! Doc: docs/business-rules/tasks/details.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 
@@ -27,6 +27,14 @@ pub(super) fn load_logs(conn: &Connection, task_id: i64) -> Result<Vec<WorkLogEn
         })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+impl Service {
+    /// The ID of the last comment of the card before `time`. 0 when there is none.
+    pub fn last_comment_before(&self, task_id: i64, time: i64) -> Result<i64, Error> {
+        let sql = "SELECT COALESCE(MAX(id), 0) FROM comments WHERE task_id = ?1 AND created_at < ?2";
+        Ok(self.conn.query_row(sql, params![task_id, time], |r| r.get(0))?)
+    }
 }
 
 /// The columns and the tables that `comment_row` reads. The task ID is the column 14.
@@ -145,7 +153,7 @@ impl Service {
 
     /// Changes the text of a `note` comment and sets `edited_at`.
     /// A human changes any note comment. An agent changes only its own note comments.
-    // decisions (A-13)
+    // `question` and `answer` comments do not change (A-13).
     pub fn update_comment(
         &mut self,
         actor: &Actor,
@@ -180,7 +188,7 @@ impl Service {
         Ok(())
     }
 
-    /// Adds a line to the work log of a task (P-16). The log is append-only.
+    /// Adds a line to the work log of a task. The log is append-only.
     /// A line of the owner agent renews the lease.
     pub fn add_log(&mut self, actor: &Actor, reference: &str, body: &str) -> Result<WorkLogEntry, Error> {
         actor.check()?;

@@ -1,5 +1,5 @@
 //! The macOS menu bar item and the Dock badge. The item shows one counter for each status that
-//! waits for the user (G-75). The Dock badge shows the total.
+//! waits for the user. The Dock badge shows the total.
 //! A card that asks the user opens a small window under the item (`answer_window.rs`).
 //! Doc: docs/gui/system/platforms.md
 
@@ -41,7 +41,7 @@ pub struct WaitingCard {
 /// the user, and the format of the counters.
 type Shown = (Vec<WaitingCard>, Vec<(Status, usize)>, Vec<(u64, String)>, Look);
 
-/// How the item and the Dock show the counts (G-75, G-94).
+/// How the item and the Dock show the counts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Look {
     pub format: MenuBarFormat,
@@ -51,7 +51,7 @@ pub struct Look {
     pub badge: bool,
 }
 
-/// The prefix of the represented object of a terminal item: `terminal:<id>` (G-88).
+/// The prefix of the represented object of a terminal item: `terminal:<id>`.
 const TERMINAL_PREFIX: &str = "terminal:";
 
 /// A command of the menu. A card item has the reference of the task. The reference is in the
@@ -146,7 +146,7 @@ pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
     item.setMenu(Some(&menu));
 
     if let Some(image) = image_from_png(include_bytes!("../../../assets/menubar.png")) {
-        // A template image follows the light and dark menu bar (G-61).
+        // A template image follows the light and dark menu bar.
         image.setTemplate(true);
         image.setSize(NSSize::new(18., 18.));
         button.setImage(Some(&image));
@@ -166,7 +166,7 @@ fn image_from_png(bytes: &'static [u8]) -> Option<Retained<NSImage>> {
     NSImage::initWithData(NSImage::alloc(), &data)
 }
 
-/// Sets the Dock icon of the app from the PNG in `assets/icon.png` (G-60).
+/// Sets the Dock icon of the app from the PNG in `assets/icon.png`.
 fn set_app_icon(mtm: MainThreadMarker) {
     let Some(image) = image_from_png(include_bytes!("../../../assets/icon.png")) else {
         return;
@@ -175,7 +175,7 @@ fn set_app_icon(mtm: MainThreadMarker) {
     unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
 }
 
-/// Hides the board window. The item in the menu bar stays (G-15).
+/// Hides the board window. The item in the menu bar stays.
 pub fn close_main(cx: &mut App) {
     if !cx.has_global::<MenuBar>() {
         return;
@@ -189,7 +189,7 @@ pub fn close_main(cx: &mut App) {
 
 /// Sets the counters, the Dock badge and the menu. `counts` has one counter for each status that
 /// waits for the user, in board order. A call with the values of the last call changes nothing.
-/// `bells` has the ID and the name of each terminal that rang the bell (G-88): the badge counts
+/// `bells` has the ID and the name of each terminal that rang the bell: the badge counts
 /// them and the menu has one item for each.
 pub fn update(waiting: &[WaitingCard], counts: &[(Status, usize)], bells: &[(u64, String)], look: Look, cx: &mut App) {
     if !cx.has_global::<MenuBar>() {
@@ -238,7 +238,7 @@ pub fn update(waiting: &[WaitingCard], counts: &[(Status, usize)], bells: &[(u64
 }
 
 /// The title and the tooltip of the item. The title has one counter for each status with cards,
-/// in board order. A status with no cards gives no counter (G-75). The tooltip gives the name of
+/// in board order. A status with no cards gives no counter. The tooltip gives the name of
 /// each status of the title.
 fn counters(counts: &[(Status, usize)], format: MenuBarFormat) -> (String, String) {
     let visible: Vec<(Status, usize)> = counts.iter().copied().filter(|(_, count)| *count > 0).collect();
@@ -312,7 +312,7 @@ fn dispatch(cmd: MenuCmd, app: WeakEntity<KartaroApp>, cx: &mut App) {
     let MenuCmd::Card(reference) = cmd else {
         return show(cx);
     };
-    // A terminal item shows the terminal (G-88).
+    // A terminal item shows the terminal.
     if let Some(id) = reference.strip_prefix(TERMINAL_PREFIX).and_then(|id| id.parse::<u64>().ok()) {
         show(cx);
         close_popup(cx);
@@ -320,7 +320,7 @@ fn dispatch(cmd: MenuCmd, app: WeakEntity<KartaroApp>, cx: &mut App) {
         let _ = main.update(cx, |_, window, cx| app.update(cx, |app, cx| app.show_terminal(id, window, cx)));
         return;
     }
-    // A card that waits for the human opens the small answer window (G-44).
+    // A card that waits for the human opens the small answer window.
     let asks = app
         .upgrade()
         .and_then(|app| app.read_with(cx, |app, _| app.detail_of(&reference)))
@@ -370,7 +370,7 @@ pub fn open_in_app(app: WeakEntity<KartaroApp>, reference: Option<String>, cx: &
     let main = cx.global::<MenuBar>().main;
     let _ = main.update(cx, |_, window, cx| {
         app.update(cx, |app, cx| {
-            // A card opens over the project of the window (G-159).
+            // A card opens over the project of the window.
             match &reference {
                 Some(reference) => {
                     let _ = app.open_reference(reference, window, cx);
@@ -451,8 +451,8 @@ const MODIFIER_OPTION: u32 = 0x0800;
 const MODIFIER_CONTROL: u32 = 0x1000;
 
 /// Carbon event class `keyb` and event kind `kEventHotKeyPressed`.
+// The global shortcut links the Carbon framework directly. No hotkey crate, no new dependency.
 const K_EVENT_CLASS_KEYBOARD: u32 = 0x6B65_7962;
-// decisions (T-08)
 const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
 /// The signature of the one hotkey of Kartaro: `KRTQ`.
 const HOT_KEY_SIGNATURE: u32 = 0x4B52_5451;

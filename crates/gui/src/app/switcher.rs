@@ -1,5 +1,5 @@
-//! The project switcher (G-159): the button at the top of the sidebar, and the panel with "All projects", the
-//! projects in their sections (G-93) and "New project". The panel is not a `Popover`, because the menus of the
+//! The project switcher: the button at the top of the sidebar, and the panel with "All projects", the
+//! projects in their sections and "New project". The panel is not a `Popover`, because the menus of the
 //! projects and the drag need it to stay open.
 //! Doc: docs/gui/layout/window.md
 
@@ -14,6 +14,7 @@ use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::Status;
 use kartaro_core::config::RunMode;
 
+use super::board::pill;
 use super::detail::{RunTarget, mode_label};
 use super::navigation::Place;
 use super::palette::Cmd;
@@ -41,13 +42,13 @@ fn number_key(n: usize, cx: &gpui::App) -> gpui::Div {
 impl KartaroApp {
     /// What waits for the human in each project, by its key: the open questions, the plans, the notes of the
     /// memory and the terminals that rang the bell. A terminal with no project has the key "".
-    fn waiting_by_project(&self, cx: &gpui::App) -> HashMap<String, usize> {
+    pub(super) fn waiting_by_project(&self, cx: &gpui::App) -> HashMap<String, usize> {
         let mut waiting: HashMap<String, usize> = HashMap::new();
         for p in &self.projects {
             let questions = self.attention.get(&p.id).map_or(0, |a| a.questions);
             waiting.insert(p.key.clone(), questions);
         }
-        let bells = self.bell_terminals(cx).into_iter().map(|b| b.home.unwrap_or_default());
+        let bells = self.listed_bells(cx).into_iter().map(|b| b.home.unwrap_or_default());
         let plans = self.waiting_plans().map(|p| p.project.clone());
         let notes = self.memory_form.pending.iter().map(|n| n.project.clone());
         for key in bells.chain(plans).chain(notes) {
@@ -123,10 +124,11 @@ impl KartaroApp {
             .child(mark)
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).child(name))
             .children((others > 0).then(|| {
-                div()
-                    .id("others-waiting")
-                    .tooltip(tooltip_text("Waiting for you in the other projects"))
-                    .child(count_pill(others, theme::question_color(), cx))
+                div().id("others-waiting").tooltip(tooltip_text("Waiting for you in the other projects")).child(pill(
+                    format!("+{others} other").into(),
+                    theme::question_color(),
+                    cx,
+                ))
             }))
             .child(Icon::new(IconName::ChevronsUpDown).xsmall().text_color(theme.muted_foreground))
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.open_switcher(window, cx)))
@@ -216,7 +218,7 @@ fn all_mark(size: f32, cx: &gpui::App) -> AnyElement {
 }
 
 impl KartaroApp {
-    /// The project sections of the switcher (G-93): PINNED (only with pins), each group and PROJECTS.
+    /// The project sections of the switcher: PINNED (only with pins), each group and PROJECTS.
     /// A search hides the sections with no match. A collapsed group shows only its header.
     fn render_project_sections(&self, section_color: Hsla, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // The keys in display order. A drop shows the line on the side where the project goes.
@@ -340,7 +342,7 @@ impl KartaroApp {
     }
 }
 
-/// The labels of `PROJECT_COLORS` (G-62).
+/// The labels of `PROJECT_COLORS`.
 pub(super) const COLOR_NAMES: [&str; 8] = ["Accent", "Green", "Orange", "Red", "Cyan", "Purple", "Yellow", "Gray"];
 
 // Each color of the core has a label.
@@ -360,8 +362,8 @@ fn project_action(
     }
 }
 
-/// The context menu of a project: settings (G-102), rename, "Run agent" (G-91), icon and color (G-62).
-fn project_menu(
+/// The context menu of a project: settings, rename, "Run agent", icon and color.
+pub(super) fn project_menu(
     mut menu: PopupMenu,
     key: String,
     name: String,
@@ -377,7 +379,7 @@ fn project_menu(
         let id = this.projects.iter().find(|p| p.key == key).map(|p| p.id);
         this.open_board_window(Place { project: id, view: "board".into() }, window, cx)
     });
-    // Only a project with a git server has issues (G-165).
+    // Only a project with a git server has issues.
     if app.upgrade().is_some_and(|a| a.read(cx).has_git_server(&key)) {
         let issues = project_action(&app, &key, |this, key, window, cx| this.open_issues(key, window, cx));
         menu = menu.item(PopupMenuItem::new("Import issues…").on_click(issues));
@@ -387,7 +389,7 @@ fn project_menu(
         .item(PopupMenuItem::new("Settings…").on_click(settings))
         .item(PopupMenuItem::new("Rename…").on_click(rename));
 
-    // Pin and group (G-93).
+    // Pin and group.
     let (pinned, groups) = app
         .upgrade()
         .map(|a| {
@@ -421,13 +423,16 @@ fn project_menu(
     let chat = project_action(&app, &key, |this, key, window, cx| {
         if let Some(id) = this.projects.iter().find(|p| p.key == key).map(|p| p.id) {
             this.switcher_open = false;
-            this.open_view(Scope::Project(id), cx);
-            this.show_chats(None, window, cx);
+            let open = move |this: &mut KartaroApp, window: &mut Window, cx: &mut Context<KartaroApp>| {
+                this.open_view(Scope::Project(id), cx);
+                this.show_chats(None, window, cx);
+            };
+            this.leave_team_then(open, window, cx);
         }
     });
     menu = menu.item(PopupMenuItem::new("New conversation…").on_click(chat));
 
-    // "Run agent" (G-91): the agent starts in the repo folder with no prompt. A headless run needs
+    // "Run agent": the agent starts in the repo folder with no prompt. A headless run needs
     // a prompt, so the menu has only the terminal modes.
     let run_app = app.clone();
     let run_key = key.clone();
@@ -485,7 +490,7 @@ fn project_menu(
     menu.separator().item(PopupMenuItem::new("Delete project…").on_click(delete))
 }
 
-/// The context menu of a group (G-93): rename, move up or down, delete.
+/// The context menu of a group: rename, move up or down, delete.
 fn group_menu(menu: PopupMenu, name: String, app: gpui::WeakEntity<KartaroApp>) -> PopupMenu {
     let action =
         |run: fn(&mut KartaroApp, &str, &mut Window, &mut Context<KartaroApp>)| project_action(&app, &name, run);

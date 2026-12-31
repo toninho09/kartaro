@@ -1,5 +1,5 @@
 //! The projects: the list, the settings, the order and the repositories.
-//! Doc: docs/business-rules/projects/general.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::platform::{self, real_path, user_home};
@@ -7,7 +7,7 @@ use crate::sandbox::{self, Policy, SECRETS};
 use crate::workflow::{Autonomy, AutonomySetup};
 use std::path::Component;
 
-// decisions (P-11)
+// The GUI suggests the key as a slug of the name: lowercase words with `-`, no accents.
 pub(super) fn clean_project_key(key: &str) -> Result<String, Error> {
     let key = key.trim().to_lowercase();
     if key.is_empty() || !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
@@ -37,8 +37,10 @@ pub(super) fn has_git(folder: Option<&Path>) -> bool {
 pub(super) const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_finish, \
      (SELECT json_group_array(remote) FROM (SELECT remote FROM project_repos WHERE project_id = p.id ORDER BY remote)), \
      (SELECT count(*) FROM tasks t WHERE t.project_id = p.id AND t.status NOT IN ('done','archived')), \
-     p.archived, p.paused, p.wip_limit, p.icon, p.color, p.check_command, p.check_timeout_s, \
-     p.setup_command, p.setup_timeout_s, p.instructions, p.sandbox";
+     p.archived, p.paused, p.wip_limit, p.icon, p.color, \
+     (SELECT json_group_array(json_object('command', command, 'timeout_s', timeout_s)) \
+      FROM (SELECT command, timeout_s FROM project_checks WHERE project_id = p.id ORDER BY position)), \
+     p.setup_command, p.setup_timeout_s, p.instructions, p.sandbox, p.check_mode, p.check_on_failure";
 
 pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -56,14 +58,21 @@ pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
         wip_limit: r.get(8)?,
         icon: r.get(9)?,
         color: r.get(10)?,
-        check_command: r.get(11)?,
-        check_timeout_s: r.get(12)?,
-        setup_command: r.get(13)?,
-        setup_timeout_s: r.get(14)?,
-        instructions: r.get(15)?,
+        checks: serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
+        setup_command: r.get(12)?,
+        setup_timeout_s: r.get(13)?,
+        instructions: r.get(14)?,
         // A text that is not valid must not turn the sandbox off with no error.
-        sandbox: serde_json::from_str(&r.get::<_, String>(16)?)
-            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(16, rusqlite::types::Type::Text, Box::new(e)))?,
+        sandbox: serde_json::from_str(&r.get::<_, String>(15)?)
+            .map_err(|e| rusqlite::Error::FromSqlConversionFailure(15, rusqlite::types::Type::Text, Box::new(e)))?,
+        check_mode: match r.get::<_, String>(16)?.as_str() {
+            "parallel" => CheckMode::Parallel,
+            _ => CheckMode::Sequential,
+        },
+        check_on_failure: match r.get::<_, String>(17)?.as_str() {
+            "run-all" => CheckOnFailure::RunAll,
+            _ => CheckOnFailure::Stop,
+        },
     })
 }
 
@@ -87,6 +96,14 @@ pub(super) fn list_projects(conn: &Connection, include_archived: bool) -> Result
         projects.retain(|p| p.key == own);
     }
     Ok(projects)
+}
+
+/// The ordered check commands of a project.
+pub(super) fn project_checks(conn: &Connection, project_id: i64) -> Result<CheckList, Error> {
+    let mut stmt =
+        conn.prepare_cached("SELECT command, timeout_s FROM project_checks WHERE project_id = ?1 ORDER BY position")?;
+    let rows = stmt.query_map([project_id], |r| Ok(CheckItem { command: r.get(0)?, timeout_s: r.get(1)? }))?;
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// `true` when the project links to at least one repository.
@@ -166,7 +183,7 @@ impl Service {
         self.create_project_with(key, name, Some((remote, path)), &AutonomySetup::default())
     }
 
-    /// Creates a project with its link and its autonomy in one transaction (P-84). Gives the project
+    /// Creates a project with its link and its autonomy in one transaction. Gives the project
     /// and the identity of the link, which is empty with no link.
     pub fn create_project_with(
         &mut self,
@@ -215,8 +232,7 @@ impl Service {
         Ok(())
     }
 
-    /// Changes the name of a project. The key does not change.
-    // decisions (P-12)
+    /// Changes the name of a project. The key does not change, so task IDs stay.
     pub fn rename_project(&mut self, key: &str, name: &str) -> Result<(), Error> {
         let name = name.trim();
         if name.is_empty() {
@@ -230,18 +246,84 @@ impl Service {
         Ok(())
     }
 
-    /// Archives or unarchives a project. The tasks stay in the database.
-    // decisions (P-13)
+    /// What waits on the project: the open questions, the reviews and the active runs. The human confirms
+    /// this list before the archive.
+    pub fn archive_pending(&self, key: &str) -> Result<Vec<String>, Error> {
+        let p = find_project(&self.conn, key)?;
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT number, 'waits for your answer' FROM tasks WHERE project_id = ?1 AND status = 'awaiting_human' \
+             UNION ALL SELECT number, 'waits for your review' FROM tasks WHERE project_id = ?1 AND status = 'review' \
+             UNION ALL SELECT t.number, 'has an active run' FROM runs r JOIN tasks t ON t.id = r.task_id \
+             WHERE t.project_id = ?1 AND r.state IN {ACTIVE_RUNS}"
+        ))?;
+        let rows = stmt.query_map([p.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+        rows.map(|row| row.map(|(number, what)| format!("{}#{number} {what}", p.key)).map_err(Error::from)).collect()
+    }
+
+    /// Removes the link of a repository from a project. When the project works in that
+    /// repository, an active run, a worktree or a card in the merge queue blocks it.
+    pub fn unlink_repo(&mut self, key: &str, remote: &str) -> Result<String, Error> {
+        let id = repo::normalize_remote(remote);
+        let used = self.repo_path(key)?;
+        let tx = self.write()?;
+        let p = find_project(&tx, key)?;
+        let path: Option<Option<String>> = tx
+            .query_row("SELECT path FROM project_repos WHERE project_id = ?1 AND remote = ?2", params![p.id, id], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(path) = path else {
+            return Err(Error::NotFound(format!("{id} is not linked to {key}")));
+        };
+        if used.is_some() && path.map(PathBuf::from) == used {
+            let mut blocks = Vec::new();
+            let mut stmt = tx.prepare(&format!(
+                "SELECT t.number, 'has an active run', NULL FROM runs r JOIN tasks t ON t.id = r.task_id \
+                 WHERE t.project_id = ?1 AND r.state IN {ACTIVE_RUNS} \
+                 UNION SELECT t.number, 'waits in the merge queue', NULL FROM merge_queue q \
+                 JOIN tasks t ON t.id = q.task_id WHERE t.project_id = ?1 \
+                 UNION SELECT t.number, 'has a worktree', w.folder FROM card_worktrees w \
+                 JOIN tasks t ON t.id = w.task_id WHERE t.project_id = ?1 AND w.folder IS NOT NULL \
+                 ORDER BY 1, 2"
+            ))?;
+            let rows = stmt.query_map([p.id], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
+            })?;
+            for row in rows {
+                let (number, what, folder) = row?;
+                if folder.is_none_or(|folder| Path::new(&folder).is_dir()) {
+                    blocks.push(format!("{key}#{number} {what}"));
+                }
+            }
+            if !blocks.is_empty() {
+                return Err(Error::Invalid(format!("cannot unlink {id}: {}", blocks.join(", "))));
+            }
+        }
+        tx.execute("DELETE FROM project_repos WHERE project_id = ?1 AND remote = ?2", params![p.id, id])?;
+        record(&tx, "project.updated", p.id, None)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Archives or unarchives a project. The tasks stay in the database. The lists hide an archived project, but lookups still find it.
     pub fn archive_project(&mut self, key: &str, archived: bool) -> Result<(), Error> {
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
         tx.execute("UPDATE projects SET archived = ?1 WHERE id = ?2", params![archived, p.id])?;
+        if archived {
+            // No agent works on a project that the human does not see.
+            let tail = format!("WHERE t.project_id = ?1 AND r.state IN {ACTIVE_RUNS}");
+            for run in service_workflow::load_runs(&tx, &tail, p.id)? {
+                service_workflow::set_state(&tx, &run, crate::RunState::Cancelled, "the project is archived")?;
+                service_workflow::keep_slot(&tx, &run)?;
+            }
+        }
         record(&tx, "project.updated", p.id, None)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// Pauses or resumes the agents on the project. Only a human can do it (P-14).
+    /// Pauses or resumes the agents on the project. Only a human can do it.
     pub fn set_paused(&mut self, actor: &Actor, key: &str, paused: bool) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
@@ -255,7 +337,7 @@ impl Service {
         Ok(())
     }
 
-    /// Sets the WIP limit for `doing` of the project. 0 = no limit. Only a human can do it (P-17).
+    /// Sets the WIP limit for `doing` of the project. 0 = no limit. Only a human can do it.
     pub fn set_wip_limit(&mut self, actor: &Actor, key: &str, limit: i64) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
@@ -272,30 +354,54 @@ impl Service {
         Ok(())
     }
 
-    /// Sets the check of the project: the command that an agent move to review must pass, and its
-    /// time limit in seconds. An empty command removes the check. Only a human can do it (P-29).
-    pub fn set_check(&mut self, actor: &Actor, key: &str, command: &str, timeout_s: i64) -> Result<(), Error> {
+    /// Replaces the ordered check commands of the project, their mode and their option for a failure.
+    /// An empty list removes the check. Only a human can do it.
+    pub fn set_check(
+        &mut self,
+        actor: &Actor,
+        key: &str,
+        commands: &[CheckItem],
+        mode: CheckMode,
+        on_failure: CheckOnFailure,
+    ) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
             return Err(Error::Forbidden("agents cannot change the check command".into()));
         }
-        if !(1..=3600).contains(&timeout_s) {
+        if commands.iter().any(|c| !(1..=3600).contains(&c.timeout_s)) {
             return Err(Error::Invalid("the check time limit must be 1 to 3600 seconds".into()));
         }
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
+        let old = p.checks.clone();
+        let new: CheckList = commands
+            .iter()
+            .filter_map(|item| {
+                let command = item.command.trim();
+                (!command.is_empty()).then(|| CheckItem { command: command.into(), timeout_s: item.timeout_s })
+            })
+            .collect();
         tx.execute(
-            "UPDATE projects SET check_command = ?1, check_timeout_s = ?2 WHERE id = ?3",
-            params![command.trim(), timeout_s, p.id],
+            "UPDATE projects SET check_mode = ?1, check_on_failure = ?2 WHERE id = ?3",
+            params![mode.as_str(), on_failure.as_str(), p.id],
         )?;
-        service_check::restart_checks(&tx, p.id, command.trim().is_empty())?;
+        tx.execute("DELETE FROM project_checks WHERE project_id = ?1", [p.id])?;
+        for (position, item) in new.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO project_checks (project_id, position, command, timeout_s) VALUES (?1, ?2, ?3, ?4)",
+                params![p.id, position as i64, item.command, item.timeout_s],
+            )?;
+        }
+        if !service_check::same_commands(&old, &new) {
+            service_check::restart_checks(&tx, p.id, new.is_empty())?;
+        }
         record(&tx, "project.check", p.id, None)?;
         tx.commit()?;
         Ok(())
     }
 
     /// Sets the command that prepares each new worktree, and its time limit in seconds. An empty
-    /// command removes it. Only a human can do it (P-64).
+    /// command removes it. Only a human can do it.
     pub fn set_setup(&mut self, actor: &Actor, key: &str, command: &str, timeout_s: i64) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
@@ -318,8 +424,8 @@ impl Service {
     /// The sandbox of a new start of an agent of the CLI `agent` of the project `key` in `run_dir`. `None`:
     /// the project does not use it. All the starts of agents get the sandbox from here, at each start, so a
     /// change applies only to the next one. An error means: do not start the agent. `data` is the data
-    /// folder of Kartaro, which the sandbox hides (M-43).
-    // decisions (A-39)
+    /// folder of Kartaro, which the sandbox hides.
+    // All starts of agents get their sandbox from here (A-39).
     pub fn sandbox_policy(&self, key: &str, run_dir: &Path, agent: &str, data: &Path) -> Result<Option<Policy>, Error> {
         self.project_sandbox(key)?.map(|sandbox| sandbox.policy(run_dir, agent, data, None)).transpose()
     }
@@ -357,7 +463,7 @@ impl Service {
         Ok(sandbox)
     }
 
-    /// Sets the instructions of the project that the prompts of the agents get (P-69). An empty
+    /// Sets the instructions of the project that the prompts of the agents get. An empty
     /// text removes them. Only a human can change them.
     pub fn set_project_instructions(&mut self, actor: &Actor, key: &str, text: &str) -> Result<(), Error> {
         actor.check()?;
@@ -376,31 +482,26 @@ impl Service {
         Ok(())
     }
 
-    /// The setup command of the project with its time limit. `None` = no setup (P-64).
+    /// The setup command of the project with its time limit. `None` = no setup.
     pub fn setup_for(&self, key: &str) -> Result<Option<crate::CheckCommand>, Error> {
         let p = find_project(&self.conn, key)?;
         let limit = Duration::from_secs(p.setup_timeout_s.max(1) as u64);
         Ok(Some(p.setup_command).filter(|c| !c.is_empty()).map(|c| (c, limit)))
     }
 
-    /// The check that this update must pass before it writes (P-29): the command and the time limit.
+    /// The check that this update must pass before it writes: the ordered list of commands.
     /// `None` when the actor is a human, the update does not move the task into `review`, the
     /// project has no check command, or the update sends `none: true`. Also `None` when Kartaro runs the
-    /// check after the move (P-d20261229-2).
-    pub fn check_for(
-        &self,
-        actor: &Actor,
-        reference: &str,
-        up: &TaskUpdate,
-    ) -> Result<Option<(String, Duration)>, Error> {
+    /// check after the move.
+    pub fn check_for(&self, actor: &Actor, reference: &str, up: &TaskUpdate) -> Result<Option<CheckList>, Error> {
         let task = find_task(&self.conn, reference)?;
         Ok(match needed_check(&self.conn, actor, &task, up)? {
-            NeededCheck::Now(command, limit) => Some((command, limit)),
+            NeededCheck::Now(commands) => Some(commands),
             NeededCheck::No | NeededCheck::Later => None,
         })
     }
 
-    /// Adds the report of a failed check or setup to the work log of the task (P-29, P-64).
+    /// Adds the report of a check or setup to the work log of the task.
     pub fn record_check_failure(
         &mut self,
         actor: &Actor,
@@ -411,7 +512,7 @@ impl Service {
     }
 
     /// Sets the icon of a project. An empty value gives the first letter. Returns an error
-    /// for a name that is not in `PROJECT_ICONS` (G-59).
+    /// for a name that is not in `PROJECT_ICONS`.
     pub fn set_project_icon(&mut self, key: &str, icon: &str) -> Result<(), Error> {
         let icon = icon.trim();
         if !icon.is_empty() && !crate::PROJECT_ICONS.contains(&icon) {
@@ -426,7 +527,7 @@ impl Service {
     }
 
     /// Sets the color of a project. An empty value gives the color from the key. Returns an
-    /// error for a value that is not in `PROJECT_COLORS` (G-62).
+    /// error for a value that is not in `PROJECT_COLORS`.
     pub fn set_project_color(&mut self, key: &str, color: &str) -> Result<(), Error> {
         let color = color.trim();
         if !color.is_empty() && !crate::PROJECT_COLORS.contains(&color) {
@@ -500,7 +601,10 @@ impl Service {
         let p = find_project(&tx, key)?;
         let count: i64 = tx.query_row("SELECT count(*) FROM tasks WHERE project_id = ?1", [p.id], |r| r.get(0))?;
         if count > 0 && !force {
-            return Err(Error::Invalid(format!("project '{}' has tasks; delete the tasks first", p.key)));
+            return Err(Error::Invalid(format!(
+                "project '{}' has tasks; delete the tasks first, or use --force",
+                p.key
+            )));
         }
         // The cascade removes the rows. The files go after the commit.
         let files = task_files(&tx, "SELECT id FROM tasks WHERE project_id = ?1", p.id)?;

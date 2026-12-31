@@ -1,4 +1,4 @@
-//! The page Workflow of the project settings (P-32, G-103, G-105): the diagram of `workflow_flow`,
+//! The page Workflow of the project settings: the diagram of `workflow_flow`,
 //! the options of the selected stage, and the limits.
 //! Doc: docs/gui/settings/project.md
 
@@ -13,12 +13,14 @@ use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, 
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
+use kartaro_core::merge::MergeKind;
 use kartaro_core::workflow::ESCALATION_ROUNDS_RANGE;
 use kartaro_core::{
-    Actor, AgentChoice, Autonomy, Concurrency, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route, RuleKind, Workflow,
-    merge,
+    Actor, AgentChoice, Autonomy, Concurrency, DRAFT_ROUNDS_RANGE, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route,
+    RuleKind, Workflow, merge,
 };
 
+use super::super::reviewer_picker::{ReviewerPicker, ReviewersPicked, single};
 use super::budget::Limit;
 use super::reviewers::{ReviewerForm, stage_fields};
 use super::workflow_flow::{stage_icon, stage_name};
@@ -43,14 +45,16 @@ pub(in crate::app) struct WorkflowForm {
     pub(super) reviewers: ReviewerForm,
     /// The branches of the repository, for the base of the worktrees.
     branches: Vec<String>,
-    /// The agent of the selected stage (P-44).
+    /// The agent of the selected stage.
     stage_picker: Entity<AgentPicker>,
-    /// The reserve agent (P-95).
-    // decisions (G-167)
+    /// The reserve agent.
+    // The reserve agent is for all the stages, so its field is not in the options of one stage.
     reserve_picker: Entity<AgentPicker>,
-    // decisions (G-c143)
+    // The escalation agent sits next to the reserve agent, so the human sees when it starts.
     escalation_picker: Entity<AgentPicker>,
-    /// The fields of a new row in "Agents by card" (P-41).
+    /// The reviewer of the drafts of the plans.
+    draft_picker: Entity<ReviewerPicker>,
+    /// The fields of a new row in "Agents by card".
     route: Route,
     route_tag: Entity<InputState>,
     route_picker: Entity<AgentPicker>,
@@ -60,7 +64,7 @@ pub(in crate::app) struct WorkflowForm {
     pub(super) limits: [Entity<InputState>; 5],
     /// The rule to turn on and the number of its cards. The user must confirm it.
     confirm: Option<(RuleKind, usize)>,
-    /// The preset and the number of cards that it starts (P-84). The user must confirm it.
+    /// The preset and the number of cards that it starts. The user must confirm it.
     setup: Option<(Autonomy, usize)>,
 }
 
@@ -71,6 +75,20 @@ impl WorkflowForm {
             let (kind, choice) = (this.workflow_form.selected, choice.clone());
             let id = this.shown_reviewer();
             this.change_workflow(|wf| *stage_fields(wf, kind, id).0 = choice, cx);
+        })
+        .detach();
+        let draft_picker = ReviewerPicker::new(cx, "draft-reviewer-settings");
+        cx.subscribe(&draft_picker, |this, _, ReviewersPicked(choice), cx| {
+            let choice = choice.clone();
+            this.change_workflow(
+                |wf| {
+                    wf.draft_reviewer = match choice {
+                        Some(new) => single(Some(&wf.draft_reviewer), new),
+                        None => Workflow::default().draft_reviewer,
+                    };
+                },
+                cx,
+            );
         })
         .detach();
         let reserve_picker = AgentPicker::new(AgentMenu::OrEmpty("None: wait for the reset"), window, cx);
@@ -96,6 +114,7 @@ impl WorkflowForm {
             stage_picker,
             reserve_picker,
             escalation_picker,
+            draft_picker,
             route: Route::default(),
             route_tag: cx.new(|cx| InputState::new(window, cx).placeholder("Any tag")),
             route_picker: AgentPicker::with_team(AgentMenu::Agents, window, cx),
@@ -264,7 +283,7 @@ impl KartaroApp {
         self.change_workflow(|wf| wf.rule_mut(kind).enabled = on, cx);
     }
 
-    /// Selects a preset (P-84). When cards are ready, the user confirms first.
+    /// Selects a preset. When cards are ready, the user confirms first.
     fn pick_autonomy(&mut self, mode: Autonomy, _: &mut Window, cx: &mut Context<Self>) {
         self.workflow_form.confirm = None;
         self.workflow_form.setup = None;
@@ -345,10 +364,10 @@ impl KartaroApp {
         group.into_any_element()
     }
 
-    /// The note of a headless stage. Kartaro can propose a command for some CLIs (P-75). An agent that
-    /// skips the permissions needs no note (P-79).
+    /// The note of a headless stage. Kartaro can propose a command for some CLIs. An agent that
+    /// skips the permissions needs no note.
     fn permissions_banner(&self, choice: AgentChoice, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // A choice of a member has no agent until the core fills it (P-132).
+        // A choice of a member has no agent until the core fills it.
         let choice = self.svc.expand_choice(choice.clone()).unwrap_or(choice);
         let agent = self.config.resolve(choice, RunMode::Headless).agent;
         if self.config.skips_permissions(&agent, RunMode::Headless) {
@@ -412,7 +431,7 @@ impl KartaroApp {
         agents.into_iter().map(|(bin, name)| (name, bin)).collect()
     }
 
-    /// "Agents by card" (P-41): the saved routes in their order, then the fields of a new one.
+    /// "Agents by card": the saved routes in their order, then the fields of a new one.
     fn routes_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let form = &self.workflow_form;
         let muted = cx.theme().muted_foreground;
@@ -518,7 +537,7 @@ impl KartaroApp {
     }
 
     /// The agent of a stage: its profile, or the name of the CLI.
-    pub(super) fn choice_label(&self, choice: &AgentChoice) -> String {
+    pub(in crate::app) fn choice_label(&self, choice: &AgentChoice) -> String {
         if choice.member.is_some() {
             return self.agent_name(&choice.agent, choice.member);
         }
@@ -597,7 +616,7 @@ impl KartaroApp {
             items.push(setting_row("Same agent for the cards of a plan", Some(text), switch, cx));
         }
 
-        // The changes have no agent of their own when they continue the conversation (P-63).
+        // The changes have no agent of their own when they continue the conversation.
         if self.workflow_form.saved.agent_rule(kind) == kind {
             let mode = self.config.run_mode(&self.member_preset(&rule.choice), rule.mode);
             let project = self.edited_project().map(|p| p.key.clone());
@@ -948,6 +967,7 @@ impl KartaroApp {
             let text = "A new worktree starts here. A card waits until the code of its dependencies is here.";
             setting_block("Base branch", Some(text), h_flex().child(menu), cx)
         });
+        let merge_options = (wf.concurrency == Concurrency::Worktree).then(|| self.merge_options(cx));
         let reserve = {
             let picker = &self.workflow_form.reserve_picker;
             picker.update(cx, |picker, cx| picker.sync(&wf.reserve, None, Some(&p.key), cx));
@@ -991,6 +1011,7 @@ impl KartaroApp {
             [
                 Some(self.concurrency_cards(cx)),
                 base,
+                merge_options,
                 Some(h_flex().gap_4().py_3().items_start().children(steppers).into_any_element()),
                 Some(reserve),
                 Some(escalation),
@@ -1000,7 +1021,68 @@ impl KartaroApp {
             cx,
         );
         groups.push(settings_group(Icon::new(Lucide::Gauge), "Limits", limits, cx));
+        groups.push(self.draft_review_group(&p.key, cx));
         page(groups)
+    }
+
+    /// The method of the merge and the deletion of the branch after it.
+    fn merge_options(&self, cx: &mut Context<Self>) -> AnyElement {
+        let wf = &self.workflow_form.saved;
+        let names = [(MergeKind::Merge, "Merge commit"), (MergeKind::Squash, "Squash")];
+        let name = names.iter().find(|(kind, _)| *kind == wf.merge_kind).map_or("", |(_, name)| name);
+        let method = option_menu(
+            "merge-method",
+            Lucide::GitMerge,
+            name.into(),
+            names.map(|(kind, name)| (name.to_string(), kind.as_str().to_string())).into(),
+            wf.merge_kind.as_str().into(),
+            |this, value, _, cx| {
+                let squash = value == MergeKind::Squash.as_str();
+                let kind = if squash { MergeKind::Squash } else { MergeKind::Merge };
+                this.change_workflow(|wf| wf.merge_kind = kind, cx);
+            },
+            cx,
+        );
+        let delete =
+            Switch::new("delete-branch").checked(wf.delete_branch).on_click(cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.change_workflow(|wf| wf.delete_branch = on, cx);
+            }));
+        let method_text = "The first value of the merge dialog, and the method of an automatic merge.";
+        let delete_text = "Deletes the branch of the card or the plan when its worktree closes. You can change it \
+                           for one merge.";
+        v_flex()
+            .child(setting_row("Merge method", Some(method_text), method, cx))
+            .child(setting_row("Delete the branch after the merge", Some(delete_text), delete, cx))
+            .into_any_element()
+    }
+
+    /// The automatic review of the drafts of the plans.
+    fn draft_review_group(&self, project: &str, cx: &mut Context<Self>) -> AnyElement {
+        let wf = &self.workflow_form.saved;
+        let switch =
+            Switch::new("draft-review").checked(wf.draft_review).on_click(cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.change_workflow(|wf| wf.draft_review = on, cx);
+            }));
+        let text = "The first value for a new plan. An agent reviews the first draft, and the planner answers, \
+                    before you see it.";
+        let mut items = vec![setting_row("Review the draft with an agent", Some(text), switch, cx)];
+        if wf.draft_review {
+            let picker = &self.workflow_form.draft_picker;
+            picker.update(cx, |p, _| p.sync(project, wf, Some(&wf.draft_reviewer)));
+            items.push(setting_block("Reviewer", None, picker.clone(), cx));
+            let rounds = Stepper {
+                id: "draft-rounds",
+                label: "Rounds",
+                text: "The most reviews of one draft.".into(),
+                field: |wf| &mut wf.draft_review_rounds,
+                range: DRAFT_ROUNDS_RANGE,
+                disabled: false,
+            };
+            items.push(h_flex().py_3().child(self.stepper(rounds, cx)).into_any_element());
+        }
+        settings_group(Icon::new(Lucide::ListOrdered), "Plans", rows(items, cx), cx)
     }
 }
 

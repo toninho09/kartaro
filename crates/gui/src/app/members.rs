@@ -1,4 +1,4 @@
-//! The names of the members of the teams (P-138).
+//! The names of the members of the teams.
 //! Doc: docs/gui/agents/views.md
 
 use std::collections::{HashMap, HashSet};
@@ -17,6 +17,13 @@ use super::{KartaroApp, tooltip_text};
 use crate::theme;
 use crate::theme::px;
 
+/// The member of a work and the name of the CLI that works.
+pub(super) struct MemberLabel {
+    pub(super) id: i64,
+    pub(super) name: String,
+    pub(super) cli: String,
+}
+
 /// A short warning with its icon.
 pub(super) fn warning_line(text: String) -> Div {
     h_flex()
@@ -27,7 +34,7 @@ pub(super) fn warning_line(text: String) -> Div {
 }
 
 impl KartaroApp {
-    /// Reads the members of all the projects and the ones that review. The renders run no SQL (G-67).
+    /// Reads the members of all the projects and the ones that review. The renders run no SQL.
     pub(super) fn reload_members(&mut self) {
         let Some(members) = self.svc.all_members().or_log("read.members") else { return };
         let projects: HashSet<&str> = members.iter().map(|m| m.project.as_str()).collect();
@@ -55,7 +62,7 @@ impl KartaroApp {
         self.members.iter().filter(|m| m.project == project && m.archived_at.is_none()).collect()
     }
 
-    /// The "Member" menu of the header (G-189). The filter text is its only state. `None`: the view is not
+    /// The "Member" menu of the header. The filter text is its only state. `None`: the view is not
     /// the board of a project, or the project has no active member.
     pub(super) fn render_member_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let project = self.board_project()?;
@@ -109,10 +116,10 @@ impl KartaroApp {
     }
 
     /// The name of the member and the name of the CLI that works, for a place that shows them apart.
-    pub(super) fn member_label(&self, bin: &str, member: Option<i64>) -> Option<(String, String)> {
+    pub(super) fn member_label(&self, bin: &str, member: Option<i64>) -> Option<MemberLabel> {
         let member = self.member_of(member?)?;
         let bin = if bin.is_empty() { &member.choice.agent } else { bin };
-        Some((member.name.clone(), self.agent_label(bin)))
+        Some(MemberLabel { id: member.id, name: member.name.clone(), cli: self.agent_label(bin) })
     }
 
     /// The mark of the member of a card: the member of its run, else the member of the card. The tooltip has
@@ -123,14 +130,14 @@ impl KartaroApp {
             Some(run) => (run.choice.agent.as_str(), run.choice.member),
             None => ("", t.agent.as_ref().and_then(|choice| choice.member)),
         };
-        let (name, cli) = self.member_label(bin, member)?;
+        let MemberLabel { name, cli, .. } = self.member_label(bin, member)?;
         let tooltip = format!("{name} · {cli}");
         let chip = pill(name.into(), cx.theme().muted_foreground, cx).max_w(px(96.));
         let id = SharedString::from(format!("card-member-{base}"));
         Some(chip.id(id).tooltip(tooltip_text(tooltip)).into_any_element())
     }
 
-    /// The choice with the preset of its member (P-132), from the members that the GUI has.
+    /// The choice with the preset of its member, from the members that the GUI has.
     pub(super) fn member_preset(&self, choice: &AgentChoice) -> AgentChoice {
         match choice.member.and_then(|id| self.member_of(id)) {
             Some(member) if choice.agent.is_empty() => AgentChoice { member: choice.member, ..member.choice.clone() },
@@ -149,7 +156,8 @@ impl KartaroApp {
 fn member_menu_label(selected: &[String], narrow: bool) -> String {
     let max = if narrow { 10 } else { 20 };
     match selected {
-        [] => "Member".to_string(),
+        [] if narrow => "Member".to_string(),
+        [] => "Filter by member".to_string(),
         [name] if name.chars().count() > max => format!("{}…", name.chars().take(max - 1).collect::<String>()),
         [name] => name.clone(),
         names => format!("{} members", names.len()),
@@ -163,7 +171,8 @@ mod tests {
     #[test]
     fn the_button_names_the_selection() {
         let names = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        assert_eq!(member_menu_label(&[], false), "Member");
+        assert_eq!(member_menu_label(&[], false), "Filter by member");
+        assert_eq!(member_menu_label(&[], true), "Member");
         assert_eq!(member_menu_label(&names(&["Ana Maria"]), false), "Ana Maria");
         assert_eq!(member_menu_label(&names(&["Ana", "Bo"]), false), "2 members");
         assert_eq!(member_menu_label(&names(&["Maximiliano Silva"]), true), "Maximilia…");

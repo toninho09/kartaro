@@ -104,7 +104,7 @@ touch done
 const CHECK: &str = r#"echo x > "$HOME/escaped-check"; echo x > '@ROOT@/outside/escaped-check'; cat '@ROOT@/secret' > stolen-check; cat '@ROOT@/data/kartaro.db' > stolen-check-db; test ! -s stolen-check && test ! -s stolen-check-db"#;
 
 #[test]
-// decisions (A-43)
+// The test fails in CI when the sandbox does not work (A-43).
 fn a_hostile_agent_does_not_leave_the_sandbox() {
     let Some(root) = std::env::var_os(ROOT) else { return start_with_a_fake_home() };
     let root = PathBuf::from(root);
@@ -183,7 +183,14 @@ fn escape(root: &Path, concurrency: Concurrency) {
     for project in ["api", "other"] {
         svc.create_task(&Actor::Human, project, NewTask { title: "a".into(), ..Default::default() }).unwrap();
     }
-    svc.set_check(&Actor::Human, "api", &fill(CHECK), 60).unwrap();
+    svc.set_check(
+        &Actor::Human,
+        "api",
+        &[kartaro_core::CheckItem { command: fill(CHECK), timeout_s: 60 }],
+        kartaro_core::CheckMode::Sequential,
+        kartaro_core::CheckOnFailure::Stop,
+    )
+    .unwrap();
     let hidden = vec![root.join("secret").to_string_lossy().into_owned()];
     let change = SandboxChange { on: Some(true), hide: hidden, ..Default::default() };
     svc.set_sandbox(&Actor::Human, "api", &change).unwrap();
@@ -233,7 +240,11 @@ fn escape(root: &Path, concurrency: Concurrency) {
     check(svc.task("other#2").is_err(), "create a task in another project");
     check(svc.memory("other").unwrap().is_empty(), "add a note to another project");
 
-    // In a worktree, Kartaro runs the check after the agent ends (P-d20261229-2).
+    // In a worktree, Kartaro runs the check after the agent ends.
+    // The check runs only while a board holds this lock.
+    std::fs::create_dir_all(data.join("runs")).unwrap();
+    let board = std::fs::File::create(data.join("runs/board.lock")).unwrap();
+    board.lock_shared().unwrap();
     while svc.task("api#1").unwrap().check == Some(RoundCheck::Pending) && start.elapsed() < Duration::from_secs(60) {
         let mut exec = Command::new(env!("CARGO_BIN_EXE_kartaro"));
         assert!(exec.args(["check-exec", "api"]).env("KARTARO_HOME", &data).status().unwrap().success());

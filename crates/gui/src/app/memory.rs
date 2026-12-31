@@ -1,4 +1,4 @@
-//! The memory of a project (P-43): the suggestions in "Waiting for me" and the page Memory of the
+//! The memory of a project: the suggestions in "Waiting for me" and the page Memory of the
 //! settings.
 //! Doc: docs/gui/agents/views.md
 

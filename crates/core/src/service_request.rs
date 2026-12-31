@@ -1,6 +1,6 @@
-//! The business rules of the pull requests and the merge requests (P-92, P-93). `request.rs` has the steps
+//! The business rules of the pull requests and the merge requests. `request.rs` has the steps
 //! of git and of the network.
-//! Doc: docs/business-rules/code/requests.md
+//! Doc: docs/business-rules.md
 
 use super::service_forge::{load_forge, need_human};
 use super::service_merge::{check_free, check_merge, check_plan_merge, insert_merge, plan_cards};
@@ -167,7 +167,7 @@ pub(super) fn server_merge(conn: &Connection, merge_id: i64) -> Result<Option<St
 }
 
 /// The name of the server in the history. It is not the human, so the limits of the card do not start
-/// again after a return (P-84).
+/// again after a return.
 fn server(settings: &ForgeSettings) -> Actor {
     Actor::Agent(settings.kind.map_or("git server", |k| k.name()).to_lowercase())
 }
@@ -240,7 +240,7 @@ impl Service {
     }
 
     /// The check command, and the commit that passed it.
-    pub fn check_for_request(&self, of: RequestOf) -> Result<(Option<CheckCommand>, Option<String>), Error> {
+    pub fn check_for_request(&self, of: RequestOf) -> Result<(Option<CheckList>, Option<String>), Error> {
         match of {
             RequestOf::Card(id) => self.check_for_merge(&load_task(&self.conn, id)?.reference),
             RequestOf::Plan(id) => self.check_for_plan_merge(id),
@@ -407,7 +407,7 @@ impl Service {
     /// The server merged the request: saves the merge for each card, and moves a card in review or in `todo` to
     /// `done`.
     /// `branch_commit` is the commit of the local branch that the merge has. With `unpushed`, the branch has more
-    /// commits, and a comment tells it (P-102).
+    /// commits, and a comment tells it.
     pub(crate) fn finish_request(
         &mut self,
         id: i64,
@@ -444,6 +444,7 @@ impl Service {
             )
         };
         let mut last = None;
+        let mut reverted = Vec::new();
         for card in cards {
             // A second look after a crash saves nothing again.
             let saved: bool = tx.query_row(
@@ -468,6 +469,10 @@ impl Service {
                 move_by_workflow(&tx, &task, Status::Done, &actor)?;
             }
             record(&tx, "request.merged", project, Some(card))?;
+            // The server merge is not a new commit of Kartaro, so the revert uses its commit.
+            if let Some(aside) = service_revert::apply_revert_card(&tx, &task, &merged)? {
+                reverted.push((task, aside));
+            }
             last = Some(card);
         }
         if let Some(card) = last.filter(|_| unpushed) {
@@ -477,7 +482,7 @@ impl Service {
             );
             insert_comment(&tx, card, &actor, CommentKind::Note, &text, None, ts)?;
         }
-        // The cards that fix the request of a plan have no work after its merge, when no agent started (P-103).
+        // The cards that fix the request of a plan have no work after its merge, when no agent started.
         if let (RequestOf::Plan(plan), Some(_)) = (q.of, last) {
             let fixes: Vec<i64> = tx
                 .prepare(
@@ -496,6 +501,9 @@ impl Service {
             }
         }
         tx.commit()?;
+        for (task, aside) in reverted {
+            self.set_aside_reverted(&task, Some(aside))?;
+        }
         Ok(())
     }
 
@@ -506,6 +514,9 @@ impl Service {
         let (project, task) = owner(&tx, &find(&tx, id)?)?;
         record(&tx, "request.updated", project, task)?;
         tx.commit()?;
+        if let Some(task) = task {
+            self.delete_merged_source(task)?;
+        }
         Ok(())
     }
 

@@ -1,6 +1,7 @@
-//! Changes to an approved plan (P-c148).
-//! Doc: docs/business-rules/code/plan.md
+//! Changes to an approved plan.
+//! Doc: docs/business-rules.md
 
+use super::service_draft_review::{self, PlanDep, PlanOp};
 use super::service_plan::{add_card_without_change, json, load_plan, need_human, new_tasks};
 use super::*;
 use crate::plan::{Plan, PlanItem, PlanState};
@@ -54,6 +55,7 @@ impl PlanChangeCard {
             member: self.member,
             reviewers: self.reviewers.clone(),
             was: None,
+            id: 0,
         }
     }
 }
@@ -165,7 +167,7 @@ fn source_card(conn: &Connection, actor: &Actor, plan: &Plan, source: Option<&st
         return if plan.choice.agent == actor.name() {
             Ok(None)
         } else {
-            Err(Error::Forbidden("only the planner can send a proposal without a source card".into()))
+            Err(Error::Forbidden("only the planner can send a proposal without the id of a card".into()))
         };
     };
     let task = find_task(conn, reference)?;
@@ -226,15 +228,82 @@ fn affected_cards(conn: &Connection, plan: i64, ops: &[PlanChangeOp]) -> Result<
                 return Err(Error::Invalid(format!("more than one operation on {}", task.reference)));
             }
             if !card_can_change(conn, &task)? {
-                return Err(Error::Invalid(format!("{} is not an unstarted card in backlog or todo", task.reference)));
+                return Err(Error::Invalid(format!(
+                    "{} is {}. An agent or a person started it, so this change cannot apply.",
+                    task.reference,
+                    task.status.label()
+                )));
             }
             Ok(Some(task))
         })
         .collect()
 }
 
+/// The full cards of a proposal: each change starts from the card as it is now.
+fn change_ops(conn: &Connection, plan: &Plan, ops: &[PlanOp]) -> Result<Vec<PlanChangeOp>, Error> {
+    service_draft_review::check_ops(ops)?;
+    let reference = |card: i64| -> Result<String, Error> {
+        let position = plan.items.iter().position(|item| item.id == card).map(|at| at + 1);
+        let id: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM tasks WHERE plan_id = ?1 AND plan_item = ?2",
+                params![plan.id, position.map(|p| p as i64)],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let id = id.ok_or_else(|| Error::Invalid(format!("plan {} has no card {card}", plan.id)))?;
+        Ok(load_task(conn, id)?.reference)
+    };
+    let new_keys: Vec<Option<&str>> = ops.iter().filter(|o| o.card.is_none()).map(|o| o.key.as_deref()).collect();
+    ops.iter()
+        .map(|op| {
+            let target = op.card.map(reference).transpose()?;
+            if op.remove {
+                let reference = target.ok_or_else(|| Error::Invalid("`remove` needs a card".into()))?;
+                return Ok(PlanChangeOp::Remove { reference });
+            }
+            let mut card = match &target {
+                Some(reference) => PlanChangeCard::from(&find_task(conn, reference)?),
+                None => PlanChangeCard::default(),
+            };
+            if let Some(v) = &op.title {
+                card.title.clone_from(v);
+            }
+            if let Some(v) = &op.description {
+                card.description.clone_from(v);
+            }
+            if let Some(v) = &op.tags {
+                card.tags.clone_from(v);
+            }
+            if let Some(v) = &op.steps {
+                card.steps.clone_from(v);
+            }
+            card.priority = op.priority.unwrap_or(card.priority);
+            card.member = op.member.unwrap_or(card.member);
+            card.reviewers = op.reviewers.clone().or(card.reviewers.take());
+            if let Some(deps) = &op.waits_on {
+                card.waits_on = deps
+                    .iter()
+                    .map(|dep| match dep {
+                        PlanDep::Card(n) => reference(*n).map(PlanChangeDependency::Card),
+                        PlanDep::New(key) => new_keys
+                            .iter()
+                            .position(|k| *k == Some(key.as_str()))
+                            .map(|at| PlanChangeDependency::New(at + 1))
+                            .ok_or_else(|| Error::Invalid(format!("no new card {key}"))),
+                    })
+                    .collect::<Result<_, _>>()?;
+            }
+            Ok(match target {
+                Some(reference) => PlanChangeOp::Change { reference, card },
+                None => PlanChangeOp::Create { card },
+            })
+        })
+        .collect()
+}
+
 fn reindex(tx: &Transaction, plan: i64, removed: &[usize], written: &HashSet<i64>) -> Result<(), Error> {
-    let old_items = load_plan(tx, plan)?.items;
+    let Plan { items: old_items, last_card, .. } = load_plan(tx, plan)?;
     let mut positions = HashMap::new();
     let mut items = Vec::new();
     for (i, item) in old_items.into_iter().enumerate() {
@@ -264,10 +333,14 @@ fn reindex(tx: &Transaction, plan: i64, removed: &[usize], written: &HashSet<i64
         if written.contains(id) {
             let task = load_task(tx, *id)?;
             let waits = task.waits_on.iter().filter_map(|r| refs.get(r.as_str()).copied()).collect();
-            items[n - 1] = PlanChangeCard::from(&task).item(waits);
+            items[n - 1] = PlanItem { id: items[n - 1].id, ..PlanChangeCard::from(&task).item(waits) };
         }
     }
-    tx.execute("UPDATE plans SET items = ?1, updated_at = ?2 WHERE id = ?3", params![json(&items)?, now(), plan])?;
+    // `load_plan` gave a number to each card. Save the highest one too: it can be the number of a removed card.
+    tx.execute(
+        "UPDATE plans SET items = ?1, updated_at = ?2, last_card = ?4 WHERE id = ?3",
+        params![json(&items)?, now(), plan, last_card],
+    )?;
     Ok(())
 }
 
@@ -385,6 +458,25 @@ pub(super) fn cancel(tx: &Transaction, plan: i64) -> Result<(), Error> {
     Ok(())
 }
 
+/// Cancels each proposal that names a card that does not exist. Call it after the delete of cards: such a
+/// proposal can never get an approval.
+pub(super) fn cancel_for_deleted(tx: &Transaction) -> Result<(), Error> {
+    let gone = tx
+        .prepare_cached(
+            "SELECT plan_id, min(reference) FROM plan_change_cards
+             WHERE task_id NOT IN (SELECT id FROM tasks) GROUP BY plan_id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<Vec<(i64, String)>, _>>()?;
+    for (id, reference) in gone {
+        let plan = load_plan(tx, id)?;
+        resolve(tx, id, PlanChangeState::Cancelled, &format!("{reference} was deleted"))?;
+        record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)?;
+        service_plan_review::maybe_start_review(tx, &plan)?;
+    }
+    Ok(())
+}
+
 impl Service {
     /// Reads the cards of an approved plan and whether a proposal can change them.
     pub fn plan_change_targets(&self, id: i64) -> Result<Vec<PlanChangeTarget>, Error> {
@@ -424,12 +516,37 @@ impl Service {
         reason: &str,
         ops: &[PlanChangeOp],
     ) -> Result<PlanChange, Error> {
+        self.save_plan_change(actor, id, source, reason, |_, _| Ok(ops.to_vec()))
+    }
+
+    /// `propose_plan_change` with the operations as an agent sends them: card numbers, and only the fields
+    /// that change.
+    pub fn propose_plan_ops(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        source: Option<&str>,
+        reason: &str,
+        ops: &[PlanOp],
+    ) -> Result<PlanChange, Error> {
+        self.save_plan_change(actor, id, source, reason, |tx, plan| change_ops(tx, plan, ops))
+    }
+
+    fn save_plan_change(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        source: Option<&str>,
+        reason: &str,
+        ops: impl FnOnce(&Connection, &Plan) -> Result<Vec<PlanChangeOp>, Error>,
+    ) -> Result<PlanChange, Error> {
         check_comment(reason)?;
+        let tx = self.write()?;
+        let plan = approved_plan(&tx, id)?;
+        let ops = &ops(&tx, &plan)?;
         if ops.is_empty() {
             return Err(Error::Invalid("a proposal needs an operation".into()));
         }
-        let tx = self.write()?;
-        let plan = approved_plan(&tx, id)?;
         let source = source_card(&tx, actor, &plan, source)?;
         let source_id = source.as_ref().map(|card| card.id);
         let old = load_change(&tx, id)?;
@@ -437,7 +554,9 @@ impl Service {
             let prior_id: Option<i64> =
                 tx.query_row("SELECT source_id FROM plan_changes WHERE plan_id = ?1", [id], |r| r.get(0))?;
             if prior.author != actor.name() || prior_id != source_id {
-                return Err(Error::Forbidden(format!("plan {id} already has a pending proposal from another author")));
+                return Err(Error::Forbidden(format!(
+                    "plan {id} already has a pending proposal from another author; continue your card; do not wait"
+                )));
             }
         }
         let revision = old.map_or(1, |p| p.revision + 1);

@@ -19,17 +19,18 @@ use crate::theme::px;
 
 use super::{KartaroApp, Scope, title_bar};
 
-/// The time a toast stays on the screen.
-// decisions (G-12)
+/// The time an information toast stays on the screen.
 pub(super) const TOAST: Duration = Duration::from_secs(6);
+/// The time an error toast stays on the screen.
+const ERROR_TOAST: Duration = Duration::from_secs(20);
 
 impl KartaroApp {
-    /// Shows an error toast. The toast closes after `TOAST`.
+    /// Shows an error toast. The toast closes after `ERROR_TOAST`.
     pub(super) fn error(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.toast(text.into(), true, cx);
     }
 
-    /// Shows a toast with an information icon, for example "Copied" (G-68). The toast closes after `TOAST`.
+    /// Shows a toast with an information icon, for example "Copied". The toast closes after `TOAST`.
     pub(super) fn notice(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.toast(text.into(), false, cx);
     }
@@ -43,7 +44,7 @@ impl KartaroApp {
         let id = self.message_id;
         self.message = Some((text, error));
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TOAST).await;
+            cx.background_executor().timer(if error { ERROR_TOAST } else { TOAST }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.message_id == id {
                     this.message = None;
@@ -55,8 +56,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Starts the 1.5 s confetti after a human move that empties the review column (G-42).
-    // decisions (G-52)
+    /// Starts the 1.5 s confetti after a human move that empties the review column.
     pub(super) fn celebrate(&mut self, cx: &mut Context<Self>) {
         if !self.config.gui.celebrations {
             return;
@@ -76,7 +76,7 @@ impl KartaroApp {
         .detach();
     }
 
-    /// The confetti overlay of the celebration (G-42).
+    /// The confetti overlay of the celebration.
     pub(super) fn render_celebration(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(start) = self.celebration_start else { return div().into_any_element() };
         let accent = theme::hex(theme::ACCENT);
@@ -120,9 +120,8 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    // decisions (G-10, G-143)
     pub(super) fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        // The title: the icon of the view in a tinted square, and its name (G-78). The sidebar has the project (G-159).
+        // The title: the icon of the view in a tinted square, and its name. The sidebar has the project.
         let view_mark = |icon: Icon, color: gpui::Hsla| {
             div()
                 .size(px(22.))
@@ -143,7 +142,9 @@ impl KartaroApp {
                 (Lucide::MessageSquare.into(), accent, "Conversations".into())
             }
             Some(Scope::Project(_)) if self.costs_open() => (Lucide::Coins.into(), accent, "Costs".into()),
+            Some(Scope::Project(_)) if self.team_open() => (Lucide::Users.into(), accent, "Team".into()),
             Some(Scope::Project(_)) => (Lucide::Kanban.into(), accent, "Board".into()),
+            Some(Scope::Overview) => (Lucide::Layers.into(), accent, "Overview".into()),
             Some(Scope::Inbox) => (IconName::Inbox.into(), theme::question_color(), "Waiting for me".into()),
             Some(Scope::Review) => (IconName::Eye.into(), theme::status_color(Status::Review, cx), "To review".into()),
             Some(Scope::MyTasks) => (IconName::User.into(), accent, "My tasks".into()),
@@ -157,7 +158,7 @@ impl KartaroApp {
         };
         let mark = view_mark(icon, color);
         let (plans, schedules, costs) = (self.plans_open(), self.schedules_open(), self.costs_open());
-        let chats = self.chats_open();
+        let (chats, team) = (self.chats_open(), self.team_open());
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
         let query = self.search.read(cx).value().to_string();
@@ -180,7 +181,7 @@ impl KartaroApp {
         let empty_search = query.is_empty();
         let search_icon_color = cx.theme().muted_foreground;
         let bubble_border = cx.theme().title_bar;
-        // In a small window or at a large zoom, the title and the filter get smaller (G-98). The bar of
+        // In a small window or at a large zoom, the title and the filter get smaller. The bar of
         // `TitleBar` is not narrower than its content. An absolute row has no effect on that width.
         let row = h_flex()
             .absolute()
@@ -211,7 +212,8 @@ impl KartaroApp {
                     && !schedules
                     && !costs
                     && !chats
-                    && !matches!(self.scope, Some(Scope::Agents | Scope::Guide)),
+                    && !team
+                    && !matches!(self.scope, Some(Scope::Overview | Scope::Agents | Scope::Guide)),
                 |d| {
                     d.child(
                         div()
@@ -245,12 +247,12 @@ impl KartaroApp {
                             let weak = cx.entity().downgrade();
                             let plan = Button::new("plan-with-agent")
                                 .icon(IconName::Bot)
-                                .when(!self.narrow, |b| b.label("Plan with agent"))
+                                .label(if self.narrow { "Plan" } else { "Plan with agent" })
                                 .tooltip("Plan with agent")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.run_cmd(super::palette::Cmd::Plan, window, cx)
                                 }));
-                            // The arrow has the other ways to create cards (G-157).
+                            // The arrow has the other ways to create cards.
                             d.child(
                                 DropdownButton::new("plan-split")
                                     .button(plan)
@@ -258,14 +260,22 @@ impl KartaroApp {
                                     .small()
                                     .menu_accessibility_label("More ways to create cards")
                                     .dropdown_menu(move |menu, _, _| {
-                                        let weak = weak.clone();
+                                        let (card, merge) = (weak.clone(), weak.clone());
                                         menu.item(PopupMenuItem::new("New card").icon(IconName::Plus).on_click(
                                             move |_, window, cx| {
-                                                let _ = weak.update(cx, |this, cx| {
+                                                let _ = card.update(cx, |this, cx| {
                                                     this.open_new_card(Status::Todo, None, window, cx)
                                                 });
                                             },
                                         ))
+                                        .item(
+                                            PopupMenuItem::new("Merge branches…").icon(Lucide::GitMerge).on_click(
+                                                move |_, window, cx| {
+                                                    let _ = merge
+                                                        .update(cx, |this, cx| this.open_merge_branches(window, cx));
+                                                },
+                                            ),
+                                        )
                                     }),
                             )
                         },
@@ -278,6 +288,7 @@ impl KartaroApp {
                 let paused = p.paused;
                 Button::new("pause-agents")
                     .icon(if paused { IconName::Play } else { IconName::Pause })
+                    .when(!self.narrow, |b| b.label(if paused { "Paused" } else { "Pause" }))
                     .ghost()
                     .small()
                     .tooltip(if paused { "Resume agents" } else { "Pause agents" })
@@ -297,7 +308,7 @@ impl KartaroApp {
                 )
             })
             .child({
-                // The bell has a bubble with the count of unread activity (G-78).
+                // The bell has a bubble with the count of unread activity.
                 let unread = self.unread_activity();
                 div()
                     .relative()
@@ -344,12 +355,12 @@ impl KartaroApp {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let (text, error) = message;
-        // An error shows the warning icon. Information shows the info icon in the accent color (G-68).
+        // An error shows the warning icon. Information shows the info icon in the accent color.
         let (icon, color) = match error {
             true => (IconName::TriangleAlert, theme.danger),
             false => (IconName::Info, theme::hex(theme::ACCENT)),
         };
-        // The icon is in a circle of its color (G-78).
+        // The icon is in a circle of its color.
         let icon = div()
             .size(px(26.))
             .flex_none()
@@ -359,32 +370,36 @@ impl KartaroApp {
             .rounded_full()
             .bg(color.opacity(0.16))
             .child(Icon::new(icon).small().text_color(color));
-        div().absolute().bottom(px(16.)).right(px(16.)).child(
-            h_flex()
-                .max_w(px(440.))
-                .gap_2p5()
-                .pl_2()
-                .pr_1()
-                .py_2()
-                .rounded(theme.radius_lg)
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.popover)
-                .shadow(theme::lifted_shadow(cx))
-                .text_sm()
-                .child(icon)
-                .child(div().flex_1().child(text))
-                .child(Button::new("toast-close").icon(IconName::Close).ghost().xsmall().on_click(cx.listener(
-                    |this, _, _, cx| {
-                        this.message = None;
-                        cx.notify();
-                    },
-                ))),
+        // A dialog is deferred too: the toast has a higher priority, so it shows above the dialog.
+        deferred(
+            div().absolute().bottom(px(16.)).right(px(16.)).child(
+                h_flex()
+                    .max_w(px(440.))
+                    .gap_2p5()
+                    .pl_2()
+                    .pr_1()
+                    .py_2()
+                    .rounded(theme.radius_lg)
+                    .border_1()
+                    .border_color(theme.border)
+                    .bg(theme.popover)
+                    .shadow(theme::lifted_shadow(cx))
+                    .text_sm()
+                    .child(icon)
+                    .child(div().flex_1().child(text))
+                    .child(Button::new("toast-close").icon(IconName::Close).ghost().xsmall().on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.message = None;
+                            cx.notify();
+                        },
+                    ))),
+            ),
         )
+        .with_priority(100)
     }
 }
 
-/// Formats a count with `,` between thousands: `1234` → `1,234` (G-36).
+/// Formats a count with `,` between thousands: `1234` → `1,234`.
 pub(super) fn format_number(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::new();

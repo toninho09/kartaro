@@ -1,5 +1,5 @@
 //! The work log, the history and the events of a task.
-//! Doc: docs/business-rules/tasks/details.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 
@@ -24,7 +24,7 @@ pub struct TaskChange {
     pub created_at: i64,
 }
 
-/// One item of the activity of the agents (G-44).
+/// One item of the activity of the agents.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ActivityItem {
     /// `moved`, `changed`, `comment`, `question` or `answer`.
@@ -43,7 +43,7 @@ pub struct ActivityItem {
 }
 
 impl ActivityItem {
-    /// One line without the age, for example `pi moved api#12 Todo→Doing` (G-44).
+    /// One line without the age, for example `pi moved api#12 Todo→Doing`.
     pub fn text(&self) -> String {
         let status = |s: &str| Status::parse(s).map_or_else(|_| s.to_string(), |s| s.label().to_string());
         match self.kind.as_str() {

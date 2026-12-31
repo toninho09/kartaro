@@ -1,5 +1,5 @@
-//! The saved conversations of the agents (P-39).
-//! Doc: docs/business-rules/workflow/conversations.md
+//! The saved conversations of the agents.
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::schedule::{hour_start, local_date, local_zone};
@@ -14,14 +14,14 @@ use std::collections::BTreeMap;
 
 const SESSION_COLUMNS: &str = "s.id, s.run_id, s.plan_id, s.agent, s.session, s.folder, s.created_at, s.started_at, s.task_id, s.ended_at IS NULL, s.schedule_run_id, s.acp, s.turn, \
      s.kind, s.title, (SELECT key FROM projects WHERE id = s.project_id), s.unread, s.pinned, \
-     (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL), s.branch \
+     (SELECT m.id FROM team_members m WHERE m.id = s.member_id AND m.archived_at IS NULL), s.branch, s.draft_review \
      FROM agent_sessions s";
 
-const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
+pub(super) const SPENT_COLUMNS: &str = "SUM(s.work_secs), COALESCE(SUM(s.input), 0), COALESCE(SUM(s.output), 0), \
      COALESCE(SUM(s.cache_read), 0), COALESCE(SUM(s.cache_write), 0), SUM(s.cost), \
      COUNT(*), COUNT(s.input), COUNT(s.cost)";
 
-fn spent_row(r: &Row) -> rusqlite::Result<Spent> {
+pub(super) fn spent_row(r: &Row) -> rusqlite::Result<Spent> {
     Ok(Spent {
         secs: r.get(0)?,
         input: r.get(1)?,
@@ -40,6 +40,7 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
     let owner = match (r.get(1)?, r.get(2)?, r.get(10)?) {
         _ if chat => SessionOwner::Chat(r.get(0)?),
         (Some(run), _, _) => SessionOwner::Run(run),
+        (_, Some(plan), _) if r.get(20)? => SessionOwner::DraftReview(plan),
         (_, Some(plan), _) => SessionOwner::Plan(plan),
         (_, _, Some(run)) => SessionOwner::Schedule(run),
         _ => SessionOwner::Task(r.get(8)?),
@@ -68,10 +69,19 @@ fn session_row(r: &Row) -> rusqlite::Result<AgentSession> {
 fn owner_key(owner: SessionOwner) -> (&'static str, i64) {
     match owner {
         SessionOwner::Run(id) => ("run_id", id),
-        SessionOwner::Plan(id) => ("plan_id", id),
+        SessionOwner::Plan(id) | SessionOwner::DraftReview(id) => ("plan_id", id),
         SessionOwner::Task(id) => ("task_id", id),
         SessionOwner::Schedule(id) => ("schedule_run_id", id),
         SessionOwner::Chat(id) => ("id", id),
+    }
+}
+
+/// The condition that separates the planner and the reviewer of a plan: both have `plan_id`.
+fn owner_filter(owner: SessionOwner) -> &'static str {
+    match owner {
+        SessionOwner::Plan(_) => " AND draft_review = 0",
+        SessionOwner::DraftReview(_) => " AND draft_review = 1",
+        _ => "",
     }
 }
 
@@ -88,7 +98,8 @@ pub(super) fn record_session(tx: &Transaction, id: i64) -> Result<(), Error> {
 /// The next start of `owner` makes a new conversation.
 pub(super) fn close_sessions(tx: &Transaction, owner: SessionOwner) -> Result<(), Error> {
     let (column, id) = owner_key(owner);
-    tx.execute(&format!("UPDATE agent_sessions SET closed = 1 WHERE {column} = ?1"), [id])?;
+    let filter = owner_filter(owner);
+    tx.execute(&format!("UPDATE agent_sessions SET closed = 1 WHERE {column} = ?1{filter}"), [id])?;
     Ok(())
 }
 
@@ -112,8 +123,8 @@ pub(super) fn author_session(conn: &Connection, task_id: i64) -> Result<Option<A
     Ok(conn.query_row(&sql, [task_id], session_row).optional()?)
 }
 
-/// The last conversation of the authors of a plan with the CLI `agent` and the member `member` (P-72,
-/// P-134). No member: a conversation with no member. The runs of the escalation agent do not count (P-c142).
+/// The last conversation of the authors of a plan with the CLI `agent` and the member `member`,
+/// No member: a conversation with no member. The runs of the escalation agent do not count.
 pub(super) fn plan_session(
     conn: &Connection,
     plan_id: i64,
@@ -129,7 +140,7 @@ pub(super) fn plan_session(
     Ok(conn.query_row(&sql, params![plan_id, agent, member], session_row).optional()?)
 }
 
-/// Why a card is over its budget (P-55). The count starts again at the last move by the human
+/// Why a card is over its budget. The count starts again at the last move by the human
 /// (`human` = the ID of this change).
 pub(super) fn card_budget(conn: &Connection, task_id: i64, human: i64, wf: &Workflow) -> Result<Option<String>, Error> {
     if wf.card_cost_cents == 0 && wf.card_tokens == 0 {
@@ -145,7 +156,7 @@ pub(super) fn card_budget(conn: &Connection, task_id: i64, human: i64, wf: &Work
     Ok(over.map(|over| format!("card budget ({over}); move the card to start again")))
 }
 
-/// Why a project is over its budget of today (P-55). All its conversations count, on the day of their start.
+/// Why a project is over its budget of today. All its conversations count, on the day of their start.
 pub(super) fn day_budget(conn: &Connection, project_id: i64, wf: &Workflow) -> Result<Option<String>, Error> {
     if wf.day_cost_cents == 0 && wf.day_tokens == 0 {
         return Ok(None);
@@ -166,7 +177,7 @@ pub(super) struct PlanBudgetHold {
     pub reason: String,
 }
 
-/// The limits in use for a project. Each limit can give a separate alert (P-c145).
+/// The limits in use for a project. Each limit can give a separate alert.
 pub(super) fn plan_budget_holds(conn: &Connection, project: i64) -> Result<Vec<PlanBudgetHold>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, cost_limit_cents, token_limit FROM plans WHERE project_id = ?1 AND archived_at IS NULL
@@ -217,11 +228,14 @@ impl Service {
     /// The conversation that `owner` can continue. `session` can be empty.
     pub fn last_session(&self, owner: SessionOwner) -> Result<Option<AgentSession>, Error> {
         let (column, id) = owner_key(owner);
-        let sql = format!("SELECT {SESSION_COLUMNS} WHERE s.{column} = ?1 AND s.closed = 0 ORDER BY s.id DESC LIMIT 1");
+        let filter = owner_filter(owner);
+        let sql = format!(
+            "SELECT {SESSION_COLUMNS} WHERE s.{column} = ?1{filter} AND s.closed = 0 ORDER BY s.id DESC LIMIT 1"
+        );
         Ok(self.conn.query_row(&sql, [id], session_row).optional()?)
     }
 
-    /// The ended conversation of "Run agent" that the human can continue on the task (P-45).
+    /// The ended conversation of "Run agent" that the human can continue on the task.
     pub fn task_conversation(&self, task_id: i64) -> Result<Option<AgentSession>, Error> {
         let sql = format!(
             "SELECT {SESSION_COLUMNS} WHERE s.task_id = ?1 AND s.closed = 0 AND s.session <> '' \
@@ -255,7 +269,9 @@ impl Service {
             SessionOwner::Run(_) => {
                 (CostKind::Workflow, "SELECT t.project_id FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.id = ?1")
             }
-            SessionOwner::Plan(_) => (CostKind::Plan, "SELECT project_id FROM plans WHERE id = ?1"),
+            SessionOwner::Plan(_) | SessionOwner::DraftReview(_) => {
+                (CostKind::Plan, "SELECT project_id FROM plans WHERE id = ?1")
+            }
             SessionOwner::Task(_) => (CostKind::Task, "SELECT project_id FROM tasks WHERE id = ?1"),
             SessionOwner::Schedule(_) => (
                 CostKind::Schedule,
@@ -273,7 +289,11 @@ impl Service {
             ),
             params![id, kind.key(), agent, session, folder.to_string_lossy(), now(), member, branch],
         )?;
-        record_session(&tx, tx.last_insert_rowid())?;
+        let session = tx.last_insert_rowid();
+        if matches!(owner, SessionOwner::DraftReview(_)) {
+            tx.execute("UPDATE agent_sessions SET draft_review = 1 WHERE id = ?1", [session])?;
+        }
+        record_session(&tx, session)?;
         tx.commit()?;
         Ok(())
     }
@@ -287,7 +307,7 @@ impl Service {
         Ok(())
     }
 
-    /// The run `run` continues the conversation `old` of another owner (P-61). `old` keeps its use and
+    /// The run `run` continues the conversation `old` of another owner. `old` keeps its use and
     /// does not continue anymore.
     pub(crate) fn adopt_session(&mut self, old: i64, run: i64) -> Result<(), Error> {
         let tx = self.write()?;
@@ -304,7 +324,7 @@ impl Service {
 
     /// Saves the ID and the use of a conversation. The use replaces the old one, because it counts
     /// from the start of the conversation. The use of the runs before in the same conversation is not
-    /// a part of it (P-61). The time from the last start to `end` adds to the work
+    /// a part of it. The time from the last start to `end` adds to the work
     /// time. A second save with the same `end` adds nothing.
     pub(crate) fn save_session(
         &mut self,
@@ -351,7 +371,7 @@ impl Service {
     }
 
     /// The usage limit with this name (`AgentChoice::limit_key`): the time when the agent can start
-    /// again (P-56). `None`: no limit now.
+    /// again. `None`: no limit now.
     pub fn agent_limit(&self, agent: &str) -> Result<Option<i64>, Error> {
         load_limit(&self.conn, agent)
     }
@@ -392,7 +412,7 @@ impl Service {
         Ok(stmt.query_row([task_id], spent_row)?)
     }
 
-    /// The use of all the agents of a project (P-52), in the conversations that started at `since` or
+    /// The use of all the agents of a project, in the conversations that started at `since` or
     /// later. `None`: all the conversations. `tz` gives the days.
     pub fn project_costs(&self, key: &str, since: Option<i64>, tz: &TimeZone) -> Result<ProjectCosts, Error> {
         let project = find_project(&self.conn, key)?;
@@ -439,7 +459,7 @@ impl Service {
         plan_spent(&self.conn, plan_id)
     }
 
-    /// The use of each agent CLI in the conversations that started at `since` or later (P-40).
+    /// The use of each agent CLI in the conversations that started at `since` or later.
     /// No `project`: all the projects.
     pub fn agent_usage(&self, project: Option<i64>, since: i64) -> Result<Vec<AgentUsage>, Error> {
         // A card that comes back belongs to the agent of its last run that is not a review.
@@ -469,38 +489,55 @@ impl Service {
         Ok(stmt.query_row([since, until], spent_row)?)
     }
 
-    /// The quality of each agent and model in the cards that were approved at `since` or later (P-66). A card
+    /// The quality of each agent and model in the cards that were approved at `since` or later. A card
     /// belongs to the agent of its last run that is not a review. The use of each run goes to its own agent
-    /// and model (P-d20261229). `tag`: only the cards with this tag.
+    /// and model. `tag`: only the cards with this tag.
     pub fn project_quality(
         &self,
         key: &str,
         since: Option<i64>,
         tag: Option<&str>,
     ) -> Result<Vec<AgentQuality>, Error> {
+        let all = self.quality_by(key, since, tag, ["{run}.agent", "{run}.model"])?;
+        let named = |((agent, model), q)| AgentQuality { agent, model, ..q };
+        let mut list: Vec<_> = all.into_iter().map(named).collect();
+        list.sort_by_key(|q| std::cmp::Reverse((q.approved, q.cards)));
+        Ok(list)
+    }
+
+    /// The quality of each worker. `worker` has the two SQL texts that identify the worker of the run `{run}`.
+    pub(super) fn quality_by(
+        &self,
+        key: &str,
+        since: Option<i64>,
+        tag: Option<&str>,
+        worker: [&str; 2],
+    ) -> Result<BTreeMap<(String, String), AgentQuality>, Error> {
         let project = find_project(&self.conn, key)?;
+        let columns = |run: &str| worker.join(", ").replace("{run}", run);
+        let (user, author) = (columns("r"), columns("w"));
         let mut used = self.conn.prepare_cached(&format!(
-            "SELECT {SPENT_COLUMNS}, r.agent, r.model, MAX(r.rule = 'review'), \
+            "SELECT {SPENT_COLUMNS}, {user}, MAX(r.rule = 'review'), \
                COALESCE(SUM(s.work_secs) FILTER (WHERE s.work_secs > 0 AND s.cost IS NOT NULL), 0), \
                COALESCE(SUM(s.cost) FILTER (WHERE s.work_secs > 0), 0.0) \
-             FROM agent_sessions s JOIN runs r ON r.id = s.run_id WHERE r.task_id = ?1 GROUP BY r.agent, r.model"
+             FROM agent_sessions s JOIN runs r ON r.id = s.run_id WHERE r.task_id = ?1 GROUP BY 10, 11"
         ))?;
         // `a.id` is the last approval of the card. A return for a failed check is a failed check, not a return.
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT t.id, w.agent, w.model, \
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT t.id, {author}, \
                (SELECT COUNT(*) FROM task_changes c WHERE c.task_id = t.id AND c.field = 'status' \
                 AND c.old_value = 'review' AND c.new_value = 'todo' AND c.id < a.id \
                 AND NOT EXISTS (SELECT 1 FROM task_changes k WHERE k.id = (SELECT MAX(id) FROM task_changes \
                 WHERE task_id = t.id AND id < c.id) AND k.field = 'check' AND k.new_value NOT LIKE 'check passed%')), \
                (SELECT COUNT(*) FROM work_log l WHERE l.task_id = t.id AND l.created_at <= a.created_at \
-                AND (l.body LIKE 'check failed (%' OR l.body LIKE 'check timed out after %')) \
+                AND (l.body LIKE 'check failed%' OR l.body LIKE 'check timed out after %')) \
              FROM tasks t JOIN task_changes a ON a.id = (SELECT MAX(id) FROM task_changes WHERE task_id = t.id \
                AND field = 'status' AND old_value = 'review' AND new_value = 'done') \
              JOIN runs w ON w.id = (SELECT MAX(id) FROM runs WHERE task_id = t.id AND rule <> 'review' \
                AND created_at <= a.created_at) \
              WHERE t.project_id = ?1 AND a.created_at >= ?2 AND t.status IN ('done', 'archived') \
                AND (?3 IS NULL OR EXISTS (SELECT 1 FROM task_tags g WHERE g.task_id = t.id AND g.tag = ?3))",
-        )?;
+        ))?;
         let mut rows = stmt.query(params![project.id, since.unwrap_or(0), tag])?;
         let mut all: BTreeMap<(String, String), AgentQuality> = BTreeMap::new();
         while let Some(r) = rows.next()? {
@@ -526,10 +563,7 @@ impl Service {
             q.returned += returned;
             q.failed_checks += r.get::<_, i64>(4)?;
         }
-        let named = |((agent, model), q)| AgentQuality { agent, model, ..q };
-        let mut list: Vec<_> = all.into_iter().map(named).collect();
-        list.sort_by_key(|q| std::cmp::Reverse((q.approved, q.cards)));
-        Ok(list)
+        Ok(all)
     }
 
     /// The IDs of the conversations of `agent` that have an owner already.

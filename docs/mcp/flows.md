@@ -40,44 +40,51 @@ api#2 answered by human:
 
 ## Code
 
-`update_task` takes `code` in one of three forms (M-21):
+`update_task` takes `code` in one of three forms:
 
 - `{"commits": ["a1b2c3d", ...]}`: only these commits, also when the branch has other work.
 - `{"branch": "feat/x", "base": "main"}`: the commits of `branch` after its merge base with `base`.
-  For the branch that Kartaro made for the card (`kartaro/<key>-<number>`), `base` is not necessary: Kartaro knows it (P-155).
+  For the branch that Kartaro made for the card (`kartaro/<key>-<number>`), `base` is not necessary: Kartaro knows it.
   If the agent sends another base, Kartaro uses its own base and the reply has the line `base: feat/y (not main)` (`message` in the structured content).
   For other branches, `base` is required.
 - `{"none": true}`: the task has no code (docs, research).
 
+`code` can also be text with one of these JSON objects.
+The text uses the same rules, also without unknown fields.
+A text that is not a valid code object gives an error with an example.
+
 `next_task` and `get_task` show the branch of the card and its base when the branch exists: `branch: kartaro/api-12 (base feat/y)`, and `branch` in the structured content.
 A card of a plan with one agent does not show it.
 
-For a card of a plan with a shared branch (P-149), send the branch of the card as `branch`.
+For a card of a plan with a shared branch, send the branch of the card as `branch`.
 Its base is the plan branch.
 The round shows only the changes of the card.
 
 The MCP server runs `git` in its folder before it takes the service lock.
 A round saves a snapshot of the patch: at most 2 MB.
 Binary files, files with more than 5,000 changed lines and lock files keep only their counts.
-A round also saves a copy of each image of the commits, the new version only: 5 MB for one image, 20 MB for one round (M-22).
+A round also saves a copy of each image of the commits, the new version only: 5 MB for one image, 20 MB for one round.
 Errors: `<dir> is not a git repository`, `unknown commit <sha>`, `<branch> has no commits after <base>`, `code with a branch needs base: the branch where the work started`, `give code as commits, or branch and base, or none: true`.
 
 In a project linked to a repo, a move to `review` without a new round gives `<id> needs code: send code with commits, or branch and base, or none: true`.
 Send `code` in the same call as `status: review`, or before it.
 
-### Check (P-29)
+### Check
 
-When the project has a check command (`kartaro project check`), a move to `review` with `update_task` runs the check first, unless `code` is `{"none": true}` or Kartaro runs the check after the move.
-The server runs `sh -c <command>` in its folder, without the service lock, up to the time limit of the project.
+When the project has a check list (`kartaro project check`), a move to `review` with `update_task` runs the commands first, unless `code` is `{"none": true}` or Kartaro runs the check after the move.
+The server runs each command as `sh -c <command>` in its folder, without the service lock, in order, up to its time limit. With the `stop` option (the default), it stops at the first command that fails. With `run-all`, each command runs to its end.
 
 - Fail: the card does not move.
-  The work log gets one line, and the reply is `error: check failed (exit 2, 30 s):` and the last 40 lines of the output (or `error: check timed out after <n> s`).
+  The work log gets one entry, and the reply is `error: ` and the same text: `check failed`, one line for each command (`✓`, `✗` or `–`), and the last 40 lines of the output of the command that did not pass.
+  With more than one failed command, each output has a line with its command before it, in list order.
   Fix the code, then move again.
 - Pass: the move continues.
+  The work log gets one entry with `check passed` and one line for each command.
   The round line of `get_task` ends with `· check passed (<n> s)`.
 
-For an agent of the workflow with its own branch, the move does not wait for the check (P-d20261229-2).
+For an agent of the workflow with its own branch, the move does not wait for the check.
 The reply has the message `check pending; Kartaro runs it now. End your work: a failure sends the card back to todo.` The round line of `get_task` ends with `· check pending`, `· check failed (exit 2, 30 s)` or `· cannot run the check: <reason>`.
+The work log gets one entry from `kartaro` with the check text for a pass, a failure and a command that could not run.
 The structured round has the same text in `check`.
 
 `get_task` shows the rounds and the line notes of the human and of the reviewers.
@@ -103,7 +110,7 @@ comments:
 
 A note on many lines (`50-52`) quotes all its code lines, at most 50.
 
-### Changes since the last review (P-c141)
+### Changes since the last review
 
 A reviewer that comes back to a card reads only the changes after the code round that it read last.
 The prompt of its second review says it: read the points of the last review, then call `get_task` with `id` and `run` (the number of its review run, the same as in `review_task`).
@@ -126,9 +133,39 @@ The structured content has the same data in `changes_since`: `base_round`, `last
 Errors: `the run <n> is not a run of <id>` and `the run <n> is not a review run`.
 Without `run`, the reply has no `changes since` part.
 
+### Long threads
+
+Some clients cut a long reply in the middle, where the comments are. Thus `get_task` and `next_task` make the old part of the thread short.
+The old part is before the code round before the last one. A card with fewer than two rounds has no old part.
+
+- A resolved line note and a comment of an agent in the old part show only their start (120 characters) and `(cut)`.
+- An open line note, a comment of the human, a question and an answer are always complete.
+- The log has only the lines after the old part.
+- With `run`, the old part ends at the latest at the round that the reviewer read last. Its last points are complete.
+
+`comments` gives the full text of the comments with these IDs, and no other part of the card:
+
+```json
+{"id": "api#12", "comments": [505, 510]}
+```
+
+`since` gives only what is new after a comment ID:
+
+```json
+{"id": "api#12", "since": 504}
+```
+
+The reply has the new comments, the older comments that changed after it, all the open line notes and the new log lines.
+It leaves out the plan and the dependencies. It keeps the description, because Kartaro does not record when the description changes.
+
+When a changes run continues the conversation of the author, its prompt has this call.
+The ID is the last comment before the last start of that conversation. A comment that came while the author worked comes again, so the author misses none.
+
+Errors: `<id> has no comment #<n>` and `` send `since` or `comments`, not the two ``.
+
 ### Questions in a conversation
 
-Only the agent of an ACP conversation has these tools (P-83, M-36).
+Only the agent of an ACP conversation has these tools.
 The question shows in the conversation, not on the card, and the status of the card does not change.
 
 | Tool | Arguments | Reply |
@@ -141,7 +178,7 @@ The question shows in the conversation, not on the card, and the status of the c
 
 ### Plan in a conversation
 
-Only the agent of a conversation of a project has this tool (P-105, M-40).
+Only the agent of a conversation of a project has this tool.
 The agents of a card, a schedule or a plan do not have it.
 
 | Tool | Arguments | Reply |
@@ -157,8 +194,8 @@ The agents of a card, a schedule or a plan do not have it.
 
 ### The memory of a member
 
-- `kartaro mcp` and `kartaro mcp-serve` read `KARTARO_MEMBER=<id>` at their start (M-44).
-  Kartaro sets the variable for a member of a team (P-133).
+- `kartaro mcp` and `kartaro mcp-serve` read `KARTARO_MEMBER=<id>` at their start.
+  Kartaro sets the variable for a member of a team.
   In the sandbox, the server outside reads it: the agent cannot select the member.
 - The server has `my_memory` only when the member exists and is not archived.
   With a sandbox, the member must also be of the project of the agent.

@@ -1,4 +1,4 @@
-//! The page Memory of a project (P-43).
+//! The page Memory of a project.
 //! Doc: docs/gui/settings/project.md
 
 use gpui::{AnyElement, Context};

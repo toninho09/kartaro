@@ -1,4 +1,4 @@
-//! The page "Conversations" of a project (P-89, G-160): the conversations with the agents that need no card.
+//! The page "Conversations" of a project: the conversations with the agents that need no card.
 //! The list is on the left. The right side has the selected conversation, or the fields of a new one.
 //! Doc: docs/gui/agents/conversations.md
 
@@ -75,7 +75,7 @@ impl KartaroApp {
         self.chats.list.iter().any(|s| s.unread)
     }
 
-    /// Marks the conversation on the screen as seen, when its window is active (P-112).
+    /// Marks the conversation on the screen as seen, when its window is active.
     pub(super) fn see_chat(&mut self, cx: &mut Context<Self>) {
         if !self.window_active || self.chat_talk(cx).is_none() {
             return;
@@ -90,6 +90,9 @@ impl KartaroApp {
 
     /// Shows the page with the conversation `shown`, or with the fields of a new one.
     pub(super) fn show_chats(&mut self, shown: Option<i64>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ask_leave_team(move |this, window, cx| this.show_chats(shown, window, cx), window, cx) {
+            return;
+        }
         let Some((project, key)) = self.project().map(|p| (p.id, p.key.clone())) else { return };
         self.hide_terminal(cx);
         self.show_own_board(cx);
@@ -168,12 +171,12 @@ impl KartaroApp {
         if self.config.run_agents().is_empty() {
             return self.error("Connect an agent CLI, or show one in Settings > Agents", cx);
         }
-        // The preset of a member, before the defaults of its CLI (P-132).
+        // The preset of a member, before the defaults of its CLI.
         let choice = self.member_preset(&form.picker.read(cx).choice);
         let choice = self.config.resolve(choice, RunMode::Acp);
         let folder = match self.svc.repo_path(&project) {
             Ok(Some(folder)) => folder,
-            Ok(None) => return self.error("Link the repository folder first", cx),
+            Ok(None) => return self.need_repo(&project, window, cx),
             Err(e) => return self.error(e.to_string(), cx),
         };
         let (home, exe) = match connect::kartaro_exe() {
@@ -233,7 +236,6 @@ impl KartaroApp {
     }
 
     /// The page, in place of the board.
-    // decisions (G-176)
     pub(super) fn render_chats(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.chats_open() {
             return None;
@@ -271,7 +273,7 @@ impl KartaroApp {
             .label("New conversation")
             .small()
             .w_full()
-            .map(|b| if new { b.outline() } else { b.primary() })
+            .map(|b| if new { b.primary() } else { b.outline() })
             .on_click(cx.listener(|this, _, window, cx| this.show_chats(None, window, cx)));
         let empty = rows.is_empty();
         let list = v_flex()

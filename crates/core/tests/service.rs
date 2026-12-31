@@ -37,7 +37,7 @@ fn open_task_states_reads_only_the_open_tasks() {
     assert_eq!(states.len(), 1);
     assert_eq!(states[0].reference, t.reference);
     assert_eq!(states[0].status, Status::Doing);
-    // An agent that moves a task to doing is its owner (P-15).
+    // An agent that moves a task to doing is its owner.
     assert_eq!(states[0].owner.as_deref(), Some("claude"));
     assert!(states[0].lease_at.is_some());
 
@@ -190,6 +190,126 @@ fn a_subtask_cannot_wait_on_its_parent() {
     // A subtask can wait on its sibling.
     let sibling = add(&mut s, "Sibling", |n| n.parent = Some("api#1".into()));
     s.update_task(&Actor::Human, &sub.reference, deps(&sibling.reference)).unwrap();
+}
+
+/// A code round with no commit.
+fn empty_round() -> CodeChange {
+    CodeChange::Round(CodeSnapshot {
+        branch: None,
+        base: None,
+        commits: Vec::new(),
+        files: Vec::new(),
+        patch: None,
+        images: Vec::new(),
+        range: None,
+        since: None,
+    })
+}
+
+/// The body of a comment of a dependency and `true` when it is cut.
+fn comment_text(c: &Option<DependencyComment>) -> Option<(&str, bool)> {
+    c.as_ref().map(|c| (c.body.as_str(), c.cut))
+}
+
+#[test]
+fn dependency_results_give_the_work_summary_and_the_last_comment() {
+    let mut s = setup();
+    s.link_repo("api", "path:/nowhere", Some(std::path::Path::new("/"))).unwrap();
+    let review = Rule { enabled: true, ..Default::default() };
+    s.set_workflow(&Actor::Human, "api", Workflow { review, ..Default::default() }).unwrap();
+    // The author and the reviewer have the same name.
+    let pi = agent("pi");
+    // A comment and its code round in one call: `update_task` writes the comment before the round.
+    let send = |s: &mut Service, r: &str, comment: &str| {
+        let up = TaskUpdate {
+            status: Some(Status::Review),
+            code: Some(empty_round()),
+            comment: Some(comment.into()),
+            ..Default::default()
+        };
+        s.update_task(&pi, r, up).unwrap();
+    };
+    let back = |s: &mut Service, r: &str| {
+        let up = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+        s.update_task(&pi, r, up).unwrap();
+    };
+    // The reviewer `pi` gives its verdict.
+    let verdict = |s: &mut Service, r: &str, v: Verdict| {
+        let candidate = s.run_candidates("api").unwrap().remove(0);
+        let run = s.claim_run(&candidate, &kartaro_core::config::Config::default()).unwrap().unwrap();
+        s.review_task(&pi, r, v, "Reviewer comment", Some(run.id), &[]).unwrap();
+    };
+    let done = |s: &mut Service, r: &str| {
+        let up = TaskUpdate { status: Some(Status::Done), ..Default::default() };
+        s.update_task(&Actor::Human, r, up).unwrap();
+    };
+    // The body has 1024 bytes: the cut removes `é` and the rest.
+    let long = format!("{}é not shown", "a".repeat(1023));
+    let cards: Vec<Task> = ["One round", "Three rounds", "No code", "No owner", "Comment after code"]
+        .map(|title| add(&mut s, title, |n| n.status = Some(Status::Doing)))
+        .into();
+    let [one, three, no_code, no_owner, after] = &cards[..] else { unreachable!() };
+    // One round: one comment.
+    back(&mut s, &one.reference);
+    send(&mut s, &one.reference, &long);
+    verdict(&mut s, &one.reference, Verdict::Approve);
+    done(&mut s, &one.reference);
+    // Three rounds: the comment of the first round and the comment of the last one.
+    // The board saves its times in seconds: each round is in a later second than the one before.
+    back(&mut s, &three.reference);
+    send(&mut s, &three.reference, "Summary of the work");
+    verdict(&mut s, &three.reference, Verdict::Changes);
+    back(&mut s, &three.reference);
+    common::next_second();
+    send(&mut s, &three.reference, "Second comment");
+    verdict(&mut s, &three.reference, Verdict::Approve);
+    back(&mut s, &three.reference);
+    common::next_second();
+    send(&mut s, &three.reference, "Last comment");
+    verdict(&mut s, &three.reference, Verdict::Approve);
+    done(&mut s, &three.reference);
+    // No code: the last comment of the owner.
+    back(&mut s, &no_code.reference);
+    let up = TaskUpdate { comment: Some("No code".into()), ..Default::default() };
+    s.update_task(&pi, &no_code.reference, up).unwrap();
+    done(&mut s, &no_code.reference);
+    // No owner: the author is the agent of the code round.
+    send(&mut s, &no_owner.reference, "No owner");
+    verdict(&mut s, &no_owner.reference, Verdict::Approve);
+    done(&mut s, &no_owner.reference);
+    // A code round with no comment, then one comment after the round.
+    let up = TaskUpdate { status: Some(Status::Review), code: Some(empty_round()), ..Default::default() };
+    s.update_task(&pi, &after.reference, up).unwrap();
+    common::next_second();
+    let up = TaskUpdate { comment: Some("Only comment".into()), ..Default::default() };
+    s.update_task(&pi, &after.reference, up).unwrap();
+    verdict(&mut s, &after.reference, Verdict::Approve);
+    done(&mut s, &after.reference);
+
+    let waits: Vec<String> = cards.iter().map(|t| t.reference.clone()).collect();
+    let task = add(&mut s, "Use all", |n| n.waits_on = waits);
+    let results = s.dependency_results(task.id).unwrap();
+    let titles: Vec<&str> = results.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(titles, ["One round", "Three rounds", "No code", "No owner", "Comment after code"]);
+    // One round: the comment is cut at 1 KiB. The review comment of `pi` does not count.
+    let cut = "a".repeat(1023);
+    assert_eq!(comment_text(&results[0].work_summary), Some((cut.as_str(), true)));
+    assert_eq!(comment_text(&results[0].last_comment), None);
+    // Three rounds: the first comment and the last one. The second comment is out.
+    assert_eq!(comment_text(&results[1].work_summary), Some(("Summary of the work", false)));
+    assert_eq!(comment_text(&results[1].last_comment), Some(("Last comment", false)));
+    // No code: the last comment of the owner.
+    assert_eq!(comment_text(&results[2].work_summary), Some(("No code", false)));
+    assert_eq!(comment_text(&results[2].last_comment), None);
+    // No owner: the author of the code round.
+    assert_eq!(comment_text(&results[3].work_summary), Some(("No owner", false)));
+    assert_eq!(comment_text(&results[3].last_comment), None);
+    // Comment after code: no work summary, and the only comment is the last comment.
+    assert_eq!(comment_text(&results[4].work_summary), None);
+    assert_eq!(comment_text(&results[4].last_comment), Some(("Only comment", false)));
+    for r in &results {
+        assert!(r.commits.is_empty() && r.commits_more == 0);
+    }
 }
 
 #[test]
@@ -887,7 +1007,8 @@ fn delete_and_archive_project() {
     assert!(s.list_tasks(None, "", None).unwrap().is_empty());
     assert_eq!(s.count_tasks(None, "").unwrap(), 0);
     assert_eq!(s.list_tasks(Some(p), "", None).unwrap().len(), 1);
-    assert!(s.next_task("claude", p, "").unwrap().is_none());
+    let err = s.next_task("claude", p, "").unwrap_err();
+    assert!(err.to_string().contains("project 'api' is archived"), "{err}");
     let err = s.create_task(&Actor::Human, "api", NewTask { title: "y".into(), ..Default::default() }).unwrap_err();
     assert!(err.to_string().contains("project 'api' is archived"), "{err}");
 
@@ -1132,7 +1253,7 @@ fn pause_project_is_human_only_and_records_event() {
     assert!(!s.project("api").unwrap().paused);
     assert!(s.set_paused(&Actor::Human, "nope", true).is_err());
 
-    // A paused project gives no task to next_task (P-14).
+    // A paused project gives no task to next_task.
     let api = s.project("api").unwrap();
     s.create_task(&Actor::Human, "api", NewTask { title: "Work".into(), ..Default::default() }).unwrap();
     s.set_paused(&Actor::Human, "api", true).unwrap();
@@ -1848,4 +1969,87 @@ fn only_a_human_changes_the_sandbox() {
     assert!(s.set_sandbox(&Actor::Human, "api", &change).unwrap().on);
     assert!(s.project("api").unwrap().sandbox.on);
     assert!(s.set_sandbox(&Actor::Human, "no", &change).is_err());
+}
+
+#[test]
+fn overview_gives_the_state_of_each_project() {
+    let dir = std::env::temp_dir().join(format!("kartaro-core-overview-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("kartaro.db");
+    let mut s = Service::open(&path).unwrap();
+    let api = s.create_project("api", "API").unwrap().id;
+    let empty = s.create_project("empty", "Empty").unwrap().id;
+    let old = s.create_project("old", "Old").unwrap().id;
+    s.archive_project("old", true).unwrap();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let set = |s: &mut Service, r: &str, status| {
+        s.update_task(&Actor::Human, r, TaskUpdate { status: Some(status), ..Default::default() }).unwrap();
+    };
+    let since = now() - 1_000;
+
+    add(&mut s, "todo", |_| {});
+    add(&mut s, "doing", |n| n.status = Some(Status::Doing));
+    let [done, archived, reopened, before] =
+        ["done", "archived", "reopened", "before"].map(|title| add(&mut s, title, |_| {}));
+    for t in [&done, &archived, &reopened, &before] {
+        set(&mut s, &t.reference, Status::Done);
+    }
+    set(&mut s, &archived.reference, Status::Archived);
+    set(&mut s, &reopened.reference, Status::Todo);
+    conn.execute("UPDATE task_changes SET created_at = ?1 WHERE task_id = ?2", [since - 1, before.id]).unwrap();
+
+    // One plan has open cards, the other one is finished.
+    let mut plan = |goal: &str| {
+        let id = s.start_plan(&Actor::Human, "api", goal, workflow::AgentChoice::of("claude")).unwrap().id;
+        let items = ["a", "b"].map(|t| PlanItem { title: t.into(), ..Default::default() });
+        s.propose_plan(&agent("claude"), id, None, &items).unwrap();
+        (id, s.approve_plan(&Actor::Human, id, "", &items, Status::Backlog, false).unwrap())
+    };
+    let (open, cards) = plan("open");
+    let (_, finished) = plan("finished");
+    for t in [&cards[0], &finished[0], &finished[1]] {
+        set(&mut s, &t.reference, Status::Done);
+    }
+    for (project, at, cost) in [(api, since, 0.5), (api, since - 1, 9.), (old, since, 1.)] {
+        conn.execute(
+            "INSERT INTO agent_sessions (project_id, kind, agent, session, folder, created_at, started_at, cost)
+             VALUES (?1, 'chat', 'claude', '', '/', ?2, ?2, ?3)",
+            rusqlite::params![project, at, cost],
+        )
+        .unwrap();
+    }
+    let last = now() + 50;
+    conn.execute("UPDATE task_changes SET created_at = ?1 WHERE task_id = ?2 AND field = 'status'", [last, done.id])
+        .unwrap();
+
+    let tz = kartaro_core::schedule::local_zone();
+    let all = s.overview(since, &tz).unwrap();
+    assert_eq!(all.len(), 2, "an archived project is not in the overview");
+    assert_eq!(all[&empty], ProjectOverview::default());
+    let p = &all[&api];
+    // "done", "archived" and 3 cards of the plans. The reopened card and the old one do not count.
+    let done_cards: usize = p.days.values().map(|d| d.done).sum();
+    assert_eq!((p.todo, p.doing, done_cards), (2, 1, 5));
+    assert_eq!(p.plans, [PlanCount { id: open, goal: "open".into(), done: 1, total: 2 }]);
+    let spent = p.days[&kartaro_core::schedule::local_date(since, &tz)].spent;
+    assert_eq!((spent.cost, spent.sessions), (Some(0.5), 1));
+    assert_eq!(p.last_activity, Some(last));
+
+    conn.execute(
+        "INSERT INTO runs (task_id, rule, entry, agent, mode, prompt, state, reason, created_at, started_at, ended_at)
+         VALUES (?1, 'todo', 0, 'claude', 'headless', '', 'failed', 'no key', ?2, ?2, ?2)",
+        [reopened.id, last + 1],
+    )
+    .unwrap();
+    let events = s.overview_events(since, 20).unwrap();
+    let count = |kind| events.iter().filter(|e| e.kind == kind).count();
+    assert_eq!(count(OverviewEventKind::Finished), 5);
+    assert_eq!(count(OverviewEventKind::PlanApproved), 2);
+    assert_eq!(events[0].kind, OverviewEventKind::Failed);
+    assert_eq!((events[0].reference.as_ref(), events[0].detail.as_str()), (Some(&reopened.reference), "no key"));
+    assert_eq!(events[1].reference.as_ref(), Some(&done.reference), "newest first");
+    assert_eq!(s.overview_events(since, 1).unwrap().len(), 1);
+    drop((s, conn));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

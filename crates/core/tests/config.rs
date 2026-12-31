@@ -71,7 +71,7 @@ fn columns_load_per_project() {
         columns: std::collections::HashMap::from([("api".to_string(), Vec::new())]),
         ..GuiConfig::default()
     };
-    // A board keeps at least one visible column: an empty list gives all 7 columns (G-76).
+    // A board keeps at least one visible column: an empty list gives all 7 columns.
     assert_eq!(cfg.columns_for("api"), Status::ALL.to_vec());
     std::fs::remove_dir_all(&d).unwrap();
 }

@@ -533,7 +533,7 @@ fn the_errors_of_the_revert_of_a_plan() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An approved plan with many agents and cards that share the branch of the plan (P-152).
+/// An approved plan with many agents and cards that share the branch of the plan.
 fn shared_plan(s: &mut Service, titles: &[&str]) -> i64 {
     let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
     let items: Vec<PlanItem> =
@@ -689,5 +689,87 @@ fn a_shared_plan_reverts_two_merges_and_new_work_reaches_the_base() {
     let third = merge_plan(&mut s, &repo, id);
     assert_eq!(std::fs::read_to_string(repo.join("a")).unwrap(), "five\n");
     assert_eq!(s.can_revert_plan(id).unwrap().commits, [third.commit]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The agent of a revert card resolves the conflict and commits `text` in `a`. Then the card merges.
+fn resolve(s: &mut Service, d: &mut dispatch::Dispatcher, repo: &Path, card: &str, text: &str) {
+    let run = d.tick(s, &config::Config::default()).started.remove(0).0;
+    assert_eq!(run.reference, card);
+    commit(Path::new(run.folder.as_ref().unwrap()), "a", text);
+    s.end_run(run.id, "").unwrap();
+    s.update_task(&Actor::Human, card, to(Status::Review)).unwrap();
+    let branch = format!("kartaro/{}", card.replace('#', "-"));
+    let done = merge::merge(repo, &branch, "main", MergeKind::Squash, "resolve").unwrap();
+    let other = merge::Merged { target: "other".into(), ..done.clone() };
+    let e = s.finish_merge(&Actor::Human, card, &other, false).unwrap_err().to_string();
+    assert_eq!(e, format!("{card} reverts code and merges into main"));
+    s.finish_merge(&Actor::Human, card, &done, false).unwrap();
+}
+
+#[test]
+fn a_card_with_a_conflict_goes_to_an_agent_and_its_merge_reverts() {
+    let (dir, repo) = repo("agent-card");
+    let mut s = service(&dir, &repo);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    s.create_task(&Actor::Human, "api", NewTask { title: "a".into(), ..Default::default() }).unwrap();
+    work(&mut s, &mut d, "two\n");
+    let merged = merge::merge(&repo, "kartaro/api-1", "main", MergeKind::Merge, "a (api#1)").unwrap();
+    to_review(&mut s);
+    s.finish_merge(&Actor::Human, "api#1", &merged, false).unwrap();
+    d.tick(&mut s, &config::Config::default());
+    commit(&repo, "a", "three\n");
+
+    let of = RevertSource::Card("api#1".into());
+    let e = s.create_revert_card(&Actor::Agent("claude".into()), &of, &[], "").unwrap_err().to_string();
+    assert_eq!(e, "agents cannot revert");
+    let card = s.create_revert_card(&Actor::Human, &of, &["a".into()], "why").unwrap();
+    assert_eq!((card.title.as_str(), card.status), ("Revert api#1: a", Status::Todo));
+    assert!(card.description.contains(&format!("This reverts commit {}.", merged.commit)));
+    assert_eq!(s.can_revert("api#1").unwrap_err().to_string(), format!("{} already reverts it", card.reference));
+    assert_eq!(s.card_target(&card.reference).unwrap().unwrap().branch, "main");
+    resolve(&mut s, &mut d, &repo, &card.reference, "one\n");
+    let task = s.task_detail("api#1").unwrap();
+    assert_eq!(task.task.status, Status::Backlog);
+    assert!(task.comment_list.last().unwrap().body.starts_with(&format!("Reverted by {}", card.reference)));
+    assert!(merge::branch_commit(&repo, "kartaro/api-1").is_none());
+    assert_eq!(s.card_target(&card.reference).unwrap(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_plan_with_a_conflict_goes_to_an_agent_and_its_merge_reverts() {
+    let (dir, repo) = repo("agent-plan");
+    let mut s = service(&dir, &repo);
+    let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
+    let id = plan(&mut s, true);
+    work(&mut s, &mut d, "two\n");
+    s.update_task(&Actor::Human, "api#2", to(Status::Done)).unwrap();
+    merge_plan(&mut s, &repo, id);
+    d.tick(&mut s, &config::Config::default());
+    commit(&repo, "a", "three\n");
+
+    let card = s.create_revert_card(&Actor::Human, &RevertSource::Plan(id), &["a".into()], "").unwrap();
+    assert_eq!(card.title, format!("Revert plan #{id}: goal"));
+    assert_eq!(plan_error(&s, id), format!("{} already reverts it", card.reference));
+    resolve(&mut s, &mut d, &repo, &card.reference, "one\n");
+    for r in ["api#1", "api#2"] {
+        assert_eq!(s.task(r).unwrap().status, Status::Backlog, "{r}");
+    }
+    assert!(merge::branch_commit(&repo, &format!("kartaro/api-plan{id}")).is_none());
+    assert_eq!(plan_error(&s, id), format!("plan {id} has 2 cards that are not finished"));
+
+    // A plan that changed before the merge of the card: nothing is reverted.
+    s.update_task(&Actor::Human, "api#1", to(Status::Todo)).unwrap();
+    s.update_task(&Actor::Human, "api#2", to(Status::Done)).unwrap();
+    work(&mut s, &mut d, "four\n");
+    merge_plan(&mut s, &repo, id);
+    d.tick(&mut s, &config::Config::default());
+    let card = s.create_revert_card(&Actor::Human, &RevertSource::Plan(id), &[], "").unwrap();
+    s.update_task(&Actor::Human, "api#1", to(Status::Todo)).unwrap();
+    s.update_task(&Actor::Human, "api#1", to(Status::Backlog)).unwrap();
+    resolve(&mut s, &mut d, &repo, &card.reference, "one\n");
+    let last = s.task_detail(&card.reference).unwrap().comment_list.pop().unwrap().body;
+    assert!(last.starts_with("Kartaro did not save the revert: "), "{last}");
     let _ = std::fs::remove_dir_all(&dir);
 }

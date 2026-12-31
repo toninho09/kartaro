@@ -1,4 +1,4 @@
-//! The page "Git server" of the project settings (P-90, G-163).
+//! The page "Git server" of the project settings.
 //! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
@@ -90,10 +90,14 @@ impl KartaroApp {
         (new.remote, new.branch_template) = (text(&form.remote), text(&form.branch));
         new.kind = new.kind.or_else(|| ForgeKind::of_host(&new.host));
         change(&mut new);
+        let changed = new != form.saved;
         let saved = self.write(cx, |svc| svc.set_forge(&Actor::Human, &key, new));
         if saved {
             self.refresh_server_inputs(window, cx);
             self.reload_requests();
+            if changed {
+                self.notice("Saved", cx);
+            }
         }
         cx.notify();
         saved
