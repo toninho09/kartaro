@@ -49,8 +49,10 @@ out=$(
     -exec grep -L '^//! Doc: ' {} + | sed 's|$|: no `//! Doc:` line (a doc path, or `none`)|'
 
   # docs/business-rules.md carries all the rules of the old files (decision of the human, kartaro#179), so it has a larger limit.
-  find $reference ! -name business-rules.md -size +"$limit"c | sed "s/\$/: larger than $limit bytes, split it/"
+  # docs/architecture/sandbox.md carries the merged sandbox-ways-out.md (decision of the human, kartaro#172), so it has a larger limit.
+  find $reference ! -name business-rules.md ! -name sandbox.md -size +"$limit"c | sed "s/\$/: larger than $limit bytes, split it/"
   find docs/business-rules.md -size +20480c | sed 's/$/: larger than 20480 bytes, split it/'
+  find docs/architecture/sandbox.md -size +20480c | sed 's/$/: larger than 20480 bytes, split it/'
 
   # A code block and a quote keep their original lines.
   awk -v limit="$line_limit" '
