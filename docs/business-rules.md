@@ -18,7 +18,7 @@ Paths are in `crates/core/src/`, unless they start with `crates/`.
    `created_by` keeps the creator.
 6. **Dependencies** (`waits_on`). A task waits while a dependency, a subtask, or a waited-for plan is not finished.
    `next_task` skips waiting tasks; an agent cannot move one to `doing`.
-   No cycles: `<id> already waits on <id>`; through a plan: `... through plan <n>: <ids>`.
+   No cycles: `<id> already waits on <id>`; through a shared-branch plan: `<id> already waits on <id> through plan <n>: <ids>`.
 7. **Events**. Every write records an event in the same transaction.
 9. **Comments**. Only `note` comments change: `question and answer comments cannot be changed`. A human edits any note; an agent only its own: `comment <id> belongs to <author>`. Limit 16 KiB.
 10. **Task history**. `update_task` records one `task_changes` row per changed field.
@@ -40,7 +40,8 @@ Paths are in `crates/core/src/`, unless they start with `crates/`.
     mode `sequential` or `parallel`. Only a human sets them: `agents cannot change the check command`, `agents cannot change the workflow`.
     A new or changed list invalidates the passed checks of unfinished cards.
     After `review` the dispatcher runs the check; a failure sends the card to `todo`; after 3 failures: `check failed 3 times; move the card to start again`.
-    A check that cannot run: `cannot run the check: <reason>`.
+    A check that cannot run: `cannot run the check: <reason>`. The output: `✗ <command>: failed (exit <code>, <n> s)`,
+    `✗ <command>: timed out after <n> s`, `✗ <command>: cannot run`; the next commands: `– <command>: not run`.
 18. **Subtasks**. One level. A parent waits while a subtask is not finished. Only the owner and an active reviewer add one to a foreign card.
 
 Other rules: `update_task` needs one change: `nothing to change`; `<id> belongs to <owner>`; `<id> is for humans only`; `agents cannot delete tasks; use status archived or review`;
@@ -84,6 +85,7 @@ A linked repository keeps its local folder (A-21).
    Secrets are hidden; the human can allow one; the human can block programs (A-44).
 29. **External alerts**. Off by default. Destinations: `command`, `telegram`, `slack`, `ntfy`; each mutes events on its own.
    Tokens live in `secrets.toml`. The queue holds one alert per event key; 3 attempts, 1 minute apart.
+   A failure gives only `exit code N`, `timed out` or `no exit code`, also in the service log.
 30. **Team**. A member is an agent preset: name (max 40: `a name has at most 40 characters`; empty: `the name is empty`),
    "when to use" (max 200: `"when to use" has at most 200 characters`), guideline (max 8 KiB: `a guideline has at most 8 KiB`).
    Only the human changes it: `only the human can change the team`.
@@ -91,6 +93,8 @@ A linked repository keeps its local folder (A-21).
    `the team has an active member with the name '…'`; `the member is archived; restore it first`.
    `this member does not exist anymore`; `the reserve agent cannot be a member of the team`.
    Note errors: `this note is of another member`; `this note does not exist anymore`.
+   Saved choices: no agent: `select an agent`; a wrong model, effort or profile: `'…' is not a model name` (`an effort`, `an agent profile`);
+   a member of another project: `… is a member of another project`.
 
 ## Workflow
 
@@ -105,10 +109,12 @@ A linked repository keeps its local folder (A-21).
    A plan with many agents, no more worktrees: `the plan has its branch <branch>; use worktrees again, or archive the cards of the plan`.
    **Next card**: priority, dependents, `review`, `changes`, `work`, board order.
    **Run states**: `starting`, `running`, `waiting`, `queued`, `done`, `failed`, `cancelled`.
-   Run errors: `run limit (<n>/<max>); move the card to start again`; `stopped after <n> min (time limit)`; `waits for a free slot`.
+   Run errors: `run limit (<n>/<max>); move the card to start again`; `stopped after <n> min (time limit)`; `waits for a free slot`;
+   `<id> waits on <ids>`; `<id> waits on plan #<n>`; `WIP limit (<doing>/<limit>)`.
    **Automatic retry**: a failed headless run goes once to `queued` in its saved conversation.
    **Budget**: card and day limits in cost and tokens; at a limit no new automatic run starts.
-   **Usage limit**: the run restarts after the CLI reset, in the same conversation.
+   Examples: `card budget ($5.10/$5.00); move the card to start again`; `plan budget (100/100 tokens)`; `day budget (2.2M/2.0M tokens)`.
+   **Usage limit**: the run restarts after the CLI reset, in the same conversation; example: `claude: usage limit until 17:40`.
    **Reserve agent**: at a usage limit the reserve agent continues the same run: same folder, branch and log.
    **Escalation agent**: after `escalation_rounds` `changes` rounds the `changes` runs use it until a human moves the card.
    **Quiet and time limit**: no write for `quiet_minutes` gives one mark; `max_minutes` fails the run.
@@ -146,6 +152,8 @@ A linked repository keeps its local folder (A-21).
    **Revert of a card**: only a human, only the last Kartaro merge in `done`: one revert commit, the branch is renamed, the card goes to `backlog`. `agents cannot revert a card`.
    Errors: `<id> is not in done`; `an agent still works on <id>`; `Kartaro did not merge <id>`; `the merge of <id> has no commit to revert`; `<id> is already reverted`; `the last merge of <id> changed; try again`.
    A merge of a plan or with more cards: `the merge of <id> also has other cards of its plan; revert the plan`.
+   While the card is not in `done` or `archived`, a second revert gives `<id> already reverts it`;
+   a target that moved during the check: `<target> changed during the check; try again`; the card gets `Kartaro did not save the revert: <cause>.`
    **Revert of a plan**: one agent or a shared branch, all cards finished: one commit reverts the merges.
    Errors: `plan <n> has no single branch; revert its cards`; `an agent still works on plan <n>`; `plan <n> has <x> cards that are not finished`; `plan <n> waits for its automatic merge`;
    `plan <n> has no merge to revert`; `the merges of plan <n> have different targets; revert them with git`; `the merges of plan <n> changed; try again`; `the server merged plan <n>; revert it there: <url>`.
