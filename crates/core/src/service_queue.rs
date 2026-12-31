@@ -1,5 +1,5 @@
 //! The merge queue: the cards that the human approved, which merge one after the other.
-//! Doc: docs/business-rules/code/queue-revert.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::merge::MergeKind;

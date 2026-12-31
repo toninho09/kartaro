@@ -1,5 +1,5 @@
 //! The saved conversations of the agents.
-//! Doc: docs/business-rules/workflow/conversations.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::schedule::{hour_start, local_date, local_zone};

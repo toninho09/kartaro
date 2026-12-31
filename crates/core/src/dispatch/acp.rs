@@ -1,5 +1,5 @@
 //! The process of an ACP conversation: the start of its files, the agent and the end.
-//! Doc: docs/business-rules/workflow/acp.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::acp::{self, Asks, End, Job, Limits, Talk};

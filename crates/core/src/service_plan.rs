@@ -1,6 +1,5 @@
 //! The business rules of the plans.
-//! Doc: docs/business-rules/code/plan.md
-//! Doc: docs/business-rules/code/plan-draft.md
+//! Doc: docs/business-rules.md
 
 use super::service_draft_review;
 use super::service_reviewers::{check_card_reviewers, check_reviewer_count, set_task_reviewers};

@@ -1,5 +1,5 @@
 //! The conflicts between the branches of the cards at work. It changes no branch and no folder.
-//! Doc: docs/business-rules/workflow/runs.md
+//! Doc: docs/business-rules.md
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;

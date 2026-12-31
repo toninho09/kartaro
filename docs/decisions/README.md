@@ -2,7 +2,7 @@
 
 This folder has only the architecture decision records (ADRs). An ADR records a choice that affects several modules or is hard to revert. A local decision does not get a file: explain it in a code comment with the reason, at the place of the choice. Each ADR is its own file `docs/decisions/<ID>.md`.
 
-The per-card decision system and the old field format are gone. The migration to this format is in `docs/decisions-migration.csv`; the script lists the old files that still wait for it.
+The per-card decision system and the old field format are gone; the migration replaced them with this format.
 
 ## When to create an ADR
 
@@ -56,4 +56,4 @@ Only the human changes a status from `proposed` to `accepted`. To change a decis
 
 ## List
 
-`make decisions` lists every ADR with ID, date, status and title. The script fails on a format error: a missing title, status, date, `Context` or `Decision` section, a status outside the vocabulary, or a `replaced by` that names an ID with no file. `make docs-check` runs it. The old per-card files that still exist during the migration appear as pending and do not fail the check. The script finds them in `docs/decisions-migration.csv`; a file that is not there must use the new format.
+`make decisions` lists every ADR with ID, date, status and title. The script fails on a format error: a missing title, status, date, `Context` or `Decision` section, a status outside the vocabulary, or a `replaced by` that names an ID with no file. `make docs-check` runs it.

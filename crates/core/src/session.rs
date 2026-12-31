@@ -1,7 +1,7 @@
 //! The conversations of the agent CLIs: the arguments that start or continue one, and the
 //! search for its ID in the files of the CLI. Kartaro only reads these files. They can change with
 //! a new version of the CLI: then the search finds nothing and "Continue" is not available.
-//! Doc: docs/business-rules/workflow/conversations.md
+//! Doc: docs/business-rules.md
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};

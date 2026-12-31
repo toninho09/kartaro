@@ -1,5 +1,5 @@
 //! Starts the agents of the review of a plan draft.
-//! Doc: docs/business-rules/code/plan-review.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::DraftReview;

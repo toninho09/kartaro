@@ -1,6 +1,6 @@
 //! The process of the merge queue of one project: `kartaro merge-exec`. A check can take an hour,
 //! so the merges do not run in a step of the dispatcher.
-//! Doc: docs/business-rules/code/queue-revert.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::merge::{MergeKind, Preview};

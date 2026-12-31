@@ -1,5 +1,5 @@
 //! The code rounds of a task, their files and the line notes.
-//! Doc: docs/business-rules/code/review.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 

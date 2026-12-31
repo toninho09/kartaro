@@ -1,6 +1,6 @@
 //! The business rules of the pull requests and the merge requests. `request.rs` has the steps
 //! of git and of the network.
-//! Doc: docs/business-rules/code/requests.md
+//! Doc: docs/business-rules.md
 
 use super::service_forge::{load_forge, need_human};
 use super::service_merge::{check_free, check_merge, check_plan_merge, insert_merge, plan_cards};

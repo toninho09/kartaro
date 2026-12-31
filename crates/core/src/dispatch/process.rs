@@ -1,5 +1,5 @@
 //! The processes of the runs: locks, orphans and quiet agents.
-//! Doc: docs/business-rules/workflow/runs.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::lock::{self, LockFile};

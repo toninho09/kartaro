@@ -1,6 +1,6 @@
 //! The process that checks the cards in review of one project: `kartaro check-exec`. A check
 //! can take an hour, so it does not run in a step of the dispatcher.
-//! Doc: docs/business-rules/code/check.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::check::CheckOutcome;

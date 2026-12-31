@@ -1,6 +1,6 @@
 //! The automatic approval: the approval of the reviewer agent finishes a card. The merge queue does
 //! the merges. No tool of an agent merges: the dispatcher reads the verdicts.
-//! Doc: docs/business-rules/workflow/autonomy.md
+//! Doc: docs/business-rules.md
 
 use std::collections::HashSet;
 

@@ -5,7 +5,7 @@ Code: `team/` in `crates/gui/src/app/`.
 
 ## Page "Team" of a project
 
-The page has the members of the project, their work, their memory and their cost ([rule 30](../../business-rules/projects/team.md)).
+The page has the members of the project, their work, their memory and their cost ([rule 30](../../business-rules.md)).
 It is below "Conversations" in the sidebar, with no count.
 The palette has "Team of `<project>`".
 "All projects" has no page "Team".

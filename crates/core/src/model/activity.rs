@@ -1,5 +1,5 @@
 //! The work log, the history and the events of a task.
-//! Doc: docs/business-rules/tasks/details.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 

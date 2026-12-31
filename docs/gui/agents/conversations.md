@@ -5,7 +5,7 @@ Index: [agents.md](../agents.md).
 ## Conversations (ACP)
 
 `crates/gui/src/app/conversation/`: `mod.rs` has the state, `view.rs` the elements, `events.rs` reads the file of events.
-The rules are in [workflow.md](../../business-rules/workflow/acp.md#conversations-acp).
+The rules are in [business-rules.md](../../business-rules.md#workflow).
 
 - A conversation has an item in TERMINALS and a tab in the task dialog, as a terminal has.
   On the page of a plan it takes the place of the terminal.
@@ -77,7 +77,7 @@ The rules are in [workflow.md](../../business-rules/workflow/acp.md#conversation
 
 `crates/gui/src/app/chats.rs`.
 The page "Conversations" is below "Plans" in the sidebar.
-The rules are in [workflow.md](../../business-rules/workflow/chats.md#conversations-of-a-project-p-89).
+The rules are in [business-rules.md](../../business-rules.md#workflow).
 
 - **List**: "New conversation", then the conversations, the newest creation first.
   A message or a new start of the agent does not change the order.
@@ -96,7 +96,7 @@ The rules are in [workflow.md](../../business-rules/workflow/chats.md#conversati
   After the end, the field stays: a message starts the agent again.
 - **Idle close**: after 1 hour with no work, the process of the agent closes and the conversation shows as ended.
   A message continues it.
-  See [workflow.md](../../business-rules/workflow/chats.md#conversations-of-a-project-p-89) for the exceptions.
+  See [business-rules.md](../../business-rules.md#workflow) for the exceptions.
 - **Plan**: ask the agent for a plan.
   A line below the header shows the number and the state of the open plan, with "Open plan".
   On the page of the plan, the tab "Agent" shows the conversation, and "Ask for changes" sends the request there.

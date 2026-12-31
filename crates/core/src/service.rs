@@ -5,8 +5,7 @@
 //! - Each write records an event in the same transaction.
 //! - The business rules live here, not in the GUI, MCP or CLI.
 //!
-//! Doc: docs/business-rules/tasks/lifecycle.md
-//! Doc: docs/business-rules/tasks/details.md
+//! Doc: docs/business-rules.md
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter};
 use std::collections::{HashMap, HashSet, VecDeque};

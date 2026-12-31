@@ -1,7 +1,7 @@
 //! The client of the Agent Client Protocol: JSON-RPC on the standard input and output of an
 //! agent, one JSON value for each line. The messages stay `serde_json` values, because the agents
 //! send fields and updates that the schema does not have.
-//! Doc: docs/business-rules/workflow/acp.md
+//! Doc: docs/business-rules.md
 
 pub(crate) mod form;
 

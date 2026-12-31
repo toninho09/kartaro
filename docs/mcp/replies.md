@@ -69,7 +69,7 @@ Full task (`get_task`, `next_task`), in this order:
 - the task line.
 - the creator and age.
 - a line `in <status> for <age>` for the time in the current column.
-- a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](../business-rules/tasks/details.md#12-lease-signal-of-the-agent)).
+- a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](../business-rules.md#tasks)).
 - a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it.
 - a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`).
 - the description.

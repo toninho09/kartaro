@@ -1,6 +1,6 @@
 //! The queue of the alerts that go out of the computer. The GUI and `kartaro work` collect the
 //! events in it. The table is internal: its writes record no event, else each collect would wake another.
-//! Doc: docs/business-rules/projects/alerts.md
+//! Doc: docs/business-rules.md
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;

@@ -1,6 +1,6 @@
 //! The memory of a project: short notes that each agent reads. An agent suggests a note and
 //! the human accepts it. The human can also write a note.
-//! Doc: docs/business-rules/projects/general.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 

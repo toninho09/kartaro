@@ -1,5 +1,5 @@
 //! When each card of a plan was in each phase.
-//! Doc: docs/business-rules/workflow/review.md
+//! Doc: docs/business-rules.md
 
 use std::cmp::Reverse;
 use std::collections::HashMap;

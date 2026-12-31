@@ -39,16 +39,16 @@ The section "Plans" of Workflow has "Review the draft with an agent", the review
 - **Git server** (project settings, `settings/server.rs`): the kind (GitHub or GitLab), the host and the path of the repository, with "Save and test the connection".
   "Approved code" selects "Local merge" or "Pull or merge request".
   With a request: the column of the card after it opens, what happens with a problem, the git remote, the name of the branch on the server, and the options draft, squash and delete the branch.
-  See [rule 26](../../business-rules/projects/services.md#26-git-server-of-a-project).
-- **Sandbox** (project settings, `settings/sandbox.rs`; [rule 28](../../business-rules/projects.md)): the switch "Run the agents in a sandbox", with a text that tells what the agent cannot do, and that the network stays open, the agent reads the rest of the home and it can change the other local branches.
+  See [rule 26](../../business-rules.md#projects).
+- **Sandbox** (project settings, `settings/sandbox.rs`; [rule 28](../../business-rules.md#projects)): the switch "Run the agents in a sandbox", with a text that tells what the agent cannot do, and that the network stays open, the agent reads the rest of the home and it can change the other local branches.
   "Extra writable folders", "Hidden secrets" and "Blocked commands" (A-44) have the paths and the programs of the project, with "Add" (or `Enter`) and a button that removes a path.
   Each default secret has a switch: off lets the agents read it.
   The page tests the computer each time the project settings open: when the sandbox is not available, it shows the reason, and the switch cannot go on.
   It also warns when the project uses `agy`, `copilot` or `junie` (A-42), and when agents of the project work, that a change applies only to their next start.
 - **Memory** (project settings): the suggestions of the agents with "Accept", "Edit" and "Discard", and the notes of the project.
   "Discard" and "Delete" ask first.
-  See [rule 22](../../business-rules/projects/general.md#22-memory-of-a-project).
-- **Workflow** (project settings): the rules that start agents when cards move ([rule 19](../../business-rules/workflow/rules.md#19-workflow)).
+  See [rule 22](../../business-rules.md#projects).
+- **Workflow** (project settings): the rules that start agents when cards move ([rule 19](../../business-rules.md#workflow)).
   See [Workflow](../agents/workflow.md#workflow).
   In **Limits**, use **Escalation agent** to select a CLI, model and effort.
   Select **None: off** to turn escalation off.
