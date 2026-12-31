@@ -502,7 +502,6 @@ fn slow_check(dir: &Path) -> String {
 /// branch at the end of the first run of the check. The hook goes on when `go` exists. The hook counts
 /// its calls in `checkouts`.
 fn hook_after_the_first_run(b: &Bench) {
-    use std::os::unix::fs::PermissionsExt;
     let hook = format!(
         "#!/bin/sh\nn=$(( $(cat '{d}/checkouts' 2>/dev/null || echo 0) + 1 ))\necho $n > '{d}/checkouts'\n\
          if [ -f '{d}/ran' ] && [ ! -f '{d}/go' ]; then\n  touch '{d}/waiting'\n  i=0\n  \
@@ -511,7 +510,7 @@ fn hook_after_the_first_run(b: &Bench) {
     );
     let path = b.repo.join(".git/hooks/post-checkout");
     std::fs::write(&path, hook).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    platform::make_executable(&path).unwrap();
 }
 
 /// Runs the merges of the queue of `dir` in a thread. When the hook stops at the end of the first run
