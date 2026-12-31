@@ -1,4 +1,4 @@
-//! The "Settings" dialog (G-94): a list of pages on the left, one page on the right.
+//! The "Settings" dialog: a list of pages on the left, one page on the right.
 //! Each page is in its own file: `general` (General, Appearance, Notifications, Terminals),
 //! `integrations`, `agents`, `budget`, `server` (Git server), `sandbox`, `prompts`, `storage`, `log`, `project` (Project, Columns, Archived projects), `memory`, `team`, `workflow` (with the diagram in `workflow_flow`) and `lists` (Sidebar).
 //! Doc: docs/gui/settings/general.md
@@ -49,7 +49,7 @@ const BODY_H: f32 = 560.;
 /// The width of the list of pages.
 const NAV_W: f32 = 180.;
 
-/// A page of the Settings dialog (G-94).
+/// A page of the Settings dialog.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::app) enum SettingsPage {
     General,
@@ -122,7 +122,7 @@ impl SettingsPage {
 
 impl KartaroApp {
     /// The pages of Settings now. Archived projects needs an archived project. The settings dialog of a
-    /// project has only its seven pages (G-102, G-159, G-163).
+    /// project has only its seven pages.
     pub(in crate::app) fn settings_pages(&self) -> Vec<SettingsPage> {
         use SettingsPage::*;
         if self.project_edit_key.is_some() {
@@ -235,7 +235,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// `true` when a text of the open Settings dialog is not saved (G-171). The limits of the page Budget
+    /// `true` when a text of the open Settings dialog is not saved. The limits of the page Budget
     /// save when the user leaves the field.
     pub(in crate::app) fn settings_has_changes(&self, cx: &gpui::App) -> bool {
         if !self.settings_open {
@@ -283,7 +283,7 @@ impl KartaroApp {
     }
 
     /// Closes the dialog after a save. When a Settings page opened the dialog, Settings opens
-    /// again at that page (G-94).
+    /// again at that page.
     pub(in crate::app) fn close_dialog_to_settings(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) {
         let back = std::mem::take(&mut self.settings_return);
         window.close_dialog(cx);
@@ -303,7 +303,7 @@ pub(in crate::app) fn page(groups: impl IntoIterator<Item = AnyElement>) -> AnyE
     v_flex().gap_5().children(groups).into_any_element()
 }
 
-/// A group of a page: an icon and a title, then the content in a rounded box (G-78).
+/// A group of a page: an icon and a title, then the content in a rounded box.
 pub(in crate::app) fn settings_group(
     icon: Icon,
     title: impl Into<gpui::SharedString>,

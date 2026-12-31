@@ -1,4 +1,4 @@
-//! The pages Project, Columns and Archived projects of Settings (G-94).
+//! The pages Project, Columns and Archived projects of Settings.
 //! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
@@ -17,7 +17,7 @@ use crate::app::projects::Section;
 use crate::theme;
 use crate::theme::px;
 
-/// The time limit of a new check command row, in seconds (P-c160).
+/// The time limit of a new check command row, in seconds.
 const CHECK_TIMEOUT: i64 = 300;
 /// The error text of a time limit that is not a number from 1 to 3600.
 const CHECK_TIMEOUT_ERROR: &str = "the check time limit must be 1 to 3600 seconds";
@@ -35,7 +35,7 @@ struct CheckDraft {
     timeout: String,
 }
 
-/// The check commands that Settings edits (P-c160).
+/// The check commands that Settings edits.
 pub(in crate::app) struct CheckForm {
     rows: Vec<CheckInput>,
     mode: CheckMode,
@@ -147,7 +147,7 @@ fn new_check_input(command: &str, timeout: &str, window: &mut Window, cx: &mut A
 }
 
 impl KartaroApp {
-    // decisions (G-73)
+    // The page disables "Delete project" while the project has tasks.
     pub(super) fn render_project_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(p) = self.edited_project() else { return div().into_any_element() };
         let key = p.key.clone();
@@ -639,7 +639,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Saves the list of check commands of the project (P-c160). An empty command is ignored.
+    /// Saves the list of check commands of the project. An empty command is ignored.
     /// A bad time limit saves nothing and shows the error text.
     fn save_check(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let commands = match self.check_form.items(cx) {
@@ -658,7 +658,7 @@ impl KartaroApp {
         }
     }
 
-    /// Saves the setup command of the worktrees and its time limit (P-64).
+    /// Saves the setup command of the worktrees and its time limit.
     fn save_setup(&mut self, key: &str, cx: &mut Context<Self>) {
         let command = self.setup_command_input.read(cx).value().trim().to_string();
         let Ok(timeout) = self.setup_timeout_input.read(cx).value().trim().parse::<i64>() else {
@@ -669,7 +669,7 @@ impl KartaroApp {
         }
     }
 
-    /// Saves the instructions of the project (P-69).
+    /// Saves the instructions of the project.
     fn save_instructions(&mut self, key: &str, cx: &mut Context<Self>) {
         let text = self.instructions_input.read(cx).value().to_string();
         if self.write(cx, |svc| svc.set_project_instructions(&Actor::Human, key, &text)) {
@@ -696,12 +696,12 @@ impl KartaroApp {
         }
     }
 
-    /// Saves the icon of the project. An empty name gives the first letter (G-59).
+    /// Saves the icon of the project. An empty name gives the first letter.
     pub(in crate::app) fn save_project_icon(&mut self, key: &str, icon: &str, cx: &mut Context<Self>) {
         self.write(cx, |svc| svc.set_project_icon(key, icon));
     }
 
-    /// Saves the color of the project. An empty value gives the color from the key (G-62).
+    /// Saves the color of the project. An empty value gives the color from the key.
     pub(in crate::app) fn save_project_color(&mut self, key: &str, color: &str, cx: &mut Context<Self>) {
         self.write(cx, |svc| svc.set_project_color(key, color));
     }

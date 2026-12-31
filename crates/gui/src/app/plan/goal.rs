@@ -31,7 +31,7 @@ pub(in crate::app) struct GoalForm {
 
 impl KartaroApp {
     /// "Plan with agent…": asks for the goal and the agent.
-    // decisions (P-139)
+    // The dialog is where the human chooses who does each card, before the approval.
     pub(in crate::app) fn open_plan_goal(&mut self, project: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.config.run_agents().is_empty() {
             return self.error("Connect an agent CLI, or show one in Settings > Agents", cx);

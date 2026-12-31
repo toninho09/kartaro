@@ -73,8 +73,8 @@ fn status_menu_icon(status: Status) -> Icon {
 }
 
 /// The items of a card menu: "Copy reference", "Copy as Markdown", "Open in floating window",
-/// "Send to author" or "Send to reviewer", "Run agent" and "Copy prompt for" (G-38, G-46, G-145).
-/// The task dialog and the card context menu share it (G-63).
+/// "Send to author" or "Send to reviewer", "Run agent" and "Copy prompt for".
+/// The task dialog and the card context menu share it.
 pub(in crate::app) fn fill_task_menu(
     mut menu: PopupMenu,
     reference: String,
@@ -102,7 +102,7 @@ pub(in crate::app) fn fill_task_menu(
         let float_ref = float_ref.clone();
         let _ = float_app.update(cx, |this, cx| this.open_floating(&float_ref, cx));
     }));
-    // The `Service` gives the rule that the card can go to again, if there is one (G-145).
+    // The `Service` gives the rule that the card can go to again, if there is one.
     let send = app.upgrade().and_then(|a| {
         let a = a.read(cx);
         let rule = a.svc.send_rule(&reference).or_log("read.send_rule").flatten()?;
@@ -119,7 +119,7 @@ pub(in crate::app) fn fill_task_menu(
             let _ = send_app.update(cx, |this, cx| this.send_to_agent(&send_ref, rule, cx));
         }));
     }
-    // "Run agent" (G-86, G-89): one submenu for each CLI, with one item for each mode.
+    // "Run agent": one submenu for each CLI, with one item for each mode.
     // The items are disabled for human-only and finished tasks.
     let run_app = app.clone();
     let agents = app.upgrade().map(|a| {
@@ -127,7 +127,7 @@ pub(in crate::app) fn fill_task_menu(
         config.run_agents().into_iter().map(|(bin, name)| (run_modes(config, &bin), bin, name)).collect::<Vec<_>>()
     });
     let mut agents = agents.unwrap_or_default();
-    // The member of the card comes first: its CLI runs as the member (P-133).
+    // The member of the card comes first: its CLI runs as the member.
     let member = app.upgrade().and_then(|a| {
         let a = a.read(cx);
         let id = a.svc.task(&reference).or_log("read.task").and_then(|t| t.agent?.member)?;
@@ -140,7 +140,7 @@ pub(in crate::app) fn fill_task_menu(
         agents.insert(0, (modes, bin, name));
     }
     let run_ref = reference;
-    // Without a CLI or for a card that cannot run, an item tells why (G-d20261230-10).
+    // Without a CLI or for a card that cannot run, an item tells why.
     let blocked = app.upgrade().filter(|_| !runnable).and_then(|a| a.read(cx).svc.task(&run_ref).or_log("read.task"));
     if let Some(task) = blocked {
         let why = if task.human { "the card is for humans only" } else { "the card is finished" };

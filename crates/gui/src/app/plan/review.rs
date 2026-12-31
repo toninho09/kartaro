@@ -213,7 +213,7 @@ fn state_text(review: &DraftReview, rounds: Option<i64>, asker: Option<bool>, no
 }
 
 impl KartaroApp {
-    /// Reads the rounds and the open questions of the plan on the screen. The renders run no SQL (G-67).
+    /// Reads the rounds and the open questions of the plan on the screen. The renders run no SQL.
     pub(super) fn load_plan_review(&mut self) {
         let Some(page) = &mut self.plan_page else { return };
         let id = page.id;

@@ -1,4 +1,4 @@
-//! The menu "Waits for": the plans that must finish before a card of a plan starts (P-85, G-153).
+//! The menu "Waits for": the plans that must finish before a card of a plan starts.
 //! Doc: docs/gui/agents/plan-draft.md
 
 use gpui::prelude::*;

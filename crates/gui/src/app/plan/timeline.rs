@@ -1,4 +1,4 @@
-//! A chart of rows on a time axis (G-185) with a scale (G-187). It does not know what a row is.
+//! A chart of rows on a time axis with a scale. It does not know what a row is.
 //! Doc: docs/gui/agents/plan-progress.md
 
 use std::cell::Cell;
@@ -119,7 +119,7 @@ fn visible(marks: Vec<Tick>, period: (i64, i64), width: f32, left: f32, view: f3
 pub(in crate::app) enum Place {
     /// It fills the page and its rows scroll.
     Page,
-    /// A part of a page that scrolls: the chart has the height of its rows (G-190).
+    /// A part of a page that scrolls: the chart has the height of its rows.
     Section,
 }
 

@@ -3,8 +3,8 @@
 
 use super::*;
 
-/// The code lines of a line note, in mono, with a bar in the color of its side (G-80). A note on
-/// one line shows its line number; a note on many lines shows all its lines (G-82).
+/// The code lines of a line note, in mono, with a bar in the color of its side. A note on
+/// one line shows its line number; a note on many lines shows all its lines.
 pub(super) fn quoted_line(n: &kartaro_core::LineRef, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let color = if n.side == kartaro_core::Side::Old { theme.red } else { theme.green };
@@ -31,8 +31,7 @@ pub(super) fn quoted_line(n: &kartaro_core::LineRef, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// One button of a segmented control. The selected button is a raised surface (G-78).
-// decisions (G-27)
+/// One button of a segmented control. The selected button is a raised surface.
 pub(in crate::app) fn segment(
     id: &'static str,
     label: &'static str,
@@ -111,7 +110,7 @@ fn segments(text: &str) -> Vec<Segment> {
 }
 
 /// Renders `text` with Markdown. Agents write the text, so a click opens only the links of `safe_link`.
-// decisions (G-07)
+// Humans and agents write Markdown, so the text is easier to read rendered.
 pub(in crate::app) fn markdown(id: impl Into<ElementId>, text: impl Into<SharedString>) -> TextView {
     TextView::markdown(id, text).on_link_click(|url, _, _, cx| {
         if safe_link(url) {
