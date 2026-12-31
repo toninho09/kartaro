@@ -1,7 +1,7 @@
-//! A field that opens a calendar with a time (P-48).
+//! A field that opens a calendar with a time.
 //!
 //! The `DatePicker` of the library has a calendar with a fixed width in pixels. Its days grow with the
-//! zoom of the interface (G-98) and go out of the popup. This field sets a width that follows the zoom.
+//! zoom of the interface and go out of the popup. This field sets a width that follows the zoom.
 //! Doc: docs/gui/agents/views.md
 
 use gpui::prelude::*;

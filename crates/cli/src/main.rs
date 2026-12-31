@@ -41,7 +41,7 @@ mod watch;
 use args::{Cli, Cmd, DevCmd, IssuesCmd, OnOff, ProjectCmd};
 use watch::watch;
 
-// decisions (A-01)
+// One binary: no command here opens the GUI (A-01).
 fn main() -> Result<()> {
     let started = Instant::now();
     let matches = Cli::command().get_matches();
@@ -256,7 +256,7 @@ fn restore(path: &Path, name: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// Starts the headless agents of the workflows until the process stops (P-32).
+/// Starts the headless agents of the workflows until the process stops.
 fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
     let project = project.map(|key| svc.project(&key).map(|p| p.key)).transpose()?;
     let home = db::home_dir();
@@ -280,7 +280,7 @@ fn work(project: Option<String>, svc: &mut Service) -> Result<()> {
         // The user can be in the middle of an edit, so this moves no file.
         match config::read(&home) {
             Ok(mut config) => {
-                // The default agent must be an installed one (P-74).
+                // The default agent must be an installed one.
                 config.find_agents(kartaro_core::platform::login_shell_path());
                 let step = dispatcher.tick(svc, &config);
                 for e in step.errors {
@@ -322,13 +322,13 @@ fn current_identity() -> Result<String> {
     repo::identities(&cwd).into_iter().next().context("cannot read the current directory")
 }
 
-// decisions (A-10)
+// The commands are full words and call `Service` directly (A-10).
 fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
     match cmd {
         Cmd::Mcp { .. } | Cmd::McpServe { .. } | Cmd::Doctor | Cmd::Restore { .. } | Cmd::SandboxExec { .. } => {
             unreachable!()
         }
-        // decisions (A-20)
+        // `add` prints the same task line as `list` (A-20).
         Cmd::Add { title, project, tags, priority, status, waits_on, human, parent, description } => {
             let p = current_project(svc, project.as_deref())?;
             let new = NewTask {
@@ -357,7 +357,7 @@ fn run(cmd: Cmd, svc: &mut Service) -> Result<()> {
         Cmd::SessionEnd { id } => kartaro_core::session::end(svc, id)?,
         Cmd::SessionSetup { id } => kartaro_core::dispatch::exec_session_setup(svc, &kartaro_core::db::home_dir(), id)?,
         Cmd::Project { command } => project(command, svc)?,
-        // decisions (P-24)
+        // `-p all` lists the project with the key `all` when it exists; else all active projects.
         Cmd::List { query, project, all } => {
             let pid = match project.as_deref() {
                 None if all => None,

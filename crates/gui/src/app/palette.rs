@@ -17,52 +17,52 @@ use crate::theme::px;
 
 #[derive(Clone)]
 pub(crate) enum Cmd {
-    /// Open the card with this reference (G-132).
+    /// Open the card with this reference.
     Card(String),
     Move(Status),
-    /// The board of a project (G-04).
+    /// The board of a project.
     Project(i64),
-    /// The views of all the projects together (G-159).
+    /// The views of all the projects together.
     AllProjects,
     /// The state of each project.
     Overview,
-    /// The project switcher (G-159).
+    /// The project switcher.
     Switcher,
-    /// The settings of the current project (G-102).
+    /// The settings of the current project.
     ProjectSettings,
     Inbox,
-    /// The "To review" view (G-135).
+    /// The "To review" view.
     Review,
     MyTasks,
-    /// The "Agents" view (G-110).
+    /// The "Agents" view.
     Agents,
-    /// The guide "Getting started" (G-155).
+    /// The guide "Getting started".
     Guide,
-    /// Open the saved filter `n` as a view (G-85).
+    /// Open the saved filter `n` as a view.
     View(usize),
-    /// Put the query of the saved filter `n` in the filter box (G-85).
+    /// Put the query of the saved filter `n` in the filter box.
     ApplyFilter(usize),
-    /// Start the agent CLI for the selected task (G-86).
+    /// Start the agent CLI for the selected task.
     RunAgent(String, kartaro_core::config::RunMode),
-    /// Show the terminal with this ID (G-87).
+    /// Show the terminal with this ID.
     Terminal(u64),
     NewTerminal,
-    /// "Plan with agent…" for the current project (G-111).
+    /// "Plan with agent…" for the current project.
     Plan,
-    /// "Merge branches…" for the current project (P-d20261231).
+    /// "Merge branches…" for the current project.
     MergeBranches,
-    /// The tab "Plans" of the current project (P-38).
+    /// The tab "Plans" of the current project.
     Plans,
-    /// The page "Conversations" of the current project, with the fields of a new one (P-89).
+    /// The page "Conversations" of the current project, with the fields of a new one.
     Chats,
-    /// The tab "Schedules" of the current project (P-47).
+    /// The tab "Schedules" of the current project.
     Schedules,
     NewSchedule,
-    /// The tab "Costs" of the current project (P-52).
+    /// The tab "Costs" of the current project.
     Costs,
     /// The page "Team" of the current project.
     Team,
-    /// The dialog "Import issues" of the current project (P-91).
+    /// The dialog "Import issues" of the current project.
     Issues,
     NewCard,
     Release,
@@ -77,7 +77,7 @@ pub(crate) enum Cmd {
     Help,
     Undo,
     Floating,
-    /// Open another board window with the current view (G-158).
+    /// Open another board window with the current view.
     NewWindow,
 }
 
@@ -170,7 +170,7 @@ pub(super) struct PaletteState {
     pub selected: usize,
     /// The reference and the title of the cards that match the text.
     cards: Vec<(String, String)>,
-    /// The current project has a git server with issues (G-165).
+    /// The current project has a git server with issues.
     issues: bool,
     scroll: ScrollHandle,
     _sub: Subscription,
@@ -353,7 +353,7 @@ impl KartaroApp {
         self.write(cx, |svc| svc.reorder_project(&cur.1, before.as_deref()));
     }
 
-    /// The commands that match the text, in groups, then the cards that match it (G-132).
+    /// The commands that match the text, in groups, then the cards that match it.
     pub(super) fn palette_items(&self, cx: &App) -> Vec<PaletteItem> {
         let mut card: Vec<(String, Cmd)> = Vec::new();
         let (mut go, mut create) = (Vec::new(), Vec::new());
@@ -548,7 +548,7 @@ impl KartaroApp {
                 );
             }
             list = list.child(
-                // The selected row has a tint of the accent color and a bar on the left (G-78).
+                // The selected row has a tint of the accent color and a bar on the left.
                 h_flex()
                     .id(("cmd", i))
                     .relative()

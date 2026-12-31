@@ -13,45 +13,45 @@ log_level = "debug"                             # the least important level in t
 [gui]
 theme = "system"                                # light, dark or system
 waiting_statuses = ["awaiting_human", "review"]  # the statuses that wait for the user
-menubar_format = "code"                          # text of the menu bar counters: code, name or number (G-75)
-talk_detail = "summary"                          # the work of the agent in a conversation: summary, changes or full (G-161)
+menubar_format = "code"                          # text of the menu bar counters: code, name or number
+talk_detail = "summary"                          # the work of the agent in a conversation: summary, changes or full
 my_tasks_query = "is:human is:open"             # the query of the "My tasks" view
 quick_add_shortcut = "cmd-shift-k"              # global Quick add shortcut; absent = off
-zoom = 100                                      # interface size in percent, 80 to 200 (G-98)
+zoom = 100                                      # interface size in percent, 80 to 200
 window_x = 100.0                                # board window from the last run
 window_y = 80.0
 window_width = 1400.0
 window_height = 860.0
-floating_x = 200.0                              # position of the floating card window (G-48)
+floating_x = 200.0                              # position of the floating card window
 floating_y = 120.0
-last_view = "project:api"                       # the last project (G-159)
-backlog_collapsed = false                       # the Backlog column is a strip on all the boards (G-134)
-sounds = false                                  # system sounds for agent events (G-42)
-celebrations = false                            # confetti when a move empties the review column (G-52, G-117)
-activity_seen_at = 1766000000                   # time the user last opened the activity bell (G-44)
+last_view = "project:api"                       # the last project
+backlog_collapsed = false                       # the Backlog column is a strip on all the boards
+sounds = false                                  # system sounds for agent events
+celebrations = false                            # confetti when a move empties the review column
+activity_seen_at = 1766000000                   # time the user last opened the activity bell
 
 [gui.columns]
 api = ["backlog", "todo", "doing"]              # visible columns of project `api`, in order
 
-[prompts]                                       # default prompts that the user changed (G-112)
+[prompts]                                       # default prompts that the user changed
 task = "Work on {ref} in Kartaro. Answer in Portuguese."
 
-[agent_prompts]                                 # prompt per agent for "Copy prompt for" (G-46)
+[agent_prompts]                                 # prompt per agent for "Copy prompt for"
 pi = "Work on {ref} in Kartaro. Read the task with get_task first."
 ```
 
 - `waiting_statuses` gives the statuses that wait for the user.
   The menu bar item, the tray icon and the Dock badge use this list.
-  The notifications use `notify_statuses` (G-154).
+  The notifications use `notify_statuses`.
   The Settings window changes the list.
-  The view "Waiting for me" does not use the list: it is a feed of the open questions of the agents (G-64).
-- `menubar_format` gives the text of the counters of the menu bar item (G-75).
+  The view "Waiting for me" does not use the list: it is a feed of the open questions of the agents.
+- `menubar_format` gives the text of the counters of the menu bar item.
   The item shows one counter for each status of `waiting_statuses` that has cards, in board order.
   `code` shows a code and the number (`A2 R5 ✓3`, the default).
   `name` shows the name and the number (`Awaiting human 2 · Review 5 · Done 3`).
   `number` shows only the numbers (`2 · 5 · 3`).
   The Settings window changes the format.
-- `talk_detail` gives how much of the work of an agent a conversation shows (G-161).
+- `talk_detail` gives how much of the work of an agent a conversation shows.
   `summary` (the default) shows one line between two messages.
   `changes` also shows the diffs.
   `full` shows each tool.
@@ -60,35 +60,35 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
   The search syntax applies.
   An empty query hides the view.
   The Settings window changes the query.
-- `quick_add_shortcut` gives the global shortcut of the Quick add window (G-28).
+- `quick_add_shortcut` gives the global shortcut of the Quick add window.
   An empty value turns it off.
   The Settings window changes the shortcut.
-- `[gui.columns]` gives the visible columns and their order for each project key (G-30).
+- `[gui.columns]` gives the visible columns and their order for each project key.
   A column that is not in the list is hidden.
   An empty list gives all 7 columns: a board keeps at least one visible column.
   A project without a key uses all 7 columns in the default order.
   The Settings window and the hidden-column strip change the list.
-- `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, the size and the last project (G-39, G-159).
+- `window_x`, `window_y`, `window_width`, `window_height` and `last_view` keep the window position, the size and the last project.
   The GUI writes them at quit.
   It uses the bounds only when they cross a display; the CLI `--project` and `--open` win over `last_view`.
-- `backlog_collapsed` shows the Backlog column as a strip on all the boards (G-134).
+- `backlog_collapsed` shows the Backlog column as a strip on all the boards.
   The default is `false`.
   The button in the header of the column changes it.
-- `floating_x` and `floating_y` keep the position of the floating card window (G-48).
+- `floating_x` and `floating_y` keep the position of the floating card window.
   The GUI writes them at quit and uses them only when the window crosses a display.
-- `sounds` turns the system sounds on or off (G-42).
+- `sounds` turns the system sounds on or off.
   The default is `false`.
   The Settings window changes it.
-- `activity_seen_at` is the time the user last opened the activity bell (G-44).
+- `activity_seen_at` is the time the user last opened the activity bell.
   The default is absent.
   The items newer than this time are unread.
-  `[gui.activity_seen]` has the time for each project key (G-159).
+  `[gui.activity_seen]` has the time for each project key.
   A project uses the later of the two times.
-- `[prompts]` has the changed default prompts (G-112, `crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume`, `continue`, `plan`, `plan_review`, `plan_changes` and `plan_continue`.
+- `[prompts]` has the changed default prompts (`crates/core/src/prompts.rs`): `task`, `work`, `changes`, `review`, `resume`, `continue`, `plan`, `plan_review`, `plan_changes` and `plan_continue`.
   A missing or empty value uses the text of Kartaro.
   `{ref}` is the card.
   `plan` and `plan_changes` have `{goal}`, `{plan}` and `{project}`.
-- `[agent_prompts]` has one prompt per agent (G-46).
+- `[agent_prompts]` has one prompt per agent.
   `{ref}` becomes the task reference.
   A missing or empty value uses the prompt `task`.
   The Settings window changes the prompts.
@@ -105,7 +105,7 @@ pi = "Work on {ref} in Kartaro. Read the task with get_task first."
   The user can repair the copy and move it back.
   `kartaro run` and the processes of the agents do not move the file: they write the error to the service log, and `kartaro run` starts no agent until the file is correct.
 
-The `[alerts]` section (P-108).
+The `[alerts]` section.
 Kartaro does not write it while all the values are the defaults:
 
 ```toml
@@ -116,7 +116,7 @@ delay_minutes = 5     # 1 to 1440, only for "unanswered"
 muted = []            # the events that do not go to the command, for example ["review"]
 ```
 
-The `[integrations]` section (P-116) has the services that get the alerts.
+The `[integrations]` section has the services that get the alerts.
 Kartaro does not write it while all the values are the defaults.
 `[alerts] when` and `delay_minutes` apply to all the destinations.
 Telegram, Slack and ntfy have a send (business rules, section 29).

@@ -1,5 +1,5 @@
-//! The rules of the schedules (P-47): who changes them, when they start and when they skip a start.
-//! Doc: docs/business-rules/projects/general.md
+//! The rules of the schedules: who changes them, when they start and when they skip a start.
+//! Doc: docs/business-rules.md
 
 use jiff::tz::TimeZone;
 
@@ -180,7 +180,7 @@ fn insert_run(
 ) -> Result<(), Error> {
     let (choice, prompt, mode) = match &s.draft.action {
         ScheduleAction::Agent { choice, prompt, mode } => (choice.clone(), prompt.as_str(), *mode),
-        // The run keeps the member and the CLI of the card, so the calendar can show them later (G-119).
+        // The run keeps the member and the CLI of the card, so the calendar can show them later.
         ScheduleAction::Card(card) => {
             let AgentChoice { agent, member, .. } = expand(tx, card.choice.clone())?;
             (AgentChoice { agent, member, ..Default::default() }, "", None)
@@ -265,7 +265,7 @@ fn set_run_state(tx: &Transaction, run: &ScheduleRun, state: ScheduleState, reas
     changed(tx, &run.project)
 }
 
-/// The process of a stopped run ended: its slot is free (P-101). `false` when the run did not keep it.
+/// The process of a stopped run ended: its slot is free. `false` when the run did not keep it.
 fn free_slot(tx: &Transaction, run: &ScheduleRun) -> Result<bool, Error> {
     if tx.execute("UPDATE schedule_runs SET stopping = 0 WHERE id = ?1 AND stopping = 1", [run.id])? == 0 {
         return Ok(false);
@@ -274,7 +274,7 @@ fn free_slot(tx: &Transaction, run: &ScheduleRun) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// The reserve agent of the member or of the project for a run whose agent has the usage limit `limited` (P-95, P-145). `None`:
+/// The reserve agent of the member or of the project for a run whose agent has the usage limit `limited`. `None`:
 /// it cannot start now.
 fn reserve_for(
     conn: &Connection,
@@ -479,8 +479,8 @@ impl Service {
         if blocked(&tx, &project)?.is_some() {
             return Ok(None);
         }
-        // An agent at its usage limit waits, and another agent can start (P-56). The reserve agent of
-        // the member or of the project does the work now (P-95, P-145).
+        // An agent at its usage limit waits, and another agent can start. The reserve agent of
+        // the member or of the project does the work now.
         let mut next = None;
         for run in load_runs(&tx, NEXT, project.id)? {
             let stored = expand(&tx, run.choice.clone())?;
@@ -555,7 +555,7 @@ impl Service {
     }
 
     /// The agent of the run ended at its usage limit. The run goes back to the queue when the reserve
-    /// agent can do it (P-95). Else it fails (rule 23). The other agents of this CLI wait.
+    /// agent can do it. Else it fails (rule 23). The other agents of this CLI wait.
     pub(crate) fn limit_schedule_run(&mut self, id: i64, until: i64, config: &Config) -> Result<(), Error> {
         let tx = self.write()?;
         let run = find_schedule_run(&tx, id)?;
@@ -602,7 +602,7 @@ impl Service {
     }
 
     /// Stops a run. The process of the agent ends itself when it sees the state. The run keeps its slot until
-    /// then (P-101).
+    /// then.
     pub fn cancel_schedule_run(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         human_only(actor)?;
         let tx = self.write()?;

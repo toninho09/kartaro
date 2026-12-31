@@ -1,8 +1,8 @@
 //! The default prompts of the agents. The user can change each one in `[prompts]` of
-//! `config.toml` (G-112).
+//! `config.toml`.
 //! Doc: docs/architecture/config.md
 
-/// The instruction for the points of a review. Kartaro adds it to a custom prompt (P-c139).
+/// The instruction for the points of a review. Kartaro adds it to a custom prompt.
 macro_rules! review_points {
     () => {
         "Send each defect in `points` of review_task: give the file, the line, `end_line` for a range, \
@@ -12,7 +12,7 @@ macro_rules! review_points {
 }
 pub const REVIEW_POINTS: &str = review_points!();
 
-/// The instruction to resolve the corrected line notes. Kartaro adds it to a custom prompt (P-c139).
+/// The instruction to resolve the corrected line notes. Kartaro adds it to a custom prompt.
 macro_rules! resolve_notes {
     () => {
         "Resolve the line notes that you solved with their IDs in `resolve_notes` of update_task."
@@ -20,7 +20,7 @@ macro_rules! resolve_notes {
 }
 pub const RESOLVE_NOTES: &str = resolve_notes!();
 
-/// The review of a card that the same reviewer reviewed before (P-c141, P-c153). Kartaro adds it to the
+/// The review of a card that the same reviewer reviewed before. Kartaro adds it to the
 /// prompt of the review. `{ref}` is the task and `{run}` the number of the run of the reviewer.
 macro_rules! review_again {
     () => {
@@ -101,7 +101,6 @@ impl PromptKind {
     }
 
     /// The text of Kartaro.
-    // decisions (M-26, M-31)
     pub fn builtin(self) -> &'static str {
         match self {
             Self::Task => {
@@ -224,7 +223,6 @@ impl PromptKind {
 }
 
 #[test]
-// decisions (M-33)
 fn review_prompt_names_review_task_and_the_moves() {
     let text = PromptKind::Review.builtin();
     assert!(text.contains("review_task"), "the review prompt names review_task");
@@ -232,7 +230,7 @@ fn review_prompt_names_review_task_and_the_moves() {
 }
 
 /// The reviewer reads all the change and sends all the defects at one time; it does not run the check that
-/// the moves say that passed (P-c154).
+/// the moves say that passed.
 #[test]
 fn review_prompt_reads_the_whole_change_and_does_not_repeat_the_check() {
     let text = PromptKind::Review.builtin();
@@ -240,7 +238,7 @@ fn review_prompt_reads_the_whole_change_and_does_not_repeat_the_check() {
     assert!(text.contains("When the moves say that the check passed, do not run that command again"));
 }
 
-/// Agents called get_task with `task` in place of `id` (M-35, M-37).
+/// Agents called get_task with `task` in place of `id`.
 #[test]
 fn card_prompts_show_the_call_of_get_task() {
     let with_call = |kind: &PromptKind| kind.builtin().contains(r#"get_task {"id": "{ref}"}"#);
@@ -249,7 +247,6 @@ fn card_prompts_show_the_call_of_get_task() {
 }
 
 #[test]
-// decisions (M-34)
 fn author_prompts_end_with_the_move_to_review() {
     for kind in [PromptKind::Task, PromptKind::Work, PromptKind::Changes, PromptKind::Continue] {
         let text = kind.builtin().strip_suffix("\n\n{project_instructions}").unwrap_or(kind.builtin());
@@ -285,7 +282,7 @@ fn review_and_changes_prompts_name_points_and_resolution() {
 
 #[test]
 fn continue_prompts_do_not_name_the_first_message() {
-    // A `changes` run can continue the conversation of the author, which starts with another prompt (P-61).
+    // A `changes` run can continue the conversation of the author, which starts with another prompt.
     for kind in [PromptKind::Continue, PromptKind::PlanContinue] {
         assert!(!kind.builtin().contains("first message"), "{}", kind.as_str());
     }

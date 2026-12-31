@@ -112,7 +112,7 @@ async fn ask_and_wait_roundtrip() {
     let tools = client.list_all_tools().await.unwrap();
     assert_eq!(tools.len(), 19);
 
-    // The memory (P-43): a suggestion is not in it. The first task shows it, the second does not.
+    // The memory: a suggestion is not in it. The first task shows it, the second does not.
     let (e, out) = call(&client, "get_memory", json!({"project": "api"})).await;
     assert!(!e && out == "the memory of api is empty", "{out}");
     svc.add_note(&Actor::Human, "api", "Use tabs\nin Go").unwrap();
@@ -380,7 +380,7 @@ async fn get_task_rejects_the_task_argument() {
     let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
     let client = info.serve(b).await.unwrap();
 
-    // `task` is an alias of `id` in each tool of a card, and the schema shows only `id` (M-38).
+    // `task` is an alias of `id` in each tool of a card, and the schema shows only `id`.
     let (e, out) = call(&client, "get_task", json!({"task": "api#1"})).await;
     assert!(!e && out.contains("api#1"), "{out}");
     let (e, out) = call(&client, "get_task", json!({"id": "api#1", "task": "api#1"})).await;
@@ -928,7 +928,7 @@ async fn update_task_sends_code_for_review() {
     let (e, out) = call(&client, "update_task", json!({"id": "api#1", "code": text})).await;
     assert!(!e, "{out}");
 
-    // A code round with the branch of a card and the plan branch as base shows only the card (P-149).
+    // A code round with the branch of a card and the plan branch as base shows only the card.
     let wf = Workflow { concurrency: kartaro_core::Concurrency::Worktree, ..svc.workflow("api").unwrap() };
     svc.set_workflow(&Actor::Human, "api", wf).unwrap();
     let plan = svc.start_plan(&Actor::Human, "api", "Plan", AgentChoice::of("claude")).unwrap();
@@ -963,7 +963,7 @@ async fn update_task_sends_code_for_review() {
     assert_eq!(round["file_count"], 1);
     assert_eq!(round["commit_count"], 1);
 
-    // Kartaro gives the base of the branch of a card. The base of the agent does not count (P-155).
+    // Kartaro gives the base of the branch of a card. The base of the agent does not count.
     git(&repo, &["checkout", "-q", "-b", "feat", "main"]);
     std::fs::write(repo.join("other.txt"), "other\n").unwrap();
     git(&repo, &["add", "other.txt"]);
@@ -1033,7 +1033,7 @@ async fn subtasks_and_the_check() {
     let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("test-agent", "1"));
     let client = info.serve(b).await.unwrap();
 
-    // Subtasks (P-30).
+    // Subtasks.
     let (e, out) = call(&client, "create_task", json!({"project": "api", "title": "Part", "parent": "api#1"})).await;
     assert!(!e, "{out}");
     assert!(out.contains("parent:api#1"), "{out}");
@@ -1044,7 +1044,7 @@ async fn subtasks_and_the_check() {
     let (e, out) = call(&client, "update_task", json!({"id": "api#2", "parent": ""})).await;
     assert!(!e && !out.contains("parent:"), "{out}");
 
-    // The check (P-29): a failure does not move the card and adds a work log line.
+    // The check: a failure does not move the card and adds a work log line.
     svc.set_check(
         &Actor::Human,
         "api",
@@ -1087,7 +1087,7 @@ async fn subtasks_and_the_check() {
     assert_eq!(svc.task("api#2").unwrap().status, Status::Doing);
     assert_eq!(svc.task_detail("api#2").unwrap().logs.len(), before + 1);
 
-    // With Run all, the reply and the work log have the output of both failures (P-c166).
+    // With Run all, the reply and the work log have the output of both failures.
     svc.set_check(
         &Actor::Human,
         "api",
@@ -1304,7 +1304,7 @@ async fn review_task_needs_a_review_run() {
     let (_, out) = call(&client, "get_task", json!({"id": "api#1"})).await;
     assert!(out.contains("workflow: review by claude starting"), "{out}");
     assert!(!out.contains("review notes of other cards"), "{out}");
-    // The reviewer sees the review notes of the other cards (M-32).
+    // The reviewer sees the review notes of the other cards.
     svc.create_task(&Actor::Human, "api", NewTask { title: "Old".into(), ..Default::default() }).unwrap();
     let up = TaskUpdate { comment: Some("Review: changes\n\nClose the file".into()), ..Default::default() };
     svc.update_task(&Actor::Human, "api#2", up).unwrap();
@@ -1421,7 +1421,7 @@ async fn review_points_save_severity_and_get_task_shows_state() {
     assert!(body.contains("missing.rs:8: Not in the diff"), "{body}");
     assert!(out.contains("missing.rs:8: Not in the diff"), "{out}");
 
-    // The author closes the note with resolve_notes (P-58).
+    // The author closes the note with resolve_notes.
     let up = TaskUpdate { resolve_notes: vec![id], ..Default::default() };
     svc.update_task(&author, &task.reference, up).unwrap();
     let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#1"})).await;
@@ -1565,7 +1565,7 @@ async fn full_tasks_show_only_finished_direct_dependency_results() {
     ] {
         assert!(!out.contains(hidden), "{hidden}: {out}");
     }
-    // The author of a card is the agent of its code round, not its owner (P-c155).
+    // The author of a card is the agent of its code round, not its owner.
     let conn = rusqlite::Connection::open(&db).unwrap();
     conn.execute("UPDATE tasks SET owner = NULL WHERE id = ?1", [svc.task(&dep).unwrap().id]).unwrap();
     drop(conn);
@@ -1777,7 +1777,7 @@ async fn propose_plan_sends_a_draft() {
     svc.propose_plan(&Actor::Agent("claude".into()), long.id, None, &items).unwrap();
     svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo, false).unwrap();
     let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#2"})).await;
-    // A cut goal: the two forms say how to read the full one, before the agent starts (P-c155).
+    // A cut goal: the two forms say how to read the full one, before the agent starts.
     let hint = format!("The goal is cut. Read the full goal with `get_plan {}` before you start.", long.id);
     assert_eq!(data["task"]["plan"]["goal_cut"], true);
     assert_eq!(data["task"]["plan"]["goal"], "g".repeat(1000));
@@ -1785,7 +1785,7 @@ async fn propose_plan_sends_a_draft() {
     assert!(out.contains(&format!("plan goal: {}… ({hint})", "g".repeat(1000))) && !out.contains("decisions"), "{out}");
     assert_eq!(data["task"]["plan"].get("branch"), None);
 
-    // A plan that waits for another plan holds its cards (P-85).
+    // A plan that waits for another plan holds its cards.
     svc.set_plan_waits(&Actor::Human, long.id, &[plan.id]).unwrap();
     let (_, out, data) = call_full(&client, "get_task", json!({"id": "api#2"})).await;
     assert!(out.contains(&format!("waits_on_plans:{} (waiting)", plan.id)), "{out}");
@@ -1798,7 +1798,7 @@ async fn propose_plan_sends_a_draft() {
     assert!(e && out.contains(&format!("api#2 waits on plan #{}", plan.id)), "{out}");
     svc.set_plan_waits(&Actor::Human, long.id, &[]).unwrap();
 
-    // The branch of a plan with one agent has the code of all its cards (P-73).
+    // The branch of a plan with one agent has the code of all its cards.
     let one = svc.start_plan(&Actor::Human, "api", "One", AgentChoice::of("claude")).unwrap();
     svc.propose_plan(&Actor::Agent("claude".into()), one.id, None, &items).unwrap();
     let card = svc.approve_plan(&Actor::Human, one.id, "", &items, Status::Todo, true).unwrap().remove(0);
@@ -1815,7 +1815,7 @@ async fn propose_plan_sends_a_draft() {
     assert_eq!(data["task"]["plan"]["branch"], "kartaro/api-plan3");
     assert!(data["task"]["plan"]["message"].as_str().unwrap().contains("the commits of this task"));
 
-    // A plan with a shared branch has a destination branch for its cards (P-149).
+    // A plan with a shared branch has a destination branch for its cards.
     let wf = Workflow { concurrency: kartaro_core::Concurrency::Worktree, ..svc.workflow("api").unwrap() };
     svc.set_workflow(&Actor::Human, "api", wf).unwrap();
     let shared = svc.start_plan(&Actor::Human, "api", "Shared", AgentChoice::of("claude")).unwrap();
@@ -1839,7 +1839,7 @@ async fn propose_plan_sends_a_draft() {
     );
     assert!(!message.contains("the commits of this task"), "{message}");
 
-    // The final review card checks the whole plan and the answer uses review_task (P-154).
+    // The final review card checks the whole plan and the answer uses review_task.
     let review = svc
         .create_task(&Actor::Human, "api", NewTask { title: "Review the plan".into(), ..Default::default() })
         .unwrap();
@@ -1944,7 +1944,7 @@ async fn tool_schemas_and_unknown_fields() {
     };
     let prop = |tool: &str, field: &str| -> Value { schema(tool)["properties"][field].clone() };
 
-    // The model gets the descriptions and the input schemas in each session: keep them small (M-30).
+    // The model gets the descriptions and the input schemas in each session: keep them small.
     let mut size = 0;
     for t in &tools {
         let bytes = t.description.as_deref().unwrap_or_default().len() + json!(t.input_schema).to_string().len();
@@ -1962,7 +1962,7 @@ async fn tool_schemas_and_unknown_fields() {
             assert!(!text.contains(word), "{}: {word} in {text}", t.name);
         }
     }
-    // One name and one type for each field, and each long text says its limit (M-d20261230-12).
+    // One name and one type for each field, and each long text says its limit.
     let mut types = std::collections::HashMap::new();
     for t in &tools {
         let root = json!(t.input_schema);
@@ -1987,7 +1987,7 @@ async fn tool_schemas_and_unknown_fields() {
     let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": null, "limit": null})).await;
     assert!(!e && out == "no tasks", "{out}");
 
-    // Each tool has an output schema: an object, with one type for each field (M-29).
+    // Each tool has an output schema: an object, with one type for each field.
     for t in &tools {
         let schema = Value::Object(t.output_schema.as_deref().unwrap_or_else(|| panic!("{}", t.name)).clone());
         assert_eq!(schema["type"], "object", "{}: {schema}", t.name);
@@ -2092,7 +2092,7 @@ async fn a_deleted_task_ends_the_wait() {
     client.cancel().await.unwrap();
 }
 
-/// The question tools of a conversation (P-83).
+/// The question tools of a conversation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_conversation_has_the_question_tools() {
     let db = temp_db("chat");
@@ -2207,7 +2207,7 @@ async fn get_task_shows_the_issue_and_the_pull_request() {
     );
 }
 
-/// Each operation has one tool: the exact tools of each type of conversation (M-40).
+/// Each operation has one tool: the exact tools of each type of conversation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_conversation_has_one_tool_for_each_operation() {
     use kartaro_core::config::{AgentCommands, Config};

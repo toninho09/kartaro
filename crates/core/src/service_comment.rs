@@ -1,5 +1,5 @@
 //! The comments and the work log of the tasks.
-//! Doc: docs/business-rules/tasks/details.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 
@@ -145,7 +145,7 @@ impl Service {
 
     /// Changes the text of a `note` comment and sets `edited_at`.
     /// A human changes any note comment. An agent changes only its own note comments.
-    // decisions (A-13)
+    // `question` and `answer` comments do not change (A-13).
     pub fn update_comment(
         &mut self,
         actor: &Actor,
@@ -180,7 +180,7 @@ impl Service {
         Ok(())
     }
 
-    /// Adds a line to the work log of a task (P-16). The log is append-only.
+    /// Adds a line to the work log of a task. The log is append-only.
     /// A line of the owner agent renews the lease.
     pub fn add_log(&mut self, actor: &Actor, reference: &str, body: &str) -> Result<WorkLogEntry, Error> {
         actor.check()?;

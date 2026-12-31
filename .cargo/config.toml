@@ -2,6 +2,6 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
 
-# SQLite does not count its memory: the count uses one lock for all the threads, which made the tests slow (T-29).
+# SQLite does not count its memory: the count uses one lock for all the threads, which made the tests slow.
 [env]
 LIBSQLITE3_FLAGS = "-DSQLITE_DEFAULT_MEMSTATUS=0"

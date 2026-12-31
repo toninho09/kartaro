@@ -1,4 +1,4 @@
-//! The panel at the right of the stages (G-113): the selected card, the whole plan, or the terminal
+//! The panel at the right of the stages: the selected card, the whole plan, or the terminal
 //! of the agent.
 //! Doc: docs/gui/agents/plan-draft.md
 
@@ -286,7 +286,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// A project with no team shows no member (P-138).
+    /// A project with no team shows no member.
     fn shows_member(&self, plan: &Plan, item: &PlanItem) -> bool {
         item.member.is_some() || !self.team_of(&plan.project).is_empty()
     }
@@ -371,7 +371,7 @@ impl KartaroApp {
         self.change_plan_item(cx, i, |d| d.item.reviewers = choice);
     }
 
-    /// Shows the reviewers of the final review of the plan (P-154).
+    /// Shows the reviewers of the final review of the plan.
     pub(in crate::app) fn render_plan_final_reviewers(
         &self,
         project: &str,
@@ -391,7 +391,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// Saves the reviewers of the final review of the open plan (P-154).
+    /// Saves the reviewers of the final review of the open plan.
     pub(in crate::app) fn set_plan_final_reviewers(&mut self, choice: Option<CardReviewers>, cx: &mut Context<Self>) {
         let id = self.plan_page.as_ref().map(|p| p.id).or_else(|| {
             let view = self.plans_view?;

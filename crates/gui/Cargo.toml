@@ -12,9 +12,8 @@ gpui = "=0.3.0"
 # font-kit: the macOS text system. Without it GPUI uses NoopTextSystem and draws no text.
 # runtime_shaders: no Xcode `metal` tool needed at build time.
 # wayland, x11: the Linux window systems. They have no effect on macOS.
-# decisions (P-02, T-03, T-06)
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
-# The tree-sitter grammars give the syntax colors of the code panel (G-80). Other files show plain text.
+# The tree-sitter grammars give the syntax colors of the code panel. Other files show plain text.
 gpui-component = { version = "=1.0.0", features = [
     "tree-sitter-rust",
     "tree-sitter-typescript",
@@ -29,7 +28,7 @@ gpui-component = { version = "=1.0.0", features = [
 gpui-kit-assets = "=1.0.0"
 anyhow.workspace = true
 async-channel = "2.5"
-# decisions (T-11)
+# alacritty_terminal: a VT parser and a PTY are much work and have many edge cases.
 alacritty_terminal = "0.26"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -71,14 +70,13 @@ raw-window-handle = "0.6"
 [target.'cfg(target_os = "linux")'.dependencies]
 # The tray icon (StatusNotifierItem over D-Bus). GPUI uses `zbus` with async-io too.
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
-# Read the window for a screenshot (T-18). GPUI uses the same crates.
+# Read the window for a screenshot. GPUI uses the same crates.
 x11rb = { version = "0.13", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 
 [features]
-# Screenshots of the window with `Window::render_to_image`. This GPUI API is only in `test-support`.
+# Screenshots of the window with `Window::render_to_image`. This GPUI API is only in `test-support` (T-07).
 # Do not enable it for releases.
-# decisions (T-07)
 screenshot = ["gpui/test-support", "gpui_platform/test-support", "dep:x11rb", "dep:raw-window-handle"]
 
 [dev-dependencies]

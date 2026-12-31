@@ -1,4 +1,4 @@
-//! The reviewers that the human chooses for one card (P-142).
+//! The reviewers that the human chooses for one card.
 
 #![allow(clippy::unwrap_used)]
 

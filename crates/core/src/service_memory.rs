@@ -1,6 +1,6 @@
-//! The memory of a project (P-43): short notes that each agent reads. An agent suggests a note and
+//! The memory of a project: short notes that each agent reads. An agent suggests a note and
 //! the human accepts it. The human can also write a note.
-//! Doc: docs/business-rules/projects/general.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 
@@ -49,7 +49,7 @@ fn texts(notes: &[Note]) -> Vec<(i64, &str, bool)> {
 }
 
 /// Checks the text of a note against the other notes of its memory: the memory of a project, or the one of
-/// a member of a team (P-131). `id` is the note that changes.
+/// a member of a team. `id` is the note that changes.
 pub(super) fn check_note(notes: &[(i64, &str, bool)], id: Option<i64>, body: &str, pending: bool) -> Result<(), Error> {
     if body.is_empty() {
         return Err(Error::Invalid("the note is empty".into()));
@@ -97,7 +97,7 @@ pub fn answer_note(question: &Question, answer: &Answer) -> String {
 /// What an agent does with the memory.
 pub const MEMORY_RULE: &str = "decisions of the human; follow them";
 
-/// The memory of a project, for an agent (P-43).
+/// The memory of a project, for an agent.
 pub fn memory_text(key: &str, notes: &[Note]) -> String {
     let notes: String = notes.iter().map(|n| format!("\n- {}", n.body.replace('\n', "\n  "))).collect();
     format!("memory of {key} ({MEMORY_RULE}):{notes}")
@@ -152,7 +152,7 @@ impl Service {
     }
 
     /// Deletes a note, or discards a suggestion. Kartaro keeps the text of a discarded suggestion, so that
-    /// the agents do not suggest it again (P-65).
+    /// the agents do not suggest it again.
     pub fn delete_note(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         need_human(actor)?;
         let tx = self.write()?;
@@ -164,7 +164,7 @@ impl Service {
         Ok(())
     }
 
-    /// What the reviewer needs to see that a problem comes again (P-65). `None` when no review run works on
+    /// What the reviewer needs to see that a problem comes again. `None` when no review run works on
     /// the card, or when the other cards of the project have no notes.
     pub fn review_history(&self, reference: &str) -> Result<Option<ReviewHistory>, Error> {
         let task = find_task(&self.conn, reference)?;

@@ -1,5 +1,5 @@
-//! The business rules of a card whose agent merges one branch into another (P-d20261231).
-//! Doc: docs/business-rules/code/merge-card.md
+//! The business rules of a card whose agent merges one branch into another.
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::{Concurrency, merge};
@@ -8,11 +8,12 @@ use crate::{Concurrency, merge};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardTarget {
     pub branch: String,
-    /// The card merges only with a merge commit: a squash loses the link to the source.
+    /// The card merges only with a merge commit: a squash loses the link to the source, and the same
+    /// conflicts come back.
     pub merge_commit: bool,
 }
 
-/// The fixed target of a revert card (P-d20261230-3) or of a merge card. `None`: another card.
+/// The fixed target of a revert card or of a merge card. `None`: another card.
 pub(super) fn card_target(conn: &Connection, task_id: i64) -> Result<Option<CardTarget>, Error> {
     if let Some(branch) = service_revert::revert_card_target(conn, task_id)? {
         return Ok(Some(CardTarget { branch, merge_commit: false }));

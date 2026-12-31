@@ -23,10 +23,10 @@ const AMBER: u32 = 0xf2c94c;
 const ORANGE: u32 = 0xf2994a;
 pub const GREEN: u32 = 0x4cb782;
 pub const RED: u32 = 0xeb5757;
-/// The color of Review. The accent is only for the interaction: selection, focus, unread, main button (G-131).
+/// The color of Review. The accent is only for the interaction: selection, focus, unread, main button.
 const CYAN: u32 = 0x0891b2;
 
-/// Base color, its text color in the light theme and in the dark theme (G-129). Each text color has
+/// Base color, its text color in the light theme and in the dark theme. Each text color has
 /// a contrast of 4.5:1 or more on a tint of 20% of the base color, on a card and on a column.
 const TEXT_COLORS: [(u32, u32, u32); 24] = [
     (0x3b82f6, 0x094fc2, 0x6ca1f8),
@@ -115,7 +115,6 @@ gpui_kit_assets::icon_assets!(
 );
 
 /// The assets of the app: the default icon bundle of gpui-component and `ExtraIcons`.
-// decisions (G-11)
 pub struct Assets;
 
 impl AssetSource for Assets {
@@ -154,7 +153,7 @@ pub fn init(cx: &mut App) {
 /// The base font size at 100% zoom. `FONT_SIZE` is `font.size` of `kartaro.json`.
 const FONT_SIZE: f32 = 14.;
 
-/// The zoom of the interface in percent (G-98). All windows use the same value.
+/// The zoom of the interface in percent. All windows use the same value.
 static ZOOM: AtomicU16 = AtomicU16::new(100);
 
 /// The zoom of the interface as a factor. 1.0 is the normal size.
@@ -168,7 +167,7 @@ pub fn px(value: f32) -> Pixels {
     gpui::px(value * zoom())
 }
 
-/// Sets the zoom (G-98) and the mono font of the code texts (G-137). `code_font_size` is the size
+/// Sets the zoom and the mono font of the code texts. `code_font_size` is the size
 /// of the code texts before the zoom.
 pub fn set_zoom(percent: u16, code_font_size: f32, cx: &mut App) {
     ZOOM.store(percent, Ordering::Relaxed);
@@ -185,7 +184,6 @@ pub fn set_zoom(percent: u16, code_font_size: f32, cx: &mut App) {
 }
 
 /// Applies a theme choice. `System` follows the appearance of the window.
-// decisions (G-09)
 pub fn apply(choice: ThemeChoice, window: Option<&mut Window>, cx: &mut App) {
     match choice {
         ThemeChoice::System => Theme::sync_system_appearance(window, cx),
@@ -207,7 +205,7 @@ pub fn hex(color: u32) -> Hsla {
 }
 
 const NAME_RED: u32 = 0xef4444;
-/// The eight colors of the tags. Their texts use `text_color` (G-129).
+/// The eight colors of the tags. Their texts use `text_color`.
 const NAME_COLORS: [u32; 8] = [0x3b82f6, 0x8b5cf6, 0xec4899, NAME_RED, 0xf97316, 0xd97706, 0x22c55e, 0x14b8a6];
 
 /// The color of a text on a tint of `base`, or on a card. A base color that is not in the table does not change.
@@ -224,7 +222,6 @@ fn text_color_of(base: Hsla, dark: bool) -> Hsla {
 }
 
 /// A fixed color for a name. The same name always gives the same color.
-// decisions (G-32)
 fn name_color(name: &str) -> Hsla {
     hex(NAME_COLORS[name_hash(name) % NAME_COLORS.len()])
 }
@@ -237,7 +234,7 @@ fn name_hash(name: &str) -> usize {
     hash as usize
 }
 
-/// The mark of each agent CLI: the start of its name, two letters and a color (G-130). `claude` and
+/// The mark of each agent CLI: the start of its name, two letters and a color. `claude` and
 /// `claude-code` are the same CLI. No color is red, and no color is the color of a status.
 const AGENT_MARKS: [(&str, &str, u32); 11] = [
     ("claude", "CC", 0xec4899),
@@ -271,13 +268,13 @@ pub fn agent_mark(name: &str) -> (SharedString, Hsla) {
     (letters.to_uppercase().into(), hex(AGENT_MARKS[name_hash(name) % AGENT_MARKS.len()].2))
 }
 
-/// A fixed color for a tag (G-78). No tag is red, because red is the color of P0 (G-122).
+/// A fixed color for a tag. No tag is red, because red is the color of P0.
 pub fn tag_color(tag: &str) -> Hsla {
     let color = name_color(tag);
     if color == hex(NAME_RED) { hex(CYAN) } else { color }
 }
 
-/// The icon of a project from `projects.icon`, or `None` for the first letter (G-59).
+/// The icon of a project from `projects.icon`, or `None` for the first letter.
 pub fn project_icon(name: &str) -> Option<Icon> {
     let icon = match name {
         "folder" => gpui_kit_assets::IconName::Folder,
@@ -309,7 +306,7 @@ pub fn status_color(status: Status, cx: &App) -> Hsla {
     }
 }
 
-/// The Lucide icon of a status (G-78).
+/// The Lucide icon of a status.
 pub fn status_icon_name(status: Status) -> gpui_kit_assets::IconName {
     use gpui_kit_assets::IconName as Lucide;
     match status {
@@ -323,18 +320,18 @@ pub fn status_icon_name(status: Status) -> gpui_kit_assets::IconName {
     }
 }
 
-/// The icon of a status, in the color of the status (G-78).
+/// The icon of a status, in the color of the status.
 pub fn status_icon(status: Status, cx: &App) -> Icon {
     Icon::new(status_icon_name(status)).text_color(status_color(status, cx))
 }
 
-/// The shadow of a card at rest (G-78).
+/// The shadow of a card at rest.
 pub fn card_shadow(cx: &App) -> Vec<BoxShadow> {
     let alpha = if cx.theme().mode.is_dark() { 0.35 } else { 0.06 };
     vec![BoxShadow::new(px(0.), px(1.), gpui::black().opacity(alpha)).blur_radius(px(2.))]
 }
 
-/// The shadow of a card under the mouse, of a drag preview, of a toast and of a popup (G-78).
+/// The shadow of a card under the mouse, of a drag preview, of a toast and of a popup.
 pub fn lifted_shadow(cx: &App) -> Vec<BoxShadow> {
     let alpha = if cx.theme().mode.is_dark() { 0.5 } else { 0.12 };
     vec![
@@ -343,7 +340,7 @@ pub fn lifted_shadow(cx: &App) -> Vec<BoxShadow> {
     ]
 }
 
-/// A ring of light around a selected element, in `color` (G-78).
+/// A ring of light around a selected element, in `color`.
 pub fn focus_glow(color: Hsla) -> Vec<BoxShadow> {
     vec![BoxShadow::new(px(0.), px(0.), color.opacity(0.28)).spread_radius(px(3.))]
 }
@@ -363,7 +360,7 @@ pub fn question_color() -> Hsla {
     hex(ORANGE)
 }
 
-/// The text and the color of the severity of a review point (P-c140). The colors are the colors
+/// The text and the color of the severity of a review point. The colors are the colors
 /// of the priorities: blocker is red, major is orange and minor is amber.
 pub fn severity_mark(severity: Severity) -> (&'static str, Hsla) {
     match severity {
@@ -378,7 +375,7 @@ pub fn project_color(key: &str) -> Hsla {
     hex(project_color_hex(key))
 }
 
-/// The color of a project: its `color` when set, else the stable color of the key (G-62).
+/// The color of a project: its `color` when set, else the stable color of the key.
 pub fn project_color_of(key: &str, color: &str) -> Hsla {
     parse_hex(color).unwrap_or_else(|| project_color(key))
 }

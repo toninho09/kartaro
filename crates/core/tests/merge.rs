@@ -1,4 +1,4 @@
-//! The merge of the branch of a card (P-34), with real git repositories.
+//! The merge of the branch of a card, with real git repositories.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
@@ -227,7 +227,7 @@ fn a_squash_finishes_the_card_and_starts_the_next() {
     s.finish_merge(&Actor::Human, "api#1", &merged, true).unwrap();
     assert_eq!(s.old_branches().unwrap().len(), 1);
     assert_eq!(s.merge_prefs("api").unwrap().target, "main");
-    // The method of one merge does not change the option of the project (P-d20261231-2).
+    // The method of one merge does not change the option of the project.
     assert_eq!(s.workflow("api").unwrap().merge_kind, MergeKind::Merge);
     let changes = s.task_detail("api#1").unwrap().changes;
     assert!(changes.iter().any(|c| c.field == "merge" && c.new_value.starts_with("main (squash, ")));
@@ -789,7 +789,7 @@ fn cards_that_change_the_same_files_have_a_conflict() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The temporary folder of a check has no build files, so the setup runs there too (P-64).
+/// The temporary folder of a check has no build files, so the setup runs there too.
 #[test]
 fn the_setup_runs_in_the_temporary_folder_of_a_check() {
     let (dir, repo, _) = pair("merge-setup");
@@ -841,7 +841,7 @@ fn status(s: &Service, card: i64) -> Status {
     s.task(&format!("api#{card}")).unwrap().status
 }
 
-/// The queue merges one card after the other. A card that does not fit goes back to `todo` (P-67).
+/// The queue merges one card after the other. A card that does not fit goes back to `todo`.
 #[test]
 fn the_queue_merges_the_cards_in_order() {
     let (dir, repo, mut s, _d) = queue_of("queue", 4);
@@ -883,7 +883,7 @@ fn the_queue_merges_the_cards_in_order() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The merge queue runs the check list with the mode of the project (P-c165).
+/// The merge queue runs the check list with the mode of the project.
 #[test]
 fn the_queue_merge_uses_the_parallel_mode() {
     let (dir, repo, mut s, _d) = queue_of("queue-parallel", 1);
@@ -910,7 +910,7 @@ fn the_queue_merge_uses_the_parallel_mode() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A pass and a failure of the queue check each add one work log entry with all commands (P-c162).
+/// A pass and a failure of the queue check each add one work log entry with all commands.
 #[test]
 fn the_queue_logs_each_check_run_with_all_commands() {
     let (dir, repo, mut s, _d) = queue_of("queue-logs", 2);
@@ -949,7 +949,7 @@ fn the_queue_logs_each_check_run_with_all_commands() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A check that passed on the way to review does not add a second entry (P-c162).
+/// A check that passed on the way to review does not add a second entry.
 #[test]
 fn a_passed_check_before_the_merge_does_not_log_again() {
     let (dir, repo) = repo("queue-passed");
@@ -987,7 +987,7 @@ fn a_passed_check_before_the_merge_does_not_log_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A check that ended before the merge was refused still adds its entry (P-c162).
+/// A check that ended before the merge was refused still adds its entry.
 #[test]
 fn a_passed_check_before_a_refused_merge_is_logged() {
     let (dir, repo, mut s, _d) = queue_of("queue-refused", 2);
@@ -1022,7 +1022,7 @@ fn a_passed_check_before_a_refused_merge_is_logged() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An approval is for one code and one stay in `review` (P-67).
+/// An approval is for one code and one stay in `review`.
 #[test]
 fn the_queue_does_not_merge_code_that_nobody_approved() {
     let (dir, repo, mut s, mut d) = queue_of("queue-old", 3);
@@ -1131,7 +1131,7 @@ fn a_removal_a_second_process_and_a_crash_of_the_queue() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The digest has the work of the agents and of the queue, not the moves of the human (P-68).
+/// The digest has the work of the agents and of the queue, not the moves of the human.
 #[test]
 fn the_digest_shows_what_happened_in_a_time() {
     let (dir, repo, mut s, _d) = queue_of("digest", 5);
@@ -1372,7 +1372,7 @@ fn a_plan_waits_for_the_merge_of_the_other_plan() {
     }
 }
 
-/// A card of a plan with many agents merges into the branch of the plan (P-152). The target and type
+/// A card of a plan with many agents merges into the branch of the plan. The target and type
 /// are fixed. The prefs of the project do not change. A conflict names both branches.
 #[test]
 fn a_card_of_a_plan_with_many_agents_merges_into_the_branch_of_the_plan() {
@@ -1444,7 +1444,7 @@ fn a_card_of_a_plan_with_many_agents_merges_into_the_branch_of_the_plan() {
 }
 
 /// A failed check sends a card of a plan with many agents to `todo`. The comment names both branches
-/// and tells the agent not to change the branch of the plan (P-152).
+/// and tells the agent not to change the branch of the plan.
 #[test]
 fn the_check_of_a_card_of_a_plan_with_many_agents_names_both_branches() {
     let (dir, repo) = repo("plan-shared-check");
@@ -1487,7 +1487,7 @@ fn the_check_of_a_card_of_a_plan_with_many_agents_names_both_branches() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A project with a plan with many agents (P-152). The approval sets the flow.
+/// A project with a plan with many agents. The approval sets the flow.
 fn shared_setup(dir: &Path, repo: &Path, titles: &[&str], parallel: i64) -> (Service, dispatch::Dispatcher, i64) {
     let mut s = Service::open(&dir.join("kartaro.db")).unwrap();
     s.create_project("api", "API").unwrap();
@@ -1563,7 +1563,7 @@ fn a_shared_plan_waits_for_its_cards_its_agents_and_its_code() {
     assert_eq!(progress.branch.as_deref(), Some(plan_branch.as_str()));
     assert_eq!(progress.merge_blocked, e);
     assert_eq!(s.shared_plan_branch_of("api#1").unwrap().as_deref(), Some(plan_branch.as_str()));
-    // The base of the code of a card is the branch of the plan (P-155).
+    // The base of the code of a card is the branch of the plan.
     assert_eq!(s.code_base("api#1", &branch_of("api#1")).unwrap().as_deref(), Some(plan_branch.as_str()));
     // A round sent as commits has no branch. The worktree of the card gives the branch.
     s.update_task(&Actor::Human, "api#1", TaskUpdate { status: Some(Status::Review), ..Default::default() }).unwrap();

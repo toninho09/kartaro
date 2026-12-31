@@ -64,7 +64,7 @@ impl From<VerdictArg> for Verdict {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-// decisions (M-28)
+// Each argument struct denies unknown fields.
 #[serde(deny_unknown_fields)]
 pub struct RememberArgs {
     /// One decision or rule. Say when it applies. Max 1000 characters. A project keeps 8 KiB of notes and 20 that wait.
@@ -123,7 +123,7 @@ pub struct ListArgs {
     pub limit: Option<usize>,
 }
 
-// Some agents send the task reference as `task`. Each `id` of a task accepts it, and the schema shows only `id` (M-38).
+// Some agents send the task reference as `task`. Each `id` of a task accepts it, and the schema shows only `id`.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct IdArg {
@@ -551,7 +551,7 @@ pub struct CodeArg {
     pub none: Option<bool>,
 }
 
-/// The code of a task as an object. The text form reads the same fields (M-c159).
+/// The code of a task as an object. The text form reads the same fields.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CodeArgFields {
@@ -617,7 +617,7 @@ impl<'de> Deserialize<'de> for CodeArg {
 
 impl CodeArg {
     /// The spec to read, or `None` for `none: true`. Exactly one form is allowed. The second value tells
-    /// the agent that Kartaro used a different base (P-155).
+    /// the agent that Kartaro used a different base.
     pub(super) fn spec(self, svc: &Service, id: &str) -> Result<(Option<CodeSpec>, Option<String>), Error> {
         let none = self.none == Some(true);
         match (self.commits, self.branch, none) {
@@ -684,7 +684,7 @@ impl From<PointArg> for ReviewPoint {
 pub struct ReviewArgs {
     #[serde(alias = "task")]
     pub id: String,
-    // decisions (M-c159)
+    // `decision` is an alias of `verdict`, like `task` is an alias of `id`.
     #[serde(alias = "decision")]
     pub verdict: VerdictArg,
     /// Max 16 KiB. `changes` needs it or points.
@@ -781,7 +781,7 @@ impl From<QuestionArg> for Question {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-// decisions (M-13)
+// The `timeout_s` of the wait tools goes from 0 to 300; `0` waits with no limit.
 pub struct WaitArgs {
     /// The task. Absent for a question about a plan.
     #[serde(alias = "task")]

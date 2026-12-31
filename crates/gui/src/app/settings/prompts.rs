@@ -1,4 +1,4 @@
-//! The Prompts page of Settings: the default prompts (G-112) and the prompt of each agent (G-46).
+//! The Prompts page of Settings: the default prompts and the prompt of each agent.
 //! Doc: docs/gui/settings/agents.md
 
 use gpui::prelude::*;
@@ -119,7 +119,7 @@ impl KartaroApp {
     }
 
     /// Deletes the texts of the user: the default prompts and the prompts for one agent.
-    // decisions (G-194)
+    // "Restore default" asks only when the project has a saved prompt text.
     fn restore_prompts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.config.prompts.clear();
         self.config.agent_prompts.clear();
@@ -201,7 +201,7 @@ impl KartaroApp {
             || self.prompt_inputs.iter().any(|(agent, input)| differs(input, own(agent), cx))
     }
 
-    /// Loads the fields: the default prompts, and one prompt for each agent of the board (G-46).
+    /// Loads the fields: the default prompts, and one prompt for each agent of the board.
     pub(in crate::app) fn refresh_prompt_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.default_prompt_inputs = PromptKind::ALL
             .map(|kind| {
@@ -222,7 +222,7 @@ impl KartaroApp {
             .collect();
     }
 
-    /// Saves the prompt of the agent at `index` in `config.toml` (G-46).
+    /// Saves the prompt of the agent at `index` in `config.toml`.
     fn save_agent_prompt(&mut self, index: usize, agent: &str, cx: &mut Context<Self>) {
         let Some((_, input)) = self.prompt_inputs.get(index) else { return };
         let text = input.read(cx).value().trim().to_string();

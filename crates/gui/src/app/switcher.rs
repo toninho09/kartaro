@@ -1,5 +1,5 @@
-//! The project switcher (G-159): the button at the top of the sidebar, and the panel with "All projects", the
-//! projects in their sections (G-93) and "New project". The panel is not a `Popover`, because the menus of the
+//! The project switcher: the button at the top of the sidebar, and the panel with "All projects", the
+//! projects in their sections and "New project". The panel is not a `Popover`, because the menus of the
 //! projects and the drag need it to stay open.
 //! Doc: docs/gui/layout/window.md
 
@@ -218,7 +218,7 @@ fn all_mark(size: f32, cx: &gpui::App) -> AnyElement {
 }
 
 impl KartaroApp {
-    /// The project sections of the switcher (G-93): PINNED (only with pins), each group and PROJECTS.
+    /// The project sections of the switcher: PINNED (only with pins), each group and PROJECTS.
     /// A search hides the sections with no match. A collapsed group shows only its header.
     fn render_project_sections(&self, section_color: Hsla, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // The keys in display order. A drop shows the line on the side where the project goes.
@@ -342,7 +342,7 @@ impl KartaroApp {
     }
 }
 
-/// The labels of `PROJECT_COLORS` (G-62).
+/// The labels of `PROJECT_COLORS`.
 pub(super) const COLOR_NAMES: [&str; 8] = ["Accent", "Green", "Orange", "Red", "Cyan", "Purple", "Yellow", "Gray"];
 
 // Each color of the core has a label.
@@ -362,7 +362,7 @@ fn project_action(
     }
 }
 
-/// The context menu of a project: settings (G-102), rename, "Run agent" (G-91), icon and color (G-62).
+/// The context menu of a project: settings, rename, "Run agent", icon and color.
 pub(super) fn project_menu(
     mut menu: PopupMenu,
     key: String,
@@ -379,7 +379,7 @@ pub(super) fn project_menu(
         let id = this.projects.iter().find(|p| p.key == key).map(|p| p.id);
         this.open_board_window(Place { project: id, view: "board".into() }, window, cx)
     });
-    // Only a project with a git server has issues (G-165).
+    // Only a project with a git server has issues.
     if app.upgrade().is_some_and(|a| a.read(cx).has_git_server(&key)) {
         let issues = project_action(&app, &key, |this, key, window, cx| this.open_issues(key, window, cx));
         menu = menu.item(PopupMenuItem::new("Import issues…").on_click(issues));
@@ -389,7 +389,7 @@ pub(super) fn project_menu(
         .item(PopupMenuItem::new("Settings…").on_click(settings))
         .item(PopupMenuItem::new("Rename…").on_click(rename));
 
-    // Pin and group (G-93).
+    // Pin and group.
     let (pinned, groups) = app
         .upgrade()
         .map(|a| {
@@ -432,7 +432,7 @@ pub(super) fn project_menu(
     });
     menu = menu.item(PopupMenuItem::new("New conversation…").on_click(chat));
 
-    // "Run agent" (G-91): the agent starts in the repo folder with no prompt. A headless run needs
+    // "Run agent": the agent starts in the repo folder with no prompt. A headless run needs
     // a prompt, so the menu has only the terminal modes.
     let run_app = app.clone();
     let run_key = key.clone();
@@ -490,7 +490,7 @@ pub(super) fn project_menu(
     menu.separator().item(PopupMenuItem::new("Delete project…").on_click(delete))
 }
 
-/// The context menu of a group (G-93): rename, move up or down, delete.
+/// The context menu of a group: rename, move up or down, delete.
 fn group_menu(menu: PopupMenu, name: String, app: gpui::WeakEntity<KartaroApp>) -> PopupMenu {
     let action =
         |run: fn(&mut KartaroApp, &str, &mut Window, &mut Context<KartaroApp>)| project_action(&app, &name, run);

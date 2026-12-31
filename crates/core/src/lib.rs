@@ -2,7 +2,8 @@
 //! The GUI, the MCP server and the CLI use only this crate to read and write.
 //! Doc: docs/architecture/crates.md
 
-// decisions (A-31)
+// The source files with more than 1,000 lines are child modules, one for each subject. A child starts
+// with `use super::*` (A-31).
 pub mod acp;
 pub mod alert;
 pub mod backup;
@@ -85,10 +86,10 @@ pub enum Error {
     Forbidden(String),
     #[error("{0}")]
     Invalid(String),
-    /// The project is paused: `next_task` gives no task (P-14).
+    /// The project is paused: `next_task` gives no task.
     #[error("project '{0}' is paused by the human; no task")]
     Paused(String),
-    /// The project has its WIP limit: `next_task` gives no task (P-17).
+    /// The project has its WIP limit: `next_task` gives no task.
     #[error("project '{key}' is at its WIP limit ({doing}/{limit})")]
     WipLimit { key: String, doing: i64, limit: i64 },
     #[error("database error: {0}")]

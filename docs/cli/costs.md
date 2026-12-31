@@ -4,7 +4,7 @@ Index: [cli.md](../cli.md).
 
 ## `costs`
 
-`kartaro costs -p <key> [--days <n>]` prints the time, the tokens and the cost of the agents of a project (P-52). `--days` counts today. Without it, all the time. The tables are the same as the tab Costs of the GUI: the total, by source, by agent, by plan, and the 10 cards with the highest cost. The output is plain text, for a report or a script:
+`kartaro costs -p <key> [--days <n>]` prints the time, the tokens and the cost of the agents of a project. `--days` counts today. Without it, all the time. The tables are the same as the tab Costs of the GUI: the total, by source, by agent, by plan, and the 10 cards with the highest cost. The output is plain text, for a report or a script:
 
 ```text
 $ kartaro costs -p checkout --days 30
@@ -43,6 +43,6 @@ top cards
   checkout#23  Changelog draft for week 49  2h 13m · 249k in · 88k out · 2.0M cache · $1.82+
 ```
 
-The last section, `quality`, has one line for each agent and model that worked on approved cards (P-66, P-d20261229), for example `claude opus  9 cards · 7 of 9 approved the first time · 3 back from review · 1 failed check · $1.00 per card · $4.80/hour`. The costs have only the runs of that agent and model, with its reviews.
+The last section, `quality`, has one line for each agent and model that worked on approved cards, for example `claude opus  9 cards · 7 of 9 approved the first time · 3 back from review · 1 failed check · $1.00 per card · $4.80/hour`. The costs have only the runs of that agent and model, with its reviews.
 
 A `+` after a number shows that some conversations have no value (an agent CLI that gives no tokens).

@@ -1,6 +1,6 @@
-//! The fields that select an agent CLI and its profile, model and effort (P-44). Settings, the
+//! The fields that select an agent CLI and its profile, model and effort. Settings, the
 //! workflow, the card and the plan use the same fields. Each change sends `AgentPicked`.
-//! A picker with a team also offers the members of the project (P-138).
+//! A picker with a team also offers the members of the project.
 //! Doc: docs/gui/settings/agents.md
 
 use std::path::PathBuf;
@@ -61,7 +61,7 @@ pub(super) struct AgentPicker {
     mode: Option<RunMode>,
     /// The project of the profiles. `None` = the home folder.
     project: Option<String>,
-    /// The folder of the profiles. `set_open` reads it, because a render runs no SQL (G-67).
+    /// The folder of the profiles. `set_open` reads it, because a render runs no SQL.
     folder: PathBuf,
     open: Option<AgentOption>,
     /// The human changed the model, and the efforts of the new model are not known yet.
@@ -95,7 +95,6 @@ fn matches(names: &[String], text: &str) -> Vec<String> {
 }
 
 /// The favorites first, then the other names. Each group keeps the order of `found`.
-// decisions (G-197)
 fn favorites_first(found: Vec<String>, favorites: &[String]) -> Vec<String> {
     let (mut yes, no): (Vec<String>, Vec<String>) = found.into_iter().partition(|n| favorites.contains(n));
     yes.extend(no);
@@ -170,7 +169,7 @@ impl AgentPicker {
         }
     }
 
-    /// A member brings its preset, so the choice has no other value (P-132).
+    /// A member brings its preset, so the choice has no other value.
     fn pick_member(&mut self, member: i64, cx: &mut Context<Self>) {
         if self.choice.member != Some(member) {
             self.choose(AgentChoice { member: Some(member), ..Default::default() }, cx);
@@ -200,7 +199,7 @@ impl AgentPicker {
         cx.notify();
     }
 
-    /// After a change of the model, empties an effort that the new model does not take (P-148).
+    /// After a change of the model, empties an effort that the new model does not take.
     fn drop_invalid_effort(&mut self, cx: &gpui::App) -> bool {
         if !self.check_effort {
             return false;
@@ -497,7 +496,7 @@ impl Render for AgentPicker {
         let row = h_flex().w_full().gap_1p5().flex_wrap();
         let Some(app) = self.app.upgrade() else { return row };
         let app = app.read(cx);
-        // A member has a closed preset: a short text shows it, with no fields (P-138).
+        // A member has a closed preset: a short text shows it, with no fields.
         if self.choice.member.is_some() {
             let preset = app.member_preset(&self.choice);
             let mut text = app.agent_label(&preset.agent);

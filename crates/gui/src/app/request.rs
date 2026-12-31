@@ -1,4 +1,4 @@
-//! The pull request or the merge request of a card or a plan (P-92, G-164): the dialog that opens it, its
+//! The pull request or the merge request of a card or a plan: the dialog that opens it, its
 //! mark on the card and its section in the task dialog.
 //! Doc: docs/gui/task-dialog/other.md
 
@@ -50,13 +50,13 @@ pub(super) struct RequestForm {
     default_branch: Option<String>,
     draft: bool,
     squash: bool,
-    /// The code merges only with a merge commit (P-d20261231).
+    /// The code merges only with a merge commit.
     merge_commit: bool,
     /// `None` while git calculates.
     preview: Option<Result<Preview, String>>,
     failed: Option<CheckOutcome>,
     busy: bool,
-    /// The state of the final review of the plan (P-154).
+    /// The state of the final review of the plan.
     plan_review: Option<PlanReviewState>,
     /// `true` when the plan has a final review: one shared branch and many agents.
     plan_final_review: bool,

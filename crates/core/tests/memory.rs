@@ -1,4 +1,4 @@
-//! The rules of the memory of a project (P-43).
+//! The rules of the memory of a project.
 
 #![allow(clippy::unwrap_used)]
 
@@ -85,7 +85,7 @@ fn an_answer_becomes_a_note() {
     assert_eq!(answer_note(&q("Which one?"), &other).chars().count(), MAX_NOTE_CHARS);
 }
 
-/// The reviewer sees the notes of the other cards, to find a problem that comes again (P-65).
+/// The reviewer sees the notes of the other cards, to find a problem that comes again.
 #[test]
 fn the_reviewer_gets_the_notes_of_the_other_cards() {
     let (mut s, agent) = setup();

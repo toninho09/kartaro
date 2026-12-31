@@ -1,4 +1,4 @@
-//! A PNG of the window on Linux (T-18). GPUI 0.3 cannot save an image there, so the X server gives the
+//! A PNG of the window on Linux. GPUI 0.3 cannot save an image there, so the X server gives the
 //! pixels. A Wayland compositor does not permit this: the board must use X11 (`make shot` does it).
 //! Doc: docs/gui/system/platforms.md
 

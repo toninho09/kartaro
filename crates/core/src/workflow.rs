@@ -1,6 +1,6 @@
-//! The types of the workflow of a project (P-32): the rules that start agents when a card moves,
+//! The types of the workflow of a project: the rules that start agents when a card moves,
 //! and the runs that they start. The business rules are in `Service`.
-//! Doc: docs/business-rules/workflow/rules.md
+//! Doc: docs/business-rules.md
 
 use std::ops::RangeInclusive;
 
@@ -51,7 +51,7 @@ impl RuleKind {
     }
 }
 
-/// An agent CLI, and how it works (P-41, P-44).
+/// An agent CLI, and how it works.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentChoice {
@@ -63,7 +63,7 @@ pub struct AgentChoice {
     pub effort: String,
     /// An agent that the user made in the CLI, for example the agent `review` of OpenCode.
     pub profile: String,
-    /// A member of the team of the project, in place of an agent (P-132). A saved choice of a member has the
+    /// A member of the team of the project, in place of an agent. A saved choice of a member has the
     /// other fields empty. A run has the preset of the member and this ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member: Option<i64>,
@@ -98,7 +98,7 @@ impl AgentChoice {
         Ok(choice)
     }
 
-    /// The name of the usage limit of this choice (P-60). Claude Code and Codex have one limit for the
+    /// The name of the usage limit of this choice. Claude Code and Codex have one limit for the
     /// account. The other CLIs can have a limit for each model or provider.
     pub(crate) fn limit_key(&self) -> String {
         match self.agent.as_str() {
@@ -130,7 +130,7 @@ fn check_word(value: &str, what: &str) -> Result<String, Error> {
     Ok(value.to_string())
 }
 
-/// Selects the agent of the cards with a tag, a priority, or both (P-41).
+/// Selects the agent of the cards with a tag, a priority, or both.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Route {
@@ -160,10 +160,10 @@ pub const MAX_ROUTES: usize = 20;
 #[serde(default, from = "RuleText")]
 pub struct Rule {
     pub enabled: bool,
-    /// An empty agent is the default agent of `Config` (P-44).
+    /// An empty agent is the default agent of `Config`.
     #[serde(flatten)]
     pub choice: AgentChoice,
-    /// `None`: the default of the agent, a terminal or a conversation (P-80).
+    /// `None`: the default of the agent, a terminal or a conversation.
     pub mode: Option<RunMode>,
     /// Empty = the default prompt of `Config::prompt`.
     pub prompt: String,
@@ -221,7 +221,7 @@ pub struct ReviewerProgress {
     pub state: ReviewerState,
 }
 
-/// A reviewer of the step `review` (P-122).
+/// A reviewer of the step `review`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Reviewer {
@@ -244,7 +244,7 @@ impl Reviewer {
     }
 }
 
-/// The order of the reviewers (P-122).
+/// The order of the reviewers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewOrder {
@@ -258,11 +258,11 @@ pub enum ReviewOrder {
 /// The limit of the reviewers of a project, with the first one.
 pub const MAX_REVIEWERS: usize = 8;
 
-/// The reviewers that the human chose for one card (P-142). A card with no choice follows the project. A
+/// The reviewers that the human chose for one card. A card with no choice follows the project. A
 /// choice with two empty lists has no reviewer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-// decisions (G-184)
+// The list moves the second reviewer and the next ones. The first reviewer does not move.
 pub struct CardReviewers {
     /// The `Reviewer::id` of the reviewers of the project. `None`: all of them, also the new ones.
     pub project: Option<Vec<i64>>,
@@ -290,7 +290,7 @@ pub enum Concurrency {
     Worktree,
 }
 
-/// How much the agents do without the human (P-84). It is a preset of the workflow and is not saved:
+/// How much the agents do without the human. It is a preset of the workflow and is not saved:
 /// `Workflow::autonomy` finds it from the values.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Autonomy {
@@ -342,12 +342,12 @@ const PRESET_SPARE_RUNS: i64 = 4;
 pub const PARALLEL_RANGE: RangeInclusive<i64> = 1..=16;
 pub const RUNS_RANGE: RangeInclusive<i64> = 1..=100;
 pub const ROUNDS_RANGE: RangeInclusive<i64> = 0..=20;
-/// The values that `Workflow::escalation_rounds` can have (P-c142). The same maximum as `review_rounds`.
+/// The values that `Workflow::escalation_rounds` can have. The same maximum as `review_rounds`.
 pub const ESCALATION_ROUNDS_RANGE: RangeInclusive<i64> = 1..=20;
 /// The values that `Workflow::draft_review_rounds` can have, and its first value.
 pub const DRAFT_ROUNDS_RANGE: RangeInclusive<i64> = 1..=20;
 pub const DRAFT_ROUNDS: i64 = 2;
-/// The values of the budgets (P-55) and of `Workflow::max_minutes` (P-57). 0 = no limit.
+/// The values of the budgets and of `Workflow::max_minutes`. 0 = no limit.
 pub const COST_RANGE: RangeInclusive<i64> = 0..=1_000_000;
 pub const TOKENS_RANGE: RangeInclusive<i64> = 0..=1_000_000_000;
 pub const MINUTES_RANGE: RangeInclusive<i64> = 0..=1440;
@@ -373,37 +373,38 @@ pub struct Workflow {
     /// How many times the reviewer sends a card back by itself. 0 = it only comments.
     pub review_rounds: i64,
     /// The budget of a card after the last move by the human, in cents and in tokens without the
-    /// cache (P-55). 0 = no limit.
+    /// cache. 0 = no limit.
     pub card_cost_cents: i64,
     pub card_tokens: i64,
     /// The budget of the project for one day.
     pub day_cost_cents: i64,
     pub day_tokens: i64,
-    /// The time that a headless agent can work (P-57, P-62). 0 = no limit.
+    /// The time that a headless agent can work. 0 = no limit.
     pub max_minutes: i64,
     /// The time the review rule was turned on. Cards that were in review before do not start.
     pub review_since: i64,
     /// The branch that a new worktree starts at. Empty = the current branch of the repository.
     pub base_branch: String,
-    /// The first value of the merge dialogs and the method of an automatic merge (P-d20261231-2).
+    /// The first value of the merge dialogs and the method of an automatic merge. It is an option of the project,
+    /// so the choice for one merge does not change the next one.
     pub merge_kind: MergeKind,
     /// Deletes the branch of a card or a plan after its merge. The merge dialogs can change it for one merge.
     pub delete_branch: bool,
-    /// The agents for some cards. The first one that matches wins (P-41).
+    /// The agents for some cards. The first one that matches wins.
     pub routes: Vec<Route>,
-    /// Does the work of an agent that is at its usage limit (P-95). An empty agent = wait for the reset.
+    /// Does the work of an agent that is at its usage limit. An empty agent = wait for the reset.
     pub reserve: AgentChoice,
-    /// The agent that does the `changes` of a card after `escalation_rounds` rounds with `changes` (P-c142).
+    /// The agent that does the `changes` of a card after `escalation_rounds` rounds with `changes`.
     /// An empty agent = off.
     pub escalation: AgentChoice,
     pub escalation_rounds: i64,
-    /// The `changes` rule continues the conversation of the agent that did the work (P-61).
+    /// The `changes` rule continues the conversation of the agent that did the work.
     pub keep_conversation: bool,
-    /// The first value of the option "same agent" of a new plan (P-72).
+    /// The first value of the option "same agent" of a new plan.
     pub plan_same_agent: bool,
-    /// The approval of the reviewer agent merges the card and moves it to `done` (P-84).
+    /// The approval of the reviewer agent merges the card and moves it to `done`.
     pub auto_approve: bool,
-    /// An agent reviews the first draft of a new plan (P-d20261230-11).
+    /// An agent reviews the first draft of a new plan.
     pub draft_review: bool,
     /// The one reviewer of the drafts: a reviewer of the project or a member.
     pub draft_reviewer: CardReviewers,
@@ -448,7 +449,7 @@ impl Default for Workflow {
 }
 
 impl Workflow {
-    /// The preset of `setup` (P-84). It changes only the autonomy: the agents, the prompts, the budgets
+    /// The preset of `setup`. It changes only the autonomy: the agents, the prompts, the budgets
     /// and the base branch stay. `git` = the project can have worktrees.
     #[must_use]
     pub fn with_autonomy(mut self, setup: &AutonomySetup, git: bool) -> Self {
@@ -490,7 +491,7 @@ impl Workflow {
     }
 
     /// The reviewers of a card with the choice `choice`, in order: the reviewers of the project, then the
-    /// members (P-142). `team` has the active members of the project. A member of the card has the negative
+    /// members. `team` has the active members of the project. A member of the card has the negative
     /// ID of the member, so it is not equal to the ID of a reviewer of the project.
     pub fn card_reviewers(&self, choice: Option<&CardReviewers>, team: &[Member]) -> Vec<Reviewer> {
         if let Some(choice) = choice {
@@ -578,13 +579,13 @@ impl Workflow {
     }
 
     /// The rule that gives the agent of `kind`. With `keep_conversation`, the agent of `work` also
-    /// does the changes (P-63).
+    /// does the changes.
     pub fn agent_rule(&self, kind: RuleKind) -> RuleKind {
         if kind == RuleKind::Changes && self.keep_conversation { RuleKind::Work } else { kind }
     }
 
     /// The agent for a card: its own agent, then the first route, then the agent of `agent_rule`. The
-    /// reviewer is always the agent of the rule (P-41).
+    /// reviewer is always the agent of the rule.
     pub fn agent_for(&self, task: &Task, kind: RuleKind) -> AgentChoice {
         let own = self.rule(self.agent_rule(kind)).choice.clone();
         if kind == RuleKind::Review {
@@ -605,7 +606,7 @@ impl Workflow {
     }
 
     /// `true` when the escalation agent is on and `changes` (the rounds with `changes` after the last move
-    /// by the human) reached `escalation_rounds` (P-c142).
+    /// by the human) reached `escalation_rounds`.
     pub fn escalates(&self, changes: i64) -> bool {
         !self.escalation.agent.is_empty() && changes >= self.escalation_rounds
     }
@@ -615,7 +616,7 @@ impl Workflow {
 #[serde(rename_all = "snake_case")]
 pub enum RunState {
     /// The dispatcher starts it again: the human answered a question, selected "Try again", or sent
-    /// the card to an agent again (P-71).
+    /// the card to an agent again.
     Queued,
     Starting,
     Running,
@@ -700,10 +701,10 @@ pub struct Run {
     pub entry: i64,
     /// The `Reviewer::id` of a review run. 0 for the other rules.
     pub reviewer: i64,
-    /// The review round of the stay `entry` (P-123). More than 0: the human sent the card to the reviewers.
+    /// The review round of the stay `entry`. More than 0: the human sent the card to the reviewers.
     pub round: i64,
     /// The ID of the code round that the reviewer read last, 0 = none. A review run gets it with its
-    /// verdict (P-c141).
+    /// verdict.
     pub code_round: i64,
     /// The agent with the defaults of the start. A later change of the defaults does not change it.
     #[serde(flatten)]
@@ -722,30 +723,30 @@ pub struct Run {
     pub created_at: i64,
     pub started_at: i64,
     pub ended_at: Option<i64>,
-    /// When a queued run starts again after the usage limit of its CLI (P-56).
+    /// When a queued run starts again after the usage limit of its CLI.
     pub resume_at: Option<i64>,
-    /// The process ended and the agent can continue its conversation (P-39).
+    /// The process ended and the agent can continue its conversation.
     pub can_continue: bool,
     /// The last start of the agent was in the sandbox. A later change of the option does not change it.
     pub sandbox: bool,
-    /// The escalation agent did the run (P-c142).
+    /// The escalation agent did the run.
     pub escalation: bool,
-    /// The run used its one automatic retry (P-c158).
+    /// The run used its one automatic retry.
     #[serde(skip)]
     pub retried: bool,
 }
 
-/// The seconds from the end of a run to the close of its terminal (G-140). The agent can still
+/// The seconds from the end of a run to the close of its terminal. The agent can still
 /// write its last message after it moves the card.
 const TERMINAL_GRACE_S: i64 = 30;
 
 impl Run {
-    /// `true` when the board can close the terminal of the run (G-140): its work is done.
+    /// `true` when the board can close the terminal of the run: its work is done.
     pub fn terminal_finished(&self, now: i64) -> bool {
         self.state == RunState::Done && self.ended_at.is_some_and(|at| now - at >= TERMINAL_GRACE_S)
     }
 
-    /// `true` when a queued run keeps its slot: the shared folder can have its unfinished changes (P-99).
+    /// `true` when a queued run keeps its slot: the shared folder can have its unfinished changes.
     /// `status` is the status of its card. `used_slots` has the same rule in SQL.
     pub(crate) fn holds_folder(&self, status: crate::Status) -> bool {
         self.branch.is_none() && (self.resume_at.is_some() || (self.folder.is_some() && status == crate::Status::Doing))
@@ -778,15 +779,15 @@ pub struct Candidate {
     pub concurrency: Concurrency,
     /// The run to start again. `None` = a new run.
     pub resume: Option<i64>,
-    /// The conversation that a new run continues: of the author (P-61) or of the plan (P-72).
+    /// The conversation that a new run continues: of the author or of the plan.
     pub from: Option<AgentSession>,
-    /// `choice` is the reserve agent (P-95): the usage limit of the agent that it replaces.
+    /// `choice` is the reserve agent: the usage limit of the agent that it replaces.
     pub replaces: Option<String>,
-    /// The run is of the escalation agent (P-c142).
+    /// The run is of the escalation agent.
     pub escalation: bool,
     /// Why the card does not start now.
     pub blocked: Option<String>,
-    /// The card has an obstacle of its own (P-70): it keeps its place in the start order. A limit
+    /// The card has an obstacle of its own: it keeps its place in the start order. A limit
     /// that the project shares, as a full slot, does not set it. Only `candidates` sets this field.
     pub held: bool,
     /// The card is at its own limit of runs or budget, so only a move by the human starts it again.

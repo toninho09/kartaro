@@ -1,5 +1,5 @@
-//! The review of the draft of a plan by an agent, and the questions of the planner (P-d20261230-11).
-//! Doc: docs/business-rules/code/plan-review.md
+//! The review of the draft of a plan by an agent, and the questions of the planner.
+//! Doc: docs/business-rules.md
 
 use serde::{Deserialize, Serialize};
 

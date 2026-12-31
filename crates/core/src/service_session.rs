@@ -1,5 +1,5 @@
-//! The saved conversations of the agents (P-39).
-//! Doc: docs/business-rules/workflow/conversations.md
+//! The saved conversations of the agents.
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::schedule::{hour_start, local_date, local_zone};
@@ -123,8 +123,8 @@ pub(super) fn author_session(conn: &Connection, task_id: i64) -> Result<Option<A
     Ok(conn.query_row(&sql, [task_id], session_row).optional()?)
 }
 
-/// The last conversation of the authors of a plan with the CLI `agent` and the member `member` (P-72,
-/// P-134). No member: a conversation with no member. The runs of the escalation agent do not count (P-c142).
+/// The last conversation of the authors of a plan with the CLI `agent` and the member `member`,
+/// No member: a conversation with no member. The runs of the escalation agent do not count.
 pub(super) fn plan_session(
     conn: &Connection,
     plan_id: i64,
@@ -140,7 +140,7 @@ pub(super) fn plan_session(
     Ok(conn.query_row(&sql, params![plan_id, agent, member], session_row).optional()?)
 }
 
-/// Why a card is over its budget (P-55). The count starts again at the last move by the human
+/// Why a card is over its budget. The count starts again at the last move by the human
 /// (`human` = the ID of this change).
 pub(super) fn card_budget(conn: &Connection, task_id: i64, human: i64, wf: &Workflow) -> Result<Option<String>, Error> {
     if wf.card_cost_cents == 0 && wf.card_tokens == 0 {
@@ -156,7 +156,7 @@ pub(super) fn card_budget(conn: &Connection, task_id: i64, human: i64, wf: &Work
     Ok(over.map(|over| format!("card budget ({over}); move the card to start again")))
 }
 
-/// Why a project is over its budget of today (P-55). All its conversations count, on the day of their start.
+/// Why a project is over its budget of today. All its conversations count, on the day of their start.
 pub(super) fn day_budget(conn: &Connection, project_id: i64, wf: &Workflow) -> Result<Option<String>, Error> {
     if wf.day_cost_cents == 0 && wf.day_tokens == 0 {
         return Ok(None);
@@ -177,7 +177,7 @@ pub(super) struct PlanBudgetHold {
     pub reason: String,
 }
 
-/// The limits in use for a project. Each limit can give a separate alert (P-c145).
+/// The limits in use for a project. Each limit can give a separate alert.
 pub(super) fn plan_budget_holds(conn: &Connection, project: i64) -> Result<Vec<PlanBudgetHold>, Error> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, cost_limit_cents, token_limit FROM plans WHERE project_id = ?1 AND archived_at IS NULL
@@ -235,7 +235,7 @@ impl Service {
         Ok(self.conn.query_row(&sql, [id], session_row).optional()?)
     }
 
-    /// The ended conversation of "Run agent" that the human can continue on the task (P-45).
+    /// The ended conversation of "Run agent" that the human can continue on the task.
     pub fn task_conversation(&self, task_id: i64) -> Result<Option<AgentSession>, Error> {
         let sql = format!(
             "SELECT {SESSION_COLUMNS} WHERE s.task_id = ?1 AND s.closed = 0 AND s.session <> '' \
@@ -307,7 +307,7 @@ impl Service {
         Ok(())
     }
 
-    /// The run `run` continues the conversation `old` of another owner (P-61). `old` keeps its use and
+    /// The run `run` continues the conversation `old` of another owner. `old` keeps its use and
     /// does not continue anymore.
     pub(crate) fn adopt_session(&mut self, old: i64, run: i64) -> Result<(), Error> {
         let tx = self.write()?;
@@ -324,7 +324,7 @@ impl Service {
 
     /// Saves the ID and the use of a conversation. The use replaces the old one, because it counts
     /// from the start of the conversation. The use of the runs before in the same conversation is not
-    /// a part of it (P-61). The time from the last start to `end` adds to the work
+    /// a part of it. The time from the last start to `end` adds to the work
     /// time. A second save with the same `end` adds nothing.
     pub(crate) fn save_session(
         &mut self,
@@ -371,7 +371,7 @@ impl Service {
     }
 
     /// The usage limit with this name (`AgentChoice::limit_key`): the time when the agent can start
-    /// again (P-56). `None`: no limit now.
+    /// again. `None`: no limit now.
     pub fn agent_limit(&self, agent: &str) -> Result<Option<i64>, Error> {
         load_limit(&self.conn, agent)
     }
@@ -412,7 +412,7 @@ impl Service {
         Ok(stmt.query_row([task_id], spent_row)?)
     }
 
-    /// The use of all the agents of a project (P-52), in the conversations that started at `since` or
+    /// The use of all the agents of a project, in the conversations that started at `since` or
     /// later. `None`: all the conversations. `tz` gives the days.
     pub fn project_costs(&self, key: &str, since: Option<i64>, tz: &TimeZone) -> Result<ProjectCosts, Error> {
         let project = find_project(&self.conn, key)?;
@@ -459,7 +459,7 @@ impl Service {
         plan_spent(&self.conn, plan_id)
     }
 
-    /// The use of each agent CLI in the conversations that started at `since` or later (P-40).
+    /// The use of each agent CLI in the conversations that started at `since` or later.
     /// No `project`: all the projects.
     pub fn agent_usage(&self, project: Option<i64>, since: i64) -> Result<Vec<AgentUsage>, Error> {
         // A card that comes back belongs to the agent of its last run that is not a review.
@@ -489,9 +489,9 @@ impl Service {
         Ok(stmt.query_row([since, until], spent_row)?)
     }
 
-    /// The quality of each agent and model in the cards that were approved at `since` or later (P-66). A card
+    /// The quality of each agent and model in the cards that were approved at `since` or later. A card
     /// belongs to the agent of its last run that is not a review. The use of each run goes to its own agent
-    /// and model (P-d20261229). `tag`: only the cards with this tag.
+    /// and model. `tag`: only the cards with this tag.
     pub fn project_quality(
         &self,
         key: &str,

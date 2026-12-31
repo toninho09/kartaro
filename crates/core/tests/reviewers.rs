@@ -1,4 +1,4 @@
-//! The rules of the reviewers of a workflow (P-122) and of the runs of the reviewers of a card (P-143).
+//! The rules of the reviewers of a workflow and of the runs of the reviewers of a card.
 
 #![allow(clippy::unwrap_used)]
 

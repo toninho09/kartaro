@@ -12,7 +12,7 @@ Index: [mcp.md](../mcp.md).
 
 ## Operations of a plan
 
-`revise_draft` and `propose_plan_change` take the same operations (M-d20261230-12):
+`revise_draft` and `propose_plan_change` take the same operations:
 
 - `{op: "create", key?, title, ...}`
 - `{op: "change", card, ...}`: only the fields that change.

@@ -1,8 +1,8 @@
-//! The code panel of the task dialog: the diff of a code round and its line notes (G-80).
+//! The code panel of the task dialog: the diff of a code round and its line notes.
 //!
-//! The panel shows the round that an agent sent (M-21). The `Diff` view of gpui-component parses
+//! The panel shows the round that an agent sent. The `Diff` view of gpui-component parses
 //! the patch, shows the unified or the split mode and colors the syntax. The patch loads when the
-//! round or the commit changes, never in render (G-67).
+//! round or the commit changes, never in render.
 //! Doc: docs/gui/task-dialog/activity.md
 
 use std::collections::{HashMap, HashSet};
@@ -41,7 +41,7 @@ const MAX_DIALOG_W: f32 = 1500.;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Part {
     All,
-    /// The changes since the last round (P-58).
+    /// The changes since the last round.
     Since,
     Commit(usize),
 }
@@ -62,7 +62,7 @@ pub(super) struct CodeView {
     error: Option<String>,
     /// The line that gets a new note. The note text is in `KartaroApp::code_note`.
     adding: Option<LineRef>,
-    /// The index in `CodeRound::files` of the image that shows large, when any (G-83).
+    /// The index in `CodeRound::files` of the image that shows large, when any.
     image: Option<usize>,
 }
 
@@ -78,7 +78,7 @@ enum Note {
         lines: Option<String>,
         /// Who resolved the note.
         resolved: Option<String>,
-        /// The severity of a point of a review (P-c139). `None` for a note of a human and for an old note.
+        /// The severity of a point of a review. `None` for a note of a human and for an old note.
         severity: Option<Severity>,
     },
     Editor,
@@ -176,13 +176,13 @@ impl KartaroApp {
         (f32::from(window.viewport_size().width) / theme::zoom() - 2. * DIALOG_MARGIN).clamp(width, MAX_DIALOG_W)
     }
 
-    /// `true` when the task dialog shows the right panel: the code or a terminal of the task (G-90).
+    /// `true` when the task dialog shows the right panel: the code or a terminal of the task.
     pub(super) fn panel_visible(&self, cx: &App) -> bool {
         !self.code_hidden && (self.code.is_some() || self.task_has_terminals(cx))
     }
 
     /// The "Code" button of the task dialog title. It shows or hides the right panel. A task with
-    /// terminals and no code shows "Terminal" (G-90).
+    /// terminals and no code shows "Terminal".
     pub(super) fn code_toggle(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let d = self.detail.as_ref()?;
         let round = self.code.as_ref().and_then(|code| d.rounds.iter().find(|r| r.id == code.round_id));
@@ -286,7 +286,7 @@ impl KartaroApp {
             );
         if all {
             // The `+` of a line gives that line. The `+` at the end of a selection gives the
-            // selected lines (G-82).
+            // selected lines.
             diff = diff.on_add_annotation(move |range, window, cx| {
                 let range = range.clone();
                 let _ = weak.update(cx, |this, cx| this.start_note(range, window, cx));
@@ -326,7 +326,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// A click on a file of the list. An image file shows large in the place of the diff (G-83).
+    /// A click on a file of the list. An image file shows large in the place of the diff.
     /// A file of the diff scrolls the diff to it. A file that does not show does nothing.
     fn open_code_file(&mut self, i: usize, shown: bool, image: bool, path: &str, cx: &mut Context<Self>) {
         let Some(code) = &mut self.code else { return };
@@ -363,7 +363,7 @@ impl KartaroApp {
     }
 
     /// The large view of an image file of the round, in the place of the diff. `path` is the path in
-    /// the repository, `file` the copy in `files/`. The image fits the area and does not scroll (G-83).
+    /// the repository, `file` the copy in `files/`. The image fits the area and does not scroll.
     fn code_image_view(&self, path: &str, file: &str, cx: &mut Context<Self>) -> AnyElement {
         let weak = cx.entity().downgrade();
         let theme = cx.theme();
@@ -516,12 +516,12 @@ impl KartaroApp {
                     .gap_2()
                     // A narrow panel puts the last controls on a second line.
                     .flex_wrap()
-                    // It is at the start of the row, so a narrow panel does not cut it (G-122).
+                    // It is at the start of the row, so a narrow panel does not cut it.
                     .child(files_button)
                     .child(round_menu)
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child(source))
                     .children(round.check_secs.map(|secs| {
-                        // The check of the project passed before the move to review (P-29).
+                        // The check of the project passed before the move to review.
                         h_flex()
                             .gap_1()
                             .text_xs()
@@ -539,7 +539,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// The menu of the line notes that nobody resolved, of all the rounds (P-58). A click shows the note.
+    /// The menu of the line notes that nobody resolved, of all the rounds. A click shows the note.
     fn open_notes(&self, d: &TaskDetail, cx: &mut Context<Self>) -> Option<AnyElement> {
         let notes: Vec<(i64, String, String)> = d
             .comment_list
@@ -584,7 +584,7 @@ impl KartaroApp {
         self.write(cx, |svc| svc.resolve_note(&Actor::Human, &reference, id, resolved));
     }
 
-    /// Saves a line note in the memory of the project (P-65).
+    /// Saves a line note in the memory of the project.
     fn remember_note(&mut self, body: &str, cx: &mut Context<Self>) {
         let Some(key) = self.detail.as_ref().map(|d| d.task.project.clone()) else { return };
         let text = kartaro_core::review_note(body);
@@ -709,7 +709,7 @@ impl KartaroApp {
     }
 
     /// Opens the note editor under the last line of `range`. The lines of the range stay
-    /// selected while the editor is open, and the note quotes all of them (G-82).
+    /// selected while the editor is open, and the note quotes all of them.
     fn start_note(&mut self, range: DiffLineRange, window: &mut Window, cx: &mut Context<Self>) {
         let Some(code) = &self.code else { return };
         let (state, round_id) = (code.state.clone(), code.round_id);
@@ -749,7 +749,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Saves the text of the note editor as a line note comment of the task (G-81).
+    /// Saves the text of the note editor as a line note comment of the task.
     /// The editor stays open with its text when the write fails.
     fn add_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let body = self.code_note.read(cx).value().trim().to_string();
@@ -778,7 +778,7 @@ impl KartaroApp {
     }
 }
 
-/// The thumbnail of an image file of the list, as the thumbnails of the attachments (P-19, G-83).
+/// The thumbnail of an image file of the list, as the thumbnails of the attachments.
 fn thumbnail(path: &str, cx: &App) -> AnyElement {
     let theme = cx.theme();
     div()
@@ -824,7 +824,7 @@ fn part_chip(
         .into_any_element()
 }
 
-/// The icon of a check that did not pass (P-d20261229-2).
+/// The icon of a check that did not pass.
 pub(super) fn check_icon(check: &RoundCheck, cx: &App) -> Icon {
     let (icon, color) = match check {
         RoundCheck::Pending => (gpui_kit_assets::IconName::Clock, cx.theme().muted_foreground),
@@ -858,8 +858,8 @@ pub(super) fn stat(added: u32, removed: u32, cx: &App) -> impl IntoElement + use
         .child(div().text_color(theme.red).child(format!("−{removed}")))
 }
 
-/// A line note under its code line: the avatar, the author, the severity of a review point (P-c140),
-/// the age and the text. A resolved note is pale. The human resolves it or opens it again (P-58).
+/// A line note under its code line: the avatar, the author, the severity of a review point,
+/// the age and the text. A resolved note is pale. The human resolves it or opens it again.
 fn note_card(id: &ElementId, note: &Note, app: gpui::WeakEntity<KartaroApp>, cx: &App) -> AnyElement {
     let (
         Note::Saved { author, author_kind, body, created_at, lines, resolved, severity },

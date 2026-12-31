@@ -1,5 +1,5 @@
-//! The plan of an agent: a list of draft cards that the human approves (P-35).
-//! Doc: docs/business-rules/code/plan.md
+//! The plan of an agent: a list of draft cards that the human approves.
+//! Doc: docs/business-rules.md
 
 use serde::{Deserialize, Serialize};
 
@@ -62,10 +62,10 @@ pub struct PlanItem {
     /// The position of this card in the draft before (`Plan::base`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub was: Option<usize>,
-    /// The member of the team that does the card: a suggestion of the agent, or the choice of the human (P-135).
+    /// The member of the team that does the card: a suggestion of the agent, or the choice of the human.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub member: Option<i64>,
-    /// The reviewers of the card: a suggestion of the agent, or the choice of the human (P-144). `None`:
+    /// The reviewers of the card: a suggestion of the agent, or the choice of the human. `None`:
     /// the card follows the project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reviewers: Option<CardReviewers>,
@@ -77,7 +77,7 @@ fn is_zero(n: &i64) -> bool {
 
 /// Gives a number to each card with no number. A card of `old` with the same place in `matched` keeps its number.
 /// `last` is the highest number that the plan used (`Plan::last_card`). Returns the new highest number.
-// decisions (P-d20261230-15)
+/// A removed number is never used again: an agent with an old number could change the wrong card.
 pub(crate) fn assign_ids(items: &mut [PlanItem], old: &[PlanItem], matched: &[Option<usize>], last: i64) -> i64 {
     let mut next = items.iter().map(|i| i.id).fold(last, i64::max);
     let mut used = std::collections::HashSet::new();
@@ -108,7 +108,7 @@ pub struct DraftItem {
     pub comment: String,
 }
 
-/// The draft with the changes of the human (P-36).
+/// The draft with the changes of the human.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Draft {
@@ -117,7 +117,7 @@ pub struct Draft {
     pub items: Vec<DraftItem>,
     /// The text of the human for the agent, about the whole plan.
     pub notes: String,
-    /// The decisions that apply to all the cards (P-37).
+    /// The decisions that apply to all the cards.
     pub summary: String,
 }
 
@@ -182,7 +182,7 @@ pub struct Plan {
     /// The project key.
     pub project: String,
     pub goal: String,
-    /// The agent with the defaults of the start (P-44).
+    /// The agent with the defaults of the start.
     pub choice: AgentChoice,
     pub state: PlanState,
     pub items: Vec<PlanItem>,
@@ -193,7 +193,7 @@ pub struct Plan {
     /// Why the plan failed.
     pub reason: String,
     pub created_at: i64,
-    /// The process ended and the agent can continue its conversation (P-39).
+    /// The process ended and the agent can continue its conversation.
     pub can_continue: bool,
     /// The changes of the human, when there are some.
     pub edits: Option<Draft>,
@@ -201,25 +201,25 @@ pub struct Plan {
     pub asked: Option<Draft>,
     /// The cards before the last draft of the agent. Empty for the first draft.
     pub previous: Vec<PlanItem>,
-    /// The decisions that apply to all the cards (P-37).
+    /// The decisions that apply to all the cards.
     pub summary: String,
-    /// The authors of the cards work in one conversation (P-72).
+    /// The authors of the cards work in one conversation.
     pub same_agent: bool,
-    /// The cards of the plan share one branch, the branch of the plan (P-152).
+    /// The cards of the plan share one branch, the branch of the plan.
     pub shared_branch: bool,
-    /// The reviewers of the final review of the plan (P-154). `None`: follow the project.
+    /// The reviewers of the final review of the plan. `None`: follow the project.
     pub reviewers: Option<CardReviewers>,
-    /// The human archived the plan (P-82). Its state stays `approved`.
+    /// The human archived the plan. Its state stays `approved`.
     pub archived: bool,
-    /// The plans that must finish before a card of this plan starts (P-85).
+    /// The plans that must finish before a card of this plan starts.
     pub waits_on: Vec<PlanWait>,
-    /// The conversation of the project whose agent makes the plan (P-105). `None` after its delete.
+    /// The conversation of the project whose agent makes the plan. `None` after its delete.
     pub chat: Option<i64>,
     /// The cost limit in cents. `None`: no limit.
     pub cost_limit_cents: Option<i64>,
     /// The token limit. `None`: no limit.
     pub token_limit: Option<i64>,
-    /// The branch where the plan starts and merges (P-d20261230). Empty: the base branch of the project.
+    /// The branch where the plan starts and merges. Empty: the base branch of the project.
     pub target_branch: String,
 }
 
@@ -230,7 +230,7 @@ impl Plan {
     }
 }
 
-/// A plan with no more work (G-154).
+/// A plan with no more work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FinishedPlan {
     pub id: i64,
@@ -242,7 +242,7 @@ pub struct FinishedPlan {
     pub archived: bool,
 }
 
-/// A plan that another plan waits for (P-85).
+/// A plan that another plan waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlanWait {
     pub id: i64,
@@ -250,7 +250,7 @@ pub struct PlanWait {
     pub open: bool,
 }
 
-/// What a card shows of its plan (P-37).
+/// What a card shows of its plan.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct PlanContext {
     pub id: i64,
@@ -259,16 +259,16 @@ pub struct PlanContext {
     /// The position of the card, from 1.
     pub position: usize,
     pub total: usize,
-    /// The branch of the plan (P-73). With one agent, it has the code of all the cards.
-    /// With a shared branch, it is the destination of the cards after approval (P-149).
+    /// The branch of the plan. With one agent, it has the code of all the cards.
+    /// With a shared branch, it is the destination of the cards after approval.
     pub branch: Option<String>,
-    /// `true` when `branch` is the destination branch of a plan with many agents (P-149).
+    /// `true` when `branch` is the destination branch of a plan with many agents.
     pub shared_branch: bool,
-    /// `true` when the card is the final review card of its plan (P-154).
+    /// `true` when the card is the final review card of its plan.
     pub plan_review: bool,
 }
 
-/// The state of the final review of a plan (P-154).
+/// The state of the final review of a plan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PlanReviewState {
@@ -295,27 +295,27 @@ impl PlanReviewState {
     }
 }
 
-/// A plan with the cards that it created (P-38).
+/// A plan with the cards that it created.
 #[derive(Clone, Debug)]
 pub struct PlanProgress {
     pub plan: Plan,
     /// The card of each item of the plan. `None`: the card is deleted, or the plan has no cards yet.
     pub cards: Vec<Option<crate::Task>>,
-    /// The use of the planner and of the runs of the cards (P-40).
+    /// The use of the planner and of the runs of the cards.
     pub spent: crate::Spent,
-    /// The branch of the plan when it has one (P-152).
+    /// The branch of the plan when it has one.
     pub branch: Option<String>,
-    /// The branch of the plan, when the human can merge it and did not do it yet (P-73).
+    /// The branch of the plan, when the human can merge it and did not do it yet.
     pub merge: Option<crate::CardBranch>,
-    /// Why the plan cannot merge now (P-152). Empty = no block.
+    /// Why the plan cannot merge now. Empty = no block.
     pub merge_blocked: String,
-    /// Why the automatic merge of the plan stopped (P-84). Empty = it did not stop.
+    /// Why the automatic merge of the plan stopped. Empty = it did not stop.
     pub merge_stopped: String,
-    /// The human can revert the merges of the plan (P-94).
+    /// The human can revert the merges of the plan.
     pub revertable: bool,
-    /// The state of the final review of the plan (P-154).
+    /// The state of the final review of the plan.
     pub review: PlanReviewState,
-    /// The card of the final review (P-154).
+    /// The card of the final review.
     pub review_card: Option<crate::Task>,
 }
 
@@ -340,7 +340,7 @@ impl PlanProgress {
         self.plan.state == PlanState::Approved && done == all
     }
 
-    /// The search of the tab "Plans" (G-151). `#14` is the plan 14. Else each word of `query` is in
+    /// The search of the tab "Plans". `#14` is the plan 14. Else each word of `query` is in
     /// the number, the goal, the decisions or a card title. An empty query matches all.
     pub fn matches(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
@@ -372,7 +372,7 @@ pub enum Change {
 }
 
 impl Plan {
-    /// The plans that hold this plan now: `#14, #15`. `None`: no plan holds it (P-85).
+    /// The plans that hold this plan now: `#14, #15`. `None`: no plan holds it.
     pub fn held_by(&self) -> Option<String> {
         let open: Vec<_> = self.waits_on.iter().filter(|w| w.open).map(|w| format!("#{}", w.id)).collect();
         (!open.is_empty()).then(|| open.join(", "))
@@ -549,6 +549,7 @@ fn check_positions(items: &[PlanItem]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The summary has the limit of the other long texts: 4 KiB was too small for the agent.
 pub(crate) fn check_summary(summary: &str) -> Result<(), Error> {
     if summary.len() > MAX_TEXT_BYTES {
         return Err(Error::Invalid("summary is larger than 16 KiB".into()));

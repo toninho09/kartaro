@@ -1,4 +1,4 @@
-//! The content of an ACP conversation (P-80): the lines of its event file become the items of the view.
+//! The content of an ACP conversation: the lines of its event file become the items of the view.
 //! Doc: docs/gui/agents/conversations.md
 
 use std::collections::{HashMap, HashSet};
@@ -18,7 +18,7 @@ const MAX_TEXT: usize = 20_000;
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Item {
     User(String),
-    /// The text of the project that the agent got before the first message (P-89).
+    /// The text of the project that the agent got before the first message.
     Context(String),
     Agent(String),
     Thought(String),
@@ -27,7 +27,7 @@ pub(super) enum Item {
     Plan(Vec<(String, String)>),
     /// The end of a turn that is not normal, or an error.
     Note(String),
-    /// A question of the agent with its answers (P-83).
+    /// A question of the agent with its answers.
     Question {
         state: String,
         questions: Vec<Question>,
@@ -160,7 +160,7 @@ impl Log {
         self.run(ix, |item| matches!(item, Item::Tool(_) | Item::Thought(_)))
     }
 
-    /// The items that show as one line with `ix` (G-161). `None`: the item shows itself.
+    /// The items that show as one line with `ix`. `None`: the item shows itself.
     pub fn group(&self, ix: usize, detail: TalkDetail) -> Option<Range<usize>> {
         let range = self.run(ix, |item| match item {
             Item::Thought(_) => detail != TalkDetail::Full,

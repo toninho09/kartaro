@@ -139,7 +139,7 @@ fn project_link_list_rename_archive_and_delete() {
     home.ok(&["project", "archive", "api", "off"]);
     assert_eq!(home.ok(&["list", "--all"]), "api#1 [todo] Fix login");
 
-    // The checks of the project (P-c160). Many commands, then one command. An empty command removes them.
+    // The checks of the project. Many commands, then one command. An empty command removes them.
     home.ok(&["project", "check", "api", "make fmt", "make test", "--timeout", "60"]);
     assert!(home.ok(&["project", "list"]).contains("  check:\"make fmt\" (60 s) \"make test\" (60 s)  "));
     assert!(!home.ok(&["project", "list"]).contains("check-mode:"));
@@ -153,7 +153,7 @@ fn project_link_list_rename_archive_and_delete() {
     assert!(home.ok(&["project", "list"]).contains("  check:\"make check\" (60 s)  "));
     assert!(home.error(&["project", "check", "api", "x", "--mode", "fast"]).contains("unknown check mode"));
     assert!(home.error(&["project", "check", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
-    // The option after a failure (P-c166). With no --on-failure, the project keeps its value.
+    // The option after a failure. With no --on-failure, the project keeps its value.
     home.ok(&["project", "check", "api", "make check", "--timeout", "60", "--on-failure", "run-all"]);
     let list = home.ok(&["project", "list"]);
     assert!(list.contains("  on-failure:run-all  "), "{list}");
@@ -170,14 +170,14 @@ fn project_link_list_rename_archive_and_delete() {
     );
     home.ok(&["project", "check", "api", ""]);
     assert!(!home.ok(&["project", "list"]).contains("check:"));
-    // The setup of the worktrees (P-64).
+    // The setup of the worktrees.
     home.ok(&["project", "setup", "api", "npm ci", "--timeout", "90"]);
     assert!(home.ok(&["project", "list"]).contains("  setup:\"npm ci\" (90 s)  "));
     assert!(home.error(&["project", "setup", "api", "x", "--timeout", "0"]).contains("1 to 3600"));
     home.ok(&["project", "setup", "api", ""]);
     assert!(!home.ok(&["project", "list"]).contains("check:"));
 
-    // A subtask (P-30).
+    // A subtask.
     assert_eq!(home.ok(&["add", "Part", "-p", "api", "--parent", "api#1"]), "api#2 [todo] Part  parent:api#1");
 
     // A project with tasks needs `--force`.
@@ -286,7 +286,7 @@ fn code_sends_a_round_from_the_current_repo() {
     let sha = git(&["rev-parse", "HEAD"]);
     assert_eq!(home.ok_in(&repo, &["code", "api#1", "--commits", &sha]), "api#1 [todo] Fix login");
     assert_eq!(home.ok_in(&repo, &["code", "api#1", "--branch", "feat", "--base", "main"]), "api#1 [todo] Fix login");
-    // Each send writes a copy of the image of the commit to the `files/` directory (M-22).
+    // Each send writes a copy of the image of the commit to the `files/` directory.
     let files: Vec<String> = std::fs::read_dir(home.dir.join("files"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -299,7 +299,7 @@ fn code_sends_a_round_from_the_current_repo() {
     // The repository of the current folder must have the commits.
     let err = home.run_in(Some(&home.dir), &["code", "api#1", "--commits", &sha]);
     assert!(text(&err.stderr).contains("not a git repository"), "{}", text(&err.stderr));
-    // The branch of the card needs no base. Another base gives a notice (P-155).
+    // The branch of the card needs no base. Another base gives a notice.
     home.ok_in(&repo, &["project", "add", "web"]);
     home.ok(&["add", "Fix logout", "-p", "web"]);
     git(&["checkout", "-q", "-b", "kartaro/web-1"]);
@@ -526,7 +526,7 @@ fn work_runs_the_author_and_the_reviewer() {
     assert_eq!(task.comment_list.len(), 2);
     let error = home.error(&["run-exec", "1"]);
     assert!(error.contains("does not wait for a start"), "{error}");
-    // The approved card shows the quality of its author (P-66). An empty merge queue ends at once (P-67).
+    // The approved card shows the quality of its author. An empty merge queue ends at once.
     home.ok(&["move", "api#1", "done"]);
     let costs = home.ok(&["costs", "-p", "api"]);
     assert!(costs.contains("\nquality\n  ") && costs.contains(" of 1 approved the first time"), "{costs}");
@@ -544,7 +544,7 @@ const CHECKED_AGENT: &str = r#"case "$1" in
 esac
 "#;
 
-/// The check runs after the move to review and before the reviewer (P-d20261229-2).
+/// The check runs after the move to review and before the reviewer.
 #[test]
 fn work_checks_the_code_before_the_reviewer() {
     use kartaro_core::{Actor, AgentChoice, Concurrency, Rule, RuleKind, RunState, Service, Status, Workflow};

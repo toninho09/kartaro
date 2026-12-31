@@ -1,6 +1,6 @@
-//! The process that checks the cards in review of one project: `kartaro check-exec` (P-d20261229-2). A check
+//! The process that checks the cards in review of one project: `kartaro check-exec`. A check
 //! can take an hour, so it does not run in a step of the dispatcher.
-//! Doc: docs/business-rules/code/check.md
+//! Doc: docs/business-rules.md
 
 use std::fs::TryLockError;
 
@@ -30,7 +30,8 @@ pub(super) fn hold_board(runs: &Path) -> std::io::Result<LockFile> {
     Ok(file)
 }
 
-/// `true` while a board holds its lock. The checks stop without a board (P-d20261230-16).
+/// `true` while a board holds its lock. The checks stop without a board, so no check command continues after
+/// Kartaro closes.
 fn board_open(runs: &Path) -> bool {
     let Ok(file) = File::open(board_path(runs)).map(LockFile::new) else { return false };
     matches!(file.try_lock(), Err(TryLockError::WouldBlock))

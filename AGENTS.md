@@ -23,6 +23,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 | Update the doc screenshots | `make docs-shots` (`ONLY="board task-dark"` makes only those; name the images that your change affects) |
 | Test on Windows from Linux (VM) | `docs/windows-vm.md` |
 | Make a release (only when the user asks) | `docs/development/release.md`, "Make a release" |
+| List all decisions (ADRs) | `make decisions` |
 | List all targets | `make` |
 
 `make test-core` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
@@ -41,8 +42,8 @@ All the text that you read stays in your context. Find the place first, then rea
 - CodeGraph finds words, not meanings. Do not give it a question. When you do not know a name, find the topic in the docs first: the index of each area names the code files.
 - Do not read a full file of more than 300 lines. Find the line with `grep -n`, then read that range. This applies to `cat` and `sed` too.
 - Do not print many large files in one command.
-- In `docs/`, read only the file that the `//! Doc:` line names. With no code yet, run `grep -rn '<term>' docs/business-rules docs/gui`, then read only that section. Or read the index of the area.
-- In `docs/decisions/`, each decision is in its own file `<ID>.md`. Run `make decisions | grep '^<ID>'` first: `changed by` names the later decisions, read them too. The current rule is in the owner doc; a decision gives only the reason.
+- In `docs/`, read only the file that the `//! Doc:` line names. With no code yet, run `grep -rn '<term>' docs`, then read only that section. Or read the index `docs/README.md`.
+- In `docs/decisions/`, only architecture decision records (ADRs) remain. `make decisions` lists them. Read the ADRs of an area before you change its architecture.
 - For a diff, start with `git diff --stat`, then read one file at a time. A review still reads the full diff.
 - These limits are for text that you do not need. Read more when the change needs it.
 
@@ -61,19 +62,23 @@ The entry points. To find other code, use CodeGraph ("Context budget"). Each mod
 | `packaging/`, `scripts/package-*.sh` | The files of a release for each OS: the archives, the AppImage, the Windows installer, `Kartaro.app` and the Homebrew cask (`docs/development/release.md`). |
 | `crates/core/src/platform/`, `crates/gui/src/platform/` | All the code for one operating system. |
 | `<file>/tests.rs`, `crates/*/tests/` | Unit tests of a file with many tests (else they are at its end), integration tests. |
-| `docs/` | Documentation. `gui.md` and `business-rules.md` are indexes of the files in `docs/gui/` and `docs/business-rules/`. `docs/pending.md` lists open work. |
-| `docs/decisions/` | Decisions with dates. Each decision is in its own file `<ID>.md` (`make decisions` lists them, `scripts/decisions.sh` checks them). |
+| `docs/` | Documentation. `docs/README.md` is the index. `docs/decisions/` has only the ADRs. `docs/pending.md` lists open work. |
 
 ## Rules
 
 1. Put business rules only in `Service` (`crates/core/src/service.rs`, `service_*.rs`). The GUI, MCP and CLI only call `Service`.
 2. Each write is one `IMMEDIATE` transaction and records an event (`record(...)`).
 3. Do not edit old entries in `MIGRATIONS`. Add a new entry at the end.
-4. Each MCP reply has a short text (`crates/mcp/src/format.rs`) and the same data as structured content (`crates/mcp/src/output.rs`). When you change one, change the other (M-29).
+4. Each MCP reply has a short text (`crates/mcp/src/format.rs`) and the same data as structured content (`crates/mcp/src/output.rs`). When you change one, change the other.
 5. Do not decide a business rule yourself. If a task needs a rule that `docs/` does not give, ask the human.
 6. Do only what the task asks (YAGNI). Prefer the simplest code (KISS). Remove duplicates (DRY).
 7. Write code comments and docs in ASD-STE100 Simplified Technical English: short sentences, active voice, one meaning for each word.
-8. When you make a decision, add it to its own file `docs/decisions/<ID>.md` with the date, status, decision, reason and consequence. The ID uses the group prefix and the card number (for example `P-c141`); a second decision of the same group in the same card adds `-2` (for example `P-c141-2`). With no card, the ID uses the date (for example `P-d20261229`). Before you write it, search the older ones: `make decisions | grep -i <term>` and the IDs in the owner doc. Name in its status each one that your decision makes false in any part: `Accepted (changes P-29, G-52)`. Do not edit the file of another decision. When you add open work, update `docs/pending.md`. When you finish it, remove it from there.
+8. Follow the decision flow:
+   - Explain a local decision in a code comment with the reason. Do not write a comment that only names a decision file.
+   - An architecture decision record (ADR, `docs/decisions/`) is only for a decision that affects several modules or is hard to revert. Ask the human before you create one. A new ADR uses the next free number of its prefix (`docs/decisions/README.md`).
+   - Before you change the architecture or a dependency, read the ADRs in `docs/decisions/`. Do not go against an accepted ADR without asking.
+   - To change a decision, write a new ADR and mark the old one as `replaced by`. Do not edit the decision of an old ADR.
+   - When you add open work, update `docs/pending.md`. Remove the entry when you finish the work.
 9. When you change behaviour, update its owner doc in the same change (`docs/README.md`, "Which doc to change"). Do not copy the text to other docs. To edit the docs, wait until the code is ready, then: run `make docs-for`, find the sentence with `grep -n`, read only that section, and change only that sentence. When you add or move a doc, update its index and the `//! Doc:` lines. Keep a reference doc below 12 KB and a line below 500 bytes (`make docs-check`).
 10. Do not use git worktrees.
 11. NEVER add a `Co-Authored-By` line (or any other co-author or "Generated with" line) to commit messages or pull requests.
@@ -100,4 +105,4 @@ NEVER use the real board to test or to try a change. The default data folder is 
 - In GPUI, a scroll list in a flex column needs `.min_h_0()`. Without it, the list renders all rows (start time went from 0.3 s to 4 s).
 - After a GUI change, run `make shot` and look at the PNG. A build that passes can still show a wrong layout.
 - `cx.theme()` borrows `cx`. Call the `render_*` helpers before you take the theme.
-- The MCP server has a hand-written `get_info`, because the instructions of a conversation are different (M-36). A `#[tool_handler]` `instructions` value must be a string literal.
+- The MCP server has a hand-written `get_info`, because the instructions of a conversation are different. A `#[tool_handler]` `instructions` value must be a string literal.

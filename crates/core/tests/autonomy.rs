@@ -1,4 +1,4 @@
-//! The presets of a project and the automatic approval (P-84), with real git repositories.
+//! The presets of a project and the automatic approval, with real git repositories.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
@@ -119,7 +119,7 @@ impl Bench {
         dispatch::exec_merges(&mut self.s, &self.dir, "api").unwrap();
     }
 
-    /// Sets the merge options of the project (P-d20261231-2).
+    /// Sets the merge options of the project.
     fn merge_options(&mut self, kind: merge::MergeKind, delete: bool) {
         let mut wf = self.s.workflow("api").unwrap();
         (wf.merge_kind, wf.delete_branch) = (kind, delete);
@@ -649,7 +649,7 @@ fn a_plan_starts_at_its_target_and_merges_into_it() {
         b.verdict("api#1", Verdict::Approve);
         b.merge();
         approve(&mut b, "api#2", "f2", "x\n");
-        // With many agents, the final review of the plan is one more card (P-154).
+        // With many agents, the final review of the plan is one more card.
         if b.s.task("api#3").is_ok() {
             b.verdict("api#3", Verdict::Approve);
         }
@@ -908,7 +908,7 @@ fn a_card_that_goes_back_to_the_author_is_not_stalled_by_a_failed_reviewer() {
     assert!(b.s.stalled_cards().unwrap().is_empty());
 }
 
-// The whole path of the reviewers of a card, from the draft of a plan to the merge (P-142 to P-144).
+// The whole path of the reviewers of a card, from the draft of a plan to the merge.
 
 /// The reviewers "Reviewer" (0), "Security" (1) and "Docs" (2) of the project, and the members Ana and Bia.
 fn team_of_reviewers(b: &mut Bench, order: ReviewOrder) -> (i64, i64) {
@@ -1696,7 +1696,7 @@ fn a_new_card_after_the_approval_starts_a_new_review() {
     assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::InProgress);
 }
 
-/// The automatic merge of a card uses the options of the project (P-d20261231-2).
+/// The automatic merge of a card uses the options of the project.
 #[test]
 fn an_automatic_merge_uses_the_method_and_the_deletion_of_the_project() {
     for (name, kind, delete, parents) in
@@ -1716,7 +1716,7 @@ fn an_automatic_merge_uses_the_method_and_the_deletion_of_the_project() {
 }
 
 /// A merge card in an automatic project merges into its own target, not into the base branch, and always
-/// with a merge commit (P-d20261231).
+/// with a merge commit.
 #[test]
 fn an_automatic_merge_card_merges_into_its_target() {
     let mut b = Bench::new("merge-card", Autonomy::Automatic);

@@ -42,8 +42,8 @@ fn first_choice(branches: &[String], base: &str, current: Option<String>) -> (St
 }
 
 impl KartaroApp {
-    /// Opens the dialog for the current project.
-    // decisions (P-d20261231, G-d20261231)
+    /// Opens the dialog for the current project. The command is in the menu of the header button: a third button
+    /// takes space that a narrow window does not have.
     pub(super) fn open_merge_branches(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.project().map(|p| p.key.clone()) else { return };
         let Ok(Some(repo)) = self.svc.repo_path(&project) else {

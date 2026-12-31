@@ -1,6 +1,5 @@
-//! The team of a project (P-130): the members are presets of an agent. Only the human changes them.
-//! Doc: docs/business-rules/projects/team.md
-//! Doc: docs/business-rules/workflow/agents.md
+//! The team of a project: the members are presets of an agent. Only the human changes them.
+//! Doc: docs/business-rules.md
 
 use super::service_workflow::{load_workflow, save_workflow};
 use super::*;
@@ -21,7 +20,7 @@ pub struct MemberDraft {
     pub use_for: String,
     /// The agent is mandatory.
     pub choice: AgentChoice,
-    /// Works while `choice` is at its usage limit (P-145). An empty agent = none.
+    /// Works while `choice` is at its usage limit. An empty agent = none.
     pub reserve: AgentChoice,
     pub guideline: String,
 }
@@ -35,7 +34,7 @@ pub struct Member {
     pub name: String,
     pub use_for: String,
     pub choice: AgentChoice,
-    /// The agent during the usage limit of `choice` (P-145). An empty agent = none.
+    /// The agent during the usage limit of `choice`. An empty agent = none.
     pub reserve: AgentChoice,
     pub guideline: String,
     pub created_at: i64,
@@ -142,7 +141,7 @@ fn check_name(conn: &Connection, project: i64, id: Option<i64>, name: &str) -> R
 }
 
 /// The choice with the preset of its member, and the ID of the member. A choice with no member, or with the
-/// preset of a run, does not change. Call it before each read of `agent` of a saved choice (P-132).
+/// preset of a run, does not change. Call it before each read of `agent` of a saved choice.
 pub(crate) fn expand(conn: &Connection, choice: AgentChoice) -> Result<AgentChoice, Error> {
     match choice.member {
         Some(id) if choice.agent.is_empty() => Ok(AgentChoice { member: Some(id), ..find_member(conn, id)?.0.choice }),
@@ -156,7 +155,7 @@ const MEMORY_GUIDANCE: &str = "About your memory: save a note when it helps futu
     the code already says. The memory and the instructions of the project come before your memory.";
 
 /// The choice of an old run, for a new run. An archived member stays out of it: the CLI and the options stay,
-/// so a conversation can continue (P-132).
+/// so a conversation can continue.
 pub(super) fn without_archived(conn: &Connection, choice: AgentChoice) -> Result<AgentChoice, Error> {
     match choice.member {
         Some(id) if find_member(conn, id)?.0.archived_at.is_some() => Ok(AgentChoice { member: None, ..choice }),
@@ -227,7 +226,7 @@ fn member_schedules(conn: &Connection, project: i64, id: i64) -> Result<Vec<(i64
 }
 
 /// Removes all the uses of a member: each one goes back to the default choice. The reviewers of a card keep
-/// the ID, and `Workflow::card_reviewers` ignores it (P-142). Also the finished cards lose
+/// the ID, and `Workflow::card_reviewers` ignores it. Also the finished cards lose
 /// it, so a card that opens again never has an archived member.
 fn clear_uses(tx: &Transaction, actor: &Actor, project: i64, member: &Member) -> Result<(), Error> {
     let id = member.id;
@@ -300,7 +299,7 @@ impl Service {
     }
 
     /// The text that an agent gets before its first prompt: the name, the guideline, the notes with their IDs
-    /// and the guidance about the memory (P-133). Empty with no member, or with an archived member.
+    /// and the guidance about the memory. Empty with no member, or with an archived member.
     pub fn member_context(&self, member: Option<i64>) -> Result<String, Error> {
         let Some(id) = member else { return Ok(String::new()) };
         let (member, _) = find_member(&self.conn, id)?;
@@ -333,7 +332,7 @@ impl Service {
     }
 
     /// The choice of "Run agent" of the task with the CLI `bin`. A card with a member runs as the member when
-    /// `bin` is the CLI of the member (P-133).
+    /// `bin` is the CLI of the member.
     pub fn run_agent_choice(&self, task: i64, bin: &str) -> Result<AgentChoice, Error> {
         if let Some(own) = load_task(&self.conn, task)?.agent.filter(|own| own.member.is_some()) {
             let own = expand(&self.conn, own)?;

@@ -1,6 +1,5 @@
-//! The business rules of the plans (P-35).
-//! Doc: docs/business-rules/code/plan.md
-//! Doc: docs/business-rules/code/plan-draft.md
+//! The business rules of the plans.
+//! Doc: docs/business-rules.md
 
 use super::service_draft_review;
 use super::service_reviewers::{check_card_reviewers, check_reviewer_count, set_task_reviewers};
@@ -16,10 +15,10 @@ use crate::prompts::PromptKind;
 use crate::usage::{DraftEstimate, estimate_range};
 use crate::workflow::Concurrency;
 
-/// The number of cards in the history of a draft estimate (P-c146).
+/// The number of cards in the history of a draft estimate.
 const ESTIMATE_CARDS: usize = 20;
 
-/// The plans that the plan `l` waits for: `14:1 15:0`. 1 = the plan is not finished (P-85).
+/// The plans that the plan `l` waits for: `14:1 15:0`. 1 = the plan is not finished.
 const WAITS: &str = concat!(
     "(SELECT group_concat(d.waits_on_id || ':' || (SELECT ",
     open_plan_sql!(),
@@ -132,7 +131,7 @@ struct ReachInfo {
 }
 
 /// The path when the plan `from` waits on the plan `to` or on one of its cards, also through other
-/// plans and cards (P-85 and P-152).
+/// plans and cards.
 fn plan_reaches(conn: &Connection, from: i64, to: i64) -> Result<Option<ReachInfo>, Error> {
     let mut goals: HashSet<i64> =
         column(conn, "SELECT id FROM tasks WHERE plan_id = ?1 AND plan_review = 0", to)?.into_iter().collect();
@@ -263,7 +262,7 @@ fn insert_plan(
     Ok(plan)
 }
 
-/// The conversation `chat` ended: its plan with no draft fails (P-105).
+/// The conversation `chat` ended: its plan with no draft fails.
 pub(super) fn fail_chat_plan(tx: &Transaction, chat: i64) -> Result<(), Error> {
     for plan in load_plans(tx, "l.chat_id = ?1 AND l.state = 'planning'", chat)? {
         set_state(tx, &plan, PlanState::Failed, "the conversation ended before the agent sent a plan")?;
@@ -389,7 +388,7 @@ impl Service {
     ) -> Result<Plan, Error> {
         need_human(actor)?;
         let mut choice = choice.checked()?;
-        // A member brings its preset: there is no other model or effort (P-135).
+        // A member brings its preset: there is no other model or effort.
         if choice.member.is_some() {
             let preset = expand(&self.conn, choice)?;
             choice = crate::config::load(self.home())?.resolve(preset, RunMode::Kartaro);
@@ -402,7 +401,7 @@ impl Service {
         Ok(plan)
     }
 
-    /// Starts a plan for the agent of the open conversation `chat` of a project (P-105). A conversation has
+    /// Starts a plan for the agent of the open conversation `chat` of a project. A conversation has
     /// one open plan: a second call before the first draft gives the same plan with the new goal.
     pub fn start_chat_plan(&mut self, actor: &Actor, chat: i64, goal: &str) -> Result<Plan, Error> {
         actor.check()?;
@@ -475,7 +474,7 @@ impl Service {
     }
 
     /// The prompt `kind` for the agent of `plan`. The prompt "Plan" has the team of the project at its end,
-    /// also when the user changed the text (P-135). The other prompts go to a conversation that has the list.
+    /// also when the user changed the text. The other prompts go to a conversation that has the list.
     pub fn plan_prompt(&self, config: &Config, kind: PromptKind, plan: &Plan) -> Result<String, Error> {
         let project = self.project(&plan.project)?;
         let mut text = crate::plan::prompt(config.prompt(kind), plan, &project.instructions);
@@ -533,8 +532,8 @@ impl Service {
     }
 
     /// Saves the draft of the agent. A new draft replaces the draft before it. It also replaces the
-    /// changes of the human, when the agent got all of them with the request (P-36).
-    /// `summary` has the decisions for all the cards. `None` keeps the last text (P-37).
+    /// changes of the human, when the agent got all of them with the request.
+    /// `summary` has the decisions for all the cards. `None` keeps the last text.
     pub fn propose_plan(
         &mut self,
         actor: &Actor,
@@ -582,12 +581,12 @@ impl Service {
         Ok(plan)
     }
 
-    /// Saves the changes of the human. `None` goes back to the draft of the agent (P-36).
+    /// Saves the changes of the human. `None` goes back to the draft of the agent.
     pub fn save_draft(&mut self, actor: &Actor, id: i64, draft: Option<&Draft>) -> Result<Plan, Error> {
         self.write_draft(actor, id, draft, false)
     }
 
-    /// Saves the draft and marks it as sent to the agent. The caller tells the agent (P-36).
+    /// Saves the draft and marks it as sent to the agent. The caller tells the agent.
     /// The comments go to the request and leave the draft. The comments of a request with no answer
     /// go again.
     pub fn ask_plan_changes(&mut self, actor: &Actor, id: i64, draft: &Draft) -> Result<Plan, Error> {
@@ -671,7 +670,7 @@ impl Service {
         )
     }
 
-    /// The approved plans with all their cards finished, oldest first (G-154). A plan needs a card in
+    /// The approved plans with all their cards finished, oldest first. A plan needs a card in
     /// `done`: a plan with only archived cards is not complete.
     pub fn finished_plans(&self) -> Result<Vec<FinishedPlan>, Error> {
         let mut stmt = self.conn.prepare_cached(
@@ -692,7 +691,7 @@ impl Service {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The plans of a project with their cards, newest first (P-38). A discarded plan is not in the
+    /// The plans of a project with their cards, newest first. A discarded plan is not in the
     /// list. An approved plan is in the list while it has a card.
     pub fn project_plans(&self, project_id: i64) -> Result<Vec<PlanProgress>, Error> {
         let plans = load_plans(
@@ -750,7 +749,7 @@ impl Service {
             .collect()
     }
 
-    /// The estimate of the cost and tokens of a draft with `cards` cards (P-c146). It uses the last
+    /// The estimate of the cost and tokens of a draft with `cards` cards. It uses the last
     /// 20 cards in `done` of the project that have usage data. It writes nothing.
     pub fn draft_estimate(&self, project: &str, cards: usize) -> Result<DraftEstimate, Error> {
         let project = find_project(&self.conn, project)?;
@@ -784,8 +783,8 @@ impl Service {
 
     /// Creates the cards of the draft in one transaction: no agent sees a card before its
     /// dependencies exist. `summary` and `items` are the draft with the changes of the human. The plan
-    /// keeps them, and each card keeps its position in the plan (P-37). With `same_agent`, one
-    /// conversation does the cards (P-72).
+    /// keeps them, and each card keeps its position in the plan. With `same_agent`, one
+    /// conversation does the cards.
     pub fn approve_plan(
         &mut self,
         actor: &Actor,
@@ -894,18 +893,18 @@ impl Service {
         Ok(tasks)
     }
 
-    /// Adds a card to an approved plan, for example to fix its merge (P-73). The agent of the plan does it.
+    /// Adds a card to an approved plan, for example to fix its merge. The agent of the plan does it.
     pub fn add_plan_card(&mut self, actor: &Actor, id: i64, title: &str, description: &str) -> Result<Task, Error> {
         need_human(actor)?;
         let tx = self.write()?;
         let task = add_card(&tx, actor, id, title, description)?;
-        // The human looked at the plan, so its automatic merge can try again (P-84).
+        // The human looked at the plan, so its automatic merge can try again.
         tx.execute("UPDATE plans SET auto_fixes = 0 WHERE id = ?1", [id])?;
         tx.commit()?;
         Ok(task)
     }
 
-    /// Selects the plans that must finish before a card of the plan `id` starts (P-85). It replaces the
+    /// Selects the plans that must finish before a card of the plan `id` starts. It replaces the
     /// last selection. A card that works already continues.
     pub fn set_plan_waits(&mut self, actor: &Actor, id: i64, waits_on: &[i64]) -> Result<Plan, Error> {
         need_human(actor)?;
@@ -952,7 +951,7 @@ impl Service {
         Ok(plan)
     }
 
-    /// Replaces the limits of a draft or approved plan. Only the human can change them (P-c145).
+    /// Replaces the limits of a draft or approved plan. Only the human can change them.
     pub fn set_plan_budget(
         &mut self,
         actor: &Actor,
@@ -973,7 +972,7 @@ impl Service {
         Ok(plan)
     }
 
-    /// Selects the branch where the plan starts and merges (P-d20261230). Empty: the base branch of the
+    /// Selects the branch where the plan starts and merges. Empty: the base branch of the
     /// project. The approval makes a branch that does not exist.
     pub fn set_plan_target(&mut self, actor: &Actor, id: i64, branch: &str) -> Result<Plan, Error> {
         need_human(actor)?;
@@ -1025,7 +1024,7 @@ impl Service {
         self.move_plan(id, &[PlanState::Planning, PlanState::Ready, PlanState::Failed], PlanState::Discarded, "")
     }
 
-    /// Archives an approved plan and moves all its cards to `archived`, in one transaction (P-82).
+    /// Archives an approved plan and moves all its cards to `archived`, in one transaction.
     pub fn archive_plan(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         need_human(actor)?;
         let tx = self.write()?;
@@ -1056,7 +1055,7 @@ impl Service {
         Ok(())
     }
 
-    /// Brings back an archived plan. Its cards stay in `archived` (P-82).
+    /// Brings back an archived plan. Its cards stay in `archived`.
     pub fn unarchive_plan(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         need_human(actor)?;
         let tx = self.write()?;
@@ -1090,7 +1089,7 @@ impl Service {
         if !from.contains(&plan.state) {
             return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
         }
-        // A discarded plan holds no plan and waits for none (P-85).
+        // A discarded plan holds no plan and waits for none.
         if to == PlanState::Discarded {
             service_draft_review::cancel(&tx, id)?;
             tx.execute("DELETE FROM plan_deps WHERE plan_id = ?1 OR waits_on_id = ?1", [id])?;

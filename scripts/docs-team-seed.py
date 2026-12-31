@@ -211,7 +211,7 @@ PLAN_F = insert_plan(P, "Add tips to the checkout page", PLAN_F_ITEMS, "claude",
 PLAN_D = insert_plan(project_id("web"), PLAN_D_GOAL, PLAN_D_ITEMS, "pi", "approved", ago(days=5), ago(days=5))
 PLAN_E = insert_plan(project_id("api"), PLAN_E_GOAL, PLAN_E_ITEMS, "pi", "ready", ago(hours=1, minutes=20), ago(hours=1, minutes=10), summary="- Subscriptions use the `graphql-transport-ws` protocol only.\n- A subscription ends after 1 hour. The client connects again.")
 
-# The target branch of the draft and of the approved plan (P-d20261230).
+# The target branch of the draft and of the approved plan.
 git("branch", "feat/checkout-v2", "main")
 cur.execute("UPDATE plans SET target_branch = 'feat/checkout-v2' WHERE id IN (?, ?)", (PLAN_A, PLAN_B))
 # A budget with some use on the progress page.
@@ -303,7 +303,7 @@ for i, it in enumerate(PLAN_D_ITEMS, 1):
     card(WEB, 3 + i, it["title"], status, owner="pi" if i <= 3 else None, created_by="human", tags=it["tags"], plan=(PLAN_D, i), created=ago(days=5),
          status_at=ago(days=4, hours=3 * i) if status == "done" else None)
 
-# The change proposals of the approved plans (P-c150). One waits in checkout; the one in web changes a done card.
+# The change proposals of the approved plans (A-48). One waits in checkout; the one in web changes a done card.
 F = {i: card(P, 32 + i, it["title"], "backlog", tags=it["tags"], plan=(PLAN_F, i), created=ago(days=1)) for i, it in enumerate(PLAN_F_ITEMS, 1)}
 cur.executemany("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", [(F[2], F[1]), (F[3], F[2])])
 before_f = {
@@ -425,7 +425,7 @@ for task, agent, hours in [(1, "claude", 26), (2, "codex", 24), (3, "claude", 20
     RUNS[task] = run(task, "work", agent, "done", ago(hours=hours), ended=ago(hours=hours, minutes=-40), branch=f"kartaro/checkout-{task}", log=LOGS["done-webhooks"] if task == 4 else None)
     run(task, "review", "codex", "done", ago(hours=hours, minutes=-35), ended=ago(hours=hours, minutes=-30), verdict="approve", entry=2)
 # The seed fills no task_changes, so the last status change of a card is 0. Entry 0 makes the
-# approval of the reviewer count on the board (G-138).
+# approval of the reviewer count on the board.
 RUNS[13] = run(13, "review", "codex", "done", ago(minutes=38), ended=ago(minutes=31), log="● Review checkout#13\n  ⎿  Read src/cart/merge.rs\n  ⎿  3 minor notes. The fix and test are correct.\n✓ Done.", entry=0, verdict="approve")
 
 # Code rounds of the cards in review: a branch with commits after `main`.
@@ -453,7 +453,7 @@ ROUND_14 = code_round(14, "codex", "fix/coupon-below-zero", ago(minutes=24), git
                       [("src/coupons/apply.rs", 15, 0), ("tests/coupons_test.rs", 6, 0)], 21, 0, commits=[("c3f10ab", "Reject a coupon below zero")])
 
 # Line notes of the reviewer, comments and the question of checkout#15. The last value of a note is
-# its severity (P-c139). The approved review of checkout#13 has only minor points (P-c140).
+# its severity. The approved review of checkout#13 has only minor points.
 # The notes of checkout#14 are from an older review and have none.
 NOTES = [
     (13, ROUND_13, "src/cart/merge.rs", 18, "    sqlx::query(\"SELECT id FROM carts WHERE id = $1 FOR UPDATE\").bind(cart.id).execute(&mut *tx).await?;",

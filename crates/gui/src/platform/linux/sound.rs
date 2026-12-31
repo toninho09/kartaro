@@ -2,7 +2,7 @@
 
 use crate::sound::SoundEvent;
 
-/// Plays a system sound. Without `canberra-gtk-play` there is no sound (G-95).
+/// Plays a system sound. Without `canberra-gtk-play` there is no sound.
 pub fn play(event: SoundEvent) {
     let id = match event {
         SoundEvent::Question => "message",

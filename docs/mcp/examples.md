@@ -12,29 +12,29 @@ The first read of a task in a project ends with the memory.
 A task of a plan has its position in the plan, the goal and the decisions.
 The reply shows the first 1000 characters of the goal.
 When the goal is longer, `plan goal` ends with `… (…)` and `goal_cut` is `true`.
-The text in parentheses and the end of `message` are the same: read the full goal with `get_plan` and the number of the plan, before the agent starts (P-c155).
-When the plan has one branch (P-73), the line `plan branch` gives it and asks for `code` with `commits`.
+The text in parentheses and the end of `message` are the same: read the full goal with `get_plan` and the number of the plan, before the agent starts.
+When the plan has one branch, the line `plan branch` gives it and asks for `code` with `commits`.
 The structured content has `branch`.
 
-When the plan has a shared branch (P-152), the line `plan branch` gives the destination branch (P-149).
+When the plan has a shared branch, the line `plan branch` gives the destination branch.
 The card starts from it.
 After approval, the code of the card enters it.
 Send `code` with `branch` and this branch as `base`.
 Do not commit on it.
 The structured content has `branch`, `shared_branch: true` and the same text in `message`.
 
-The final review card of a plan (P-154) has `plan_review: true`.
+The final review card of a plan has `plan_review: true`.
 Its text says that the diff is the whole plan.
 The answer uses `review_task`.
 
-`get_task` and `next_task` show a `finished dependencies:` block for direct `waits_on` cards in `done` or `archived` (P-c144).
+`get_task` and `next_task` show a `finished dependencies:` block for direct `waits_on` cards in `done` or `archived`.
 Reviewers see the same block.
 Open dependencies stay in `waits_on` as references only.
 
 Each result gives the reference, the title and up to two comments of the author of the card.
 `Work summary` is the last comment of the author before its first code round.
 `Last comment` comes after it, when the author wrote another comment later.
-The rule is in [lifecycle.md](../business-rules/tasks/lifecycle.md#6-dependencies-waits_on) (P-c155).
+The rule is in [business-rules.md](../business-rules.md#tasks).
 
 ```
 finished dependencies:
@@ -79,9 +79,9 @@ steps:
 Log:
 - claude-code 19:25 The happy path and the declined card pass. The duplicate key returns a `500`: the unique index of the intents is missing.
 
-memory of checkout (decisions of the human; follow them):
-- Use `api.acme.dev` for the tests. Never run the tests against production.
-- The `payments_v2` flag is in `src/config/flags.rs`. Ask before you change it.
+  memory of checkout (decisions of the human; follow them):
+  - Use `api.acme.dev` for the tests. Never run the tests against production.
+  - The `payments_v2` flag is in `src/config/flags.rs`. Ask before you change it.
 ```
 
 ### The work loop of an agent without a workflow

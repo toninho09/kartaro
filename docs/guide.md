@@ -1,4 +1,3 @@
-<!-- (P-27) -->
 # User guide
 
 This guide shows the main flows of Kartaro step by step. The reference docs give the details: [gui.md](gui.md), [mcp.md](mcp.md), [cli.md](cli.md), [search.md](search.md) and [business-rules.md](business-rules.md).
@@ -254,7 +253,7 @@ With "Agents can finish" on, an agent can also move a card to `Done` or `Archive
 
 Set a check list to stop code that fails your checks: `kartaro project check <key> "make fmt" "make test"`, or Settings → Project → "Check commands". At an agent move to `Review`, `kartaro mcp` runs the commands in order in the folder of the agent, and each command has its own time limit. When one fails, the card stays, the agent gets the last 40 lines of the output of each failed command and the work log gets a line. When all pass, the card shows a check icon next to `+a −r`. The same commands also run on the merged code when you approve a card with a branch. If one fails, the target branch does not change.
 
-By default, the first command that fails stops the check. Select "Run all" under "After a failure" to let each command run to its end, so the agent sees each failure in one check (P-c166). Select "Parallel" mode to start all check commands together in the same folder. Commands that use the same lock wait for each other, for example two `cargo` commands with one target folder, so parallel mode gives little gain for them. With "Stop", the first command that fails stops the other commands.
+By default, the first command that fails stops the check. Select "Run all" under "After a failure" to let each command run to its end, so the agent sees each failure in one check. Select "Parallel" mode to start all check commands together in the same folder. Commands that use the same lock wait for each other, for example two `cargo` commands with one target folder, so parallel mode gives little gain for them. With "Stop", the first command that fails stops the other commands.
 
 ### Start the agents from the board
 
@@ -335,7 +334,7 @@ With the sandbox on:
 - An agent writes in the state folders of its CLI and in the caches. Some files there run later with no sandbox.
 - An agent can change or delete other local branches of the repository (see below).
 - The code of an agent that you run is not in the sandbox (see below).
-- Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture/sandbox-ways-out.md#ways-out-of-the-sandbox)).
+- Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture/sandbox.md#ways-out-of-the-sandbox)).
 
 To turn it on, open "Project settings" → "Sandbox", or run `kartaro project sandbox <key> on`. A change applies to the next start of an agent. An agent that runs does not change. When the sandbox cannot start, the agent does not start. `kartaro doctor` shows why.
 

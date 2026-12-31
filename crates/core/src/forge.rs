@@ -1,9 +1,9 @@
-//! The git server of a project: GitHub or GitLab, in the cloud or in the network of a company (P-90).
+//! The git server of a project: GitHub or GitLab, in the cloud or in the network of a company.
 //!
 //! Kartaro calls `gh api` or `glab api`. Thus the official CLI keeps the login, the proxy and the
 //! certificates, and Kartaro saves no token. This module runs the CLI. `github` and `gitlab` make the
 //! requests and read the JSON.
-//! Doc: docs/business-rules/projects/services.md
+//! Doc: docs/business-rules.md
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -76,7 +76,7 @@ impl ForgeKind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Delivery {
-    /// Kartaro merges in the local repository (P-34).
+    /// Kartaro merges in the local repository.
     #[default]
     Local,
     /// The human opens a pull request or a merge request, and the server merges.

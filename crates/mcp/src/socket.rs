@@ -181,11 +181,11 @@ struct Identity {
     db: PathBuf,
     /// The folder of the run: it gives the project.
     cwd: PathBuf,
-    /// The ACP conversation of the agent (P-83).
+    /// The ACP conversation of the agent.
     talk: Option<i64>,
     /// The agent also gets the question tools on its board server (`KARTARO_TALK`).
     also: Option<i64>,
-    /// The member of the team of the agent (`KARTARO_MEMBER`, M-44).
+    /// The member of the team of the agent (`KARTARO_MEMBER`).
     member: Option<i64>,
     project: Option<String>,
     copies: (PathBuf, PathBuf),

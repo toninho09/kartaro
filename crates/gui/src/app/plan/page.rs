@@ -1,5 +1,5 @@
-//! The page of a plan (G-113). It takes the place of the board: the header, the notes, the stages,
-//! the panel and the footer. Each change of the user saves itself (P-36).
+//! The page of a plan. It takes the place of the board: the header, the notes, the stages,
+//! the panel and the footer. Each change of the user saves itself.
 //! Doc: docs/gui/agents/plan-draft.md
 
 use std::collections::HashMap;
@@ -91,17 +91,17 @@ pub(in crate::app) struct PlanPage {
     /// The decisions for all the cards.
     pub(super) summary: Entity<TextareaState>,
     card_subs: Vec<Subscription>,
-    /// The limits of the plan, for "Create cards" (G-c147).
+    /// The limits of the plan, for "Create cards".
     pub(super) budget: BudgetFields,
     _plan_subs: [Subscription; 2],
     pub(super) status: Status,
-    /// The workflow of the project, for the reviewers of the cards. The renders run no SQL (G-67).
+    /// The workflow of the project, for the reviewers of the cards. The renders run no SQL.
     pub(super) workflow: Workflow,
     /// `true` when the workflow starts an agent for a card in Todo.
     starts_agents: bool,
-    /// One agent does all the cards (P-72).
+    /// One agent does all the cards.
     pub(super) same_agent: bool,
-    /// Each card has a worktree, so a plan with one agent has one branch (P-73).
+    /// Each card has a worktree, so a plan with one agent has one branch.
     pub(super) worktrees: bool,
     /// The revision whose summary of changes the user closed.
     seen: i64,
@@ -151,7 +151,7 @@ impl PlanPage {
 impl KartaroApp {
     /// Shows the page of the plan `id` in place of the board.
     pub(in crate::app) fn open_plan(&mut self, id: i64, tab: PlanTab, window: &mut Window, cx: &mut Context<Self>) {
-        // The main window has the agents and the pages of the plans (G-158).
+        // The main window has the agents and the pages of the plans.
         if self.in_main(cx, move |app, window, cx| app.open_plan(id, tab, window, cx)) {
             return;
         }
@@ -268,12 +268,12 @@ impl KartaroApp {
         terminals.chain(talks).max()
     }
 
-    /// The conversation of the project that started the plan (P-105).
+    /// The conversation of the project that started the plan.
     fn chat_of_plan(&self, id: i64) -> Option<i64> {
         self.plans.iter().find(|p| p.id == id)?.chat
     }
 
-    /// The line of the open plan that the conversation `chat` of a project started (P-105).
+    /// The line of the open plan that the conversation `chat` of a project started.
     pub(in crate::app) fn render_chat_plan(&self, chat: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
         let plan = self.plans.iter().find(|p| p.chat == Some(chat))?;
         let id = plan.id;
@@ -604,8 +604,8 @@ impl KartaroApp {
         }
     }
 
-    /// Creates the cards that are not left out and shows their progress (P-38).
-    // decisions (P-76)
+    /// Creates the cards that are not left out and shows their progress.
+    // The approval closes the terminals of the plan, so the cost of the planner is counted.
     fn approve_plan(&mut self, id: i64, budget: Limits, window: &mut Window, cx: &mut Context<Self>) {
         let Some(page) = self.plan_page.as_ref().filter(|p| p.id == id) else { return };
         let (items, status) = (page.draft.selected(), page.status);
@@ -681,7 +681,7 @@ impl KartaroApp {
         }
     }
 
-    /// The dependency graph of the cards of a draft (G-199).
+    /// The dependency graph of the cards of a draft.
     fn render_plan_draft_graph(&self, plan: &Plan, cx: &mut Context<Self>) -> AnyElement {
         let Some(page) = &self.plan_page else { return div().into_any_element() };
         let items = &page.draft.items;

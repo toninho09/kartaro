@@ -1,4 +1,4 @@
-//! Structured replies for agents (M-29).
+//! Structured replies for agents.
 //!
 //! Each reply has the compact text and the same data as JSON. Some clients show only one of them
 //! to the model, so the two must be complete. Empty fields are left out, as in the text.
@@ -240,14 +240,14 @@ pub struct PlanContextOut {
     #[schemars(with = "String")]
     pub decisions: Option<String>,
     /// The branch of the plan. With one agent, it has the code of all the tasks.
-    /// With a shared branch, it is the destination of the cards after approval (P-149).
+    /// With a shared branch, it is the destination of the cards after approval.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub branch: Option<String>,
-    /// `true` when `branch` is the destination branch of a plan with many agents (P-149).
+    /// `true` when `branch` is the destination branch of a plan with many agents.
     #[serde(skip_serializing_if = "is_false")]
     pub shared_branch: bool,
-    /// `true` when the card is the final review card of its plan (P-154).
+    /// `true` when the card is the final review card of its plan.
     #[serde(skip_serializing_if = "is_false")]
     pub plan_review: bool,
     pub message: String,
@@ -758,7 +758,7 @@ pub struct DetailOut {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ReviewHistoryOut")]
     pub review_history: Option<ReviewHistoryOut>,
-    /// Only with `run`, for the reviewer of the run that reviewed the card before (P-c141).
+    /// Only with `run`, for the reviewer of the run that reviewed the card before.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "ChangesOut")]
     pub changes_since: Option<ChangesOut>,
@@ -775,7 +775,7 @@ impl DetailOut {
     }
 }
 
-/// The changes since the code round that the reviewer read last (P-c141).
+/// The changes since the code round that the reviewer read last.
 #[derive(Serialize, JsonSchema)]
 pub struct ChangesOut {
     /// The code round that the reviewer read last.
@@ -1137,7 +1137,7 @@ pub struct NoteSent {
     pub message: String,
 }
 
-/// The reply of `start_plan` (M-40).
+/// The reply of `start_plan`.
 #[derive(Serialize, JsonSchema)]
 pub struct PlanStarted {
     pub plan: i64,

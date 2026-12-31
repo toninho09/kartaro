@@ -1,5 +1,5 @@
-//! Starts the agents of the review of a plan draft (P-d20261230-11).
-//! Doc: docs/business-rules/code/plan-review.md
+//! Starts the agents of the review of a plan draft.
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::DraftReview;
@@ -106,7 +106,7 @@ impl Dispatcher {
         let repo = svc
             .repo_path(&plan.project)?
             .ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
-        // A reviewer of the project can have no agent: it takes the default agent (P-44).
+        // A reviewer of the project can have no agent: it takes the default agent.
         let mut choice = choice.clone();
         if choice.agent.is_empty() {
             choice.agent = config.default_agent();

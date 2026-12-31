@@ -1,4 +1,4 @@
-//! The plans of the agents (P-35).
+//! The plans of the agents.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]

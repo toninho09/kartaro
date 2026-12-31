@@ -1,6 +1,6 @@
-//! The queue of the alerts that go out of the computer (P-109). The GUI and `kartaro work` collect the
+//! The queue of the alerts that go out of the computer. The GUI and `kartaro work` collect the
 //! events in it. The table is internal: its writes record no event, else each collect would wake another.
-//! Doc: docs/business-rules/projects/alerts.md
+//! Doc: docs/business-rules.md
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -467,7 +467,7 @@ impl Service {
                     body: notice::PLAN_NOT_MERGED.1.into(),
                     mark: 0,
                 }),
-                // The end of the check makes the card ready for the review (P-d20261229-2).
+                // The end of the check makes the card ready for the review.
                 ("check.passed", Some(t)) if t.status == Status::Review => {
                     moves.insert(t.id, (ev, t));
                 }
@@ -615,7 +615,7 @@ impl Service {
         Ok(found)
     }
 
-    /// The runs that wait for the end of a usage limit (P-56). One CLI and one time are one limit.
+    /// The runs that wait for the end of a usage limit. One CLI and one time are one limit.
     fn usage_limits(&self) -> Result<Vec<Found>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT r.agent, r.resume_at, r.reason, p.key FROM runs r JOIN tasks t ON t.id = r.task_id \
@@ -637,7 +637,7 @@ impl Service {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
-    /// The ACP conversations that wait for the human: a permission, a question or a message (P-80). A
+    /// The ACP conversations that wait for the human: a permission, a question or a message. A
     /// chat of a project sends none. A question or a review of the card covers its conversation.
     fn waiting_talks(&self) -> Result<Vec<Found>, Error> {
         let mut found = Vec::new();

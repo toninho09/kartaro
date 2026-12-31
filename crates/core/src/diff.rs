@@ -1,8 +1,8 @@
-//! Splits a patch from `git diff` into one text for each file (M-21).
+//! Splits a patch from `git diff` into one text for each file.
 //!
 //! The snapshot uses it for the size limit. The GUI parses and shows the patch with the
-//! `Diff` view of gpui-component (G-80).
-//! Doc: docs/business-rules/code/review.md
+//! `Diff` view of gpui-component.
+//! Doc: docs/business-rules.md
 
 /// Splits `patch` into the text of each file, with the path of the file.
 pub fn chunks(patch: &str) -> Vec<(String, &str)> {

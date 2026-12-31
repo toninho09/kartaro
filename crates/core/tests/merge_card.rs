@@ -1,4 +1,4 @@
-//! A card whose agent merges one branch into another (P-d20261231), with real git repositories.
+//! A card whose agent merges one branch into another, with real git repositories.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
