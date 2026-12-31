@@ -9,8 +9,8 @@ use crate::backup;
 use crate::journal::OrLog;
 
 /// Each entry is one migration. The index + 1 is the `user_version` after it runs.
+/// The list of SQL strings needs no migration crate (A-05). Migration 3 adds `status_at` (A-08).
 /// Append new migrations. Do not edit old ones.
-// decisions (A-05, A-08)
 const MIGRATIONS: &[&str] = &[
     r#"
 CREATE TABLE projects (
@@ -1008,7 +1008,7 @@ pub fn gui_socket_path() -> PathBuf {
 
 /// Opens the database, sets the PRAGMAs and runs the migrations.
 /// Before the migrations of an update, it makes a copy of the database (A-34).
-// decisions (A-33)
+/// The open sets the mode of the data folder to 0700, because the conversations and the logs can have secrets (A-33).
 pub fn open(path: &Path) -> Result<Connection, Error> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| Error::Invalid(format!("cannot create {}: {e}", dir.display())))?;
@@ -1042,7 +1042,7 @@ pub fn open_in_memory() -> Result<Connection, Error> {
     Ok(conn)
 }
 
-// decisions (A-02)
+// One global SQLite file: WAL mode and a 5 s busy timeout let many processes read while one writes (A-02).
 fn configure(conn: &Connection) -> Result<(), Error> {
     conn.busy_timeout(std::time::Duration::from_secs(5))?;
     conn.execute_batch(

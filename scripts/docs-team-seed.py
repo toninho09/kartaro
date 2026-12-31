@@ -303,7 +303,7 @@ for i, it in enumerate(PLAN_D_ITEMS, 1):
     card(WEB, 3 + i, it["title"], status, owner="pi" if i <= 3 else None, created_by="human", tags=it["tags"], plan=(PLAN_D, i), created=ago(days=5),
          status_at=ago(days=4, hours=3 * i) if status == "done" else None)
 
-# The change proposals of the approved plans (A-48). One waits in checkout; the one in web changes a done card.
+# The change proposals of the approved plans. One waits in checkout; the one in web changes a done card.
 F = {i: card(P, 32 + i, it["title"], "backlog", tags=it["tags"], plan=(PLAN_F, i), created=ago(days=1)) for i, it in enumerate(PLAN_F_ITEMS, 1)}
 cur.executemany("INSERT INTO task_deps (task_id, waits_on_id) VALUES (?, ?)", [(F[2], F[1]), (F[3], F[2])])
 before_f = {

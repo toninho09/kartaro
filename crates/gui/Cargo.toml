@@ -75,9 +75,8 @@ x11rb = { version = "0.13", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
 
 [features]
-# Screenshots of the window with `Window::render_to_image`. This GPUI API is only in `test-support`.
+# Screenshots of the window with `Window::render_to_image`. This GPUI API is only in `test-support` (T-07).
 # Do not enable it for releases.
-# decisions (T-07)
 screenshot = ["gpui/test-support", "gpui_platform/test-support", "dep:x11rb", "dep:raw-window-handle"]
 
 [dev-dependencies]

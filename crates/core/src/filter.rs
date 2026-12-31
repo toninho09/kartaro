@@ -66,7 +66,8 @@ pub struct Filter {
 
 impl Filter {
     /// Parses a query. An empty query matches all tasks.
-    // decisions (A-09)
+    // The qualifiers follow the kanzo syntax: `id:` matches the task number in the project of the
+    // filter, and `no:` is easier to read than `-has:` (A-09).
     pub fn parse(query: &str) -> Result<Filter, Error> {
         // Each group is true when one of its terms is true.
         let mut groups: Vec<Vec<String>> = Vec::new();
@@ -125,7 +126,8 @@ impl Filter {
 }
 
 /// Parses the value of `sort:`. A leading `-` reverses the default direction.
-// decisions (A-12)
+/// Agents and scripts sort the result with `sort:`, with no second tool. The project board ignores it
+/// and keeps the position order (A-12).
 fn parse_order(value: &str) -> Option<Order> {
     let (reverse, name) = match value.strip_prefix('-') {
         Some(rest) => (true, rest),

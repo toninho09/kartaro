@@ -62,9 +62,8 @@ pub fn sandbox_ready() -> Result<(), String> {
 
 /// A stop sends these signals to the whole process group. `bwrap` ends on them and then kills all in the
 /// sandbox, so the agent cannot save its state. Thus `bwrap` ignores them, and `env` sets them back for the
-/// command. A kill of the group still ends the sandbox.
+/// command. A kill of the group still ends the sandbox (A-40).
 const IGNORE: &str = "trap '' HUP INT TERM; exec bwrap \"$@\"";
-// decisions (A-40)
 const RESTORE: &[&str] = &["env", "--default-signal=HUP,INT,TERM"];
 
 fn ready(bwrap: &str) -> Result<(), String> {
@@ -109,7 +108,7 @@ fn pinned(policy: &Policy, writable: &[PathBuf], inside: bool) -> Vec<PathBuf> {
 }
 
 /// The order is important: a later mount covers an earlier one.
-// decisions (A-36)
+/// `bwrap` runs without `--new-session`, so the terminal session and the process group of the agent stay (A-36).
 fn arguments(policy: &Policy) -> Vec<OsString> {
     let mut args: Vec<OsString> = BASE.iter().map(OsString::from).collect();
     let mut add = |words: &[&std::ffi::OsStr]| args.extend(words.iter().map(|w| w.to_os_string()));

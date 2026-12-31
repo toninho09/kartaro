@@ -285,8 +285,7 @@ pub struct PlanRevert {
     pub merge_ids: Vec<i64>,
     /// The branch of the plan.
     pub branch: String,
-    /// The branches to rename: the branch of the plan, then the branches of its cards that exist
-    ///
+    /// The branches to rename: the branch of the plan, then the branches of its cards that exist.
     pub branches: Vec<String>,
     pub target: String,
     /// The merge commits to revert, newest first.
