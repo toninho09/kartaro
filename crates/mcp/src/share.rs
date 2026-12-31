@@ -1,4 +1,4 @@
-//! The sandbox hides the data folder (M-43). In each reply to the agent, the path of an attachment becomes
+//! The sandbox hides the data folder. In each reply to the agent, the path of an attachment becomes
 //! the path of a copy that the agent can read. The paths are in the list of attachments and also in the
 //! texts: the GUI writes them in a description or an answer.
 //! Doc: docs/architecture/sandbox.md
@@ -19,7 +19,7 @@ pub(crate) struct Copies {
 }
 
 impl Copies {
-    /// Changes the text and the structured content of `reply` (M-29).
+    /// Changes the text and the structured content of `reply`.
     pub fn apply(&self, svc: &Service, reply: &mut CallToolResult) {
         for block in &mut reply.content {
             if let ContentBlock::Text(text) = block {

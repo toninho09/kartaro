@@ -16,7 +16,7 @@ CARGO_SHORT := --quiet --message-format short
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
-# decisions (T-05)
+# One `make` target wraps each cargo command; it prints one line on success.
 check: fmt-check platform-check migration-check docs-check lint test ## Run all checks (format, platform code, migrations, docs, clippy, tests). Run before you finish.
 	@echo "check: ok"
 
@@ -64,7 +64,7 @@ test-cli: ## CLI tests only (builds the binary, thus the GUI)
 test-gui: ## GUI tests only
 	@scripts/test.sh -p kartaro-gui
 
-# decisions (T-12)
+# The coverage fails when a file of core, MCP or CLI is under 90% covered.
 coverage: ## Line coverage of core, MCP and CLI (needs cargo-llvm-cov). Fails when a file is under 90%
 	@# Without llvm-tools, cargo-llvm-cov waits for an answer that `2>/dev/null` hides.
 	@rustup component list --installed | grep -q '^llvm-tools' || { echo "coverage: run 'rustup component add llvm-tools-preview'"; exit 1; }
@@ -97,7 +97,7 @@ OUT ?= screenshots/kartaro.png
 OPEN ?=
 ACTIVITY ?=
 SHOT := cargo build $(CARGO_SHORT) -p kartaro --features screenshot
-# On Linux, only an X11 window gives its pixels (T-18). macOS does not have this variable.
+# On Linux, only an X11 window gives its pixels. macOS does not have this variable.
 X11 := env -u WAYLAND_DISPLAY
 
 shot: ## Save a PNG of the GUI with the data in KHOME to OUT (OPEN=api#1 opens a task dialog, FILTER=tag:api sets the filter, ACTIVITY=1 opens the activity panel)

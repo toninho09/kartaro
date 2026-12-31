@@ -15,7 +15,7 @@ shift 2
 # Empty: all the images. The `if` keeps a run without names safe with `set -u` on the bash 3.2
 # of macOS.
 if [ $# -gt 0 ]; then
-# decisions (T-20)
+# `ONLY` names the images to make, for example `ONLY="board task-dark"`.
     only="$*"
 else
     only=""
@@ -401,7 +401,7 @@ run_captures
 for image in $made; do
     if command -v sips >/dev/null; then
         width=$(sips -g pixelWidth "$image" | awk '/pixelWidth/{print $2}')
-        # decisions (T-10)
+        # Keep a width of 1400 px.
         if [ "$width" -gt 1400 ]; then sips --resampleWidth 1400 "$image" >/dev/null; fi
     else
         # ImageMagick, on Linux. `>` changes only a larger image.

@@ -44,7 +44,7 @@ const EVENT_KINDS: [&str; 28] = [
     "task.updated",
 ];
 
-// decisions (A-11)
+// One event per line, text or JSON (A-11).
 pub(super) fn watch(
     svc: &mut Service,
     project: Option<&str>,

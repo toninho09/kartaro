@@ -22,13 +22,13 @@ pub(super) struct Cli {
     /// With --screenshot: open a dialog or a view first: a task (for example api#3), `new-card`, `settings`, `new-project`, `help`, `quick-add`, `my-tasks`, `waiting`, `costs`, `chats` (a new conversation), `chat` (the last conversation of the project), `palette`, `terminal` (a new terminal), `talk` (the first open ACP conversation), or `<task>@<path>` to show the image `path` of the code round large.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "ID")]
-    // decisions (G-126)
+    // The screenshot targets `agents`, `plan-page` and `plan-progress` exist only for the docs.
     pub(super) open: Option<String>,
     /// With --screenshot: select these tasks first, for example api#1,api#2.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_delimiter = ',', value_name = "IDS")]
     pub(super) select: Vec<String>,
-    /// With --screenshot: group the board by `priority`, `owner` or `tag` (G-29).
+    /// With --screenshot: group the board by `priority`, `owner` or `tag`.
     #[cfg(feature = "screenshot")]
     #[arg(long, value_name = "GROUP")]
     pub(super) group: Option<String>,
@@ -65,7 +65,7 @@ pub(super) enum Cmd {
         /// The set of board tools: all, work, review or plan. Default: `KARTARO_TOOLS`, else all.
         #[arg(long, value_name = "PROFILE", value_parser = tool_profile)]
         tools: Option<ToolProfile>,
-        /// The ACP conversation of the agent. The server then has only its question tools (P-83).
+        /// The ACP conversation of the agent. The server then has only its question tools.
         #[arg(long, hide = true)]
         talk: Option<i64>,
     },
