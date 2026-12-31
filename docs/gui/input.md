@@ -9,7 +9,7 @@ The keyboard and the palette are shortcuts.
 
 | Work | Control |
 |---|---|
-| Change the project | The project at the top of the sidebar, then a project or "All projects" (G-159). |
+| Change the project | The project at the top of the sidebar, then a project or "All projects". |
 | Create a project | "New project" in the project switcher: type the name (the key comes from the name), then "Create project". |
 | Link a repository | "Choose folder…" in the New project dialog, or Settings → "Link repository folder…": the folder dialog of the system. The GUI links the git remote of that folder (or `path:<folder>` when it has no remote). |
 | Let agents finish tasks | Settings → "Agents can finish" switch. |
@@ -26,12 +26,12 @@ The keyboard and the palette are shortcuts.
 | Move a task | Drag the card, or the Status menu in the task dialog. |
 | Release a task | "Release" next to the owner in the task dialog. |
 | Edit a task | Task dialog fields, then "Save". |
-| Open the plan of a card | Click the plan mark (`#21`) of the card. It does not open the task or change the selected card (G-179). A batch selection clears, because the board is no longer on the screen. |
-| Filter by tag or priority | Click a tag or the priority of a card: the filter box gets `tag:<tag>` or `priority:P<n>`, or loses the term when it is already there (G-33). |
-| Approve a review task | Task dialog "Approve", or the check button on the card (hover or selected). The task goes to Done. A card of a plan with a shared branch goes to the merge queue and the target is the plan branch (P-149, P-152). |
+| Open the plan of a card | Click the plan mark (`#21`) of the card. It does not open the task or change the selected card. A batch selection clears, because the board is no longer on the screen. |
+| Filter by tag or priority | Click a tag or the priority of a card: the filter box gets `tag:<tag>` or `priority:P<n>`, or loses the term when it is already there. |
+| Approve a review task | Task dialog "Approve", or the check button on the card (hover or selected). The task goes to Done. A card of a plan with a shared branch goes to the merge queue and the target is the plan branch. |
 | Request changes on a review task | Enter a comment in the task dialog. Select "Request changes" to save the comment and move the task to Todo. |
 | Priority, human only | Priority menu and "Human only" switch. They save at once. |
-| Delete a task | Task dialog "…" menu, "Delete…", then "Delete" in the question (G-162). |
+| Delete a task | Task dialog "…" menu, "Delete…", then "Delete" in the question. |
 | Answer a question | The form in the feed "Waiting for me", in the task dialog, or in Activity: options, "Other answer…", then "Send answer". |
 | Comment | The text area at the bottom, then "Comment". |
 | Close a dialog | "×" at the top, `Esc` or a click outside. |
@@ -59,7 +59,7 @@ The search box and "Plan with agent" hide while the selection is active.
   Each card is one `Service::toggle_tag` transaction, so an edit of the tags of an agent at the same time is not lost.
   The input stays plain text.
 - **Priority** sets the priority of all selected cards.
-- **Delete** asks `Delete N cards?` (G-162).
+- **Delete** asks `Delete N cards?`.
   Then it deletes the selected cards.
 - Each card of a batch is one `Service::update_task` or `delete_task` call with `Actor::Human`: one transaction and one event per card (A-03).
   A batch action is not atomic as a whole.
@@ -76,23 +76,23 @@ The search box and "Plan with agent" hide while the selection is active.
 | `/` | Focus the search box. |
 | `m` | Palette with "Move to ..." commands. |
 | `i` | Show "Waiting for me". |
-| `r` | Show "To review" (G-135). |
+| `r` | Show "To review". |
 | `u` | Show "My tasks". |
 | `a` | Show "Agents". |
-| `p` | Open the project switcher. `Enter` opens the first match (G-159). |
-| `cmd-1` … `cmd-9` | Open a project with its last page, in the order of the switcher (G-195). The number of the open project shows its board. They do nothing when a dialog is open (G-159). |
-| `Shift+A` | Approve the selected card in Review (G-135). For a card of a plan with a shared branch, it adds the card to the merge queue (P-149, P-152). |
+| `p` | Open the project switcher. `Enter` opens the first match. |
+| `cmd-1` … `cmd-9` | Open a project with its last page, in the order of the switcher. The number of the open project shows its board. They do nothing when a dialog is open. |
+| `Shift+A` | Approve the selected card in Review. For a card of a plan with a shared branch, it adds the card to the merge queue. |
 | `Shift+R` | Request changes for the selected card in Review: it opens the dialog with the focus in the comment box. |
 | `cmd-z` | Undo the last human change of a card (move or field edit). |
 | `x` | Add or remove the focused card from the batch selection. |
 | `cmd-k` | Command palette. |
 | `?` or `cmd-/` | Keyboard shortcuts dialog. |
-| `cmd-=`, `cmd--`, `cmd-0` | Zoom in, zoom out, normal size (G-98). |
+| `cmd-=`, `cmd--`, `cmd-0` | Zoom in, zoom out, normal size. |
 | `Esc` | Close the palette or the dialog, or clear the batch selection. |
-| `cmd-q` | Quit. With running terminals, a dialog asks first (G-87). |
+| `cmd-q` | Quit. With running terminals, a dialog asks first. |
 
 In the "Waiting for me" feed, the keys of the cards have no effect: the arrows, `Enter`, `m` and `x`.
-In "All projects", `n` shows the toast "select a project first" (G-64).
+In "All projects", `n` shows the toast "select a project first".
 
 `?` or `cmd-/` opens the "Keyboard shortcuts" dialog.
 It has four sections: Board, Task dialog (`j`/`k` or the arrows show the next or the previous card, `Shift+A` approves, `Shift+R` requests changes), Palette (`up`/`down` and `Enter`) and General.
@@ -106,7 +106,7 @@ The palette also has the item "Keyboard shortcuts".
 Type to filter.
 `up`/`down` select, `Enter` runs.
 A click outside the palette closes it.
-The list scrolls, and it has a title for each group: the selected card, "Go to", "Create", "Project" and "App" (G-132).
+The list scrolls, and it has a title for each group: the selected card, "Go to", "Create", "Project" and "App".
 
 From 2 characters, the group "Cards" shows up to 8 cards of all the projects that match the text.
 An ID, for example `api#12`, finds that card.
@@ -118,16 +118,16 @@ An ID, for example `api#12`, finds that card.
 - Set or clear the priority.
 
 The palette does not show a command that changes nothing: the current status, the current priority, or "Release" for a card with no owner.
-- Switch project (opens the project switcher), and Go to All projects, which opens "Overview" (G-159, G-d20261229-3).
+- Switch project (opens the project switcher), and Go to All projects, which opens "Overview".
 - Go to a project, to "Waiting for me", to "To review", to "My tasks" or to "Agents".
-- Open view `<name>` and Apply filter `<name>` for each saved filter (G-85).
-- Run agent: `<CLI> in terminal`, `<CLI> in Kartaro` or `<CLI> headless` for the selected card (G-86, G-87).
-- New terminal, and Go to terminal `<name>` for each open terminal (G-87).
+- Open view `<name>` and Apply filter `<name>` for each saved filter.
+- Run agent: `<CLI> in terminal`, `<CLI> in Kartaro` or `<CLI> headless` for the selected card.
+- New terminal, and Go to terminal `<name>` for each open terminal.
 - Move project up / Move project down (the current project, in its section of the switcher).
-- Plan with agent in `<project>` (P-35).
-- Plans of `<project>` (P-38), and Settings of `<project>` (G-102).
-- Conversations of `<project>`, and New conversation in `<project>` (P-89).
-- Schedules of `<project>`, and New schedule in `<project>` (P-47).
+- Plan with agent in `<project>`.
+- Plans of `<project>`, and Settings of `<project>`.
+- Conversations of `<project>`, and New conversation in `<project>`.
+- Schedules of `<project>`, and New schedule in `<project>`.
 - New card.
 - Undo last change.
 - Toggle `agents_can_finish` of the current project.
@@ -161,7 +161,7 @@ A move undo shows "Moved back api#12 to Todo"; an edit undo shows "Restored api#
 
 ## Quick add
 
-The global shortcut from `[gui] quick_add_shortcut` opens a small window in the style of the answer window (G-28).
+The global shortcut from `[gui] quick_add_shortcut` opens a small window in the style of the answer window.
 It has a title field, a project selector and an "Add" button.
 `Enter` or "Add" makes the card in the project and closes the window.
 The new card has the status `backlog`.
@@ -178,4 +178,4 @@ The field shows the keys as key caps (for example ⌘ ⇧ K).
 A click on the field starts the record: the field shows "Press the keys…" and the next key combination with cmd, ctrl or alt becomes the shortcut.
 `Esc` cancels the record.
 `Backspace` clears the shortcut.
-"Clear" turns it off (G-57).
+"Clear" turns it off.

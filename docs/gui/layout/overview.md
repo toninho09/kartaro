@@ -2,7 +2,7 @@
 
 Index: [layout.md](../layout.md).
 
-`crates/gui/src/app/overview.rs`. The data comes from `Service::overview` and `Service::overview_events` (G-d20261229-3).
+`crates/gui/src/app/overview.rs`. The data comes from `Service::overview` and `Service::overview_events`.
 
 ![The overview of all the projects](../../images/overview-dark.png)
 
@@ -25,7 +25,7 @@ The projects that need you come first and have an orange strip. Then come the pr
 In each group, the projects have the order of the project switcher.
 
 - **Header**: the name, "Paused", the cards in Todo and in Doing, and the age of the last activity.
-  A click opens the project with its last page (G-195). A right click opens its menu.
+  A click opens the project with its last page. A right click opens its menu.
   The pills "waiting", "to review" and "failed" open "Waiting for me", "To review" and "Agents" of that project.
 - **For you**: the title of each item that waits, with its buttons.
   - A question: "Answer" opens the answer form in the card.
