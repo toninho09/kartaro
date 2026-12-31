@@ -631,7 +631,7 @@ impl From<PointArg> for ReviewPoint {
 pub struct ReviewArgs {
     #[serde(alias = "task")]
     pub id: String,
-    // The text form of `code` reads the same fields as the object.
+    // `decision` is an alias of `verdict`, like `task` is an alias of `id`.
     #[serde(alias = "decision")]
     pub verdict: VerdictArg,
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]

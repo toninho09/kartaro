@@ -118,7 +118,6 @@ fn err(e: Error) -> String {
 
 /// The name of the client agent, from `clientInfo.name`. An empty name is `agent`.
 /// A name that is not valid gives an error (`Actor::agent`).
-// The owner name of a claimed task comes from the MCP handshake (`clientInfo.name`).
 fn agent_name(peer: &Peer<RoleServer>) -> Result<String, String> {
     let name = peer.peer_info().map(|info| info.client_info.name.clone()).unwrap_or_default();
     let name = if name.trim().is_empty() { "agent".into() } else { name };
@@ -128,7 +127,6 @@ fn agent_name(peer: &Peer<RoleServer>) -> Result<String, String> {
 /// Replaces the `is:mine` and `owner:me` tokens with `owner:"<agent>"`.
 /// The replacement works on tokens, not on substrings: `xis:mine` does not change.
 /// The name is in double quotes, thus a name with spaces stays one token.
-// The server replaces the tokens `is:mine` and `owner:me` with the name of the agent.
 fn replace_mine(query: &str, agent: &str) -> String {
     let mut tokens = Vec::new();
     let mut cur = String::new();
@@ -363,7 +361,6 @@ impl KartaroMcp {
     }
 
     /// Waits until all the tasks changed status, or the limit. Uses a separate connection, like `wait`.
-    // The wait ends when each target task changes status, or at the timeout.
     async fn wait_tasks(&self, ids: Vec<String>, timeout_s: Option<u64>) -> ToolResult<WaitedOut> {
         if ids.is_empty() {
             return Err("give at least one task ID".into());
@@ -1129,7 +1126,7 @@ const PLAN_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. W
 
 #[tool_handler(router = self.router())]
 impl rmcp::ServerHandler for KartaroMcp {
-    // The profiles `all`, `work`, `review` and `plan` select the tools and the instructions.
+    // The instructions differ for each type of server, so `get_info` is written by hand.
     fn get_info(&self) -> ServerConfig {
         let mut parts = Vec::new();
         if !matches!(&self.chat, Some(Talk { chat: Chat::Only(_), .. })) {

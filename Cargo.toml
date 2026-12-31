@@ -1,4 +1,4 @@
-# The workspace has the crates of one binary: core, mcp, gui and cli.
+# The GUI deps come from crates.io, pinned with `=`: `gpui` and `gpui_platform` 0.3.0, `gpui-component` 1.0.0.
 [workspace]
 resolver = "3"
 members = ["crates/core", "crates/mcp", "crates/gui", "crates/cli"]
