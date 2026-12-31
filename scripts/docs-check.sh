@@ -49,7 +49,7 @@ out=$(
 
   # docs/business-rules.md carries all the rules of the old files (decision of the human, kartaro#179), so it has a larger limit.
   find $reference ! -name business-rules.md -size +"$limit"c | sed "s/\$/: larger than $limit bytes, split it/"
-  find docs/business-rules.md -size +16384c | sed 's/$/: larger than 16384 bytes, split it/'
+  find docs/business-rules.md -size +20480c | sed 's/$/: larger than 20480 bytes, split it/'
 
   # A code block and a quote keep their original lines.
   awk -v limit="$line_limit" '

@@ -24,27 +24,31 @@ Paths are in `crates/core/src/`, unless they start with `crates/`.
 10. **Task history**. `update_task` records one `task_changes` row per changed field.
     `toggle_tag` takes one tag: `give one tag`; one transaction.
 11. **Steps**. One checklist, set as a whole. At most 500: `a task has at most 500 steps`. Not in the history (A-14).
-12. **Lease**. `lease_at` renews on each write of the owner agent. `heartbeat` is owner-only.
+12. **Lease**. `lease_at` renews on each write of the owner agent. `heartbeat` is owner-only: `only the owner can send a heartbeat for <id>`.
     Expired after 7200 s: only a warning on a card in `doing`.
 13. **Work log**. Append-only lines with author. One transaction; an owner line renews the lease.
 14. **WIP limit**. Counts all cards in `doing`; 0 = none. Only a human sets it: `agents cannot change the WIP limit`.
     `WIP limit cannot be negative`. At the limit `next_task` gives `project '<key>' is at its WIP limit (<doing>/<limit>)`.
-15. **Attachments**. Stored in `files/` next to the database; up to 10 MB: `attachment is larger than 10 MB`. Delete by any actor. Task and files commit in one transaction.
+15. **Attachments**. Stored in `files/` next to the database; up to 10 MB: `attachment is larger than 10 MB`; delete by any actor; task and files commit in one transaction.
+    Other errors: `cannot read <path>: ...`; `no attachment <id> in <reference>`.
 16. **Code review**. A `code` round keeps author, branch/base or commits, files and patches.
     An agent move to `review` needs a new round: `<id> needs code: send code with commits, or branch and base, or none: true`.
-    Notes are open or resolved; only the owner resolves, only the human opens again.
+    Notes are open or resolved; only the owner resolves, only the human opens again: `only the owner of <id> can resolve its notes`; `only the human can open a note again`.
+    One update saves at most 200 notes: `too many line notes; the limit is 200`. A note quotes at most 50 lines: `a line note quotes at most 50 lines`.
     With a check list, the move also needs a passed check: `<id> needs a passed check`.
 17. **Check commands**. An ordered list, each with a time limit of 1–3600 s (`the check time limit must be 1 to 3600 seconds`);
     mode `sequential` or `parallel`. Only a human sets them: `agents cannot change the check command`, `agents cannot change the workflow`.
     A new or changed list invalidates the passed checks of unfinished cards.
-    After the move to `review` the dispatcher runs the check.
-    A failure sends the card to `todo`; after 3 failures: `check failed 3 times; move the card to start again`.
+    After `review` the dispatcher runs the check; a failure sends the card to `todo`; after 3 failures: `check failed 3 times; move the card to start again`.
+    A check that cannot run: `cannot run the check: <reason>`.
 18. **Subtasks**. One level. A parent waits while a subtask is not finished. Only the owner and an active reviewer add one to a foreign card.
 
-Other rules: `<id> belongs to <owner>`; `<id> is for humans only`; `agents cannot delete tasks; use status archived or review`;
-`title cannot be empty`; `title is larger than 16 KiB`; `description is larger than 16 KiB`; limits 16 KiB comments, 64 bytes per tag.
-`a task cannot be its own parent`; `<id> is a subtask; a subtask cannot have subtasks`.
-Agent names: `agent name cannot be empty`; `agent name is too long (max 64 bytes)`.
+Other rules: `update_task` needs one change: `nothing to change`; `<id> belongs to <owner>`; `<id> is for humans only`; `agents cannot delete tasks; use status archived or review`;
+`title cannot be empty`; `title is larger than 16 KiB`; `description is larger than 16 KiB`; limits 16 KiB comments, `tag '<tag>' is longer than 64 bytes` per tag.
+`a task cannot be its own parent`; `<id> is a subtask; a subtask cannot have subtasks`; `the parent must be in project '<key>'`;
+`<id> has subtasks; a task with subtasks cannot have a parent`.
+Agent names: `agent name cannot be empty`; `agent name is too long (max 64 bytes)`; `agent name '<name>' is reserved`;
+`agent name '<name>' has invalid characters; use letters, digits, '.', '_' and '-'`. Priority: `unknown priority 'P4'; use P0, P1, P2 or P3`.
 A linked repository keeps its local folder (A-21).
 
 ## Projects
@@ -55,6 +59,7 @@ A linked repository keeps its local folder (A-21).
    A paused project gives no new task. Only a human pauses or resumes: `agents cannot pause or resume a project`.
    Icon, color and instructions are human-only: `agents cannot change the project instructions`;
    more than 8 KiB gives `the project instructions are larger than 8 KiB`.
+   A wrong icon or color: `unknown project icon '<name>'`; `unknown project color '<color>'`.
 22. **Memory of a project**. Short notes that every agent reads. Suggestion with `remember`;
    only the human accepts, changes or deletes. Errors: `the note is empty`, `a note has at most 1000 characters`,
    `the memory has this note already`;
@@ -69,9 +74,7 @@ A linked repository keeps its local folder (A-21).
 25. **While you were away**. `digest` lists finished cards, failures, and cost.
 26. **Git server**. GitHub or GitLab through `gh api`/`glab api`; no token saved. Only the human changes the settings.
    Issues: one copy card in `backlog`, no synchronization.
-   **Pull requests**: only the human opens the request and pushes; the push never uses force; the local merge and the automatic
-   approval are off, the card waits in `review`. Kartaro follows the open requests: a merge moves the
-   card to `done`; a failed CI, changes or a conflict marks the card and can send it to the agent.
+   **Pull requests**: only the human opens the request and pushes; the push never uses force; local merge and automatic approval are off, the card waits in `review`. Kartaro follows the open requests: a merge moves the card to `done`; a failed CI, changes or a conflict marks the card and can send it to the agent.
    `the plan has the pull request`. A server merge cannot revert in Kartaro.
 27. **First commit**. `start` runs `git init` and one commit only after the user confirms; it fails unchanged on a bad folder.
    An empty prompt gives `the prompt cannot be empty`; without git, `git is not installed; install git and try again`.
@@ -96,9 +99,13 @@ A linked repository keeps its local folder (A-21).
    A card can have its own reviewer choice: two empty lists = no reviewer.
    **Autonomy**: Off, Assisted or Automatic; only a human selects it; "Off" stops only workflow starts.
    **Automatic approval**: the `approve` that completes a round finishes the card: own branch → queue, no branch → `done`. Used once.
-   **Queue causes**: `the project is paused`; no folder; waiting; run limit; budget; usage limit; no slot; WIP limit; missing merge.
+   **Queue causes**: `the project is paused`; `link the repository folder first`; waiting; budget; usage limit; WIP limit;
+   `the base branch <name> does not exist`; `merge <base> into <branch> first: <files>` (a plan card: `merge <branch> first`).
+   `waits for <id>: one agent does the plan`; `waits for <id>: its agent failed`; `waits for the terminal of claude to close`.
+   A plan with many agents, no more worktrees: `the plan has its branch <branch>; use worktrees again, or archive the cards of the plan`.
    **Next card**: priority, dependents, `review`, `changes`, `work`, board order.
    **Run states**: `starting`, `running`, `waiting`, `queued`, `done`, `failed`, `cancelled`.
+   Run errors: `run limit (<n>/<max>); move the card to start again`; `stopped after <n> min (time limit)`; `waits for a free slot`.
    **Automatic retry**: a failed headless run goes once to `queued` in its saved conversation.
    **Budget**: card and day limits in cost and tokens; at a limit no new automatic run starts.
    **Usage limit**: the run restarts after the CLI reset, in the same conversation.
@@ -117,8 +124,10 @@ A linked repository keeps its local folder (A-21).
    **Skip permissions**: per CLI in `config.toml`, off; only a human changes it.
    **Usage**: tokens and cost are read from the CLI files when the process ends.
    **Worktrees**: folder `worktrees/<key>-<number>`, branch `kartaro/<key>-<number>` from the base; a shared-branch plan card starts at the plan branch. Setup command once per worktree; failure: `setup failed (exit <code>, <n> s)`.
+   Only a human changes the setup command or starts and stops a run: `agents cannot change the setup command`; `agents cannot start or stop a run`.
    **Timeline**: phases from `task_changes`: `doing`, `awaiting_human`, `review`; delivered at `done`.
    **Review**: `review_task` needs an active review run: `<id> has no active review run`.
+   No reviewer in an automatic project: `no reviewer; the card waits for your approval`.
    `changes` goes to `todo` when rounds remain; a conflict returns the card to `todo`.
    **Concurrency**: `max_parallel` 1–16, `max_runs` 1–100, `review_rounds` 0–20.
    **Final review of a shared-branch plan**: one review card; all required reviewers approve; after `review_rounds` changes verdicts it waits for the human.
@@ -129,9 +138,18 @@ A linked repository keeps its local folder (A-21).
    Git refuses to replace a local change of the target folder (A-32). Kartaro does not push.
    The check runs on the merged code first; a failure stops it; the human can merge anyway.
    **Merge queue**: one merge at a time per project; a failure sends the card to `todo`; `agents cannot merge a card`.
-   **Merge of a plan**: a one-agent plan has one branch; a card approval does not merge (`the code of <id> merges with its plan`); the plan merges when all cards are finished. A shared-branch plan has one branch; its cards merge into it with a merge commit.
+   Errors: `<id> is not in review`; `merge <target> from the server first`; `a merge of <id> works already`.
+   A conflict stops queued and active review runs: `the card left review`; the history gets `not merged: <reason>`.
+   **Merge of a plan**: a one-agent plan has one branch; a card approval does not merge (`the code of <id> merges with its plan`); the plan merges when all cards are finished. A shared-branch plan merges its cards into one branch with a merge commit.
+   Plan-branch update errors: `agents cannot update the plan branch`; `the branch <b> is already in <base>`; `the branch <b> already has the code of <base>`; a waiting request: `a merge of <key> works already`.
+   A plan merge waits as in the plan revert below; code with `branch` on a plan card gives `send code with commits: the branch has all the cards of the plan`.
    **Revert of a card**: only a human, only the last Kartaro merge in `done`: one revert commit, the branch is renamed, the card goes to `backlog`. `agents cannot revert a card`.
+   Errors: `<id> is not in done`; `an agent still works on <id>`; `Kartaro did not merge <id>`; `the merge of <id> has no commit to revert`; `<id> is already reverted`; `the last merge of <id> changed; try again`.
+   A merge of a plan or with more cards: `the merge of <id> also has other cards of its plan; revert the plan`.
    **Revert of a plan**: one agent or a shared branch, all cards finished: one commit reverts the merges.
+   Errors: `plan <n> has no single branch; revert its cards`; `an agent still works on plan <n>`; `plan <n> has <x> cards that are not finished`; `plan <n> waits for its automatic merge`;
+   `plan <n> has no merge to revert`; `the merges of plan <n> have different targets; revert them with git`; `the merges of plan <n> changed; try again`; `the server merged plan <n>; revert it there: <url>`.
+   `create_revert_card` is human-only: `agents cannot revert`; `agents cannot revert a plan`.
 21. **Plans**. The human gives a goal; an agent drafts the cards.
    States `planning`, `ready`, `approved`, `discarded`, `failed`. 1–50 cards (`a plan has 1 to 50 tasks`); the approval creates all cards in one transaction.
    Only the human changes, approves, discards, archives: `only the human can start, change, approve, discard or archive a plan`.
@@ -139,5 +157,10 @@ A linked repository keeps its local folder (A-21).
    The archive moves all cards to `archived`; unarchive brings back only the plan.
    A proposal touches only cards that did not start; the human approves or refuses. The plan budget is human-only.
    Plans wait: `a plan cannot wait on itself`; the merge needs the branch: `plan <n> has no branch`.
+   Draft errors: `no reviewer '<name>'. The reviewers are: <names>`; `task <n>: waits_on <x> is not a position in the plan`;
+   `task <n>: was <x> is not a position in the last draft`; `summary is larger than 4 KiB`; `these tasks wait in a cycle: <positions>`;
+   `plan <n> of this conversation has a draft: call propose_plan with plan <n> to change it`; `plan <n> is in another project`; `plan <n> is archived`;
+   `plan <n> already waits on plan <m>`; `plan <n> already waits on plan <m> through plan <p>: <ids>`.
+   Archive errors: `plan <n> is already archived`; `plan <n> is not archived`; `plan <n> is <state>; only an approved plan can be archived`; `plan <n> is discarded`.
    **Draft review**: the automatic loop (off by default) runs `review_plan` and `revise_draft`; only the planner asks with `ask_human`.
 </content>
