@@ -1,5 +1,5 @@
-//! The read of the timelines of the cards of the plans (P-129) and of one card (P-141).
-//! Doc: docs/business-rules/workflow/review.md
+//! The read of the timelines of the cards of the plans and of one card.
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::timeline::{CardTimeline, StatusChange, card_timeline};
@@ -11,7 +11,7 @@ impl Service {
         self.timelines("t.project_id = ?1 AND t.plan_id IS NOT NULL", project_id)
     }
 
-    /// The timeline of one card, also of a card with no plan (P-141).
+    /// The timeline of one card, also of a card with no plan.
     pub fn card_timeline(&self, task_id: i64) -> Result<CardTimeline, Error> {
         let missing = || Error::NotFound(format!("no task with id {task_id}"));
         // This read refuses a card of a project that the connection cannot read.

@@ -4,14 +4,14 @@ Index: [agents.md](../agents.md).
 
 ## Workflow
 
-The page Workflow of the settings has these parts (G-105, `settings/workflow.rs`, `settings/workflow_flow.rs` and `settings/reviewers.rs`):
+The page Workflow of the settings has these parts (`settings/workflow.rs`, `settings/workflow_flow.rs` and `settings/reviewers.rs`):
 
-- **Autonomy** (P-84, G-152, `app/autonomy.rs`): the cards "Off", "Assisted" and "Automatic".
+- **Autonomy** (`app/autonomy.rs`): the cards "Off", "Assisted" and "Automatic".
   A click changes the settings below.
   When cards are ready, it asks before it starts agents.
   No card is selected when the values are "Custom".
   With "Automatic", a note names the agents that can stop to ask for permissions, with a button for "Skip permissions".
-- **Diagram** (G-106): the columns Todo, Doing, Review and Done.
+- **Diagram**: the columns Todo, Doing, Review and Done.
   Each agent is in the column that starts it: "Author" (new card) and "Changes" (back from Review) in Todo, "Reviewer" in Review.
   Doing shows the number of authors that work, "Reviewer" shows its own number.
   The arrows are the moves of a card: an accent arrow needs no human.
@@ -19,16 +19,16 @@ The page Workflow of the settings has these parts (G-105, `settings/workflow.rs`
   A stage that is on has the accent color.
   A stage that is off is dashed.
   A click selects a stage.
-- **Options of the selected stage**: the switch, the agent fields (P-44, with "Default agent"), "Opens in" (default, terminal, conversation or headless, P-80) and the prompt, a field with more than one line.
-  "Author" also has the switch "Same agent for the cards of a plan" (P-72, off by default).
-  "Reviewer" also has the switch "Approve automatically" (P-84); the arrow from Review to Done then has the accent color.
-  "Changes" also has the switch "Continue the conversation" at the top (P-61, on by default).
-  When it is on, the agent fields of "Changes" do not show, and the diagram shows "Same as Author" (P-63).
+- **Options of the selected stage**: the switch, the agent fields (with "Default agent"), "Opens in" (default, terminal, conversation or headless) and the prompt, a field with more than one line.
+  "Author" also has the switch "Same agent for the cards of a plan" (off by default).
+  "Reviewer" also has the switch "Approve automatically"; the arrow from Review to Done then has the accent color.
+  "Changes" also has the switch "Continue the conversation" at the top (on by default).
+  When it is on, the agent fields of "Changes" do not show, and the diagram shows "Same as Author".
   When cards are ready, the switch asks before it starts agents.
   A headless stage shows a note about permissions with a link to the Agents page.
-  When the agent is Claude Code with no headless command of the user, "Permit" saves the command of P-75 for all the projects.
-  The note does not show when the command of the agent skips the permissions (P-79).
-- **Reviewers** (P-122, in the options of "Reviewer"): the button "Add reviewer".
+  When the agent is Claude Code with no headless command of the user, "Permit" saves the command for all the projects.
+  The note does not show when the command of the agent skips the permissions.
+- **Reviewers** (in the options of "Reviewer"): the button "Add reviewer".
   With 2 or more reviewers, also the list with the name and the agent of each one.
   A click selects a reviewer: "Name", the agent fields, "Opens in" and the prompt are then for that reviewer.
   The arrows change the order and "×" removes a reviewer.
@@ -37,16 +37,16 @@ The page Workflow of the settings has these parts (G-105, `settings/workflow.rs`
   A warning shows when "Runs of a card" is smaller than 1 + the number of reviewers, because a round cannot end.
   A name saves on Enter or when the field loses the focus.
   The diagram then shows the number of reviewers in place of the agent.
-- **Prompt** (G-194, "Customize prompt"): the field has the text of the project, or the default of Settings → Prompts.
+- **Prompt** ("Customize prompt"): the field has the text of the project, or the default of Settings → Prompts.
   "Save" writes an empty text when the field has the default or nothing, thus the project follows a later change of the default.
   "Restore default" shows when the field or the saved text is not the default.
   With a saved text of the project it asks first, then deletes that text.
   With only an edit of the field, it does not ask.
   A changed default shows in the fields with no text of the project and no edit.
-- **Agents by card** (P-41): the rows that select an agent and its options by tag and priority, with the number of cards in Todo.
+- **Agents by card**: the rows that select an agent and its options by tag and priority, with the number of cards in Todo.
   The arrows change the order.
   "Add" or `Enter` saves the new row.
-- **Limits**: the concurrency as three cards, the numbers with "−" and "+", and the agent fields "Reserve agent" (P-95, G-167, "None: wait for the reset" by default).
+- **Limits**: the concurrency as three cards, the numbers with "−" and "+", and the agent fields "Reserve agent" ("None: wait for the reset" by default).
   Each click saves.
 - A project with no linked folder shows "Link repository folder…" at the top.
 
@@ -59,22 +59,22 @@ It does not open a dialog and does not take the focus.
 A card shows a mark next to its age: an agent runs, the card waits in the queue, or the run failed.
 The tooltip gives the reason.
 
-The card that the workflow of the project starts next shows a `Next` pill after its reference, in the color of the agent work (G-144).
+The card that the workflow of the project starts next shows a `Next` pill after its reference, in the color of the agent work.
 The pill is the first candidate that can start now, else the first candidate with no obstacle of its own.
 The obstacles of the card are a wait on another card, a dependency with no merge in the base branch, the run limit, the budget of the card, and the merge queue.
 The limits of the project and of the day do not move the pill: the tooltip `Next card for the agents` gives the reason.
 A project whose workflow rules are off shows no pill.
 A filter does not move the pill to another card.
 
-A card has a comparison icon when its branch changes the same files as another card (P-59): red for a conflict, gray for the same files.
+A card has a comparison icon when its branch changes the same files as another card: red for a conflict, gray for the same files.
 The tooltip has the cards and the files.
-An orange triangle in place of the run icon is a quiet agent (P-57).
+An orange triangle in place of the run icon is a quiet agent.
 
 ## Terminals
 
-The sidebar section TERMINALS has one item for each open terminal of the project and "New terminal" (G-87).
+The sidebar section TERMINALS has one item for each open terminal of the project and "New terminal".
 A terminal belongs to the project where it started, also a shell.
-"All projects" lists all the terminals, with the mark of their projects (G-159).
+"All projects" lists all the terminals, with the mark of their projects.
 The terminals of the other projects continue to run, and a bell counts in the project switcher.
 
 - "New terminal" starts the login shell of the user.
@@ -87,17 +87,17 @@ The terminals of the other projects continue to run, and a bell counts in the pr
   The process continues when the terminal is not visible.
 - The terminal gets all keys except the cmd shortcuts of the app.
   Enter, escape, tab and shift-tab go to the program (completion in the shell), not to the dialog or the focus of the window. cmd-c copies the selection and cmd-v pastes.
-- Shift+Enter and Ctrl+Enter break the line in an agent CLI (`\n`, G-139).
+- Shift+Enter and Ctrl+Enter break the line in an agent CLI (`\n`).
   In a shell they run the command, as Enter.
 - When the process ends, the item shows `exited` and the terminal stays open with its text.
   "Close" removes it.
-- The board closes the terminal of a workflow run by itself (G-140) when the run is `done` for 30 s and the terminal is idle or exited.
+- The board closes the terminal of a workflow run by itself when the run is `done` for 30 s and the terminal is idle or exited.
   A terminal that shows stays open until you leave it.
   A terminal whose task waits for an answer stays open.
   The bell does not keep it open.
   The terminals of failed and cancelled runs, of "Run agent", of plans and of the user stay open.
   The switch is "Close finished terminals" in Settings → Terminals.
-- Each item shows the state of its terminal (G-88).
+- Each item shows the state of its terminal.
   The first state that applies is used:
   1. **Exited**: a muted terminal icon and `exited`.
   2. **Waits for your answer**: the task of a "Run agent" in Kartaro is in `awaiting_human`.
@@ -108,15 +108,15 @@ The terminals of the other projects continue to run, and a bell counts in the pr
      The bell pulses.
      Input in the terminal or a click on the item clears it.
   4. **Working**: output in the last 5 s.
-     The same title again, with no change of the screen, is not output (G-146): Command Code sends it each 5 s when it is idle.
+     The same title again, with no change of the screen, is not output: Command Code sends it each 5 s when it is idle.
      A green loader icon that turns.
   5. **Idle**: no output for 5 s.
      A muted terminal icon that does not move.
 - An accent dot shows when a terminal that is not visible has new output.
-- The item of a "Run agent" in Kartaro also shows the mark of its project (G-91), tooltip the project name.
+- The item of a "Run agent" in Kartaro also shows the mark of its project, tooltip the project name.
   A free shell from "New terminal" shows no project mark.
 - The item of a "Run agent" in Kartaro for a task also shows the status icon of its task.
-  A `doing` task with an expired lease (P-15) shows a warning clock.
+  A `doing` task with an expired lease shows a warning clock.
   Kartaro reads the status at each reload of the board.
 - The tooltip of the item and the header of the terminal show the state, the task status and the title that the program sets (OSC 0 or 2).
 - A terminal that rang the bell counts in "Waiting for me" and in the Dock badge.

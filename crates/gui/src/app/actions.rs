@@ -171,7 +171,7 @@ impl KartaroApp {
         true
     }
 
-    /// Asks, then deletes the open task. A delete of a parent also deletes its subtasks (P-30).
+    /// Asks, then deletes the open task. A delete of a parent also deletes its subtasks.
     pub(super) fn ask_delete_detail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.detail.as_ref().map(|d| &d.task) else { return };
         let reference = t.reference.clone();
@@ -195,7 +195,7 @@ impl KartaroApp {
         );
     }
 
-    /// The cards that "Archive N cards" moves (G-92): in a project view all Done tasks of the
+    /// The cards that "Archive N cards" moves: in a project view all Done tasks of the
     /// project, in other views the cards of the Done column.
     pub(super) fn done_references(&self) -> Vec<String> {
         match self.scope {
@@ -217,7 +217,7 @@ impl KartaroApp {
             .collect()
     }
 
-    /// Moves the confirmed cards of Done to Archived (G-58, G-92).
+    /// Moves the confirmed cards of Done to Archived.
     pub(super) fn archive_done(&mut self, references: Vec<String>, cx: &mut Context<Self>) {
         let references = self.still_in(references, Status::Done);
         if references.is_empty() {
@@ -232,7 +232,7 @@ impl KartaroApp {
         });
     }
 
-    /// Deletes the confirmed cards of Archived (G-58).
+    /// Deletes the confirmed cards of Archived.
     pub(super) fn delete_archived_cards(&mut self, references: Vec<String>, cx: &mut Context<Self>) {
         let references = self.still_in(references, Status::Archived);
         if references.is_empty() {
@@ -245,7 +245,7 @@ impl KartaroApp {
         });
     }
 
-    /// Deletes all archived cards of the project of the view (G-92).
+    /// Deletes all archived cards of the project of the view.
     pub(super) fn delete_all_archived(&mut self, cx: &mut Context<Self>) {
         if let Some(Scope::Project(id)) = self.scope {
             self.write(cx, |svc| svc.delete_archived(&Actor::Human, id));
@@ -334,7 +334,7 @@ impl KartaroApp {
         }
     }
 
-    /// Approves a review task: moves it to Done and closes the task dialog (G-31).
+    /// Approves a review task: moves it to Done and closes the task dialog.
     /// The dialog stays open when the move fails.
     pub(super) fn approve_task(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.move_task_to(reference, Status::Done, None, cx) {
@@ -342,8 +342,8 @@ impl KartaroApp {
         }
     }
 
-    /// Adds the review comment and moves the task to Todo in one write (G-31). It needs a comment,
-    /// or a line note of the human since the task entered review (G-81).
+    /// Adds the review comment and moves the task to Todo in one write. It needs a comment,
+    /// or a line note of the human since the task entered review.
     pub(super) fn request_changes(&mut self, reference: &str, window: &mut Window, cx: &mut Context<Self>) {
         let comment = self.reply.read(cx).value().trim().to_string();
         if comment.is_empty() && !self.has_review_note() {

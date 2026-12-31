@@ -1,4 +1,4 @@
-//! The page Workflow of the project settings (P-32, G-103, G-105): the diagram of `workflow_flow`,
+//! The page Workflow of the project settings: the diagram of `workflow_flow`,
 //! the options of the selected stage, and the limits.
 //! Doc: docs/gui/settings/project.md
 
@@ -44,16 +44,16 @@ pub(in crate::app) struct WorkflowForm {
     pub(super) reviewers: ReviewerForm,
     /// The branches of the repository, for the base of the worktrees.
     branches: Vec<String>,
-    /// The agent of the selected stage (P-44).
+    /// The agent of the selected stage.
     stage_picker: Entity<AgentPicker>,
-    /// The reserve agent (P-95).
-    // decisions (G-167)
+    /// The reserve agent.
+    // The reserve agent is for all the stages, so its field is not in the options of one stage.
     reserve_picker: Entity<AgentPicker>,
-    // decisions (G-c143)
+    // The escalation agent sits next to the reserve agent, so the human sees when it starts.
     escalation_picker: Entity<AgentPicker>,
     /// The reviewer of the drafts of the plans.
     draft_picker: Entity<ReviewerPicker>,
-    /// The fields of a new row in "Agents by card" (P-41).
+    /// The fields of a new row in "Agents by card".
     route: Route,
     route_tag: Entity<InputState>,
     route_picker: Entity<AgentPicker>,
@@ -63,7 +63,7 @@ pub(in crate::app) struct WorkflowForm {
     pub(super) limits: [Entity<InputState>; 5],
     /// The rule to turn on and the number of its cards. The user must confirm it.
     confirm: Option<(RuleKind, usize)>,
-    /// The preset and the number of cards that it starts (P-84). The user must confirm it.
+    /// The preset and the number of cards that it starts. The user must confirm it.
     setup: Option<(Autonomy, usize)>,
 }
 
@@ -282,7 +282,7 @@ impl KartaroApp {
         self.change_workflow(|wf| wf.rule_mut(kind).enabled = on, cx);
     }
 
-    /// Selects a preset (P-84). When cards are ready, the user confirms first.
+    /// Selects a preset. When cards are ready, the user confirms first.
     fn pick_autonomy(&mut self, mode: Autonomy, _: &mut Window, cx: &mut Context<Self>) {
         self.workflow_form.confirm = None;
         self.workflow_form.setup = None;
@@ -363,10 +363,10 @@ impl KartaroApp {
         group.into_any_element()
     }
 
-    /// The note of a headless stage. Kartaro can propose a command for some CLIs (P-75). An agent that
-    /// skips the permissions needs no note (P-79).
+    /// The note of a headless stage. Kartaro can propose a command for some CLIs. An agent that
+    /// skips the permissions needs no note.
     fn permissions_banner(&self, choice: AgentChoice, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // A choice of a member has no agent until the core fills it (P-132).
+        // A choice of a member has no agent until the core fills it.
         let choice = self.svc.expand_choice(choice.clone()).unwrap_or(choice);
         let agent = self.config.resolve(choice, RunMode::Headless).agent;
         if self.config.skips_permissions(&agent, RunMode::Headless) {
@@ -430,7 +430,7 @@ impl KartaroApp {
         agents.into_iter().map(|(bin, name)| (name, bin)).collect()
     }
 
-    /// "Agents by card" (P-41): the saved routes in their order, then the fields of a new one.
+    /// "Agents by card": the saved routes in their order, then the fields of a new one.
     fn routes_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let form = &self.workflow_form;
         let muted = cx.theme().muted_foreground;
@@ -615,7 +615,7 @@ impl KartaroApp {
             items.push(setting_row("Same agent for the cards of a plan", Some(text), switch, cx));
         }
 
-        // The changes have no agent of their own when they continue the conversation (P-63).
+        // The changes have no agent of their own when they continue the conversation.
         if self.workflow_form.saved.agent_rule(kind) == kind {
             let mode = self.config.run_mode(&self.member_preset(&rule.choice), rule.mode);
             let project = self.edited_project().map(|p| p.key.clone());
@@ -1022,7 +1022,7 @@ impl KartaroApp {
         page(groups)
     }
 
-    /// The automatic review of the drafts of the plans (P-d20261230-11).
+    /// The automatic review of the drafts of the plans.
     fn draft_review_group(&self, project: &str, cx: &mut Context<Self>) -> AnyElement {
         let wf = &self.workflow_form.saved;
         let switch =

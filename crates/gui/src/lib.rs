@@ -64,7 +64,7 @@ pub fn mark(label: &str) {
     }
 }
 
-/// The window that shows why the board cannot open (G-d20261230-12). A start from the desktop has no
+/// The window that shows why the board cannot open. A start from the desktop has no
 /// terminal for the error.
 pub fn run_error(message: String) {
     gpui_platform::application().with_assets(theme::Assets).run(move |cx: &mut App| {
@@ -103,12 +103,11 @@ impl Render for StartError {
     }
 }
 
-/// Opens the board window and runs until the user quits.
-// decisions (P-01)
+/// Opens the board window and runs until the user quits. Native GPUI GUI, not a web UI (P-01).
 pub fn run(svc: Service, opts: RunOptions) {
-    // A second GUI shows the window of the first GUI and quits (G-65). The lock file decides,
+    // A second GUI shows the window of the first GUI and quits. The lock file decides,
     // also when the first GUI is busy and does not reply to `show` in time.
-    // A screenshot process takes no lock and does not send `show`: it only saves a PNG (G-74).
+    // A screenshot process takes no lock and does not send `show`: it only saves a PNG.
     if opts.screenshot.is_none() && !socket::lock_instance() {
         let _ = socket::show_first();
         return;
@@ -118,7 +117,7 @@ pub fn run(svc: Service, opts: RunOptions) {
     }
     let application = gpui_platform::application().with_assets(theme::Assets);
     mark("application");
-    // A click on the Dock icon shows the window again (G-15).
+    // A click on the Dock icon shows the window again.
     application.on_reopen(menubar::show);
     application.run(move |cx: &mut App| {
         gpui_component::init(cx);
@@ -139,23 +138,23 @@ pub fn run(svc: Service, opts: RunOptions) {
             app::windows::register_main(&view, window.window_handle(), cx);
             // The task bar and the window switcher show the title.
             window.set_window_title("Kartaro");
-            // Save the window bounds and the last view at quit (G-39).
+            // Save the window bounds and the last view at quit.
             cx.on_app_quit(move |cx| {
-                // The main window of this moment: it is not always the first one (G-158).
+                // The main window of this moment: it is not always the first one.
                 let Some(main) = app::windows::main_board(cx) else { return std::future::ready(()) };
                 if !screenshot {
                     // `window.bounds()` is not the inverse of the open on Windows: the window moved up each time.
                     let bounds = main.window.update(cx, |_, window, _| window.window_bounds().get_bounds()).ok();
                     let _ = main.app.update(cx, |app, _| app.save_window_state(bounds));
                 }
-                // Stop the processes of the terminals (G-87).
+                // Stop the processes of the terminals.
                 let threads = main.app.update(cx, |app, cx| app.shutdown_terminals(cx)).unwrap_or_default();
                 terminal::shutdown_all(threads);
                 std::future::ready(())
             })
             .detach();
             // The close button hides the board window. The app stays active and the item in
-            // the menu bar stays, so the user opens the window again (G-15). On Linux it quits (G-95).
+            // the menu bar stays, so the user opens the window again. On Linux it quits.
             window.on_window_should_close(cx, app::windows::should_close);
             cx.new(|cx| Root::new(view, window, cx))
         });
@@ -169,7 +168,7 @@ pub fn run(svc: Service, opts: RunOptions) {
         })
         .detach();
         mark("open_window");
-        // The app quits when the main window closes. The small window (G-17) and an extra window (G-158) close alone.
+        // The app quits when the main window closes. The small window and an extra window close alone.
         cx.on_window_closed(|cx, id: WindowId| {
             if cx.has_global::<menubar::MenuBar>() {
                 let bar = cx.global_mut::<menubar::MenuBar>();

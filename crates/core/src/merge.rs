@@ -1,6 +1,6 @@
-//! The merge of the branch of a card (P-34). Git calculates the result with no change to a
+//! The merge of the branch of a card. Git calculates the result with no change to a
 //! folder, so a conflict changes nothing.
-//! Doc: docs/business-rules/code/merge.md
+//! Doc: docs/business-rules.md
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -69,7 +69,7 @@ pub struct Merged {
     pub check: MergeCheck,
 }
 
-/// The check of the merged code (P-42).
+/// The check of the merged code.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MergeCheck {
     /// The project has no check command, or the merge made no commit.
@@ -341,7 +341,7 @@ pub fn conflict_comment(owner: &str, target: &str, files: &[String]) -> String {
 }
 
 /// The comment for the agent when a branch has a conflict, with the branch of the card for a plan that
-/// shares one branch (P-152).
+/// shares one branch.
 pub fn conflict_comment_into(owner: &str, target: &str, card: Option<&str>, files: &[String]) -> String {
     let files: Vec<String> = files.iter().map(|f| format!("- `{f}`")).collect();
     let branch = card.map_or_else(|| "the branch".to_string(), |card| format!("the branch `{card}`"));

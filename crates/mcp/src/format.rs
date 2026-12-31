@@ -22,7 +22,7 @@ pub fn waited_tasks(results: &[(String, Status, Option<Status>)]) -> String {
         .join("\n")
 }
 
-/// The reply of `focus` (M-12).
+/// The reply of `focus`.
 pub fn focus(reference: Option<&str>) -> String {
     match reference {
         Some(r) => format!("the human is looking at {r}"),
@@ -30,12 +30,12 @@ pub fn focus(reference: Option<&str>) -> String {
     }
 }
 
-/// The reply of `log`: `logged api#12` (P-16).
+/// The reply of `log`: `logged api#12`.
 pub fn logged(reference: &str) -> String {
     format!("logged {reference}")
 }
 
-/// The memory of a project (P-43).
+/// The memory of a project.
 pub fn memory(key: &str, notes: &[Note]) -> String {
     if notes.is_empty() {
         return format!("the memory of {key} is empty");
@@ -51,11 +51,11 @@ pub fn my_memory(notes: &[MemberNote]) -> String {
     notes.iter().fold("your memory:".into(), |text, note| format!("{text}\n- [{}] {}", note.id, note.body))
 }
 
-/// What the reviewer does with the notes of the earlier reviews (P-65).
+/// What the reviewer does with the notes of the earlier reviews.
 pub const REPEAT_RULE: &str = "if this card has the same problem as another card, also call remember with one short rule \
      for the project; do not repeat a suggestion of the list";
 
-/// The review notes of the other cards, for the reviewer (P-65).
+/// The review notes of the other cards, for the reviewer.
 pub fn review_history(key: &str, history: &ReviewHistory) -> String {
     let mut s = format!("review notes of other cards of {key} ({REPEAT_RULE}):");
     for n in &history.notes {
@@ -71,7 +71,7 @@ pub fn review_history(key: &str, history: &ReviewHistory) -> String {
     s
 }
 
-/// The changes since the code round that the reviewer read last (P-c141).
+/// The changes since the code round that the reviewer read last.
 pub fn changes_since(c: &ChangesSince) -> String {
     let head = format!("changes since round {}:", c.base_round);
     let after = if c.base_round + 1 == c.last_round {
@@ -109,7 +109,7 @@ fn one_line(text: &str) -> String {
 
 /// One line: `api#12 [doing] P1 Fix login  tags:auth  owner:claude`.
 /// Fields with default values are left out.
-// decisions (M-04)
+// Tools return short text, not JSON.
 pub fn task_line(t: &Task) -> String {
     let mut s = format!("{} [{}]", t.reference, t.status);
     if let Some(p) = t.priority {
@@ -174,11 +174,11 @@ const GOAL_CHARS: usize = 1000;
 pub const MAX_CHANGES: usize = 5;
 /// What an agent does with the plan of a task.
 pub const PLAN_CONTEXT: &str = "This is context: do only this task.";
-/// How an agent sends the code of a card whose branch has all the cards of its plan (P-73).
+/// How an agent sends the code of a card whose branch has all the cards of its plan.
 pub const PLAN_BRANCH: &str = "It has the code of all the tasks: send code with the commits of this task.";
-/// How an agent sends the code of a card of a plan with a shared branch (P-149).
+/// How an agent sends the code of a card of a plan with a shared branch.
 pub const PLAN_BRANCH_SHARED: &str = "The card starts from it. After approval, the code of the card enters it. Send `code` with the `branch` of the card. Do not commit on the plan branch.";
-/// What the final review card of a plan checks (P-154).
+/// What the final review card of a plan checks.
 pub const PLAN_REVIEW: &str = "The diff is the whole plan. Send the answer with `review_task`.";
 
 /// The plan context that an agent reads in the structured message. A cut goal says how to read the full one.
@@ -203,7 +203,7 @@ fn goal_is_cut(goal: &str) -> bool {
     goal.chars().count() > GOAL_CHARS
 }
 
-/// How an agent reads the full goal of a cut plan. The text and the structured message give the same text (M-29).
+/// How an agent reads the full goal of a cut plan. The text and the structured message give the same text.
 pub fn goal_cut_text(id: i64) -> String {
     format!("The goal is cut. Read the full goal with `get_plan {id}` before you start.")
 }
@@ -213,14 +213,14 @@ pub fn goal_start(goal: &str) -> (String, bool) {
     (goal.chars().take(GOAL_CHARS).collect(), goal_is_cut(goal))
 }
 
-/// The owner and its last signal, when the lease is expired. Only for a task in `doing` (P-15).
+/// The owner and its last signal, when the lease is expired. Only for a task in `doing`.
 pub fn no_signal(d: &TaskDetail, now: i64) -> Option<(&str, i64)> {
     let lease = d.task.lease_at.filter(|lease| d.task.status == Status::Doing && lease_expired(*lease, now))?;
     Some((d.task.owner.as_deref()?, lease))
 }
 
 /// The task line, the description and the comments.
-/// What an agent must know about a pull request (P-92).
+/// What an agent must know about a pull request.
 pub const REQUEST: &str = "The human pushes: do not push.";
 
 pub fn task_detail(d: &TaskDetail, dependencies: &[DependencyResult]) -> String {
@@ -434,7 +434,7 @@ pub fn next_step(task: &Task) -> String {
     format!("{} is {}: {next}", task.reference, task.status.as_str())
 }
 
-/// The task is in `awaiting_human` but has no question comment (M-19).
+/// The task is in `awaiting_human` but has no question comment.
 pub fn no_question(reference: &str) -> String {
     format!("{reference} has no question to answer")
 }
@@ -454,7 +454,7 @@ pub fn decision(reference: &str, question: &Comment, answer: &Comment) -> String
     s
 }
 
-/// The end of a wait for the question `id` of a conversation (P-83).
+/// The end of a wait for the question `id` of a conversation.
 pub fn chat_answer(id: i64, end: &TalkAnswer, secs: u64) -> String {
     match end {
         TalkAnswer::Answered(questions, answers) => {

@@ -1,4 +1,4 @@
-//! The commands for the git server of a project (P-90, P-91).
+//! The commands for the git server of a project.
 //! Doc: docs/cli/commands.md
 
 use super::*;

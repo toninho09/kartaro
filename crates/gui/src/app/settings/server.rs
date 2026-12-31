@@ -1,4 +1,4 @@
-//! The page "Git server" of the project settings (P-90, G-163).
+//! The page "Git server" of the project settings.
 //! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;

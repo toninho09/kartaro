@@ -1,4 +1,4 @@
-//! The presets of a project and the automatic approval (P-84), with real git repositories.
+//! The presets of a project and the automatic approval, with real git repositories.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
@@ -642,7 +642,7 @@ fn a_plan_starts_at_its_target_and_merges_into_it() {
         b.verdict("api#1", Verdict::Approve);
         b.merge();
         approve(&mut b, "api#2", "f2", "x\n");
-        // With many agents, the final review of the plan is one more card (P-154).
+        // With many agents, the final review of the plan is one more card.
         if b.s.task("api#3").is_ok() {
             b.verdict("api#3", Verdict::Approve);
         }
@@ -901,7 +901,7 @@ fn a_card_that_goes_back_to_the_author_is_not_stalled_by_a_failed_reviewer() {
     assert!(b.s.stalled_cards().unwrap().is_empty());
 }
 
-// The whole path of the reviewers of a card, from the draft of a plan to the merge (P-142 to P-144).
+// The whole path of the reviewers of a card, from the draft of a plan to the merge.
 
 /// The reviewers "Reviewer" (0), "Security" (1) and "Docs" (2) of the project, and the members Ana and Bia.
 fn team_of_reviewers(b: &mut Bench, order: ReviewOrder) -> (i64, i64) {

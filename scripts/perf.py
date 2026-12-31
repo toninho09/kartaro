@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-// decisions (T-01)
+# Performance limits: first frame < 100 ms, 120 fps with 5,000 cards, agent change < 250 ms (T-01).
 """Measures the performance of the GUI on a seeded board.
 
 Usage: scripts/perf.py <kartaro binary> <home folder> [--cards N] [--runs N] [--writes N] [--no-bench]

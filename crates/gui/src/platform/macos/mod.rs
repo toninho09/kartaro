@@ -8,7 +8,7 @@ use gpui::OperatingSystem;
 
 /// The system whose key names the help shows.
 pub(crate) const OS: OperatingSystem = OperatingSystem::Mac;
-/// A shortcut of the app, with the main modifier of the system (G-95). It is a macro because
+/// A shortcut of the app, with the main modifier of the system. It is a macro because
 /// `KeyBinding::new` needs a static text and does not read `secondary-`.
 macro_rules! primary_key {
     ($key:literal) => {
@@ -20,9 +20,9 @@ pub(crate) use primary_key;
 pub(crate) const PALETTE_KEY: &str = "⌘K";
 /// The label of the shortcut of Undo.
 pub(crate) const UNDO_KEY: &str = "⌘Z";
-/// The shortcuts of the app that go to the shell in a terminal (G-95).
+/// The shortcuts of the app that go to the shell in a terminal.
 pub(crate) const SHELL_KEYS: &[&str] = &[];
-/// `true` when ctrl-shift-c and ctrl-shift-v copy and paste in a terminal (G-95).
+/// `true` when ctrl-shift-c and ctrl-shift-v copy and paste in a terminal.
 pub(crate) const CTRL_SHIFT_CLIPBOARD: bool = false;
 /// The label of the button that shows a folder.
 pub(crate) const OPEN_FOLDER: &str = "Open in Finder";
@@ -35,7 +35,7 @@ pub(crate) const HAS_MENU_BAR: bool = true;
 pub(crate) const HAS_DOCK_BADGE: bool = true;
 /// `true` when the system has a global shortcut for Quick add.
 pub(crate) const HAS_QUICK_ADD_SHORTCUT: bool = true;
-/// `true` when Kartaro can have to draw the buttons of the window (G-115).
+/// `true` when Kartaro can have to draw the buttons of the window.
 pub(crate) const DRAWS_WINDOW_BUTTONS: bool = false;
 /// `true` when the user selects the shell of the agents (A-28).
 pub(crate) const HAS_SHELL_CHOICE: bool = false;
@@ -51,7 +51,7 @@ pub(crate) fn pty_program(program: String) -> String {
 }
 
 /// The process ID of the PTY child. The child makes itself a session leader, so the ID is also
-/// the process group ID that `kartaro_core::platform::tree_alive` reads (P-40).
+/// the process group ID that `kartaro_core::platform::tree_alive` reads.
 pub(crate) fn pty_pid(pty: &alacritty_terminal::tty::Pty) -> Option<u32> {
     Some(pty.child().id())
 }

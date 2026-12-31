@@ -5,8 +5,8 @@ Index: [mcp.md](../mcp.md).
 ## Tools
 
 The profile of the server selects the board tools ([Tool profiles](server.md#tool-profiles)).
-The tools that take the `id` of a card also accept the name `task` (M-38).
-The tool `review_task` also accepts `decision` for `verdict` (M-c159).
+The tools that take the `id` of a card also accept the name `task`.
+The tool `review_task` also accepts `decision` for `verdict`.
 The schemas show only the correct names.
 
 ### `list_projects`
@@ -42,11 +42,11 @@ When the reply cuts the list, the last line is `... <N> more; add a query`.
 Arguments: `id`
 
 Reply: Full task with description, attachments and comments.
-The first task of each project in a connection (also from `next_task`) ends with the memory of the project (P-43).
-During a review, it ends with the review notes of the other cards (M-32).
+The first task of each project in a connection (also from `next_task`) ends with the memory of the project.
+During a review, it ends with the review notes of the other cards.
 A card with an active or failed run of the workflow has the line `workflow: <rule> by <agent> <state>`.
-A card from an issue has the line `issue: <url>`, and a card with a pull request has `pull request: <url> (<state>). The human pushes: do not push.` (`issue` and `pull_request` in the structured content, P-92).
-A reviewer that reviewed the card before sends also `run`, its review run: the reply has a part with the changes since the code round that it read last ([below](flows.md#changes-since-the-last-review-p-c141), P-c141).
+A card from an issue has the line `issue: <url>`, and a card with a pull request has `pull request: <url> (<state>). The human pushes: do not push.` (`issue` and `pull_request` in the structured content).
+A reviewer that reviewed the card before sends also `run`, its review run: the reply has a part with the changes since the code round that it read last ([below](flows.md#changes-since-the-last-review)).
 An answer comment shows the value of each question.
 
 ### `remember`
@@ -54,7 +54,7 @@ An answer comment shows the value of each question.
 Arguments: `note`, `project?`
 
 Reply: `the note waits for the human in <key>`.
-Suggests a note for the memory of the project (P-43, M-27).
+Suggests a note for the memory of the project.
 
 ### `get_memory`
 
@@ -78,7 +78,7 @@ Arguments: `title`, `description?`, `tags?`, `priority?` (`P0`–`P3`; empty = P
 `waits_on?`, `steps?`, `parent?`, `project?`
 
 Reply: The new task line.
-`parent` makes the task a subtask, for example `api#3` (P-30).
+`parent` makes the task a subtask, for example `api#3`.
 
 ### `update_task`
 
@@ -86,24 +86,24 @@ Arguments: `id`, `status?`, `comment?`, `title?`, `description?`, `tags?`, `prio
 `parent?`, `attachments?`, `code?`, `resolve_notes?`
 
 Reply: The task line.
-`resolve_notes` has the comment IDs of the line notes that the owner solved (P-58).
+`resolve_notes` has the comment IDs of the line notes that the owner solved.
 `parent` sets the parent task; an empty value removes it.
 The task change and attachment rows commit together.
 If a file fails, the task change does not commit.
 `steps` replaces the whole list.
 `attachments` adds local files (max 10 MB each).
 `code` sends a code round, see [Code](flows.md#code).
-`code` accepts an object or text with the JSON object of that code (M-c159).
+`code` accepts an object or text with the JSON object of that code.
 
 ### `review_task`
 
-Arguments: `id`, `verdict` (`approve`/`changes`; `decision` is an alias, M-c159), `comment`, `points?` (`file`, `line`, `end_line?`,
+Arguments: `id`, `verdict` (`approve`/`changes`; `decision` is an alias), `comment`, `points?` (`file`, `line`, `end_line?`,
 `severity` (`blocker`/`major`/`minor`), `text`), `run` (optional)
 
 Reply: The task line.
-For the reviewer agent that the workflow started (M-23).
+For the reviewer agent that the workflow started.
 Kartaro does not compare the agent name: without an active review run, the reply is `<id> has no active review run`.
-`run` is the number of the run from the prompt; it is necessary when the card has more than one review run at work (P-124).
+`run` is the number of the run from the prompt; it is necessary when the card has more than one review run at work.
 A `run` of another card, of an author, with a verdict or not active is an error.
 `comment` is the summary.
 Each point becomes a line note on the last code round, in the same transaction as the verdict.
@@ -111,7 +111,7 @@ A point whose file or line is not in the diff stays in the review comment as `fi
 `severity` informs the human and the author: it never changes the verdict.
 There are at most 200 points, and a range quotes at most 50 lines.
 `approve` keeps the card in `review` for the human.
-In an automatic project, Kartaro then merges the card (P-84).
+In an automatic project, Kartaro then merges the card.
 `changes` moves it to `todo` while the project has review rounds left, after the other reviewers at work end.
 
 ### `propose_plan`
@@ -120,17 +120,17 @@ Arguments: `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50
 `priority?`, `steps?`, `waits_on?`, `was?`, `member?`, `reviewers?`)
 
 Reply: `plan <id> has <n> tasks and waits for the human`.
-For the agent that the human started with "Plan with agent…" (M-24), or that has a number from `start_plan` (M-40).
+For the agent that the human started with "Plan with agent…", or that has a number from `start_plan`.
 Kartaro does not compare the agent name: the prompt gives the plan number.
 `waits_on` has positions in the list, from 1.
 A new call replaces the draft; `was` gives the old position of each task that stays.
-`member` is the name of an active member of the team that fits the task, with no difference of case; an unknown name is an error with the valid names (P-135).
-`reviewers` is the exact list of names of reviewers of the project and of members; absent = the task follows the project, empty = no reviewer (P-144).
+`member` is the name of an active member of the team that fits the task, with no difference of case; an unknown name is an error with the valid names.
+`reviewers` is the exact list of names of reviewers of the project and of members; absent = the task follows the project, empty = no reviewer.
 No card is created before the human approves.
 
 ### `review_plan` and `revise_draft`
 
-The tools of the [review of a plan draft](../business-rules/code/plan-review.md#tools).
+The tools of the [review of a plan draft](../business-rules.md#code-merge-plans-requests).
 
 ### `propose_plan_change`
 
@@ -147,13 +147,13 @@ The reply also has the number of each card, the last review with its comments, a
 
 Arguments: `plan`
 
-Reply: The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25).
+Reply: The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human.
 The numbers are the positions for `was`.
 A task with a member of the team shows its name (`member:Ana`, structured `member`).
-A task with its own reviewers shows them (`reviewers:Reviewer,Ana` or `reviewers:none`, structured `reviewers`); with no such field, it follows the project (P-144).
+A task with its own reviewers shows them (`reviewers:Reviewer,Ana` or `reviewers:none`, structured `reviewers`); with no such field, it follows the project.
 An approved plan shows the card references, states, and which cards can change.
 It shows a pending or refused proposal and its human comment.
-The line `waits for plans` gives the open plans that must finish first (P-85).
+The line `waits for plans` gives the open plans that must finish first.
 
 ### `log`
 
@@ -180,7 +180,7 @@ Arguments: `id`, `timeout_s?` (default 120, range 0–300; 0 = no limit)
 
 Reply: The answer of your last `ask_human`, at once when the human already answered.
 Use it also after `ask_human` ended without the answer, for example when your client ended the call.
-An answer also gives the status of the card and the next step (M-d20261230).
+An answer also gives the status of the card and the next step.
 Without an answer: `no answer after <n>s; <id> waits in awaiting_human; call wait_for_decision`.
 When the human moves the task out of `awaiting_human` without an answer, the wait ends at once: `<id> left awaiting_human without an answer`.
 When the task has no question comment (also a task that never asked), the wait ends at once: `<id> has no question to answer`.
@@ -210,12 +210,12 @@ proposal from the same source after a refusal unless the human asks again.
 The tool schemas define enum values for `create_task.status`, `update_task.status`, `review_task.verdict` and `review_task.points.severity`, and the size and range limits from `kartaro-core`.
 A text limit above 1000 characters is not in the schema, but the core checks it.
 An optional field has no `null` in the schema, but the server accepts it.
-The schemas are small because a client can send them to the model in each session (M-30).
+The schemas are small because a client can send them to the model in each session.
 JSON Schema counts text in characters, and `kartaro-core` counts bytes: for text that is not ASCII, the core can refuse a text that the schema accepts.
 Unknown fields are rejected (`additionalProperties: false`).
 `priority` stays a string field and `code` stays a flat object in the schema.
-`code` as text must be the JSON object; a bad text gives an error with an example (M-c159).
-A call with both `verdict` and `decision` is an error (M-c159).
+`code` as text must be the JSON object; a bad text gives an error with an example.
+A call with both `verdict` and `decision` is an error.
 `timeout_s` above 300 is clamped to 300.
 
 `tags` and `waits_on` replace the full list.

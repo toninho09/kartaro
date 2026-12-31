@@ -222,7 +222,7 @@ impl KartaroApp {
                     this.add_step(window, cx);
                 }
             }),
-            // The conversation on the screen is seen when the window is active (P-112).
+            // The conversation on the screen is seen when the window is active.
             cx.observe_window_activation(window, |this, window, cx| {
                 this.window_active = window.is_window_active();
                 this.see_chat(cx);
@@ -247,7 +247,7 @@ impl KartaroApp {
         }
         crate::mark("inputs");
 
-        // Complete the filter suggestions before the input handles the keys (G-35).
+        // Complete the filter suggestions before the input handles the keys.
         let weak = cx.weak_entity();
         subs.push(cx.intercept_keystrokes(move |event, window, cx| {
             let Some(key) = autocomplete_key(&event.keystroke) else { return };
@@ -257,7 +257,7 @@ impl KartaroApp {
             }
         }));
 
-        // A key in the main window is a use of the board (P-68).
+        // A key in the main window is a use of the board.
         let (weak_away, own) = (cx.weak_entity(), window.window_handle());
         subs.push(cx.intercept_keystrokes(move |_, window, cx| {
             if window.window_handle() == own {
@@ -265,7 +265,7 @@ impl KartaroApp {
             }
         }));
 
-        // Take the next keys while the Quick add shortcut field waits for them (G-57).
+        // Take the next keys while the Quick add shortcut field waits for them.
         let weak_shortcut = cx.weak_entity();
         subs.push(cx.intercept_keystrokes(move |event, window, cx| {
             // Each board window has this function. Only the window with the key uses it.
@@ -544,7 +544,7 @@ impl KartaroApp {
             app.scope = app.projects_by_key(key, cx);
         }
         let projects = app.svc.list_projects().or_log("read.list_projects");
-        // The last project opens. `--project` and `--open` win over it (G-39, G-159).
+        // The last project opens. `--project` and `--open` win over it.
         if opts.project.is_none()
             && opts.open.is_none()
             && let Some(id) =
@@ -723,7 +723,7 @@ impl KartaroApp {
                 }
                 "new-window" => this.open_board_window(this.place(), window, cx),
                 "my-tasks" | "waiting" | "review" | "agents" => {
-                    // Without `--project`, the view is of all the projects (G-159).
+                    // Without `--project`, the view is of all the projects.
                     if all_projects {
                         this.current = None;
                     }
@@ -851,7 +851,7 @@ impl KartaroApp {
         let (changes, run_changes) = watch_database();
         // The Agents view reads the output of the agents from files. This starts no agent.
         app.start_agent_output(cx);
-        // The menus and the empty state show the installed CLIs (P-74).
+        // The menus and the empty state show the installed CLIs.
         app.refresh_agents(cx);
         // A screenshot or a benchmark starts no agent.
         if !app.is_extra() && opts.screenshot.is_none() && !bench_scroll && !bench_poll {
@@ -894,7 +894,7 @@ impl KartaroApp {
         })
         .detach();
 
-        // The time of work on the cards in Doing changes with no write (G-109). So does the calendar (G-119).
+        // The time of work on the cards in Doing changes with no write. So does the calendar.
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_secs(60)).await;
@@ -911,13 +911,13 @@ impl KartaroApp {
         })
         .detach();
 
-        // The rest is the work of the process. The main window does it (G-158).
+        // The rest is the work of the process. The main window does it.
         if app.is_extra() {
             return app;
         }
 
         // The main window can change, so these loops look for it each time.
-        // Receive requests from the Unix socket, for example `open api#12` or `focus` (M-12).
+        // Receive requests from the Unix socket, for example `open api#12` or `focus`.
         let (order_tx, order_rx) = async_channel::unbounded::<crate::socket::Request>();
         crate::socket::listen(order_tx);
         cx.spawn(async move |_, cx| {
@@ -939,7 +939,7 @@ impl KartaroApp {
                         let _ = reply.send(result.err().unwrap_or_else(|| "ok".into()));
                     }
                     crate::socket::Request::Show(reply) => {
-                        // A second GUI started: this GUI comes to the front (G-65).
+                        // A second GUI started: this GUI comes to the front.
                         cx.update(crate::menubar::show);
                         let _ = reply.send("ok".into());
                     }
@@ -988,13 +988,12 @@ impl KartaroApp {
 
 /// Waits for the changes of the database on its own thread (A-24), so an idle board does not wake the
 /// main thread. Each receiver gets one message for a change and for each `HEARTBEAT`.
-// decisions (G-18, G-05)
 pub(super) fn watch_database() -> (async_channel::Receiver<()>, async_channel::Receiver<()>) {
     let ((board, board_rx), (runs, runs_rx)) = (async_channel::bounded(1), async_channel::bounded(1));
     std::thread::spawn(move || {
         let mut open: Option<(Service, kartaro_core::watch::Watch)> = None;
         let mut version = -1;
-        // The dispatcher lives longer than the window that started it (G-158).
+        // The dispatcher lives longer than the window that started it.
         while !(board.is_closed() && runs.is_closed()) {
             if open.is_none() {
                 open = Service::open(&db::default_db_path()).or_log("watch.open").map(|svc| {

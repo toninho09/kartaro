@@ -35,7 +35,7 @@ fn default_waiting_statuses() -> Vec<Status> {
 }
 
 /// The text of the counters of the menu bar item. The item shows one counter for each status
-/// of `waiting_statuses` that has cards (G-75).
+/// of `waiting_statuses` that has cards.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MenuBarFormat {
@@ -48,7 +48,7 @@ pub enum MenuBarFormat {
     Number,
 }
 
-/// How much of the work of an agent a conversation shows (G-161).
+/// How much of the work of an agent a conversation shows.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TalkDetail {
@@ -95,7 +95,7 @@ impl MenuBarFormat {
     }
 }
 
-/// An event that sends a notification of the system (G-154). The status changes of the cards are not
+/// An event that sends a notification of the system. The status changes of the cards are not
 /// here: `GuiConfig::notify_statuses` selects them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -175,7 +175,7 @@ impl NotificationKind {
     }
 }
 
-/// The terminal app of "Run agent" in terminal mode (G-86).
+/// The terminal app of "Run agent" in terminal mode.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TerminalApp {
@@ -196,14 +196,14 @@ impl TerminalApp {
     }
 }
 
-/// A saved filter (G-85): a sidebar view of all the projects and a preset of the filter box.
+/// A saved filter: a sidebar view of all the projects and a preset of the filter box.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedView {
     pub name: String,
     pub query: String,
 }
 
-/// A named group of projects in the sidebar (G-93). `projects` holds the project keys.
+/// A named group of projects in the sidebar. `projects` holds the project keys.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectGroup {
     pub name: String,
@@ -231,10 +231,10 @@ pub struct GuiConfig {
     #[serde(default = "default_waiting_statuses")]
     pub waiting_statuses: Vec<Status>,
     /// The text of the counters of the menu bar item, one for each status of `waiting_statuses`
-    /// that has cards (G-75).
+    /// that has cards.
     #[serde(default)]
     pub menubar_format: MenuBarFormat,
-    /// How much of the work of an agent a conversation shows (G-161).
+    /// How much of the work of an agent a conversation shows.
     #[serde(default)]
     pub talk_detail: TalkDetail,
     /// The search query of the "My tasks" view.
@@ -243,14 +243,14 @@ pub struct GuiConfig {
     /// The global shortcut of the Quick add window, for example `cmd-shift-k`. `None` = off.
     #[serde(default)]
     pub quick_add_shortcut: Option<String>,
-    /// The visible columns of each project, in order, by project key (G-30).
+    /// The visible columns of each project, in order, by project key.
     /// A column that is not in the list is hidden. A project without a key uses `Status::ALL`.
     #[serde(default)]
     pub columns: HashMap<String, Vec<Status>>,
-    /// The Backlog column is a narrow strip on all the boards (G-134).
+    /// The Backlog column is a narrow strip on all the boards.
     #[serde(default)]
     pub backlog_collapsed: bool,
-    /// The position and size of the board window from the last run (G-39).
+    /// The position and size of the board window from the last run.
     #[serde(default)]
     pub window_x: Option<f32>,
     #[serde(default)]
@@ -259,76 +259,76 @@ pub struct GuiConfig {
     pub window_width: Option<f32>,
     #[serde(default)]
     pub window_height: Option<f32>,
-    /// The position of the floating card window (G-48).
+    /// The position of the floating card window.
     #[serde(default)]
     pub floating_x: Option<f32>,
     #[serde(default)]
     pub floating_y: Option<f32>,
-    /// The project of the last run: `project:<key>` (G-39, G-159). Old versions also wrote other views.
+    /// The project of the last run: `project:<key>`. Old versions also wrote other views.
     #[serde(default)]
     pub last_view: Option<String>,
-    /// Play a system sound when an agent asks a question, sends a card to review or a lease expires (G-42).
+    /// Play a system sound when an agent asks a question, sends a card to review or a lease expires.
     #[serde(default)]
     pub sounds: bool,
-    /// Show the confetti when a move of the user empties the review column (G-42, G-117).
+    /// Show the confetti when a move of the user empties the review column.
     #[serde(default)]
     pub celebrations: bool,
-    /// The time the user last opened the activity bell. `None` = never opened (G-44).
+    /// The time the user last opened the activity bell. `None` = never opened.
     #[serde(default)]
     pub activity_seen_at: Option<i64>,
-    /// The time the user last opened the activity bell of a project, by its key (G-159). A project
+    /// The time the user last opened the activity bell of a project, by its key. A project
     /// that is not in the map uses `activity_seen_at`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub activity_seen: BTreeMap<String, i64>,
-    /// The terminal app of "Run agent" (G-86).
+    /// The terminal app of "Run agent".
     #[serde(default)]
     pub terminal_app: TerminalApp,
-    /// The saved filters, in sidebar order (G-85).
+    /// The saved filters, in sidebar order.
     #[serde(default)]
     pub views: Vec<SavedView>,
-    /// The keys of the pinned projects (G-93). They show in the PINNED section of the sidebar.
+    /// The keys of the pinned projects. They show in the PINNED section of the sidebar.
     #[serde(default)]
     pub pinned: Vec<String>,
-    /// The project groups, in sidebar order (G-93).
+    /// The project groups, in sidebar order.
     #[serde(default)]
     pub groups: Vec<ProjectGroup>,
-    /// Post the notifications of the system (G-94). `false` stops all the kinds.
+    /// Post the notifications of the system. `false` stops all the kinds.
     #[serde(default = "default_true")]
     pub notifications: bool,
-    /// A card that goes to one of these statuses sends a notification (G-154). A file without the key
+    /// A card that goes to one of these statuses sends a notification. A file without the key
     /// uses `waiting_statuses`: `config::read` copies it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notify_statuses: Option<Vec<Status>>,
-    /// The kinds that the user turned off (G-154). A new kind is thus on.
+    /// The kinds that the user turned off. A new kind is thus on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub muted_notifications: Vec<NotificationKind>,
-    /// Show the count of the waiting cards on the Dock icon (G-94).
+    /// Show the count of the waiting cards on the Dock icon.
     #[serde(default = "default_true")]
     pub dock_badge: bool,
-    /// Show the text counters next to the menu bar icon (G-94). The icon stays.
+    /// Show the text counters next to the menu bar icon. The icon stays.
     #[serde(default = "default_true")]
     pub menubar_counters: bool,
-    /// The zoom of the interface in percent (G-98). `zoom()` clamps it.
+    /// The zoom of the interface in percent. `zoom` clamps it.
     #[serde(default = "default_zoom")]
     pub zoom: u16,
-    /// The font size of the terminals in points (G-94). `terminal_font_size()` clamps it.
+    /// The font size of the terminals in points. `terminal_font_size` clamps it.
     #[serde(default = "default_terminal_font_size")]
     pub terminal_font_size: f32,
-    /// The font size of the code text in points (G-137). `code_font_size()` clamps it.
+    /// The font size of the code text in points. `code_font_size` clamps it.
     #[serde(default = "default_code_font_size")]
     pub code_font_size: f32,
-    /// The seconds with no output until a terminal is idle (G-94). `terminal_idle()` clamps it.
+    /// The seconds with no output until a terminal is idle. `terminal_idle` clamps it.
     #[serde(default = "default_terminal_idle_s")]
     pub terminal_idle_s: u64,
-    /// Close the terminal of a workflow run when its work is done (G-140).
+    /// Close the terminal of a workflow run when its work is done.
     #[serde(default = "default_true")]
     pub close_finished_terminals: bool,
-    /// The guide "Getting started" is in the sidebar (G-155). `None` = the user never saw it.
+    /// The guide "Getting started" is in the sidebar. `None` = the user never saw it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guide_open: Option<bool>,
 }
 
-/// The limits and the step of the interface zoom, in percent (G-98).
+/// The limits and the step of the interface zoom, in percent.
 pub const ZOOMS: std::ops::RangeInclusive<u16> = 80..=200;
 
 pub const ZOOM_STEP: u16 = 10;
@@ -337,10 +337,10 @@ fn default_zoom() -> u16 {
     100
 }
 
-/// The limits of the terminal settings (G-94).
+/// The limits of the terminal settings.
 pub const TERMINAL_FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=20.0;
 
-/// The limits of the code font size (G-137).
+/// The limits of the code font size.
 pub const CODE_FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=20.0;
 
 pub const TERMINAL_IDLE_SECONDS: std::ops::RangeInclusive<u64> = 2..=60;
@@ -399,17 +399,17 @@ impl Default for GuiConfig {
 }
 
 impl GuiConfig {
-    /// `true` when the user wants the notifications of `kind` (G-154).
+    /// `true` when the user wants the notifications of `kind`.
     pub fn notifies(&self, kind: NotificationKind) -> bool {
         self.notifications && !self.muted_notifications.contains(&kind)
     }
 
-    /// The statuses that send a notification (G-154).
+    /// The statuses that send a notification.
     pub fn notify_statuses(&self) -> &[Status] {
         self.notify_statuses.as_deref().unwrap_or(&self.waiting_statuses)
     }
 
-    /// `true` when a card that goes to `status` sends a notification (G-154).
+    /// `true` when a card that goes to `status` sends a notification.
     pub fn notifies_status(&self, status: Status) -> bool {
         self.notifications && self.notify_statuses().contains(&status)
     }
@@ -434,7 +434,7 @@ impl GuiConfig {
         (!s.is_empty()).then(|| s.to_string())
     }
 
-    /// Adds or changes the saved filter `name` (G-85). `old` is the name of the filter to change;
+    /// Adds or changes the saved filter `name`. `old` is the name of the filter to change;
     /// `None` adds a new filter. The name must not be empty and must be unique.
     pub fn save_view(&mut self, old: Option<&str>, name: &str, query: &str) -> Result<(), Error> {
         let name = name.trim();
@@ -483,7 +483,7 @@ impl GuiConfig {
         std::time::Duration::from_secs(s)
     }
 
-    /// Adds the group `name`, or renames the group `old` to `name` (G-93).
+    /// Adds the group `name`, or renames the group `old` to `name`.
     /// The name must not be empty and must be unique.
     pub fn save_group(&mut self, old: Option<&str>, name: &str) -> Result<(), Error> {
         let name = name.trim();
@@ -532,7 +532,7 @@ impl GuiConfig {
         self.groups.iter().find(|g| g.projects.iter().any(|k| k == key)).map(|g| g.name.as_str())
     }
 
-    /// The time that the user last saw the activity of the project `key` (G-159).
+    /// The time that the user last saw the activity of the project `key`.
     pub fn activity_seen(&self, key: &str) -> Option<i64> {
         self.activity_seen.get(key).copied().max(self.activity_seen_at)
     }

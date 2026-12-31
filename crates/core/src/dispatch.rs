@@ -1,7 +1,6 @@
-//! Starts the agents of the workflow (P-32). The board and `kartaro work` call `tick`. The
+//! Starts the agents of the workflow. The board and `kartaro work` call `tick`. The
 //! process of each run is `kartaro run-exec <id>` (`exec`): it holds a lock while the agent runs.
-//! Doc: docs/business-rules/workflow/runs.md
-//! Doc: docs/business-rules/workflow/rules.md
+//! Doc: docs/business-rules.md
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -73,7 +72,7 @@ pub struct Dispatcher {
     kept: Vec<PathBuf>,
     /// The time of the last look at the old entries of `git stash`.
     stashes: Option<Instant>,
-    /// The conflict files of the review checks, by the commits of the card and the target (P-c138).
+    /// The conflict files of the review checks, by the commits of the card and the target.
     review_checks: HashMap<(String, String), Vec<String>>,
 }
 
@@ -143,7 +142,7 @@ impl Dispatcher {
         tick
     }
 
-    /// Starts the process of the merge queue when a card can merge and no process works (P-67).
+    /// Starts the process of the merge queue when a card can merge and no process works.
     fn start_merges(&self, svc: &Service, key: &str) -> Result<(), Error> {
         let idle = next_merge(svc, &self.home, key)?.is_none() && next_plan_merge(svc, &self.home, key)?.is_none();
         if idle || alive(&runs_dir(&self.home), &merge_stem(key)) {
@@ -153,7 +152,7 @@ impl Dispatcher {
         self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot start the merge queue: {e}")))
     }
 
-    /// Starts the process that checks the cards in review, when one waits for its check (P-d20261229-2).
+    /// Starts the process that checks the cards in review, when one waits for its check.
     fn start_checks(&self, svc: &Service, key: &str) -> Result<(), Error> {
         if next_check(svc, &self.home, key)?.is_none() || alive(&runs_dir(&self.home), &check_stem(key)) {
             return Ok(());
@@ -162,7 +161,7 @@ impl Dispatcher {
         self.spawn(&args).map_err(|e| Error::Invalid(format!("cannot start the check: {e}")))
     }
 
-    /// Starts the process that looks at the pull requests, when one is due (P-93).
+    /// Starts the process that looks at the pull requests, when one is due.
     fn start_requests(&self, svc: &Service, key: &str) -> Result<(), Error> {
         if svc.due_requests(key)?.is_empty() || alive(&runs_dir(&self.home), &request_stem(key)) {
             return Ok(());
@@ -253,7 +252,7 @@ impl Dispatcher {
                 svc.end_schedule_run(run.id, Some(&e.to_string()))?;
             }
         }
-        // A card of a plan with many agents updates its plan branch from the base first (P-152).
+        // A card of a plan with many agents updates its plan branch from the base first.
         self.update_plan_branches(svc, config, key)?;
         // Each start changes the slots, so the list is read again after it.
         while let Some(candidate) = self.next(svc, key, config)? {
@@ -273,7 +272,7 @@ impl Dispatcher {
     }
 
     /// Sends a card back to `todo` when its branch conflicts with the target before the first review run
-    /// of a round (P-c138). Returns `true` when the card went back.
+    /// of a round. Returns `true` when the card went back.
     fn conflict_before_review(&mut self, svc: &mut Service, key: &str, candidate: &Candidate) -> Result<bool, Error> {
         let Some(card) = svc.review_branches()?.remove(&candidate.task_id) else { return Ok(false) };
         if !svc.first_review_of_round(candidate)? {
@@ -312,7 +311,7 @@ impl Dispatcher {
         svc.return_conflict(&actor, &candidate.reference, &card.branch, &why, &comment)
     }
 
-    /// Updates the plan branches that hold a card for the base branch (P-152, P-149). A conflict
+    /// Updates the plan branches that hold a card for the base branch. A conflict
     /// keeps the card blocked; a busy merge queue makes it wait. A successful update starts the card.
     fn update_plan_branches(&self, svc: &mut Service, config: &Config, key: &str) -> Result<(), Error> {
         for c in checked_candidates(svc, key, config)? {
@@ -353,7 +352,7 @@ impl Dispatcher {
         Ok(next.min(IDLE_PAUSE))
     }
 
-    /// Deletes the old changes of the merge checks from `git stash`, at the start and each hour (P-50).
+    /// Deletes the old changes of the merge checks from `git stash`, at the start and each hour.
     fn drop_stashes(&mut self, svc: &Service, config: &Config) -> Result<(), Error> {
         if config.merge_stash_days == 0 || self.stashes.is_some_and(|at| at.elapsed() < STASH_INTERVAL) {
             return Ok(());
@@ -371,7 +370,7 @@ impl Dispatcher {
     }
 
     fn next(&self, svc: &Service, key: &str, config: &Config) -> Result<Option<Candidate>, Error> {
-        // The check of a merge uses the worktree of the card (P-42).
+        // The check of a merge uses the worktree of the card.
         let ready = |c: &Candidate| {
             c.blocked.is_none() && (self.terminals || config.run_mode(&c.choice, c.mode) != RunMode::Kartaro)
         };
@@ -416,7 +415,7 @@ impl Dispatcher {
         // The answer of the human or "Continue": the agent keeps its conversation when it has one.
         let resume = candidate.resume.is_some() && run.can_continue;
         let prompt = run_prompt(svc, config, run, candidate, resume)?;
-        // The conversation of the author, when it is in the same folder (P-61).
+        // The conversation of the author, when it is in the same folder.
         let kept = candidate.from.as_ref();
         let kept = kept.filter(|s| !s.running && s.folder == folder && s.continues_in(run.mode));
         if run.mode == RunMode::Acp {
@@ -430,7 +429,7 @@ impl Dispatcher {
             Some(s) => session::adopt(svc, s, run.id, &template, run.mode)?,
             None => None,
         };
-        // Only a new conversation gets the context of the member (P-133).
+        // Only a new conversation gets the context of the member.
         let new = kept.is_none() && !resume;
         let template = match kept {
             Some(command) => command,
@@ -469,16 +468,16 @@ impl Dispatcher {
         spawn(&self.exe, &self.home, args)
     }
 
-    /// Writes the script of an agent of a schedule (P-47) and starts its process. The agent works
+    /// Writes the script of an agent of a schedule and starts its process. The agent works
     /// in the folder of the repository, also in a project with worktrees. `{project_instructions}`
-    /// in the prompt gets the instructions of the project now (P-69).
+    /// in the prompt gets the instructions of the project now.
     fn start_schedule(&self, svc: &mut Service, config: &Config, run: &ScheduleRun) -> Result<(), Error> {
         let instructions = svc.project(&run.project)?.instructions;
         let mut prompt = config::fill_project_instructions(&run.prompt, &instructions, str::to_string);
         if prompt.is_empty() {
             return Err(Error::Invalid("the prompt cannot be empty".into()));
         }
-        // Only the reserve agent starts a run again (P-95).
+        // Only the reserve agent starts a run again.
         if run.folder.is_some() {
             prompt += "\n\nAnother agent started this work and stopped at its usage limit. Look at git status and \
                        the last commits to see what is done, and continue from there.";
@@ -567,8 +566,8 @@ fn ensure_worktree(
     let root = home.join("worktrees");
     let task_id = svc.task(reference)?.id;
     let mut base = svc.card_base(task_id)?;
-    // The cards of a plan with one branch start at the branch of the plan (P-152). The first start
-    // of a plan makes its branch. A branch with that name and its own commits is old work (P-100).
+    // The cards of a plan with one branch start at the branch of the plan. The first start
+    // of a plan makes its branch. A branch with that name and its own commits is old work.
     if let Some(plan) = svc.shared_plan(task_id)? {
         let plan_branch = worktree::branch(&plan);
         if let Some(tip) = merge::branch_commit(repo, &plan_branch)
@@ -615,7 +614,7 @@ fn ensure_worktree(
     worktree::ensure(repo, &root, &name, &base)
 }
 
-/// The folder of "Run agent" on a card (P-149): the worktree of the card when the project uses worktrees,
+/// The folder of "Run agent" on a card: the worktree of the card when the project uses worktrees,
 /// else the folder of the repository. With `last`, the folder of this conversation, which continues.
 pub fn card_folder(
     svc: &Service,
@@ -633,7 +632,7 @@ pub fn card_folder(
     if last.is_none() && svc.workflow(&project)?.concurrency != Concurrency::Worktree {
         return Ok(repo);
     }
-    // The check of a merge uses the worktree of the card (P-42).
+    // The check of a merge uses the worktree of the card.
     if merge_check::working(home, &svc.card_worktree(reference)?) {
         return Err(Error::Invalid(format!("a merge uses the worktree of {reference}")));
     }
@@ -644,7 +643,7 @@ pub fn card_folder(
     Ok(folder)
 }
 
-/// The warning of "Run agent" on a card (P-150): the worktree can start without the code of a dependency.
+/// The warning of "Run agent" on a card: the worktree can start without the code of a dependency.
 /// `None` when the project does not use worktrees or no code is missing.
 pub fn missing_code(svc: &Service, reference: &str) -> Result<Option<String>, Error> {
     let task = svc.task(reference)?;
@@ -673,7 +672,7 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
     let mut prompt = config::fill_project_instructions(text, &instructions, |part| {
         part.replace("{ref}", &run.reference).replace("{moves}", &moves)
     });
-    // A custom prompt gets the instruction of Kartaro as a separate part (P-c139).
+    // A custom prompt gets the instruction of Kartaro as a separate part.
     if !resume
         && let Some(instruction) = crate::prompts::custom_instruction(run.rule.prompt_kind())
         && !prompt.contains(instruction)
@@ -681,8 +680,8 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
         prompt += "\n\n";
         prompt += instruction;
     }
-    // The second review of a card by the same reviewer reads only the changes since its last review
-    // (P-c141). A custom prompt also gets the text.
+    // The second review of a card by the same reviewer reads only the changes since its last review.
+    // A custom prompt also gets the text.
     let again = !resume
         && run.rule == crate::RuleKind::Review
         && svc.changes_since(run.task_id, run.reviewer)?.is_some_and(|c| c.text.is_some() || c.too_large);
@@ -697,7 +696,7 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
         prompt += &crate::service::run_number_line(run.id);
     }
     // The agent has work in the folder when the run started before, or when the card is in
-    // `doing`: the human sends the card to the agent again (P-71). A new run of a card in
+    // `doing`: the human sends the card to the agent again. A new run of a card in
     // `todo` or `review` starts clean.
     if candidate.resume.is_some()
         && !resume
@@ -825,7 +824,7 @@ fn delete_old_branch(svc: &mut Service, old: &OldBranch) -> Result<(), Error> {
 }
 
 /// The cards that the workflow can start, with all the reasons why they wait. The open conversation of
-/// the author (P-61) is the last reason, because the GUI then closes its terminal.
+/// the author is the last reason, because the GUI then closes its terminal.
 pub fn queue(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>, Error> {
     let mut list = checked_candidates(svc, key, config)?;
     for c in list.iter_mut().filter(|c| c.blocked.is_none()) {
@@ -837,7 +836,7 @@ pub fn queue(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>
             .is_ok_and(|command| mode == RunMode::Acp || session::can_resume(&s.agent, &command, mode))
             && s.continues_in(mode);
         c.blocked = Some(open_text(&s.agent));
-        // The run makes a new conversation, so the board does not close this terminal (P-104).
+        // The run makes a new conversation, so the board does not close this terminal.
         if !resumes {
             c.from = None;
         }
@@ -845,7 +844,7 @@ pub fn queue(svc: &Service, key: &str, config: &Config) -> Result<Vec<Candidate>
     Ok(list)
 }
 
-/// The card that the workflow of the project starts next (P-70): the first candidate that can start
+/// The card that the workflow of the project starts next: the first candidate that can start
 /// now, else the first candidate with no obstacle of its own. `queue` comes from `queue`. A run
 /// also needs a free slot and an agent under its usage limit, so those limits do not move the card.
 pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option<i64>, Error> {
@@ -867,7 +866,7 @@ pub fn next_card(svc: &Service, key: &str, queue: &[Candidate]) -> Result<Option
                     && (plan_branch_error(svc, repo, &base, c.task_id)?.is_some()
                         || unmerged_dependency(svc, repo, &base, c.task_id, &mut found)?.is_some())
             }
-            // A card of a plan with one branch cannot start in a project with no worktrees now (P-152).
+            // A card of a plan with one branch cannot start in a project with no worktrees now.
             (Some(repo), _) => left_worktrees(svc, repo, c.task_id)?.is_some(),
             _ => false,
         };
@@ -887,7 +886,7 @@ fn base_error(errors: &mut BaseErrors, repo: &Path, base: &str) -> Option<String
 }
 
 /// Why a card of a plan with one branch cannot start: the branch of the plan has commits after the
-/// last merge of the plan (P-152). `None`: the card can start.
+/// last merge of the plan. `None`: the card can start.
 fn plan_branch_error(svc: &Service, repo: &Path, base: &str, task_id: i64) -> Result<Option<String>, Error> {
     let Some(plan) = svc.shared_plan(task_id)? else { return Ok(None) };
     let branch = worktree::branch(&plan);
@@ -907,7 +906,7 @@ fn plan_branch_error(svc: &Service, repo: &Path, base: &str, task_id: i64) -> Re
 }
 
 /// Why a card of a plan with one branch cannot start in a project with no worktrees now: the branch
-/// of the plan exists (P-152). `None`: the card can start.
+/// of the plan exists. `None`: the card can start.
 fn left_worktrees(svc: &Service, repo: &Path, task_id: i64) -> Result<Option<String>, Error> {
     let Some(plan) = svc.shared_plan(task_id)? else { return Ok(None) };
     let branch = worktree::branch(&plan);
@@ -928,7 +927,7 @@ fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<C
     let mut found = Unmerged::default();
     for c in list.iter_mut().filter(|c| free(c)) {
         if !worktree(c) {
-            // A card of a plan with one branch starts in a worktree. In a project with no worktrees now, it waits (P-152).
+            // A card of a plan with one branch starts in a worktree. In a project with no worktrees now, it waits.
             c.blocked = left_worktrees(svc, &repo, c.task_id)?;
             continue;
         }
@@ -949,10 +948,10 @@ fn checked_candidates(svc: &Service, key: &str, config: &Config) -> Result<Vec<C
 }
 
 /// The results of `worktree::unmerged` in one pass, by worktree name, merge commit and target. All the
-/// cards of a plan can wait for all the cards of another plan (P-85), and each check runs git.
+/// cards of a plan can wait for all the cards of another plan, and each check runs git.
 type Unmerged = HashMap<(String, Option<String>, String), Option<String>>;
 
-/// The first dependency of the card whose code is not in the base branch, for worktrees (P-67).
+/// The first dependency of the card whose code is not in the base branch, for worktrees.
 /// The caller checks the folder and the base branch first.
 fn unmerged_dependency(
     svc: &Service,
@@ -965,7 +964,7 @@ fn unmerged_dependency(
     if dependencies.is_empty() {
         return Ok(None);
     }
-    // The branch of a plan can be older than the merge of the dependency (P-73, P-152).
+    // The branch of a plan can be older than the merge of the dependency.
     let plan = svc.plan_branch(task_id)?;
     let plan = plan.as_deref().filter(|branch| merge::branch_commit(repo, branch).is_some());
     for d in dependencies {
@@ -974,7 +973,7 @@ fn unmerged_dependency(
             let key = (d.name.clone(), merge.as_ref().map(|m| m.commit.clone()), target.to_string());
             found.entry(key).or_insert_with(|| worktree::unmerged(repo, &d.name, merge.as_ref(), target)).clone()
         };
-        // The code of a dependency in the same plan goes into the branch of the plan, not into the base (P-152).
+        // The code of a dependency in the same plan goes into the branch of the plan, not into the base.
         if d.same_plan {
             if let Some(branch) = plan.and_then(&mut unmerged) {
                 return Ok(Some(format!("merge {branch} first")));

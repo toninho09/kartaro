@@ -1,4 +1,4 @@
-//! The form of Telegram in the page "Integrations" (G-181): the connection to a chat, the test and the
+//! The form of Telegram in the page "Integrations": the connection to a chat, the test and the
 //! events.
 //! Doc: docs/gui/settings/general.md
 

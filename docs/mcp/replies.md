@@ -5,7 +5,7 @@ Index: [mcp.md](../mcp.md).
 ## Structured output
 
 Each tool declares an `outputSchema`.
-Each reply has two forms of the same data (M-29):
+Each reply has two forms of the same data:
 
 - `content`: the compact text.
   The table of the tools and the section [Reply format](#reply-format) describe it.
@@ -33,7 +33,7 @@ A task line has `id`, `status`, `title`, `priority?`, `tags?`, `owner?`, `human_
 A full task adds the parts of the full text: `created_by`, `created_at`, `status_at`, `no_signal_since?`, `workflow?`, `plan?`, `blocks?`, `subtasks?`, `changes?`, `description?`, `files?`, `code?`, `steps?`, `comments?` and `log?`.
 
 `plan` has `id`, `position`, `total`, `goal`, `goal_cut?`, `decisions?`, `branch?`, `shared_branch?`, `plan_review?` and `message`.
-`message` is the text of the plan context. When `goal_cut` is `true`, it also says to read the full goal with `get_plan` and the number of the plan (P-c155).
+`message` is the text of the plan context. When `goal_cut` is `true`, it also says to read the full goal with `get_plan` and the number of the plan.
 
 Each result in `dependency_results` has `id`, `title`, `work_summary?`, `work_summary_cut?`, `last_comment?`, `last_comment_cut?`, `commits?` and `commits_more?`.
 `work_summary` is the last comment of the author before the first code round of the card.
@@ -69,7 +69,7 @@ Full task (`get_task`, `next_task`), in this order:
 - the task line.
 - the creator and age.
 - a line `in <status> for <age>` for the time in the current column.
-- a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](../business-rules/tasks/details.md#12-lease-signal-of-the-agent)).
+- a line `No signal from <owner> for <age>` when the task is in `doing` and the lease is expired (2 h without a signal from the owner agent, [business-rules.md](../business-rules.md#tasks)).
 - a line `blocks: api#5 (todo), api#7 (doing)` when tasks wait on it.
 - a `changes:` block with the 5 most recent changes (one line each, newest first: `- status todo→doing by pi · 2h ago`).
 - the description.

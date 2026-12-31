@@ -1,4 +1,4 @@
-//! The pages General, Appearance, Notifications and Terminals of Settings (G-94).
+//! The pages General, Appearance, Notifications and Terminals of Settings.
 //! Doc: docs/gui/settings/general.md
 
 use gpui::prelude::*;
@@ -18,7 +18,7 @@ use crate::app::KartaroApp;
 use crate::theme::px;
 use crate::{notify, theme};
 
-/// The keys of a shortcut for the display, for example `["⌘", "⇧", "K"]` (G-57).
+/// The keys of a shortcut for the display, for example `["⌘", "⇧", "K"]`.
 fn shortcut_caps(text: &str) -> Vec<String> {
     text.split('-')
         .filter(|part| !part.is_empty())
@@ -37,7 +37,7 @@ fn shortcut_caps(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// One key of the shortcut display (G-57).
+/// One key of the shortcut display.
 fn key_cap(text: String, cx: &gpui::App) -> impl IntoElement + use<> {
     div()
         .px_1p5()
@@ -59,7 +59,7 @@ pub(super) fn field_with_save(
     h_flex().gap_2().child(div().flex_1().min_w_0().child(Input::new(input))).child(save)
 }
 
-/// A numeric input with a unit and a Save button. `save` runs on the button and on Enter (G-137).
+/// A numeric input with a unit and a Save button. `save` runs on the button and on Enter.
 pub(super) fn number_field(
     input: &gpui::Entity<gpui_component::input::InputState>,
     unit: &'static str,
@@ -210,7 +210,7 @@ impl KartaroApp {
             cx,
         );
 
-        // The global shortcut is only on macOS (G-95).
+        // The global shortcut is only on macOS.
         let quick_add = crate::platform::HAS_QUICK_ADD_SHORTCUT
             .then(|| settings_group(Icon::new(gpui_kit_assets::IconName::Keyboard), "Quick add", quick_add, cx));
         page(
@@ -315,7 +315,7 @@ impl KartaroApp {
         }
         let waiting =
             rows([setting_block("Statuses that wait for you", Some(crate::platform::WAITING_HELP), waiting, cx)], cx);
-        // The Dock badge and the menu bar item are only on macOS (G-95).
+        // The Dock badge and the menu bar item are only on macOS.
         let dock_badge = crate::platform::HAS_DOCK_BADGE.then(|| {
             self.switch_row(
                 "dock-badge",
@@ -467,7 +467,7 @@ impl KartaroApp {
         setting_row(label, Some(hint), switch, cx)
     }
 
-    /// The switch of one kind of notification (G-154).
+    /// The switch of one kind of notification.
     fn notification_row(&self, kind: NotificationKind, cx: &mut Context<Self>) -> AnyElement {
         let (label, hint) = kind.text();
         let gui = &self.config.gui;
@@ -478,7 +478,7 @@ impl KartaroApp {
         setting_row(label, Some(hint), switch, cx)
     }
 
-    /// Posts a test notification and shows the result in a toast (G-100).
+    /// Posts a test notification and shows the result in a toast.
     fn test_notification(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async { notify::post("Kartaro", "This is a test notification.") }).await;
@@ -518,7 +518,7 @@ impl KartaroApp {
         self.notice("Saved the terminal settings", cx);
     }
 
-    /// Saves the code font size and applies it to the mono font of the theme (G-137).
+    /// Saves the code font size and applies it to the mono font of the theme.
     pub(in crate::app) fn save_code_font_size(&mut self, cx: &mut Context<Self>) {
         let size = self.code_font_input.read(cx).value().trim().parse::<f32>().ok();
         let Some(size) = size.filter(|s| CODE_FONT_SIZES.contains(s)) else {

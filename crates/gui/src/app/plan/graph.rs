@@ -1,4 +1,4 @@
-//! The graph of the cards of a plan: fixed nodes in columns and curved lines behind them (G-198).
+//! The graph of the cards of a plan: fixed nodes in columns and curved lines behind them.
 //! Doc: docs/gui/agents/plan-progress.md
 
 use std::collections::HashSet;

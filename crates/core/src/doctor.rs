@@ -185,7 +185,7 @@ fn agents(path: &str, list: &mut Vec<Finding>) {
     }
 }
 
-/// The CLI and the login for each git server that a project uses (P-90).
+/// The CLI and the login for each git server that a project uses.
 fn git_servers(conn: &Connection, path: &str, list: &mut Vec<Finding>) -> rusqlite::Result<()> {
     let mut stmt = conn.prepare("SELECT DISTINCT forge FROM projects WHERE archived = 0 AND forge <> '{}'")?;
     let rows: Vec<String> = stmt.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
@@ -408,7 +408,7 @@ mod tests {
         let work = Rule { enabled: true, mode: Some(RunMode::Headless), choice, ..Default::default() };
         for (key, base) in [("good", ""), ("base", "gone"), ("empty", "")] {
             s.create_project(key, key).unwrap();
-            // The agent of `work` does the changes, so the agent that is not installed does not matter (P-63).
+            // The agent of `work` does the changes, so the agent that is not installed does not matter.
             let changes = Rule { choice: AgentChoice::of("pi"), ..work.clone() };
             let wf = Workflow { work: work.clone(), changes, base_branch: base.into(), ..Default::default() };
             s.set_workflow(&Actor::Human, key, wf).unwrap();

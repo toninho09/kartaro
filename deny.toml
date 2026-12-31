@@ -1,4 +1,4 @@
-# The rules of `make deny` (T-17): security, licenses and sources of the dependencies.
+# The rules of `make deny`: security, licenses and sources of the dependencies.
 
 [graph]
 # The systems of the releases, and Windows (experimental).
@@ -7,7 +7,7 @@ targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-window
 [advisories]
 ignore = [
     # GPUI 0.3.0 and `ksni` need `zbus` 5, and only `zbus` 6.9.0 has the fix. Remove this line when
-    # no crate uses `zbus` 5 (T-27, `docs/pending.md`).
+    # no crate uses `zbus` 5 (`docs/pending.md`).
     { id = "RUSTSEC-2026-0724", reason = "zbus 5 has no fix; a local program can only cut the app off from D-Bus" },
 ]
 

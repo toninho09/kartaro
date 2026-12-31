@@ -1,4 +1,4 @@
-# decisions (G-01)
+# The GUI deps come from crates.io, pinned with `=`: `gpui` and `gpui_platform` 0.3.0, `gpui-component` 1.0.0.
 [workspace]
 resolver = "3"
 members = ["crates/core", "crates/mcp", "crates/gui", "crates/cli"]
@@ -6,7 +6,7 @@ members = ["crates/core", "crates/mcp", "crates/gui", "crates/cli"]
 [workspace.package]
 version = "0.7.2"
 edition = "2024"
-# decisions (P-09)
+# The project uses the MIT OR Apache-2.0 license.
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
@@ -23,7 +23,7 @@ jiff = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls-no-provider", "socks-proxy"] }
 
-# decisions (T-17)
+# The clippy lints that the project turns on for all the crates.
 [workspace.lints.clippy]
 dbg_macro = "warn"
 redundant_clone = "warn"
@@ -36,7 +36,7 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# decisions (T-04)
+# Fast dev build: line tables only, dependencies without debug info and with opt-level 2.
 [profile.dev]
 debug = "line-tables-only"
 

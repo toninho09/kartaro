@@ -48,7 +48,7 @@ impl KartaroApp {
                         self.notify_if(NotificationKind::MergeFailed, title.into(), body.into());
                         continue;
                     }
-                    // The end of the check makes the card ready for the review (P-d20261229-2).
+                    // The end of the check makes the card ready for the review.
                     let checked = ev.kind == "check.passed";
                     if ev.kind != "task.moved" && !checked {
                         continue;
@@ -58,7 +58,7 @@ impl KartaroApp {
                         human_moved.push(t.reference);
                         continue;
                     }
-                    // The reviewer approves this card. `notify_stalled` tells when it needs the human (P-84).
+                    // The reviewer approves this card. `notify_stalled` tells when it needs the human.
                     let automatic = self.svc.reviews_itself(&t).or_log("read.workflow").unwrap_or_default();
                     if automatic {
                         human_moved.push(t.reference);
@@ -95,7 +95,7 @@ impl KartaroApp {
         }
     }
 
-    /// Tells the human about the cards of the automatic projects that stopped (P-84).
+    /// Tells the human about the cards of the automatic projects that stopped.
     fn notify_stalled(&mut self) {
         if self.is_extra() {
             return;
@@ -112,7 +112,7 @@ impl KartaroApp {
         self.stalled = Some(cards.into_keys().collect());
     }
 
-    /// The open tasks as the sound comparison sees them (G-42).
+    /// The open tasks as the sound comparison sees them.
     /// `None` on a read error: the callers then keep the old snapshot. An empty snapshot
     /// makes every expired lease sound again.
     pub(super) fn sound_snapshot(&self) -> Option<Vec<TaskState>> {
@@ -126,7 +126,7 @@ impl KartaroApp {
         }
     }
 
-    /// Plays the system sounds of the events of the last sound check (G-42).
+    /// Plays the system sounds of the events of the last sound check.
     pub(super) fn play_sounds(&self, events: Vec<sound::SoundEvent>) {
         if self.is_extra() || !self.config.gui.sounds {
             return;
@@ -149,7 +149,7 @@ impl KartaroApp {
         self.play_sounds(events);
     }
 
-    /// Checks lease expiry between changes of the database (G-42).
+    /// Checks lease expiry between changes of the database.
     pub(super) fn poll_lease_sound(&mut self) {
         let at = now();
         let Some((snapshot, old_at)) = &self.sound_state else { return };
@@ -162,7 +162,7 @@ impl KartaroApp {
         self.play_sounds(events);
     }
 
-    /// The number of cards in Review in the view. The search box does not filter the count (G-69):
+    /// The number of cards in Review in the view. The search box does not filter the count:
     /// a card that the search box hides is still in Review.
     pub(super) fn review_count(&self) -> Option<usize> {
         match self.scope {
@@ -190,7 +190,7 @@ impl KartaroApp {
     }
 
     /// Puts the database in the GUI after a write. Only the cards of the new events change
-    /// when the events permit it (G-66). The other reloads read the full board.
+    /// when the events permit it. The other reloads read the full board.
     pub(super) fn reload_changed(&mut self, cx: &mut Context<Self>) {
         let changed = self.changed_cards(cx);
         self.reload_counts(cx);
@@ -378,7 +378,7 @@ impl KartaroApp {
             }
             Err(e) => self.error(e.to_string(), cx),
         }
-        // "To review" has one list: the card that waits for the longest time is the first (G-135).
+        // "To review" has one list: the card that waits for the longest time is the first.
         if self.scope == Some(Scope::Review) {
             let review = Status::Review.index();
             self.columns[review].sort_by_key(|t| (t.status_at, t.id));
@@ -391,7 +391,7 @@ impl KartaroApp {
         lap("rest", &mut t, on);
     }
 
-    /// Keeps the last 10 archived cards, or all the cards that match the column search (G-92).
+    /// Keeps the last 10 archived cards, or all the cards that match the column search.
     pub(super) fn trim_archived(&mut self, cx: &mut Context<Self>) {
         let text = self.archive_search.read(cx).value().trim().to_lowercase();
         let col = &mut self.columns[Status::Archived.index()];
@@ -414,14 +414,14 @@ impl KartaroApp {
         let on = self.bench_poll;
         let mut t = Instant::now();
         let Some(Scope::Project(project_id)) = self.scope else { return };
-        // A linked card has no event, but its `waiting` and its count of subtasks can change (G-142).
+        // A linked card has no event, but its `waiting` and its count of subtasks can change.
         let mut ids = ids.to_vec();
         for i in 0..ids.len() {
             ids.extend(self.svc.linked_tasks(ids[i]).or_log("read.linked_tasks").unwrap_or_default());
         }
         ids.sort_unstable();
         ids.dedup();
-        // A change in Archived can change the last 10. Read the full board then (G-92).
+        // A change in Archived can change the last 10. Read the full board then.
         let archived = Status::Archived.index();
         let tasks: Vec<Option<Task>> =
             ids.iter().map(|id| self.svc.task_by_id(*id).or_log("read.task_by_id").flatten()).collect();
@@ -524,7 +524,7 @@ impl KartaroApp {
         ok
     }
 
-    /// The project of the card of the "New card" dialog. A subtask goes in the project of its parent (P-30).
+    /// The project of the card of the "New card" dialog. A subtask goes in the project of its parent.
     pub(super) fn new_card_project(&self) -> Option<String> {
         let parent = self.new_card.as_ref()?.parent.as_deref();
         let key = parent.and_then(|p| p.split_once('#')).map(|(key, _)| key.to_string());
@@ -541,7 +541,7 @@ impl KartaroApp {
         }
     }
 
-    /// Reads the reviewers of the open card. The renders run no SQL (G-67).
+    /// Reads the reviewers of the open card. The renders run no SQL.
     fn read_card_reviewers(&mut self) {
         let read = self.detail.as_ref().and_then(|d| {
             let wf = self.svc.workflow(&d.task.project).or_log("read.workflow")?;

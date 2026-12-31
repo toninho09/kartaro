@@ -1,4 +1,4 @@
-//! The menu "Target": the branch where a plan starts and merges (P-d20261230).
+//! The menu "Target": the branch where a plan starts and merges.
 //! Doc: docs/gui/agents/plan-draft.md
 
 use gpui::prelude::*;

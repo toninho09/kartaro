@@ -1,4 +1,4 @@
-//! The organization of many projects (G-93): pins, groups, the project search and the full delete
+//! The organization of many projects: pins, groups, the project search and the full delete
 //! of a project. The pins and the groups are in `config.toml` (`gui.pinned`, `[[gui.groups]]`).
 //! Doc: docs/gui/layout/views.md
 
@@ -76,7 +76,7 @@ impl KartaroApp {
         sections(&self.projects, &self.config.gui, &self.project_query(cx))
     }
 
-    /// The projects in the order of the switcher with no search. The number keys use it (G-159).
+    /// The projects in the order of the switcher with no search. The number keys use it.
     pub(super) fn numbered_projects(&self) -> Vec<i64> {
         sections(&self.projects, &self.config.gui, "").into_iter().flat_map(|(_, list)| list).map(|p| p.id).collect()
     }
@@ -90,7 +90,6 @@ impl KartaroApp {
     }
 
     /// Puts the project `key` in `section`. A move to a group or to PROJECTS also unpins it.
-    // decisions (G-21)
     pub(super) fn place_project(&mut self, key: &str, section: &Section, cx: &mut Context<Self>) {
         let gui = &mut self.config.gui;
         match section {
@@ -213,7 +212,7 @@ impl KartaroApp {
         self.config_changed(cx);
     }
 
-    /// Archives the project `key`. With open work, a dialog shows the list first (P-d20261230-8).
+    /// Archives the project `key`. With open work, a dialog shows the list first.
     pub(super) fn confirm_archive(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pending) = self.svc.archive_pending(key).or_log("read.archive_pending") else { return };
         let change = ProjectChange::Archive(key.to_string());
@@ -224,7 +223,7 @@ impl KartaroApp {
         self.open_project_confirm(change, "Archive the project with open work?".into(), note, window, cx);
     }
 
-    /// Asks before the project `key` loses the repository `remote` (P-d20261230-9).
+    /// Asks before the project `key` loses the repository `remote`.
     pub(super) fn confirm_unlink(&mut self, key: &str, remote: &str, window: &mut Window, cx: &mut Context<Self>) {
         let change = ProjectChange::Unlink(key.to_string(), remote.to_string());
         let note = "Agents in its folder do not use this project any more.".to_string();
@@ -296,7 +295,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Opens the dialog that deletes the project `key` with its tasks (G-93).
+    /// Opens the dialog that deletes the project `key` with its tasks.
     pub(super) fn open_delete_project(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(p) = self.projects.iter().chain(&self.archived_projects).find(|p| p.key == key) else { return };
         let tasks = self.svc.count_tasks(Some(p.id), "").or_log("read.count_tasks").unwrap_or_default();

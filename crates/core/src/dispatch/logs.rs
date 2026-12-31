@@ -1,5 +1,5 @@
 //! The output files of the runs.
-//! Doc: docs/business-rules/workflow/runs.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 

@@ -1,5 +1,5 @@
-//! The ACP conversations (P-80): what the human sends to the agent, and what the agent asks.
-//! Doc: docs/business-rules/workflow/acp.md
+//! The ACP conversations: what the human sends to the agent, and what the agent asks.
+//! Doc: docs/business-rules.md
 
 use super::service_session::record_session;
 use super::*;
@@ -62,7 +62,7 @@ impl AcpRequest {
     }
 }
 
-/// The questions of an agent in a conversation (P-83).
+/// The questions of an agent in a conversation.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TalkQuestion {
     /// A text above the questions. Can be empty.

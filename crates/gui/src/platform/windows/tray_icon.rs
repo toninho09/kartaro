@@ -1,4 +1,4 @@
-//! The tray icon with `Shell_NotifyIconW` (G-127). A hidden window on its own thread gets the clicks, so an
+//! The tray icon with `Shell_NotifyIconW`. A hidden window on its own thread gets the clicks, so an
 //! open menu does not stop the board.
 //! Doc: docs/gui/system/platforms.md
 

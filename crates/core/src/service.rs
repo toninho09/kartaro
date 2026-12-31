@@ -5,8 +5,7 @@
 //! - Each write records an event in the same transaction.
 //! - The business rules live here, not in the GUI, MCP or CLI.
 //!
-//! Doc: docs/business-rules/tasks/lifecycle.md
-//! Doc: docs/business-rules/tasks/details.md
+//! Doc: docs/business-rules.md
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params, params_from_iter};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -144,7 +143,7 @@ pub use service_team_work::{MemberWork, MemberWorks, WorkOwner};
 pub(crate) use service_workflow::limit_text;
 pub(crate) use service_workflow::{SHOWN_RUN_SQL, run_number_line};
 
-// decisions (A-03)
+// All business rules live in `Service`. Each write is one `IMMEDIATE` transaction and records an event (A-03).
 pub struct Service {
     conn: Connection,
     /// The `files/` directory of the attachments.
@@ -161,10 +160,10 @@ impl Drop for Service {
     }
 }
 
-/// The states of a run that still has work (P-32).
+/// The states of a run that still has work.
 const ACTIVE_RUNS: &str = "('queued', 'starting', 'running', 'waiting')";
 
-// decisions (A-18)
+// Tag text is normalized here: no `#` and no case (A-18).
 fn clean_tags(tags: &[String]) -> Vec<String> {
     let mut out: Vec<String> = tags
         .iter()
@@ -319,7 +318,7 @@ fn find_task_id(conn: &Connection, reference: &str) -> Result<i64, Error> {
     .ok_or_else(|| Error::NotFound(format!("no task {reference}")))
 }
 
-/// One edge of the graph of dependencies. `shared` is the shared-branch plan (P-152) that expanded a
+/// One edge of the graph of dependencies. `shared` is the shared-branch plan that expanded a
 /// dependency on one of its cards into the dependency on all its non-archived cards.
 #[derive(Clone, Copy)]
 struct WaitEdge {
@@ -337,7 +336,7 @@ struct Route {
 }
 
 /// The graph of dependencies. It also finds the shared-branch plans that are already in the base branch
-/// with no new work (P-152).
+/// with no new work.
 struct Waits<'a> {
     conn: &'a Connection,
     in_base: HashMap<i64, bool>,
@@ -415,7 +414,7 @@ impl<'a> Waits<'a> {
     }
 
     /// The edges of a dependency on one task. A dependency from outside a shared-branch plan on a card
-    /// of the plan is a dependency on all non-archived cards of the plan (P-152).
+    /// of the plan is a dependency on all non-archived cards of the plan.
     fn expand_dep(&mut self, task_id: i64, dep_id: i64) -> Result<Vec<WaitEdge>, Error> {
         if let Some(plan) = self.task_plan(dep_id)?
             && self.task_plan(task_id)? != Some(plan)
@@ -445,7 +444,7 @@ impl<'a> Waits<'a> {
         Ok(out)
     }
 
-    /// What the node `node` waits on. A node is the ID of a task, or the negative ID of a plan (P-85): a
+    /// What the node `node` waits on. A node is the ID of a task, or the negative ID of a plan: a
     /// task waits on its dependencies, its subtasks and the plans that its plan waits for. A plan waits on
     /// its cards and on those plans. `skip` is a subtask that does not count.
     fn waits_of(&mut self, node: i64, skip: i64) -> Result<Vec<WaitEdge>, Error> {
@@ -486,7 +485,7 @@ pub(super) fn node_name(conn: &Connection, node: i64) -> Result<String, Error> {
     if node < 0 { Ok(format!("plan {}", -node)) } else { Ok(load_task(conn, node)?.reference) }
 }
 
-/// The error of a cycle that uses a shared-branch plan (P-152). It names the cards and the plans.
+/// The error of a cycle that uses a shared-branch plan. It names the cards and the plans.
 pub(super) fn shared_cycle_text(
     conn: &Connection,
     node: &str,
@@ -515,7 +514,7 @@ pub(super) fn shared_cycle_text(
 }
 
 /// The error of a dependency cycle: a task that the task `reference` waits on (`waits_on`) reaches a
-/// task that waits on the task again. A parent waits on its subtasks (P-30), so `parent` waits on
+/// task that waits on the task again. A parent waits on its subtasks, so `parent` waits on
 /// the task. `None` when there is no cycle. `open_plan` is `true` when a write keeps the task open:
 /// then its shared-branch plan is not in the base branch after the write. `closed_card` is the task
 /// when the write archives it.
@@ -699,7 +698,7 @@ fn next_position(conn: &Connection, project_id: i64, status: Status) -> Result<f
     )?)
 }
 
-// decisions (P-05)
+// With `agents_can_finish = false`, only a human moves a task to `done` or `closed`.
 fn check_agent_move(conn: &Connection, task: &Task, me: &str, to: Status) -> Result<(), Error> {
     if let Some(owner) = &task.owner
         && owner != me
@@ -722,8 +721,8 @@ fn check_agent_move(conn: &Connection, task: &Task, me: &str, to: Status) -> Res
     }
 }
 
-/// The error text of a waiting task: the open `waits_on` tasks, the open plans (P-85) and the open
-/// subtasks (rule 6, P-30).
+/// The error text of a waiting task: the open `waits_on` tasks, the open plans and the open
+/// subtasks (rule 6).
 fn waiting_text(conn: &Connection, task: &Task) -> String {
     let mut reasons = Vec::new();
     if let Some(reason) = &task.plan_change_hold {
@@ -744,7 +743,7 @@ fn waiting_text(conn: &Connection, task: &Task) -> String {
     format!("{} {}", task.reference, reasons.join(" and "))
 }
 
-/// Checks the new parent `parent_ref` of the task `task_id` in project `project_id` (P-30) and
+/// Checks the new parent `parent_ref` of the task `task_id` in project `project_id` and
 /// returns the ID of the parent. `task_id` is `None` for a new task.
 fn check_parent(conn: &Connection, task_id: Option<i64>, project_id: i64, parent_ref: &str) -> Result<i64, Error> {
     let parent = find_task(conn, parent_ref)?;
@@ -771,7 +770,7 @@ fn check_parent(conn: &Connection, task_id: Option<i64>, project_id: i64, parent
     Ok(parent.id)
 }
 
-/// An agent adds a subtask to a card of another owner only while a review run works on the card (P-98). The
+/// An agent adds a subtask to a card of another owner only while a review run works on the card. The
 /// parent then waits for the subtask. As for the verdict, the review run is the permission: the name of an MCP
 /// client is not the name of the agent of the run.
 fn check_subtask_actor(conn: &Connection, actor: &Actor, parent: i64) -> Result<(), Error> {
@@ -831,7 +830,7 @@ impl Service {
         Ok(Service { conn, files, own_files: true })
     }
 
-    // decisions (P-06)
+    // Agents create tasks only in `backlog` or `todo`.
     pub fn create_task(&mut self, actor: &Actor, project_key: &str, new: NewTask) -> Result<Task, Error> {
         actor.check()?;
         check_new_task(&new)?;
@@ -848,7 +847,8 @@ impl Service {
     /// Order: priority (none = P2), then board position. Human-only and waiting
     /// tasks are skipped. A `query` limits the selection with the search syntax.
     /// The claim is atomic: two agents never get the same task.
-    // decisions (M-02, M-09)
+    // The claim is atomic in one transaction and does not expire.
+    // The query filter runs before the claim rules.
     pub fn next_task(&mut self, agent: &str, project_id: i64, query: &str) -> Result<Option<Task>, Error> {
         let actor = Actor::agent(agent)?;
         let agent = actor.name();
@@ -916,7 +916,7 @@ impl Service {
         Ok(Some(task))
     }
 
-    /// Renews the lease of the task. Only the owner agent can send a heartbeat (P-15).
+    /// Renews the lease of the task. Only the owner agent can send a heartbeat.
     pub fn heartbeat(&mut self, actor: &Actor, reference: &str) -> Result<Task, Error> {
         actor.check()?;
         let tx = self.write()?;
@@ -932,7 +932,7 @@ impl Service {
         Ok(task)
     }
 
-    // decisions (P-10, P-96)
+    // Only humans delete a task. The delete also stops the agent of the card.
     pub fn delete_task(&mut self, actor: &Actor, reference: &str) -> Result<(), Error> {
         actor.check()?;
         if matches!(actor, Actor::Agent(_)) {
@@ -940,7 +940,7 @@ impl Service {
         }
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
-        // The cascade removes the rows and the subtasks (P-30). The files go after the commit.
+        // The cascade removes the rows and the subtasks. The files go after the commit.
         let files = task_files(&tx, "SELECT id FROM tasks WHERE id = ?1 OR parent_id = ?1", task.id)?;
         let children: Vec<i64> = column(&tx, "SELECT id FROM tasks WHERE parent_id = ?1", task.id)?;
         tx.execute("DELETE FROM tasks WHERE id = ?1", [task.id])?;
@@ -954,7 +954,7 @@ impl Service {
         Ok(())
     }
 
-    /// Deletes all archived tasks of a project and their subtasks (G-92). Returns the count of
+    /// Deletes all archived tasks of a project and their subtasks. Returns the count of
     /// archived tasks. Only the human can delete.
     pub fn delete_archived(&mut self, actor: &Actor, project_id: i64) -> Result<usize, Error> {
         actor.check()?;

@@ -1,4 +1,4 @@
-//! "To review": the cards in Review of all projects, in one list (G-135).
+//! "To review": the cards in Review of all projects, in one list.
 //! A reload puts them in the Review column, so the cursor and the filter are the same as on the board.
 //! Doc: docs/gui/layout/views.md
 
@@ -63,7 +63,7 @@ impl KartaroApp {
                     .when(i == 0, |d| d.rounded_t(radius))
                     .when(i == last, |d| d.rounded_b(radius))
                     .child(agent_row(self.review_row(t, cx), i < last, cx))
-                    // The bar of the selected row, as in the palette (G-78).
+                    // The bar of the selected row, as in the palette.
                     .when(selected, |d| {
                         d.child(
                             div().absolute().left_0().top(px(10.)).bottom(px(10.)).w(px(2.)).rounded_full().bg(accent),
@@ -96,7 +96,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// The seal and "Approved by <agent>" of a card that the reviewer agent approved (G-149). With 2 or
+    /// The seal and "Approved by <agent>" of a card that the reviewer agent approved. With 2 or
     /// more reviewers, their names; before all of them approve, the count.
     fn approval_line(&self, task_id: i64, cx: &gpui::App) -> Option<AnyElement> {
         let progress = self.review_progress.get(&task_id);

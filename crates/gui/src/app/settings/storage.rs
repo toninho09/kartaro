@@ -1,4 +1,4 @@
-//! The page Storage of Settings (P-53): the space in use, the limit and the cleanup.
+//! The page Storage of Settings: the space in use, the limit and the cleanup.
 //! Doc: docs/gui/settings/agents.md
 
 use std::time::Duration;

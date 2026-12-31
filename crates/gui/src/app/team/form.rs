@@ -1,4 +1,4 @@
-//! The form of a member (P-136) and its archive.
+//! The form of a member and its archive.
 //! Doc: docs/gui/agents/team.md
 
 use gpui::prelude::*;
@@ -25,7 +25,7 @@ pub(super) struct MemberForm {
     name: Entity<InputState>,
     use_for: Entity<InputState>,
     picker: Entity<AgentPicker>,
-    /// The reserve agent (P-145).
+    /// The reserve agent.
     reserve_picker: Entity<AgentPicker>,
     guideline: Entity<TextareaState>,
     /// The error of the last save.

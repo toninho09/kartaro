@@ -1,6 +1,6 @@
-//! The process of the merge queue of one project: `kartaro merge-exec` (P-67). A check can take an hour,
+//! The process of the merge queue of one project: `kartaro merge-exec`. A check can take an hour,
 //! so the merges do not run in a step of the dispatcher.
-//! Doc: docs/business-rules/code/queue-revert.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::merge::{MergeKind, Preview};
@@ -87,7 +87,7 @@ fn merge_card(svc: &mut Service, home: &Path, q: &QueuedMerge) -> Result<(), Err
     svc.forget_merge(q.id)
 }
 
-/// The next plan that can merge (P-84).
+/// The next plan that can merge.
 pub(super) fn next_plan_merge(svc: &Service, home: &Path, key: &str) -> Result<Option<PlanMerge>, Error> {
     let ready = |q: &PlanMerge| {
         q.project == key
@@ -123,7 +123,7 @@ fn merge_plan(svc: &mut Service, home: &Path, q: &PlanMerge) -> Result<(), Error
     Ok(())
 }
 
-/// Puts the automatic approvals of a project in the merge queue (P-84). A card with no branch of its own
+/// Puts the automatic approvals of a project in the merge queue. A card with no branch of its own
 /// goes to `done` at once.
 pub(super) fn approve_cards(svc: &mut Service, key: &str) -> Result<(), Error> {
     for a in svc.auto_approvals(key)? {

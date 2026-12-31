@@ -1,5 +1,5 @@
-//! Changes to an approved plan (P-c148).
-//! Doc: docs/business-rules/code/plan.md
+//! Changes to an approved plan.
+//! Doc: docs/business-rules.md
 
 use super::service_plan::{add_card_without_change, json, load_plan, need_human, new_tasks};
 use super::*;

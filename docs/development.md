@@ -14,7 +14,7 @@ Other topics:
   If your `stable` is older, run `rustup update stable`.
 - The GUI uses the `runtime_shaders` feature of `gpui_platform`. The Metal shaders compile when the app starts, so the build does not need Xcode.
   With Xcode installed (the `metal` tool), you can remove the feature. Then the start is faster.
-- macOS or Linux (G-95). The CI and the release build run on the two systems (T-14).
+- macOS or Linux. The CI and the release build run on the two systems (T-14).
 
 ## Build profiles (`Cargo.toml`)
 
@@ -38,7 +38,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-Clippy uses its default rules and the rules of `[workspace.lints.clippy]` in `Cargo.toml` (T-17):
+Clippy uses its default rules and the rules of `[workspace.lints.clippy]` in `Cargo.toml`:
 
 | Rule | It finds |
 |---|---|
@@ -105,7 +105,7 @@ Manual runs (`make run`, `make seed`) use `KHOME=/tmp/kartaro-dev-<folder name>`
 | `crates/mcp/tests/mcp.rs` | Full agent loop with a real `rmcp` client. |
 | `crates/cli/tests/cli.rs` | Each CLI command on a temporary data folder: `project add/link/list/rename/archive/delete`, `add`, `list`, `move`, `done`, `comment`, `log`, `export`, the default project of a linked repo, and the errors. |
 
-Do not use a fixed `sleep` to wait for a result: wait for the condition, with a limit. `crates/core/tests/common/mod.rs` has `next_second`, for a rule that compares times in seconds. `crates/cli/tests/common/mod.rs` has the shell functions of a fake agent that talks to `kartaro mcp` (T-29).
+Do not use a fixed `sleep` to wait for a result: wait for the condition, with a limit. `crates/core/tests/common/mod.rs` has `next_second`, for a rule that compares times in seconds. `crates/cli/tests/common/mod.rs` has the shell functions of a fake agent that talks to `kartaro mcp`.
 
 ## Manual runs without touching your data
 

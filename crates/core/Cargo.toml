@@ -10,7 +10,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 toml.workspace = true
-# decisions (A-23)
+# `jiff` gives the local time zone, so a schedule at 09:00 stays at 09:00 when daylight saving time changes (A-23).
 jiff.workspace = true
 rustls.workspace = true
 ureq.workspace = true

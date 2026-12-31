@@ -1,6 +1,6 @@
-//! The git state of a folder, and the first commit of a folder that has none (P-106). The dialog of a new
+//! The git state of a folder, and the first commit of a folder that has none. The dialog of a new
 //! project uses it. Nothing here changes a folder, except [`start`].
-//! Doc: docs/business-rules/projects/services.md
+//! Doc: docs/business-rules.md
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

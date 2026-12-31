@@ -1,4 +1,4 @@
-//! The tray icon of Linux (G-101) and Windows (G-127): the content, the commands and the windows of the app.
+//! The tray icon of Linux and Windows: the content, the commands and the windows of the app.
 //! It is the other side of `macos/menubar.rs` and gives the same functions. These systems have no Dock badge
 //! and no global shortcut in Kartaro. `tray_icon` of each system draws the icon and its menu.
 //! Doc: docs/gui/system/platforms.md
@@ -13,7 +13,6 @@ use crate::platform;
 use crate::platform::tray_icon::TrayIcon;
 
 /// The maximum number of cards in the menu.
-// decisions (G-19)
 pub(crate) const MAX_CARDS: usize = 20;
 /// The color of the dot on the icon when something waits for the user (RGBA).
 const DOT: [u8; 4] = [239, 68, 68, 255];
@@ -41,7 +40,7 @@ pub(super) struct Shown {
     cards: Vec<WaitingCard>,
     /// One counter for each status that waits for the user, in board order.
     counts: Vec<(Status, usize)>,
-    /// The ID and the name of each terminal that rang the bell (G-88).
+    /// The ID and the name of each terminal that rang the bell.
     bells: Vec<(u64, String)>,
 }
 
@@ -145,7 +144,7 @@ pub fn init(app: WeakEntity<KartaroApp>, main: AnyWindowHandle, cx: &mut App) {
 /// Runs a command of the menu.
 fn dispatch(cmd: MenuCmd, cx: &mut App) {
     if cmd == MenuCmd::Quit {
-        // The question about running terminals is in the board window (G-87).
+        // The question about running terminals is in the board window.
         show(cx);
         return windows::quit(cx);
     }
@@ -165,7 +164,7 @@ fn dispatch(cmd: MenuCmd, cx: &mut App) {
 }
 
 /// The close button quits the app, also with the tray icon: many Linux desktops show no tray, and
-/// GPUI cannot hide a window there. With an extra window open, that window becomes the main one (G-158).
+/// GPUI cannot hide a window there. With an extra window open, that window becomes the main one.
 pub fn close_main(cx: &mut App) {
     match windows::hand_over(cx) {
         HandOver::Alone => windows::quit(cx),

@@ -5,7 +5,7 @@ Index: [development.md](../development.md).
 ## CI (GitHub Actions)
 
 `.github/workflows/check.yml` runs `make check` on each push and each pull request (T-09).
-A second job runs `make deny` on Ubuntu (T-17).
+A second job runs `make deny` on Ubuntu.
 The first job runs on `macos-15` and `ubuntu-24.04`, because the GUI has code for each system (T-14).
 On Linux it first installs the libraries of GPUI with `apt-get`; the list is in the workflow.
 It installs `beta` with the `rustfmt` and `clippy` components through the inputs of the action, because the action does not read `rust-toolchain.toml`.

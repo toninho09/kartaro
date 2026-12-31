@@ -27,8 +27,8 @@ impl KartaroApp {
     }
 
     /// A thin strip for Done and Archived: status icon and a count. The tooltip has the name.
-    /// A click opens the column for this session; a drag over the strip widens it for the drop (G-50).
-    // decisions (G-53)
+    /// A click opens the column for this session; a drag over the strip widens it for the drop.
+    // The strip shows the status icon, the name and the count, so it reads as its status.
     fn render_collapsed_column(&self, status: Status, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let count = self.column_count(status);
@@ -71,8 +71,8 @@ impl KartaroApp {
         strip.context_menu(move |menu, _, cx| column_menu(menu, status, weak.clone(), cx)).into_any_element()
     }
 
-    /// `true` when the column shows as a narrow strip: Done and Archived until the user opens them
-    /// (G-50), and Backlog when the user collapsed it (G-134).
+    /// `true` when the column shows as a narrow strip: Done and Archived until the user opens them,
+    /// and Backlog when the user collapsed it.
     pub(in crate::app) fn is_collapsed(&self, status: Status) -> bool {
         let collapsed = match status {
             Status::Backlog => self.config.gui.backlog_collapsed,
@@ -97,7 +97,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// The count of the column header. Archived counts also the cards that it does not show (G-92).
+    /// The count of the column header. Archived counts also the cards that it does not show.
     fn column_count(&self, status: Status) -> usize {
         match status {
             Status::Archived => self.archived_total,
@@ -105,7 +105,7 @@ impl KartaroApp {
         }
     }
 
-    /// The search field and the hint of the Archived column (G-92).
+    /// The search field and the hint of the Archived column.
     fn render_archive_search(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let shown = self.columns[Status::Archived.index()].len();
         let total = self.archived_total;
@@ -192,7 +192,7 @@ impl KartaroApp {
                         ),
                     )
                 });
-        // The WIP bar of Doing: the share of the limit that the cards in doing use (G-78).
+        // The WIP bar of Doing: the share of the limit that the cards in doing use.
         let wip_bar = has_wip.then(|| {
             let share = (self.doing_count as f32 / wip_limit as f32).min(1.);
             let fill = if wip_full { warning } else { status_color };
@@ -204,7 +204,7 @@ impl KartaroApp {
                 .bg(theme.muted_foreground.opacity(0.15))
                 .child(div().h_full().w(relative(share)).rounded_full().bg(fill))
         });
-        // The column has a light of its status color at the top (G-78).
+        // The column has a light of its status color at the top.
         let base = theme.muted;
         let background = linear_gradient(
             180.,
@@ -240,7 +240,7 @@ impl KartaroApp {
             .child(header)
             .children(wip_bar)
             .children(archive_search)
-            // A project with no card: an agent can make the first cards (G-111).
+            // A project with no card: an agent can make the first cards.
             .when(status == Status::Todo && can_add && self.filter_total == 0, |d| {
                 d.child(
                     Button::new("plan-first")
@@ -277,14 +277,14 @@ impl KartaroApp {
     }
 }
 
-/// A column with no cards shows only its header, at least this wide (G-34). The header sets the
-/// width, so the name shows in full (G-79).
+/// A column with no cards shows only its header, at least this wide. The header sets the
+/// width, so the name shows in full.
 const EMPTY_COLUMN_W: f32 = 96.;
 
-/// The width of the collapsed Done and Archived columns (G-50).
+/// The width of the collapsed Done and Archived columns.
 const COLLAPSED_COLUMN_W: f32 = 48.;
 
-/// The context menu of the Done and Archived columns (G-58, G-92). It reads the counts when it opens.
+/// The context menu of the Done and Archived columns. It reads the counts when it opens.
 fn column_menu(menu: PopupMenu, status: Status, weak: gpui::WeakEntity<KartaroApp>, cx: &gpui::App) -> PopupMenu {
     let Some(app) = weak.upgrade() else { return menu };
     let app = app.read(cx);

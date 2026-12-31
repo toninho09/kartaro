@@ -1,4 +1,4 @@
-//! Small tool schemas (M-30). A client sends them to the model in each session.
+//! Small tool schemas. A client sends them to the model in each session.
 //! Doc: docs/mcp/tools.md
 
 use std::sync::{Arc, LazyLock};
@@ -24,7 +24,7 @@ pub fn router(profile: ToolProfile) -> &'static ToolRouter<KartaroMcp> {
 }
 
 /// The names of the tools of the board of `profile`; `None`: all of them.
-// decisions (M-d20261230-2)
+// The profiles select the tools and the instructions of the server.
 fn names(profile: ToolProfile) -> Option<&'static [&'static str]> {
     Some(match profile {
         ToolProfile::All => return None,
@@ -65,8 +65,8 @@ fn board_router(profile: ToolProfile) -> ToolRouter<KartaroMcp> {
     router
 }
 
-/// The tools of a conversation, with the tools of the board when `board` has a profile (M-40).
-// decisions (M-39)
+/// The tools of a conversation, with the tools of the board when `board` has a profile.
+// Without `question`, the wait uses the last question of the conversation.
 pub fn talk_router(board: Option<ToolProfile>, tools: TalkTools) -> ToolRouter<KartaroMcp> {
     let mut router = board.map_or_else(ToolRouter::new, board_router);
     if tools.questions {
@@ -78,7 +78,7 @@ pub fn talk_router(board: Option<ToolProfile>, tools: TalkTools) -> ToolRouter<K
     small_tools(router)
 }
 
-/// `tools` with `my_memory`, for a member of a team (M-44).
+/// `tools` with `my_memory`, for a member of a team.
 pub fn with_member_tools(mut tools: ToolRouter<KartaroMcp>) -> ToolRouter<KartaroMcp> {
     tools += small_tools(KartaroMcp::member_router());
     tools

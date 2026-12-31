@@ -1,4 +1,4 @@
-//! The tray icon with StatusNotifierItem over D-Bus (G-101).
+//! The tray icon with StatusNotifierItem over D-Bus.
 //! Doc: docs/gui/system/platforms.md
 
 use std::sync::mpsc;

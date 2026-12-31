@@ -533,7 +533,7 @@ fn the_errors_of_the_revert_of_a_plan() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An approved plan with many agents and cards that share the branch of the plan (P-152).
+/// An approved plan with many agents and cards that share the branch of the plan.
 fn shared_plan(s: &mut Service, titles: &[&str]) -> i64 {
     let id = s.start_plan(&Actor::Human, "api", "goal", AgentChoice::of("claude")).unwrap().id;
     let items: Vec<PlanItem> =

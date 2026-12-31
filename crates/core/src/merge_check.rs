@@ -1,10 +1,10 @@
-//! The check of a merge (P-42): the check command of the project runs on the merged code before the
+//! The check of a merge: the check command of the project runs on the merged code before the
 //! target branch moves. Two cards can pass alone and fail together.
 //!
 //! The check uses the worktree of the card, because a new folder has no build files. The worktree
 //! has the merge commit for this time, then its branch again. A lock file in `merges/` tells the
 //! dispatcher about it, also after a crash.
-//! Doc: docs/business-rules/code/merge.md
+//! Doc: docs/business-rules.md
 
 use std::fs::OpenOptions;
 use std::io::{Read, Seek, Write};
@@ -38,11 +38,11 @@ pub struct Request {
     pub message: String,
     /// The ordered check commands. `None` = no check.
     pub check: Option<CheckList>,
-    /// The mode of the check list (P-c165).
+    /// The mode of the check list.
     pub check_mode: CheckMode,
-    /// The option for a failed check command (P-c166).
+    /// The option for a failed check command.
     pub check_on_failure: CheckOnFailure,
-    /// The setup command (P-64). It runs only in a temporary folder.
+    /// The setup command. It runs only in a temporary folder.
     pub setup: Option<CheckCommand>,
     /// The sandbox of the project, for the check and the setup (A-41).
     pub sandbox: Option<ProjectSandbox>,
@@ -50,7 +50,7 @@ pub struct Request {
     pub passed: Option<String>,
     /// "Merge anyway": the check failed and the human merges all the same.
     pub force: bool,
-    /// The check runs one more time when the time limit stops it (P-c156). Only the dispatcher sets it:
+    /// The check runs one more time when the time limit stops it. Only the dispatcher sets it:
     /// in the GUI a human waits for the end of the check.
     pub again: bool,
 }
@@ -90,7 +90,7 @@ pub fn run_with_checks(
                 Some(commands) => {
                     match lock.check(r, &p.merged.commit, commands, stop, &|| allowed().is_ok())? {
                         None => {
-                            // The human stopped the check. Between the two runs (P-c156), work that is not valid
+                            // The human stopped the check. Between the two runs, work that is not valid
                             // anymore stops it too: a card still in the queue gets the reason, so the merge does
                             // not run the check again for nothing.
                             if r.again && !stop() {
@@ -119,7 +119,7 @@ pub fn run_with_checks(
 }
 
 /// Runs the check on the merge of the branch and its target, and changes no branch. It is for a merge on
-/// the server (P-92). `None`: the human stopped the check.
+/// the server. `None`: the human stopped the check.
 pub fn only_check(r: &Request, stop: &dyn Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
     let passed = || CheckOutcome { name: "check", passed: true, exit: Some(0), ..Default::default() };
     let Some(commands) = &r.check else { return Ok(Some(passed())) };
@@ -131,8 +131,8 @@ pub fn only_check(r: &Request, stop: &dyn Fn() -> bool) -> Result<Option<CheckOu
     lock.check(r, &p.merged.commit, commands, stop, &|| !stop())
 }
 
-/// Runs the check of the project on `commit`, the code of a card in review, and changes no branch
-/// (P-d20261229-2). A merge of the card stops this check. `None`: the check stopped, or a merge works.
+/// Runs the check of the project on `commit`, the code of a card in review, and changes no branch.
+/// A merge of the card stops this check. `None`: the check stopped, or a merge works.
 pub fn check_commit(r: &Request, commit: &str, stop: &dyn Fn() -> bool) -> Result<Option<CheckOutcome>, Error> {
     let Some(commands) = &r.check else { return Ok(None) };
     let mut lock = match Lock::take(&r.home, &r.reference) {
@@ -174,7 +174,7 @@ pub fn comment(owner: &str, target: &str, outcome: &CheckOutcome) -> String {
 }
 
 /// The comment for the agent when the check of the merge failed, with the branch of the card for a plan
-/// that shares one branch (P-152).
+/// that shares one branch.
 pub fn comment_into(owner: &str, target: &str, card: Option<&str>, outcome: &CheckOutcome) -> String {
     let branch = card.map_or_else(|| "the branch".to_string(), |card| format!("the branch `{card}`"));
     let keep = card.map_or_else(String::new, |_| format!(" The agent does not change `{target}`."));
@@ -248,7 +248,7 @@ impl Lock {
     }
 
     /// Runs the check list on `commit`. When the time limit stops a command and `r.again` is set,
-    /// `valid` decides if the check runs one more time on the same commit (P-c156): the human can move
+    /// `valid` decides if the check runs one more time on the same commit: the human can move
     /// the card, or the work can change, between the two runs. `None` when the human stopped it or
     /// `valid` gave `false`.
     fn check(
@@ -289,7 +289,7 @@ impl Lock {
         self.write(&format!("{}\n{}\n{branch}\n{commit}", r.repo.display(), dir.display()))?;
         let path = dir.to_string_lossy();
         let ready = if branch.is_empty() {
-            // Locked like the worktrees of the cards (M-43).
+            // Locked like the worktrees of the cards.
             worktree::unlock(&r.repo, &dir);
             git(&r.repo, &["worktree", "prune"])
                 .and_then(|_| git(&r.repo, &["worktree", "add", "-q", "--lock", "--detach", &path, commit]))
