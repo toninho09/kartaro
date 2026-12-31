@@ -32,7 +32,7 @@ The section "Plans" of Workflow has "Review the draft with an agent", the review
     - the "Instructions" text with "Save": it goes in the prompts at `{project_instructions}`; empty = no instructions, maximum 8 KiB.
     An error keeps the typed text in the field.
   - **Repositories**: the linked repositories and "Link repository folder…".
-  - **Archive and delete**: "Archive" (the project leaves the project switcher and the lists; the tasks stay) and "Delete project…", which opens the delete dialog of  (type the key to confirm; the tasks go away too).
+  - **Archive and delete**: "Archive" (the project leaves the project switcher and the lists; the tasks stay) and "Delete project…", which opens the delete dialog of the project (type the key to confirm; the tasks go away too).
 - **Budget** (project settings, `settings/budget.rs`): the cost and the tokens of a card and of a day, and the time of an agent. Kartaro saves a field when you leave it; a toast says "Saved". The Name, the WIP limit and the Git server fields also show it.
   Type a value, then press `Enter` or leave the field: dollars with cents (`0.25` or `0,25`), tokens (`250k`, `1.5M`) and minutes.
   An empty field is no limit.

@@ -6,7 +6,7 @@ Index: [agents.md](../agents.md).
 
 The page Workflow of the settings has these parts (`settings/workflow.rs`, `settings/workflow_flow.rs` and `settings/reviewers.rs`):
 
-- **Autonomy** (, `app/autonomy.rs`): the cards "Off", "Assisted" and "Automatic".
+- **Autonomy** (`app/autonomy.rs`): the cards "Off", "Assisted" and "Automatic".
   A click changes the settings below.
   When cards are ready, it asks before it starts agents.
   No card is selected when the values are "Custom".
@@ -46,7 +46,7 @@ The page Workflow of the settings has these parts (`settings/workflow.rs`, `sett
 - **Agents by card**: the rows that select an agent and its options by tag and priority, with the number of cards in Todo.
   The arrows change the order.
   "Add" or `Enter` saves the new row.
-- **Limits**: the concurrency as three cards, the numbers with "−" and "+", and the agent fields "Reserve agent" (, "None: wait for the reset" by default).
+- **Limits**: the concurrency as three cards, the numbers with "−" and "+", and the agent fields "Reserve agent" ("None: wait for the reset" by default).
   Each click saves.
 - A project with no linked folder shows "Link repository folder…" at the top.
 

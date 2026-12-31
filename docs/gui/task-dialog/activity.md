@@ -83,7 +83,7 @@ Drag the line between the two sides to change their width: the task side starts 
 In a window less than 1200 px wide, the dialog has the tabs "Task" and "Code" in place of the two sides, and the actions stay at the bottom of the two tabs.
 Kartaro does not save the width.
 
-The right panel has tabs: `Code` (when the task has a code round), then one tab for each terminal of the task (a terminal of "Run agent … In Kartaro"), with the state icon of.
+The right panel has tabs: `Code` (when the task has a code round), then one tab for each terminal of the task (a terminal of "Run agent … In Kartaro"), with the state icon of its task
 The `+` at the end of the tab bar has one item for each agent: a click runs the agent in Kartaro for the task and selects its tab.
 It is disabled for a human-only or finished task.
 A terminal tab has a header (state, "Close") and the terminal.

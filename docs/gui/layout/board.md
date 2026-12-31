@@ -47,9 +47,9 @@ Index: [layout.md](../layout.md).
       - the plan icon and `#21`.
       - the tooltip is `Plan #21: <first line of the goal>`, or `Plan #21` in the views of all the projects.
       - it does not shrink, and on a full card the parent and the tags are cut first.
-      - a click opens the progress page of the plan,.
+      - a click opens the progress page of the plan.
       - for the card of the final review of a plan, the line shows `Review #21` and the tooltip is `Final review of Plan #21: <first line of the goal>`.
-    - the tags (each tag has a fixed color from its name, never red, which is the color of P0, ; at most two, or one when the card has a plan, code, steps or subtasks, then `+N` with the other tags in its tooltip, ; a tag does not shrink, so long tags also go into `+N`).
+    - the tags (each tag has a fixed color from its name, never red, which is the color of P0; at most two, or one when the card has a plan, code, steps or subtasks, then `+N` with the other tags in its tooltip; a tag does not shrink, so long tags also go into `+N`).
     - the steps count (for example `2/5` with a checklist icon, only when the task has steps).
     - the subtasks count (for example `1/3` with a tree icon, only for a parent).
     - the parent of a subtask (for example `api#1` with an arrow icon).

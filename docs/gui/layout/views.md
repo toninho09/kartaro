@@ -48,7 +48,6 @@ Index: [layout.md](../layout.md).
   It has no merge, pull request or revert action.
   The cursor keys, `Enter`, `Shift+A`, `Shift+R` and the search box work as on the board.
   When the reviewer agent approved the card, the line of the code starts with the seal of the board card and "Approved by <agent>" in green.
-  The rule is the one of.
   A card with no approval shows nothing more.
   With 2 or more reviewers, the line shows "1 of 3 approved" until all of them approve, then the count, the seal and "Approved by <names of the reviewers>".
   With no card, the view shows "Nothing to review".

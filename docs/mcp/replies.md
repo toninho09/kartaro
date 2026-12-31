@@ -57,7 +57,7 @@ This section describes the text.
 Task line:
 
 ```
-api#12 [doing] P1 Fix login tags:auth owner:claude-code
+api#12 [doing] P1 Fix login  tags:auth  owner:claude-code
 ```
 
 Extra parts, when they apply: `human-only`, `waits_on:api#3 (waiting)` (or `(ready)`), `parent:api#3`, `subtasks:2/5` (finished/total), `comments:3`.

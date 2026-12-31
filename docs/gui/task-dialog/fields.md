@@ -73,7 +73,7 @@ Open it with `Enter` or a click on a card.
   A click opens the dialog of that task, also when that task is not on the board.
 - **Agent with a team**: "Agent" also offers the [members of the team](../agents/views.md#members-of-the-team-in-the-agent-fields).
   The runs, the reviewers and the conversation of the card name the member, with the CLI.
-- **Reviewers** (, `app/reviewer_picker.rs`): below "Agent".
+- **Reviewers** (`app/reviewer_picker.rs`): below "Agent".
   It always shows, also when all the steps of the workflow are off.
   A button opens a menu that stays open while you check the boxes: "Project default", then the reviewers of the project, then the active members of the team.
   The button shows "Project default", the names, or "No reviewer".

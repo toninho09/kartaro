@@ -4,7 +4,7 @@ Index: [settings.md](../settings.md).
 
 ### Settings: agents and system
 
-- **Agents** ("Defaults" has "Use ACP" for each agent, on by default; "Run agent" has the ACP command of each agent,.
+- **Agents** ("Defaults" has "Use ACP" for each agent, on by default; "Run agent" has the ACP command of each agent.
   When the ACP adapter of an installed CLI is missing, its row in "Defaults" shows the npm command with "Copy command" and "Install")
   - **Connect**: one line for each of `claude`, `codex`, `agy`, `gemini`, `pi`, `opencode`, `cursor-agent`, `commandcode`, `copilot`, `junie` and `grok`: the CLI name, its path when it is on the `PATH`, and the state from its config file (`Connected`, `Not connected` or `Unknown`).
     The config file is under `HOME`; `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `PI_CODING_AGENT_DIR`, `XDG_CONFIG_HOME`, `COPILOT_HOME`, `JUNIE_HOME` and `GROK_HOME` change the folder, as in the CLIs.

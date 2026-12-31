@@ -6,7 +6,7 @@ The paths are in `crates/core/src/`, unless they start with `crates/`.
 ## Tasks
 
 1. **Claim** (`next_task`). Select `todo` tasks with no owner, not human-only, not waiting, with no active run.
-   Order: priority (no priority = P2), then position. One `IMMEDIATE` transaction; it sets `lease_at`.
+   Order: priority (no priority = P2), then position. One `IMMEDIATE` transaction, sets `lease_at`.
    A paused project gives `project '<key>' is paused by the human; no task`.
    Only a human releases a stopped agent (move to `todo`).
 2. **Question** (`ask_human`). Only the owner asks, task in `doing`.
@@ -38,8 +38,9 @@ The paths are in `crates/core/src/`, unless they start with `crates/`.
     An agent move to `review` needs a new round: `<id> needs code: send code with commits, or branch and base, or none: true`.
     Notes are open or resolved; only the owner resolves, only the human opens again.
     With a check list, the move also needs a passed check: `<id> needs a passed check`.
-17. **Check commands**. An ordered list, each with a time limit of 1–3600 s; mode `sequential` or `parallel`.
-    Only a human sets them: `agents cannot change the check command`.
+17. **Check commands**. An ordered list, each with a time limit of 1–3600 s (`the check time limit must be 1 to 3600 seconds`);
+    mode `sequential` or `parallel`. Only a human sets them: `agents cannot change the check command`;
+    `agents cannot change the workflow`.
     A new or changed list invalidates the passed checks of unfinished cards.
     After the move to `review` the dispatcher runs the check.
     A failure sends the card to `todo`; after 3 failures: `check failed 3 times; move the card to start again`.
@@ -47,7 +48,7 @@ The paths are in `crates/core/src/`, unless they start with `crates/`.
     Only the owner and an active reviewer add a subtask to a foreign card.
 
 Other rules: `<id> belongs to <owner>`; `<id> is for humans only`; `agents cannot delete tasks; use status archived or review`;
-`title cannot be empty`; limits 16 KiB title/description/comments, 64 bytes per tag.
+`title cannot be empty`; `title is larger than 16 KiB`; limits 16 KiB comments, 64 bytes per tag.
 `a task cannot be its own parent`; `<id> is a subtask; a subtask cannot have subtasks`.
 A linked repository keeps its local folder (A-21).
 
@@ -55,43 +56,40 @@ A linked repository keeps its local folder (A-21).
 
 8. **Projects**. An archived project leaves the lists; new tasks give `project '<key>' is archived`.
    An archive with open questions, reviews or runs needs a confirmation.
-   `delete_project` with tasks: `project '<key>' has tasks; delete the tasks first`.
+   `delete_project` with tasks: `project '<key>' has tasks; delete the tasks first`; `agents cannot delete projects`.
    A paused project gives no new task. Icon, color and instructions are human-only.
-22. **Memory of a project**. Short notes that every agent reads. An agent suggests with `remember`;
+22. **Memory of a project**. Short notes that every agent reads. Suggestion with `remember`;
    only the human accepts, changes or deletes. Errors: `a note has at most 1000 characters`;
-   `the memory has this note already`; `the memory is full (8 KiB); delete or shorten a note`;
-   `only the human can change the memory; suggest a note`.
-23. **Schedules**. Create a card or run a headless agent. Times: one time, week days, 1–8760 hours, or cron.
-   More than 5 minutes late: once with `catch_up`, else `skipped`; an overlap starts again only with `overlap`.
+   `the memory is full (8 KiB); delete or shorten a note`; `only the human can change the memory; suggest a note`.
+23. **Schedules**. Create a card or run a headless agent. Times: one time, week days, hours, or cron.
+   More than 5 minutes late: once with `catch_up`, else `skipped`; an overlap needs `overlap`.
    Only a human changes them: `agents cannot change the schedules`.
 24. **Storage**. `clean_up` (human only) deletes old archived cards, unused files, and old run files.
    Keeps the last 5000 events; the service log limits its own size (A-29); backups keep cards 7 days (A-34).
-25. **While you were away**. `digest` lists finished cards moved by agents or the queue, failures, and cost.
+25. **While you were away**. `digest` lists finished cards, failures, and cost.
 26. **Git server**. GitHub or GitLab through `gh api`/`glab api`; no token saved. Only the human changes the settings.
    Issues: one copy card in `backlog`, no synchronization.
-   **Pull requests**: only the human opens the request and pushes, also in an automatic project;
-   the local merge and the automatic approval are off, the card waits in `review`, the push never uses force.
-   Kartaro follows the open requests: a merge moves the card to `done`;
-   a failed CI, a request for changes or a conflict marks the card and can send it to the agent.
-   The plan has one request: `the plan has the pull request`. A server merge cannot revert in Kartaro.
-27. **First commit**. `start` runs `git init` and one commit only after the user confirms. It fails unchanged on a bad folder.
+   **Pull requests**: only the human opens the request and pushes; the local merge and the automatic
+   approval are off, the card waits in `review`. Kartaro follows the open requests: a merge moves the
+   card to `done`; a failed CI, changes or a conflict marks the card and can send it to the agent.
+   `the plan has the pull request`. A server merge cannot revert in Kartaro.
+27. **First commit**. `start` runs `git init` and one commit only after the user confirms; it fails unchanged on a bad folder.
 28. **Sandbox** (A-38, A-39). Off by default; only a human changes it. It wraps every agent, check and setup command (A-41).
    The MCP server of the agent is limited to its project: `this agent can only use the project <key>` (M-42).
-   On macOS, Codex uses its own sandbox (A-45). No sandbox, no start.
-   Paths are absolute or `~`, no `..`, never `/` or above the home.
+   On macOS, Codex uses its own sandbox (A-45). No sandbox, no start. Paths are absolute or `~`.
    Secrets are hidden; the human can allow one; the human can block programs (A-44).
 29. **External alerts**. Off by default. Destinations: `command`, `telegram`, `slack`, `ntfy`; each mutes events on its own.
    Tokens live in `secrets.toml`. The queue holds one alert per event key; 3 attempts, 1 minute apart.
-30. **Team**. A member is an agent preset of one project: name (max 40), "when to use" (200), guideline (8 KiB).
+30. **Team**. A member is an agent preset: name (max 40: `a name has at most 40 characters`), "when to use" (200), guideline (8 KiB).
    Only the human changes it: `only the human can change the team`.
-   The archive removes all uses; the runs keep the member. Member memory: the agent of that member writes all notes.
+   The archive removes all uses; the runs keep the member. Member memory: its agent writes all notes.
 
 ## Workflow
 
 19. **Workflow**. Three rules per project: `work`, `changes`, `review`; each is on or off with an agent, a mode and a prompt.
-   All are off by default. Reviewers: 8 at most; `review_order` is `sequence` (default) or `parallel`.
+   All are off by default. `review_order` is `sequence` (default) or `parallel`; 8 reviewers at most.
    A card can have its own reviewer choice: two empty lists = no reviewer.
-   **Autonomy**: Off, Assisted or Automatic, a preset; only a human selects it. "Off" stops only workflow starts.
+   **Autonomy**: Off, Assisted or Automatic; only a human selects it. "Off" stops only workflow starts.
    **Automatic approval**: the `approve` that completes a round finishes the card: own branch → merge queue, no branch → `done`. Used once.
    **Queue causes**: paused project; no folder; waiting; run limit; budget; usage limit; no slot; WIP limit; missing merge.
    **Next card**: priority, dependents, `review`, `changes`, `work`, board order.
@@ -103,23 +101,23 @@ A linked repository keeps its local folder (A-21).
    **Escalation agent**: after `escalation_rounds` `changes` rounds, the `changes` runs use it until a human moves the card.
    **Quiet and time limit**: no write for `quiet_minutes` gives one mark; `max_minutes` fails the run.
    **Conflicts**: strong = git conflict, weak = the same file.
-   **Conversations**: a restart continues the known conversation; "Start over" makes a new one.
+   **Conversations**: a restart continues the known conversation; "Start over" makes a new one;
+   when the command cannot continue: `the agent cannot continue its conversation; start over`.
    `keep_conversation` continues the author conversation on a return from review, never the reviewer.
    **Agent of a card**: card choice, then "Agents by card" (first match), then the rule.
    **Member context**: a new conversation of a member starts with its name, guideline and notes.
    **Defaults**: empty agent → default agent → first CLI; empty model/effort → CLI defaults.
    **ACP**: `/command` goes alone; `@path` mentions become `resource_link` blocks.
    Agent questions stay in the conversation; task decisions use `ask_human`.
-   **Chats of a project**: only ACP agents; unread after an unseen answer; the process closes 1 hour after the last answer.
+   **Chats of a project**: only ACP agents; the process closes 1 hour after the last answer.
    **Skip permissions**: per CLI in `config.toml`, off; only a human changes it.
-   **Usage**: tokens and cost are read from the CLI files when the process ends.
    **Worktrees**: folder `worktrees/<key>-<number>`, branch `kartaro/<key>-<number>` from the base branch.
    A shared-branch plan card starts at the plan branch. Setup command, once per worktree;
    failure: `setup failed (exit <code>, <n> s)`.
-   **Timeline**: phases from `task_changes`: `doing`, `awaiting_human`, `review`; delivered at `done`.
-   **Review**: `review_task` needs an active review run.
+   **Timeline**: phases from `task_changes`; delivered at `done`.
+   **Review**: `review_task` needs an active review run: `<id> has no active review run`.
    `changes` goes to `todo` when the rule is on and rounds remain. A conflict returns the card to `todo`.
-   **Concurrency**: `max_parallel` 1–16, `max_runs` 1–100, `review_rounds` 0–20.
+   **Concurrency**: `max_parallel` 1–16, `max_runs` 1–100.
    **Final review of a shared-branch plan**: one review card; all required reviewers approve.
    After `review_rounds` changes verdicts the plan waits for the human.
 
@@ -128,7 +126,7 @@ A linked repository keeps its local folder (A-21).
 20. **Merge of a card**. A human merges a card in `review`: target and type; a conflict changes nothing.
    Git refuses to replace a local change in the folder of the target (A-32). Kartaro does not push.
    The check runs on the merged code first; a failure stops the merge; the human can merge anyway.
-   **Merge queue**: one merge at a time per project; a failure sends the card to `todo`.
+   **Merge queue**: one merge at a time per project; a failure sends the card to `todo`; `agents cannot merge a card`.
    **Merge of a plan**: a one-agent plan has one branch; the approval of a card does not merge
    (`the code of <id> merges with its plan`); the plan merges when all cards are finished.
    A shared-branch plan has one branch; its cards merge into it with a merge commit.
@@ -142,6 +140,7 @@ A linked repository keeps its local folder (A-21).
    "Ask for changes" sends the human changes to the planner.
    The archive moves all cards to `archived`; unarchive brings back only the plan.
    A proposal touches only cards that did not start; the human approves or refuses. The plan budget is human-only.
+   Plans wait: `a plan cannot wait on itself`; the merge needs the branch: `plan <n> has no branch`.
    **Draft review**: the automatic loop (off by default) runs `review_plan` and `revise_draft`.
    Only the planner asks with `ask_human` and `plan`.
 </content>

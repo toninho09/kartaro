@@ -50,7 +50,7 @@ These commands call `Service` directly, with `Actor::Human`. They do not use the
 
 ```
 claude mcp add --scope user kartaro -- <kartaro path> mcp
-codex mcp add kartaro -- <kartaro path> mcp
+codex  mcp add kartaro -- <kartaro path> mcp
 agy mcp add kartaro -- <kartaro path> mcp
 gemini mcp add --scope user kartaro <kartaro path> mcp
 pi mcp add kartaro -- <kartaro path> mcp
