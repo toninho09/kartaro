@@ -13,6 +13,7 @@ use crate::AcpRequestKind;
 use crate::plan::{Plan, PlanItem, PlanState};
 use crate::session::{AgentSession, SessionOwner};
 use crate::workflow::{CardReviewers, DRAFT_ROUNDS_RANGE, Reviewer, Verdict};
+use std::collections::{HashMap, HashSet};
 
 /// The review of the draft that a plan asks for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,23 +87,71 @@ pub struct DraftReview {
     pub resume_at: i64,
 }
 
-/// One change of `revise_draft`.
+/// A task that another task of the same call waits for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlanDep {
+    /// The number of a card of the plan.
+    Card(i64),
+    /// The key of a new card of the call.
+    New(String),
+}
+
+impl std::fmt::Display for PlanDep {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::Card(card) => write!(f, "{card}"),
+            Self::New(key) => f.write_str(key),
+        }
+    }
+}
+
+/// One card that an agent sends: a change of a plan, or a task of a whole draft. `None` keeps the value.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PlanOp {
     /// The number of the card. `None`: a new card.
     pub card: Option<i64>,
+    /// The name of a new card for `waits_on`.
+    pub key: Option<String>,
     pub remove: bool,
     pub title: Option<String>,
     pub description: Option<String>,
     pub tags: Option<Vec<String>>,
-    pub priority: Option<u8>,
+    /// `Some(None)` removes the priority.
+    pub priority: Option<Option<u8>>,
     pub steps: Option<Vec<String>>,
-    /// The numbers of the cards that this card waits for.
-    pub waits_on: Option<Vec<i64>>,
-    /// The new cards that this card waits for: the position among the new cards, from 1.
-    pub waits_on_new: Vec<usize>,
-    pub member: Option<i64>,
+    pub waits_on: Option<Vec<PlanDep>>,
+    /// `Some(None)` removes the member.
+    pub member: Option<Option<i64>>,
     pub reviewers: Option<CardReviewers>,
+}
+
+/// Checks the keys and the removals of one call.
+pub(super) fn check_ops(ops: &[PlanOp]) -> Result<(), Error> {
+    let mut keys = HashSet::new();
+    let mut cards = HashSet::new();
+    for op in ops {
+        if op.remove && op.card.is_none() {
+            return Err(Error::Invalid("`remove` needs a card".into()));
+        }
+        if op.remove && *op != (PlanOp { card: op.card, remove: true, ..Default::default() }) {
+            return Err(Error::Invalid("`remove` takes only the card".into()));
+        }
+        if let Some(card) = op.card.filter(|card| !cards.insert(*card)) {
+            return Err(Error::Invalid(format!("more than one operation on card {card}")));
+        }
+        if let Some(key) = &op.key {
+            if op.card.is_some() {
+                return Err(Error::Invalid(format!("key '{key}': only a new card has a key")));
+            }
+            if !key.starts_with("new:") {
+                return Err(Error::Invalid(format!("key '{key}' must start with new:, for example new:1")));
+            }
+            if !keys.insert(key) {
+                return Err(Error::Invalid(format!("two cards have the key {key}")));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A question of the planner to the human.
@@ -196,25 +245,13 @@ pub(super) fn set_default(tx: &Transaction, plan: &Plan) -> Result<(), Error> {
     Ok(())
 }
 
-/// Gives a number to each card of a draft that is older than the card numbers.
-fn number_cards(tx: &Transaction, plan: &Plan) -> Result<(), Error> {
-    if plan.items.iter().all(|i| i.id > 0) {
-        return Ok(());
-    }
-    let mut items = plan.items.clone();
-    crate::plan::assign_ids(&mut items, &[], &[]);
-    tx.execute("UPDATE plans SET items = ?2 WHERE id = ?1", params![plan.id, text(&items)?])?;
-    for (column, draft) in [("edits", &plan.edits), ("asked", &plan.asked)] {
-        let Some(mut draft) = draft.clone() else { continue };
-        let mut cards: Vec<PlanItem> = draft.items.iter().map(|d| d.item.clone()).collect();
-        for (card, d) in cards.iter_mut().zip(&draft.items) {
-            card.id = d.origin.and_then(|n| items.get(n.wrapping_sub(1))).map_or(0, |i| i.id);
-        }
-        crate::plan::assign_ids(&mut cards, &items, &[]);
-        draft.items.iter_mut().zip(cards).for_each(|(d, card)| d.item.id = card.id);
-        let sql = format!("UPDATE plans SET {column} = ?2 WHERE id = ?1");
-        tx.execute(&sql, params![plan.id, text(&draft)?])?;
-    }
+/// Saves the numbers that `Plan::number_cards` gave when the plan was read.
+pub(super) fn store_numbers(tx: &Transaction, plan: &Plan) -> Result<(), Error> {
+    let draft = |d: &Option<crate::Draft>| d.as_ref().map(text).transpose().map(Option::unwrap_or_default);
+    tx.execute(
+        "UPDATE plans SET items = ?2, edits = ?3, asked = ?4, last_card = ?5 WHERE id = ?1",
+        params![plan.id, text(&plan.items)?, draft(&plan.edits)?, draft(&plan.asked)?, plan.last_card],
+    )?;
     Ok(())
 }
 
@@ -359,7 +396,7 @@ impl Service {
             None => settings(&tx, plan.id)?.map_or(load_workflow(&tx, project)?.draft_reviewer, |s| s.reviewer),
         };
         check_one_reviewer(&tx, project, &reviewer)?;
-        number_cards(&tx, &plan)?;
+        store_numbers(&tx, &plan)?;
         insert(&tx, plan.id, plan.revision, 1, &reviewer)?;
         tx.commit()?;
         Ok(())
@@ -718,13 +755,14 @@ fn open_question(conn: &Connection, plan: i64) -> Result<Option<PlanQuestion>, E
 
 /// The cards of the draft after the changes of `ops`. The dependencies go by card number, then by position.
 fn apply(plan: &Plan, ops: &[PlanOp]) -> Result<Vec<PlanItem>, Error> {
+    check_ops(ops)?;
     // The human can have sent changes, with cards that the agent does not have.
     let base = plan.base();
     let mut items: Vec<(PlanItem, Vec<i64>)> = base
         .iter()
         .map(|i| (i.clone(), i.waits_on.iter().filter_map(|n| base.get(n - 1)).map(|w| w.id).collect()))
         .collect();
-    let mut next = base.iter().map(|i| i.id).max().unwrap_or(0);
+    let mut next = plan.last_card;
     let news: Vec<i64> = ops
         .iter()
         .filter(|o| o.card.is_none())
@@ -732,6 +770,12 @@ fn apply(plan: &Plan, ops: &[PlanOp]) -> Result<Vec<PlanItem>, Error> {
             next += 1;
             next
         })
+        .collect();
+    let keys: HashMap<&str, i64> = ops
+        .iter()
+        .filter(|o| o.card.is_none())
+        .zip(&news)
+        .filter_map(|(o, id)| Some((o.key.as_deref()?, *id)))
         .collect();
     let mut added = news.iter();
     for op in ops {
@@ -764,15 +808,19 @@ fn apply(plan: &Plan, ops: &[PlanOp]) -> Result<Vec<PlanItem>, Error> {
         if let Some(v) = &op.steps {
             item.steps.clone_from(v);
         }
-        item.priority = op.priority.or(item.priority);
-        item.member = op.member.or(item.member);
+        item.priority = op.priority.unwrap_or(item.priority);
+        item.member = op.member.unwrap_or(item.member);
         item.reviewers = op.reviewers.clone().or(item.reviewers.take());
-        if op.waits_on.is_some() || !op.waits_on_new.is_empty() {
-            *waits = op.waits_on.clone().unwrap_or_default();
-            for n in &op.waits_on_new {
-                let id = n.checked_sub(1).and_then(|n| news.get(n));
-                waits.push(*id.ok_or_else(|| Error::Invalid(format!("no new card {n}")))?);
-            }
+        if let Some(deps) = &op.waits_on {
+            *waits = deps
+                .iter()
+                .map(|dep| match dep {
+                    PlanDep::Card(card) => Ok(*card),
+                    PlanDep::New(key) => {
+                        keys.get(key.as_str()).copied().ok_or_else(|| Error::Invalid(format!("no new card {key}")))
+                    }
+                })
+                .collect::<Result<_, _>>()?;
         }
     }
     let ids: Vec<i64> = items.iter().map(|(i, _)| i.id).collect();
@@ -786,6 +834,54 @@ fn apply(plan: &Plan, ops: &[PlanOp]) -> Result<Vec<PlanItem>, Error> {
                 .collect::<Option<_>>()
                 .ok_or_else(|| Error::Invalid(format!("task '{}' waits for a card that is not there", item.title)))?;
             Ok(item)
+        })
+        .collect()
+}
+
+/// The items of a whole draft. `card` keeps a card of the last draft; a field that is absent is empty.
+pub(super) fn draft_items(plan: &Plan, tasks: &[PlanOp]) -> Result<Vec<PlanItem>, Error> {
+    check_ops(tasks)?;
+    let base = plan.base();
+    tasks
+        .iter()
+        .enumerate()
+        .map(|(i, task)| {
+            let n = i + 1;
+            let was = task
+                .card
+                .map(|card| {
+                    base.iter()
+                        .position(|b| b.id == card)
+                        .map(|at| at + 1)
+                        .ok_or_else(|| Error::Invalid(format!("task {n}: plan {} has no card {card}", plan.id)))
+                })
+                .transpose()?;
+            let waits_on = task
+                .waits_on
+                .iter()
+                .flatten()
+                .map(|dep| {
+                    let found = tasks.iter().position(|t| match dep {
+                        PlanDep::Card(card) => t.card == Some(*card),
+                        PlanDep::New(key) => t.key.as_ref() == Some(key),
+                    });
+                    found
+                        .map(|at| at + 1)
+                        .ok_or_else(|| Error::Invalid(format!("task {n}: waits_on {dep} is not a task of the call")))
+                })
+                .collect::<Result<_, _>>()?;
+            Ok(PlanItem {
+                id: 0,
+                title: task.title.clone().unwrap_or_default(),
+                description: task.description.clone().unwrap_or_default(),
+                tags: task.tags.clone().unwrap_or_default(),
+                priority: task.priority.flatten(),
+                steps: task.steps.clone().unwrap_or_default(),
+                waits_on,
+                was,
+                member: task.member.flatten(),
+                reviewers: task.reviewers.clone(),
+            })
         })
         .collect()
 }

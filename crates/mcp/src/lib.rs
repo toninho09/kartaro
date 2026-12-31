@@ -21,9 +21,9 @@ use kartaro_core::ToolProfile;
 use kartaro_core::acp::TalkTools;
 use kartaro_core::{
     Actor, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_OPTIONS, MAX_PLAN_ITEMS,
-    MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanItem, Project, Question, QuestionOption, ReviewPoint,
+    MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanDep, PlanOp, Project, Question, QuestionOption, ReviewPoint,
     RoundCheck, Service, Severity, Status, Step, TalkQuestion, TaskUpdate, Verdict, WaitEnd, check, check_questions,
-    parse_priority, plan::MAX_SUMMARY_BYTES, repo,
+    parse_priority, repo,
 };
 use kartaro_core::{gui_client, journal};
 use output::{
@@ -48,12 +48,12 @@ mod args;
 mod share;
 
 pub use args::{
-    AskArgs, AskChatArgs, CardPointArg, CodeArg, CreateArgs, CreateStatusArg, DetailArgs, DraftOpArg, GetPlanArgs,
-    IdArg, ListArgs, LogArgs, MemoryArgs, MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanTaskArg,
-    PointArg, QuestionArg, RememberArgs, ReviewArgs, ReviewPlanArgs, ReviseDraftArgs, SeverityArg, StartPlanArgs,
-    StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
+    AskArgs, AskChatArgs, CardPointArg, CodeArg, CreateArgs, CreateStatusArg, DetailArgs, GetPlanArgs, IdArg, ListArgs,
+    LogArgs, MemoryArgs, MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanOpArg, PlanTaskArg, PointArg,
+    QuestionArg, RememberArgs, ReviewArgs, ReviewPlanArgs, ReviseDraftArgs, SeverityArg, StartPlanArgs, StepArg,
+    UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
 };
-use args::{FileArg, ProposePlanChangeArgs, plan_item};
+use args::{FileArg, ProposePlanChangeArgs};
 use share::Copies;
 
 /// Maximum wait for one `ask_human`, `wait_for_decision` or `wait_for_tasks` call.
@@ -123,6 +123,15 @@ fn agent_name(peer: &Peer<RoleServer>) -> Result<String, String> {
     let name = peer.peer_info().map(|info| info.client_info.name.clone()).unwrap_or_default();
     let name = if name.trim().is_empty() { "agent".into() } else { name };
     Actor::agent(&name).map(|actor| actor.name().to_string()).map_err(err)
+}
+
+/// A question is about one card or about one plan.
+fn one_target(id: Option<&str>, plan: Option<i64>, run: Option<i64>) -> Result<(), String> {
+    match plan {
+        Some(_) if id.is_some() => Err("error: give id or plan, not both".into()),
+        Some(_) if run.is_some() => Err("error: run is for the review of a card, not for a plan".into()),
+        _ => Ok(()),
+    }
 }
 
 /// Replaces the `is:mine` and `owner:me` tokens with `owner:"<agent>"`.
@@ -580,10 +589,7 @@ impl KartaroMcp {
     ) -> ToolResult<TaskReply> {
         let actor = Actor::Agent(agent_name(&peer)?);
         let status = args.status.map(Status::from);
-        let priority = match args.priority.as_deref().map(str::trim) {
-            None | Some("") => None,
-            Some(p) => Some(parse_priority(p).map_err(err)?),
-        };
+        let priority = args.priority.as_deref().map(args::priority).transpose().map_err(err)?.flatten();
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
             let new = NewTask {
@@ -614,11 +620,7 @@ impl KartaroMcp {
         Parameters(args): Parameters<UpdateArgs>,
     ) -> ToolResult<TaskReply> {
         let actor = Actor::Agent(agent_name(&peer)?);
-        let priority = match args.priority.as_deref().map(str::trim) {
-            None => None,
-            Some("none") | Some("") => Some(None),
-            Some(p) => Some(Some(parse_priority(p).map_err(err)?)),
-        };
+        let priority = args.priority.as_deref().map(args::priority).transpose().map_err(err)?;
         let up = TaskUpdate {
             // Only a human selects the agent of a card (P-41).
             agent: None,
@@ -732,7 +734,8 @@ impl KartaroMcp {
         let verdict = Verdict::from(args.verdict);
         let points: Vec<ReviewPoint> = args.points.unwrap_or_default().into_iter().map(ReviewPoint::from).collect();
         self.with(|svc| {
-            let task = svc.review_task(&actor, &args.id, verdict, &args.comment, args.run, &points)?;
+            let comment = args.comment.as_deref().unwrap_or_default();
+            let task = svc.review_task(&actor, &args.id, verdict, comment, args.run, &points)?;
             Ok(TaskReply::reply(format::task_line(&task), &task))
         })
     }
@@ -748,19 +751,10 @@ impl KartaroMcp {
         Parameters(args): Parameters<PlanArgs>,
     ) -> ToolResult<PlanSent> {
         let actor = Actor::Agent(agent_name(&peer)?);
-        let names: Vec<Option<String>> = args.tasks.iter().map(|t| t.member.clone()).collect();
-        let reviewers: Vec<Option<Vec<String>>> = args.tasks.iter().map(|t| t.reviewers.clone()).collect();
-        let mut items = args.tasks.into_iter().map(plan_item).collect::<Result<Vec<_>, _>>()?;
         self.with(|svc| {
-            for (item, name) in items.iter_mut().zip(&names) {
-                if let Some(name) = name.as_deref().filter(|n| !n.trim().is_empty()) {
-                    item.member = Some(svc.plan_member(args.plan, name)?);
-                }
-            }
-            for (item, names) in items.iter_mut().zip(&reviewers) {
-                item.reviewers = names.as_deref().map(|names| svc.plan_reviewers(args.plan, names)).transpose()?;
-            }
-            let plan = svc.propose_plan(&actor, args.plan, args.summary.as_deref(), &items)?;
+            let tasks =
+                args.tasks.into_iter().map(|task| task.into_task(svc, args.plan)).collect::<Result<Vec<_>, _>>()?;
+            let plan = svc.propose_plan_tasks(&actor, args.plan, args.summary.as_deref(), &tasks)?;
             let task_count = plan.items.len();
             let text = format!("plan {} has {task_count} tasks and waits for the human", plan.id);
             Ok(Reply::new(text.clone(), PlanSent { plan: plan.id, task_count, message: text }))
@@ -768,7 +762,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Send a proposal for an approved plan without waiting for the human. Read get_plan first. Give source if you work on a card. Only the planner can omit source. Do not send another proposal after a refusal unless the human asks again.",
+        description = "Send a proposal for an approved plan without waiting for the human. Read get_plan first. Give id, the reference of your card, if you work on a card. Only the planner can omit id. Do not send another proposal after a refusal unless the human asks again.",
         output_schema = schema_for_output::<output::PlanChangeSent>()
     )]
     async fn propose_plan_change(
@@ -783,8 +777,7 @@ impl KartaroMcp {
                 .into_iter()
                 .map(|op| op.into_operation(svc, args.plan))
                 .collect::<Result<Vec<_>, _>>()?;
-            let change =
-                svc.propose_plan_change(&actor, args.plan, args.source.as_deref(), &args.reason, &operations)?;
+            let change = svc.propose_plan_ops(&actor, args.plan, args.id.as_deref(), &args.reason, &operations)?;
             let text = format::plan_change_sent(&change);
             Ok(Reply::new(
                 text.clone(),
@@ -883,7 +876,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Ask 1 to 4 questions about your doing task, or one you review (give run), or the plan that you make (give plan). Blocks. On timeout, call wait_for_decision.",
+        description = "Ask 1 to 4 questions that stay on the board: about your doing task (give id), one you review (give id and run), or the plan that you make (give plan). Blocks. On timeout, call wait_for_decision.",
         output_schema = schema_for_output::<DecisionOut>()
     )]
     // decisions (M-07)
@@ -892,6 +885,7 @@ impl KartaroMcp {
         peer: Peer<RoleServer>,
         Parameters(args): Parameters<AskArgs>,
     ) -> ToolResult<DecisionOut> {
+        one_target(args.id.as_deref(), args.plan, args.run)?;
         let agent = agent_name(&peer)?;
         let questions: Vec<Question> = args.questions.into_iter().map(Question::from).collect();
         if let Some(plan) = args.plan {
@@ -914,6 +908,7 @@ impl KartaroMcp {
         output_schema = schema_for_output::<DecisionOut>()
     )]
     async fn wait_for_decision(&self, Parameters(args): Parameters<WaitArgs>) -> ToolResult<DecisionOut> {
+        one_target(args.id.as_deref(), args.plan, None)?;
         match (args.plan, args.id) {
             (Some(plan), _) => self.wait_plan(plan, args.timeout_s).await,
             (None, Some(id)) => self.wait(id, args.timeout_s).await,

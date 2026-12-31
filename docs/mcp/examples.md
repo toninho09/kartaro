@@ -144,8 +144,8 @@ A commit that is not in the repository is refused: `error: unknown commit c3f10a
 propose_plan { plan: "Add Stripe payment intents to the checkout",
   summary: "Use the payment_intents API. The flag payments_v2 stays off in this release.",
   tasks: [
-    { title: "Add the payment_intents table", tags: ["payments"], priority: "P1", steps: ["Migration", "Model"] },
-    { title: "Write the Stripe client", tags: ["payments"], waits_on: [1] },
+    { key: "new:1", title: "Add the payment_intents table", tags: ["payments"], priority: "P1", steps: ["Migration", "Model"] },
+    { title: "Write the Stripe client", tags: ["payments"], waits_on: ["new:1"] },
     … ] }
 → plan 3 has 12 tasks and waits for the human
 

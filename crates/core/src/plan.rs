@@ -3,13 +3,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Error;
 use crate::workflow::{AgentChoice, CardReviewers};
+use crate::{Error, MAX_TEXT_BYTES};
 
 /// The maximum number of cards in a plan.
 pub const MAX_PLAN_ITEMS: usize = 50;
-/// The maximum size of the decisions of a plan. Each card shows them.
-pub const MAX_SUMMARY_BYTES: usize = 4 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlanState {
@@ -78,8 +76,10 @@ fn is_zero(n: &i64) -> bool {
 }
 
 /// Gives a number to each card with no number. A card of `old` with the same place in `matched` keeps its number.
-pub(crate) fn assign_ids(items: &mut [PlanItem], old: &[PlanItem], matched: &[Option<usize>]) {
-    let mut next = old.iter().chain(items.iter()).map(|i| i.id).max().unwrap_or(0);
+/// `last` is the highest number that the plan used (`Plan::last_card`). Returns the new highest number.
+// decisions (P-d20261230-15)
+pub(crate) fn assign_ids(items: &mut [PlanItem], old: &[PlanItem], matched: &[Option<usize>], last: i64) -> i64 {
+    let mut next = items.iter().map(|i| i.id).fold(last, i64::max);
     let mut used = std::collections::HashSet::new();
     for (i, item) in items.iter_mut().enumerate() {
         let kept = matched.get(i).copied().flatten().map_or(item.id, |n| old[n].id);
@@ -91,6 +91,7 @@ pub(crate) fn assign_ids(items: &mut [PlanItem], old: &[PlanItem], matched: &[Op
             next
         };
     }
+    next
 }
 
 /// A card of the draft that the human changes.
@@ -185,6 +186,8 @@ pub struct Plan {
     pub choice: AgentChoice,
     pub state: PlanState,
     pub items: Vec<PlanItem>,
+    /// The highest card number that the plan used. A new card never gets the number of a removed card.
+    pub last_card: i64,
     /// The number of drafts that the agent sent.
     pub revision: i64,
     /// Why the plan failed.
@@ -416,6 +419,24 @@ impl Plan {
         }
     }
 
+    /// Gives a number to each card with no number: an old plan, or a card that came after the approval.
+    /// The order of the plan gives the numbers, so each read gives the same ones.
+    pub(crate) fn number_cards(&mut self) {
+        // A plan that is older than `last_card` has the numbers only in its cards.
+        let drafts = self.edits.iter().chain(&self.asked).flat_map(|d| &d.items).map(|d| &d.item);
+        let cards = self.items.iter().chain(&self.previous).chain(drafts);
+        let last = cards.map(|i| i.id).fold(self.last_card, i64::max);
+        self.last_card = assign_ids(&mut self.items, &[], &[], last);
+        for draft in [&mut self.edits, &mut self.asked].into_iter().flatten() {
+            let mut cards: Vec<PlanItem> = draft.items.iter().map(|d| d.item.clone()).collect();
+            for (card, d) in cards.iter_mut().zip(&draft.items).filter(|(card, _)| card.id == 0) {
+                card.id = d.origin.and_then(|n| self.items.get(n.wrapping_sub(1))).map_or(0, |i| i.id);
+            }
+            self.last_card = assign_ids(&mut cards, &[], &[], self.last_card);
+            draft.items.iter_mut().zip(cards).for_each(|(d, card)| d.item.id = card.id);
+        }
+    }
+
     /// The change of each card of the agent, and the indexes of the old cards that are gone.
     /// The first draft has no changes.
     pub fn changes(&self) -> (Vec<Change>, Vec<usize>) {
@@ -529,8 +550,8 @@ fn check_positions(items: &[PlanItem]) -> Result<(), Error> {
 }
 
 pub(crate) fn check_summary(summary: &str) -> Result<(), Error> {
-    if summary.len() > MAX_SUMMARY_BYTES {
-        return Err(Error::Invalid("summary is larger than 4 KiB".into()));
+    if summary.len() > MAX_TEXT_BYTES {
+        return Err(Error::Invalid("summary is larger than 16 KiB".into()));
     }
     Ok(())
 }

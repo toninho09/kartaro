@@ -383,6 +383,20 @@ fn custom_review_and_changes_prompts_get_the_instruction_of_kartaro_once() {
 }
 
 #[test]
+fn the_prompt_of_a_plan_card_names_the_id_argument() {
+    let (dir, mut svc, _, config) = with_reserve("plan-prompt", Concurrency::Sequential);
+    let plan = svc.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [crate::PlanItem { title: "a".into(), ..Default::default() }];
+    svc.propose_plan(&Actor::Agent("claude".into()), plan, None, &items).unwrap();
+    svc.approve_plan(&Actor::Human, plan, "", &items, crate::Status::Todo, false).unwrap();
+    let c = queue(&svc, "api", &config).unwrap().remove(0);
+    let run = svc.claim_run(&c, &config).unwrap().unwrap();
+    let prompt = run_prompt(&svc, &config, &run, &c, false).unwrap();
+    assert!(prompt.contains(&format!("propose_plan_change with id {} ", run.reference)), "{prompt}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn the_reserve_agent_does_the_work_of_a_schedule() {
     let (dir, mut svc, wf, mut config) = with_reserve("schedule", Concurrency::Sequential);
     let off = crate::Rule::default();

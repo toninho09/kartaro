@@ -710,7 +710,7 @@ fn run_prompt(svc: &Service, config: &Config, run: &Run, candidate: &Candidate, 
         && let Some(plan) = svc.task(&run.reference)?.plan
     {
         prompt += &format!(
-            "\n\nIf your work shows that another card of plan {plan} is wrong, use propose_plan_change with source {} unless the human refused a proposal from this card and has not asked again.",
+            "\n\nIf your work shows that another card of plan {plan} is wrong, use propose_plan_change with id {} unless the human refused a proposal from this card and has not asked again.",
             run.reference
         );
     }

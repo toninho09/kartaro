@@ -974,6 +974,8 @@ CREATE TABLE plan_questions (
     read        INTEGER NOT NULL DEFAULT 0
 );
 "#,
+    // 92: the highest card number that a plan used (P-d20261230-15).
+    "ALTER TABLE plans ADD COLUMN last_card INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The version of the schema that this program writes.

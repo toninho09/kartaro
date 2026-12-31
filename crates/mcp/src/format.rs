@@ -488,11 +488,16 @@ pub fn plan_started(id: i64, instructions: &str) -> String {
     format!("plan {id} started: use plan {id} in propose_plan and get_plan\n\n{instructions}")
 }
 
-/// The draft of a plan for its agent. The numbers are the positions for `was`.
 pub fn plan_change_sent(change: &kartaro_core::PlanChange) -> String {
     format!("plan {} proposal {} waits for the human", change.plan, change.revision)
 }
 
+/// The card numbers of the positions in `waits_on`.
+pub fn card_numbers(draft: &Draft, waits_on: &[usize]) -> Vec<i64> {
+    waits_on.iter().filter_map(|n| draft.items.get(n.checked_sub(1)?)).map(|d| d.item.id).collect()
+}
+
+/// The draft of a plan for its agent.
 pub fn plan(
     p: &Plan,
     team: &[Member],
@@ -516,10 +521,7 @@ pub fn plan(
     }
     for (i, d) in draft.items.iter().enumerate() {
         let item = &d.item;
-        let _ = write!(s, "\n\n{}. {}", i + 1, one_line(&item.title));
-        if item.id > 0 {
-            let _ = write!(s, " [card {}]", item.id);
-        }
+        let _ = write!(s, "\n\n[card {}] {}", item.id, one_line(&item.title));
         if let Some(target) = targets.iter().find(|t| t.position == i + 1) {
             let editable = if target.can_change { "can change" } else { "cannot change" };
             let _ = write!(s, " ({} [{}], {editable})", target.reference, target.status.as_str());
@@ -531,7 +533,7 @@ pub fn plan(
             let _ = write!(s, " #{tag}");
         }
         if !item.waits_on.is_empty() {
-            let list: Vec<_> = item.waits_on.iter().map(usize::to_string).collect();
+            let list: Vec<_> = card_numbers(&draft, &item.waits_on).iter().map(i64::to_string).collect();
             let _ = write!(s, " waits_on:{}", list.join(","));
         }
         if let Some(member) = member_name(team, item.member) {

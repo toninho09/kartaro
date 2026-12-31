@@ -34,7 +34,7 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE (s.plan_id = l.id OR s.id = l.chat_id) AND s.closed = 0 AND s.session <> '' \
                 AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL, {WAITS}, \
                 (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0), l.member_id, \
-                l.shared_branch, l.reviewers, l.cost_limit_cents, l.token_limit, l.target_branch \
+                l.shared_branch, l.reviewers, l.cost_limit_cents, l.token_limit, l.target_branch, l.last_card \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -51,6 +51,7 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
             },
             state: PlanState::parse(&r.get::<_, String>(4)?),
             items: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
+            last_card: r.get(27)?,
             revision: r.get(6)?,
             reason: r.get(7)?,
             created_at: r.get(8)?,
@@ -84,7 +85,9 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
             },
         })
     })?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut plans = rows.collect::<Result<Vec<_>, _>>()?;
+    plans.iter_mut().for_each(Plan::number_cards);
+    Ok(plans)
 }
 
 pub(super) fn load_plan(conn: &Connection, id: i64) -> Result<Plan, Error> {
@@ -182,7 +185,7 @@ pub(super) fn save_proposal(
     let base = plan.base();
     let mut items = items.to_vec();
     let matched = match_items(&base, &items);
-    crate::plan::assign_ids(&mut items, &base, &matched);
+    let last_card = crate::plan::assign_ids(&mut items, &base, &matched, plan.last_card);
     let project = find_project(tx, &plan.project)?.id;
     for (i, item) in items.iter().enumerate() {
         check_member(tx, project, &AgentChoice { member: item.member, ..Default::default() })?;
@@ -190,7 +193,7 @@ pub(super) fn save_proposal(
             check_card_reviewers(tx, project, choice).map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
         }
         if let Some(n) = item.was.filter(|n| *n == 0 || *n > base.len()) {
-            return Err(Error::Invalid(format!("task {}: was {n} is not a position in the last draft", i + 1)));
+            return Err(Error::Invalid(format!("task {}: position {n} is not in the last draft", i + 1)));
         }
     }
     let last = plan.asked.as_ref().map_or(&plan.summary, |asked| &asked.summary);
@@ -208,8 +211,8 @@ pub(super) fn save_proposal(
     let edits = edits.map(|d| json(&d)).transpose()?.unwrap_or_default();
     tx.execute(
         "UPDATE plans SET items = ?1, revision = revision + 1, previous = ?2, edits = ?3, asked = '', \
-                          summary = ?4 WHERE id = ?5",
-        params![json(&items)?, json(&base)?, edits, summary, id],
+                          summary = ?4, last_card = ?6 WHERE id = ?5",
+        params![json(&items)?, json(&base)?, edits, summary, id, last_card],
     )?;
     set_state(tx, plan, PlanState::Ready, "")?;
     Ok(())
@@ -366,7 +369,10 @@ pub(super) fn add_card_without_change(
     if let Some(message) = cycle(tx, &task.reference, task.id, None, &[], false, None)? {
         return Err(Error::Invalid(message));
     }
-    tx.execute("UPDATE plans SET items = ?1 WHERE id = ?2", params![json(&items)?, id])?;
+    tx.execute(
+        "UPDATE plans SET items = ?1, last_card = ?3 WHERE id = ?2",
+        params![json(&items)?, id, plan.last_card],
+    )?;
     tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [id])?;
     set_state(tx, &plan, PlanState::Approved, "")?;
     load_task(tx, task.id)
@@ -536,12 +542,34 @@ impl Service {
         summary: Option<&str>,
         items: &[PlanItem],
     ) -> Result<Plan, Error> {
+        self.save_new_draft(actor, id, summary, |_| Ok(items.to_vec()))
+    }
+
+    /// `propose_plan` with the tasks as an agent sends them: card numbers and keys, not positions.
+    pub fn propose_plan_tasks(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        summary: Option<&str>,
+        tasks: &[PlanOp],
+    ) -> Result<Plan, Error> {
+        self.save_new_draft(actor, id, summary, |plan| service_draft_review::draft_items(plan, tasks))
+    }
+
+    fn save_new_draft(
+        &mut self,
+        actor: &Actor,
+        id: i64,
+        summary: Option<&str>,
+        items: impl FnOnce(&Plan) -> Result<Vec<PlanItem>, Error>,
+    ) -> Result<Plan, Error> {
         actor.check()?;
-        check_proposal(summary, items)?;
         let tx = self.write()?;
         let plan = load_plan(&tx, id)?;
+        let items = items(&plan)?;
+        check_proposal(summary, &items)?;
         service_draft_review::check_idle(&tx, id)?;
-        save_proposal(&tx, &plan, summary, items)?;
+        save_proposal(&tx, &plan, summary, &items)?;
         let first = plan.state == PlanState::Planning && plan.revision == 0;
         let next = load_plan(&tx, id)?;
         // When the human changed the draft after the request, they first select one of the two drafts.
@@ -593,17 +621,22 @@ impl Service {
                 }
             }
         }
+        service_draft_review::store_numbers(&tx, &plan)?;
         // A card that the human added gets its number here.
+        let mut last_card = plan.last_card;
         let numbered = draft.map(|d| {
             let mut d = d.clone();
             let mut items: Vec<PlanItem> = d.items.iter().map(|d| d.item.clone()).collect();
-            crate::plan::assign_ids(&mut items, &plan.items, &[]);
+            last_card = crate::plan::assign_ids(&mut items, &plan.items, &[], last_card);
             d.items.iter_mut().zip(items).for_each(|(d, item)| d.item.id = item.id);
             d
         });
         let draft = numbered.as_ref();
         let edits = draft.map(|d| if ask { json(&d.without_comments()) } else { json(d) }).transpose()?;
-        tx.execute("UPDATE plans SET edits = ?1 WHERE id = ?2", params![edits.unwrap_or_default(), id])?;
+        tx.execute(
+            "UPDATE plans SET edits = ?1, last_card = ?3 WHERE id = ?2",
+            params![edits.unwrap_or_default(), id, last_card],
+        )?;
         if let Some(mut request) = draft.filter(|_| ask).cloned() {
             if let Some(sent) = &plan.asked {
                 request.add_comments(sent);
@@ -846,8 +879,8 @@ impl Service {
         let tasks = tasks.iter().map(|t| load_task(&tx, t.id)).collect::<Result<Vec<_>, _>>()?;
         tx.execute(
             "UPDATE plans SET items = ?1, summary = ?2, edits = '', asked = '', previous = '[]', \
-             same_agent = ?4 WHERE id = ?3",
-            params![json(&items)?, summary.trim(), id, same_agent],
+             same_agent = ?4, last_card = ?5 WHERE id = ?3",
+            params![json(&items)?, summary.trim(), id, same_agent, plan.last_card],
         )?;
         set_state(&tx, &plan, PlanState::Approved, "")?;
         if workflow.concurrency != Concurrency::Worktree {

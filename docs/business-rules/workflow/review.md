@@ -26,6 +26,7 @@ It uses only real times, from the status changes in `task_changes`.
 **Review.** `review_task(actor, reference, verdict, comment, run)` needs an active `review` run on the card: `<id> has no active review run`.
 The reviewer does not own the card.
 
+- `changes` needs a comment or a point. `approve` needs none.
 - `approve`: the comment is saved and the card stays in `review`.
   A human approves, or Kartaro does with `auto_approve` (P-84).
 - `changes`: the comment is saved.

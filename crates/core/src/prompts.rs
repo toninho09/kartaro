@@ -180,7 +180,7 @@ impl PromptKind {
                  tests.\n- Use waits_on only when a task needs the code of an earlier task or changes the same \
                  files. The other tasks can run at the same time.\n- Do not add work that the goal does not \
                  need.\n\nI review the draft in Kartaro. If I ask for a change here, call propose_plan again \
-                 with the whole list, and give in `was` the old position of each task that you keep. If I \
+                 with the whole list, and give in `card` the card number of get_plan for each task that you keep. If I \
                  decide something that later plans need and the repository does not say, call remember.\n\n\
                  {project_instructions}"
             }
@@ -204,7 +204,7 @@ impl PromptKind {
                  changes and comments. Copy each text that I changed exactly as it is. Do what the comments \
                  ask, also in the other tasks that they touch. If a comment is not clear, ask me here. Then \
                  call propose_plan with plan {plan}, the summary and the whole list, also the tasks that I left \
-                 out, and give in `was` the position of each task in get_plan. A different agent does each task \
+                 out, and give in `card` the card number of get_plan for each task that you keep. A different agent does each task \
                  and sees only that task, the goal and the summary, so each description must stay complete. Do \
                  not change files. At the end, tell me in a few lines what you changed."
             }

@@ -202,8 +202,8 @@ fn a_discarded_plan_cancels_the_loop() {
 fn one_review_of_an_old_draft_numbers_its_cards() {
     let (mut s, plan) = reviewed(2);
     s.stop_draft_review(&Actor::Human, plan).unwrap();
-    s.conn.execute("UPDATE plans SET items = json_remove(items, '$[0].id', '$[1].id')", []).unwrap();
-    assert_eq!(s.plan(plan).unwrap().items[0].id, 0);
+    s.conn.execute("UPDATE plans SET last_card = 0, items = json_remove(items, '$[0].id', '$[1].id')", []).unwrap();
+    assert_eq!(s.plan(plan).unwrap().items[0].id, 1);
     s.request_draft_review(&Actor::Human, plan, None).unwrap();
     let ids: Vec<i64> = s.plan(plan).unwrap().items.iter().map(|i| i.id).collect();
     assert_eq!(ids, [1, 2]);
@@ -222,22 +222,39 @@ fn the_planner_changes_cards_and_their_order() {
         description: Some("More".into()),
         tags: Some(vec!["db".into()]),
         steps: Some(vec![]),
-        waits_on: Some(vec![ids[0]]),
-        waits_on_new: vec![1],
+        waits_on: Some(vec![PlanDep::Card(ids[0]), PlanDep::New("new:1".into())]),
         ..Default::default()
     };
-    let add = PlanOp { title: Some("c".into()), ..Default::default() };
+    let add = PlanOp { key: Some("new:1".into()), title: Some("c".into()), ..Default::default() };
     let unknown = PlanOp { card: Some(99), ..Default::default() };
     assert!(s.revise_draft(&agent(), plan, &[unknown], &[], None).is_err());
-    let lost = PlanOp { waits_on: Some(vec![99]), card: Some(ids[1]), ..Default::default() };
+    let lost = PlanOp { waits_on: Some(vec![PlanDep::Card(99)]), card: Some(ids[1]), ..Default::default() };
     assert!(s.revise_draft(&agent(), plan, &[lost], &[], None).is_err());
-    let no_new = PlanOp { waits_on_new: vec![2], card: Some(ids[1]), ..Default::default() };
+    let no_new =
+        PlanOp { waits_on: Some(vec![PlanDep::New("new:2".into())]), card: Some(ids[1]), ..Default::default() };
     assert!(s.revise_draft(&agent(), plan, &[no_new], &[], None).is_err());
 
     let draft = s.revise_draft(&agent(), plan, &[change, add], &[], Some("Small")).unwrap();
     let b = &draft.items[1];
     assert_eq!((b.title.as_str(), b.description.as_str(), b.waits_on.as_slice()), ("b2", "More", &[1, 3][..]));
     assert_eq!(draft.summary, "Small");
+}
+
+#[test]
+fn a_draft_does_not_use_the_number_of_a_removed_card_again() {
+    let (mut s, plan) = reviewed(4);
+    let gone = s.plan(plan).unwrap().items[1].id;
+    let remove = PlanOp { card: Some(gone), remove: true, ..Default::default() };
+    // The second new card comes when no saved draft has the removed card.
+    let add = |title: &str| PlanOp { title: Some(title.into()), ..Default::default() };
+    for ops in [vec![remove], vec![add("c")], vec![add("d")]] {
+        start(&mut s);
+        changes(&mut s, plan);
+        start(&mut s);
+        s.revise_draft(&agent(), plan, &ops, &[], None).unwrap();
+    }
+    let ids: Vec<i64> = s.plan(plan).unwrap().items.iter().map(|i| i.id).collect();
+    assert_eq!(ids, [1, 3, 4]);
 }
 
 #[test]
@@ -290,6 +307,19 @@ fn a_new_plan_takes_the_review_of_the_project_and_a_round_can_wait() {
 }
 
 #[test]
+fn an_old_draft_keeps_its_numbers_after_the_human_adds_a_card() {
+    let (mut s, plan) = reviewed(2);
+    s.stop_draft_review(&Actor::Human, plan).unwrap();
+    s.conn.execute("UPDATE plans SET last_card = 0, items = json_remove(items, '$[0].id', '$[1].id')", []).unwrap();
+    let mut mine = s.plan(plan).unwrap().draft();
+    mine.items.push(crate::DraftItem { item: item("c"), ..Default::default() });
+    s.save_draft(&Actor::Human, plan, Some(&mine)).unwrap();
+    let read = s.plan(plan).unwrap();
+    assert_eq!(read.items.iter().map(|i| i.id).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(read.draft().items.iter().map(|d| d.item.id).collect::<Vec<_>>(), [1, 2, 3]);
+}
+
+#[test]
 fn one_review_keeps_the_changes_of_the_human() {
     let (mut s, plan) = reviewed(2);
     s.stop_draft_review(&Actor::Human, plan).unwrap();
@@ -298,7 +328,7 @@ fn one_review_keeps_the_changes_of_the_human() {
     s.save_draft(&Actor::Human, plan, Some(&mine)).unwrap();
     s.conn
         .execute(
-            "UPDATE plans SET items = json_remove(items, '$[0].id', '$[1].id'),
+            "UPDATE plans SET last_card = 0, items = json_remove(items, '$[0].id', '$[1].id'),
              edits = json_remove(edits, '$.items[0].id', '$.items[1].id')",
             [],
         )

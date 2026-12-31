@@ -73,6 +73,7 @@ The member of a draft card is in the JSON of `items`.
 Migration 76 adds `plans.conflict_base`, `plans.conflict_branch` and `plans.conflict_files` (P-153).
 Migration 77 adds `plans.reviewers` and `tasks.plan_review` (P-154).
 Migration 91 adds `draft_reviews`, `plan_questions`, `plans.draft_review` and `agent_sessions.draft_review` (P-d20261230-11).
+Migration 92 adds `plans.last_card` (P-d20261230-15).
 `plan_review` is 1 for the final review card of a plan with many agents; it is 0 for other tasks.
 
 Migration 80 adds `plans.cost_limit_cents` and `plans.token_limit` (P-c145).

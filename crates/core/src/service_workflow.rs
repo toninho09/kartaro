@@ -1996,7 +1996,12 @@ impl Service {
         points: &[ReviewPoint],
     ) -> Result<Task, Error> {
         actor.check()?;
-        check_comment(comment)?;
+        let comment = comment.trim();
+        if !comment.is_empty() {
+            check_comment(comment)?;
+        } else if verdict == Verdict::Changes && points.is_empty() {
+            return Err(Error::Invalid("`changes` needs a comment".into()));
+        }
         check_review_points(points)?;
         let tx = self.write()?;
         let task = find_task(&tx, reference)?;
@@ -2042,7 +2047,7 @@ impl Service {
             }
             summary.push_str(&outside.join("\n"));
         }
-        let body = format!("Review: {}\n\n{}", verdict.as_str(), summary);
+        let body = format!("Review: {}\n\n{}", verdict.as_str(), summary).trim_end().to_string();
         check_comment(&body)?;
         let up = TaskUpdate { comment: Some(body), ..Default::default() };
         let mut updated = update_task_tx(&tx, actor, &task.reference, up)?;

@@ -8,6 +8,7 @@ The profile of the server selects the board tools ([Tool profiles](server.md#too
 The tools that take the `id` of a card also accept the name `task` (M-38).
 The tool `review_task` also accepts `decision` for `verdict` (M-c159).
 The schemas show only the correct names.
+The rules of all the arguments are in [format.md](format.md).
 
 ### `list_projects`
 
@@ -97,8 +98,10 @@ If a file fails, the task change does not commit.
 
 ### `review_task`
 
-Arguments: `id`, `verdict` (`approve`/`changes`; `decision` is an alias, M-c159), `comment`, `points?` (`file`, `line`, `end_line?`,
+Arguments: `id`, `verdict` (`approve`/`changes`; `decision` is an alias, M-c159), `comment?`, `points?` (`file`, `line`, `end_line?`,
 `severity` (`blocker`/`major`/`minor`), `text`), `run` (optional)
+
+`changes` needs a `comment` or a point.
 
 Reply: The task line.
 For the reviewer agent that the workflow started (M-23).
@@ -116,14 +119,14 @@ In an automatic project, Kartaro then merges the card (P-84).
 
 ### `propose_plan`
 
-Arguments: `plan`, `summary?` (the decisions for all the tasks), `tasks` (1–50: `title`, `description?`, `tags?`,
-`priority?`, `steps?`, `waits_on?`, `was?`, `member?`, `reviewers?`)
+Arguments: `plan`, `summary?` (the decisions for all the tasks, at most 16 KiB), `tasks` (1–50: `card?`, `key?`, `title`,
+`description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `member?`, `reviewers?`)
 
 Reply: `plan <id> has <n> tasks and waits for the human`.
 For the agent that the human started with "Plan with agent…" (M-24), or that has a number from `start_plan` (M-40).
 Kartaro does not compare the agent name: the prompt gives the plan number.
-`waits_on` has positions in the list, from 1.
-A new call replaces the draft; `was` gives the old position of each task that stays.
+A new call replaces the draft. `card` keeps a task of the last draft; a task with no `card` is new.
+`waits_on` has card numbers or keys of tasks of the same call.
 `member` is the name of an active member of the team that fits the task, with no difference of case; an unknown name is an error with the valid names (P-135).
 `reviewers` is the exact list of names of reviewers of the project and of members; absent = the task follows the project, empty = no reviewer (P-144).
 No card is created before the human approves.
@@ -134,10 +137,10 @@ The tools of the [review of a plan draft](../business-rules/code/plan-review.md#
 
 ### `propose_plan_change`
 
-Arguments: `plan`, `source?`, `reason`, `operations`
+Arguments: `plan`, `id?`, `reason`, `operations` ([operations](format.md#operations-of-a-plan))
 
 Reply: Send a proposal for an approved plan.
-Give the reference of the card you own in `doing` as `source`.
+Give the reference of the card you own in `doing` as `id`.
 Only the planner can omit it.
 The tool returns the revision and does not wait for the human.
 
@@ -148,7 +151,7 @@ The reply also has the number of each card, the last review with its comments, a
 Arguments: `plan`
 
 Reply: The goal, the decisions, the draft with the changes of the human, the tasks that the human left out and the comments of the human (M-25).
-The numbers are the positions for `was`.
+Each task shows its card number (`[card 3]`), and `waits_on` has card numbers.
 A task with a member of the team shows its name (`member:Ana`, structured `member`).
 A task with its own reviewers shows them (`reviewers:Reviewer,Ana` or `reviewers:none`, structured `reviewers`); with no such field, it follows the project (P-144).
 An approved plan shows the card references, states, and which cards can change.
@@ -196,16 +199,6 @@ An ID that does not exist gives `api#99 not found` before the wait.
 A task that the human deletes during the wait gives an error with its ID.
 
 ## Details
-
-For `propose_plan_change`, use `op: "change"` with `reference` and `card`,
-`op: "remove"` with `reference`, or `op: "create"` with `card`.
-For a change,
-include the complete card details.
-Set `card.waits_on` to card references or
-positions in the list of create operations, from 1.
-Do not send another
-proposal from the same source after a refusal unless the human asks again.
-`propose_plan` stays for drafts.
 
 The tool schemas define enum values for `create_task.status`, `update_task.status`, `review_task.verdict` and `review_task.points.severity`, and the size and range limits from `kartaro-core`.
 A text limit above 1000 characters is not in the schema, but the core checks it.

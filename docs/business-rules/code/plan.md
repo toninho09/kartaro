@@ -13,7 +13,7 @@ A human gives a goal, and an agent writes a draft of the cards (P-35).
 - The agent sends the full draft with `propose_plan`.
   Each new draft replaces the last draft of the agent, while the plan is `planning` or `ready`.
 - A draft has 1 to 50 cards.
-  `waits_on` has positions in the list, from 1.
+  `waits_on` names tasks by card number or key ([format](../../mcp/format.md#rules)).
   The texts, the tags and the priorities follow the rules of a new card.
 - The draft is not on the board.
 - An agent can review the draft before the human does ([plan-review.md](plan-review.md)).
@@ -30,13 +30,13 @@ A human gives a goal, and an agent writes a draft of the cards (P-35).
   The next draft of the agent replaces the changes of the human.
   The cards that the human left out stay out.
   When the human changed something after the request, those changes stay until the human takes the new draft.
-- `was` gives the old position of a card in the draft that the agent got.
-  A card without `was` is the old card with the same title, or a new card.
+- `card` names a card of the draft that the agent got.
+  A task without `card` is the old card with the same title, or a new card.
 - The progress of a plan comes from its cards and is not saved (P-38).
   A plan is finished when all its cards are in `done` or `archived`.
   A deleted card does not count.
   A plan that was approved before 0.5.0 has no link to its cards, so it is not in the list of plans.
-- A plan has a summary: the decisions for all the cards, at most 4 KiB (P-37).
+- A plan has a summary: the decisions for all the cards, at most 16 KiB (P-37, P-d20261230-14).
   The agent writes it and the human can change it.
   A new draft without a summary keeps the last text.
 - The approval keeps the final cards and the summary in the plan, and each card keeps its plan and its position.
@@ -60,8 +60,8 @@ A human gives a goal, and an agent writes a draft of the cards (P-35).
 - **Changes to an approved plan** (P-c148).
   The planner or the agent that owns a card in `doing` in the plan can send a proposal.
   - A proposal has a reason and operations to change, remove or create cards.
-    A change supplies all editable fields.
-    A dependency uses the reference of an existing card or the position among new cards, from 1.
+    A change supplies only the fields that change. An empty value clears a field.
+    A dependency uses the card number of an existing card or the key of a new card.
   - Only cards in `backlog` or `todo` that did not start can change or leave.
     A card that returned from review cannot change or leave.
   - One proposal waits per plan.

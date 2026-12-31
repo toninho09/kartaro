@@ -1251,8 +1251,8 @@ async fn bad_arguments_give_short_errors() {
     let (e, out) = call(&client, "update_task", json!({"id": "api#1", "code": "{\"unknown\": true}"})).await;
     assert!(e && out.contains("unknown field"), "{out}");
 
-    // `none` removes the priority.
-    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "priority": "none"})).await;
+    // An empty text removes the priority.
+    let (e, out) = call(&client, "update_task", json!({"id": "api#1", "priority": ""})).await;
     assert!(!e, "{out}");
     assert_eq!(Service::open(&db).unwrap().task("api#1").unwrap().priority, None);
     let (e, out) = call(&client, "update_task", json!({"id": "api#1", "priority": "P9"})).await;
@@ -1316,6 +1316,9 @@ async fn review_task_needs_a_review_run() {
     assert_eq!(history["suggested_before"], json!(["Use tabs"]));
     let (e, out) = call(&client, "review_task", args("maybe")).await;
     assert!(e && out.contains("unknown variant"), "{out}");
+    // `changes` needs a comment or a point. `approve` needs none.
+    let (e, out) = call(&client, "review_task", json!({"id": "api#1", "verdict": "changes"})).await;
+    assert!(e && out.contains("`changes` needs a comment"), "{out}");
     // The project has no review rounds: the card stays in review.
     let (e, out) = call(&client, "review_task", args("changes")).await;
     assert!(!e && out.starts_with("api#1 [review]"), "{out}");
@@ -1708,11 +1711,12 @@ async fn propose_plan_sends_a_draft() {
     let bad = json!({"plan": plan.id, "tasks": [{"title": "A", "priority": "P9"}]});
     assert!(call(&client, "propose_plan", bad).await.0);
     let bad = json!({"plan": plan.id, "tasks": [{"title": "A", "waits_on": [2]}]});
+    // The card 2 is not in the call.
     let (e, out) = call(&client, "propose_plan", bad).await;
-    assert!(e && out.contains("task 1: waits_on 2"), "{out}");
+    assert!(e && out.contains("task 1: waits_on 2 is not a task"), "{out}");
     let tasks = json!([
-        {"title": "Schema", "priority": "P1", "tags": ["db"], "steps": ["Write it"]},
-        {"title": "Form", "description": "The page", "priority": "", "waits_on": [1]}
+        {"key": "new:1", "title": "Schema", "priority": "P1", "tags": ["db"], "steps": ["Write it"]},
+        {"title": "Form", "description": "The page", "priority": "", "waits_on": ["new:1"]}
     ]);
     let (e, out) = call(&client, "propose_plan", json!({"plan": plan.id, "tasks": tasks})).await;
     assert!(!e && out.contains("2 tasks"), "{out}");
@@ -1727,29 +1731,30 @@ async fn propose_plan_sends_a_draft() {
     draft.items.push(kartaro_core::DraftItem::default());
     draft.items[2].item.title = "Mine".into();
     draft.notes = "Good".into();
-    svc.save_draft(&Actor::Human, plan.id, Some(&draft)).unwrap();
+    // The saved draft has the number of the new card.
+    let draft = svc.save_draft(&Actor::Human, plan.id, Some(&draft)).unwrap().draft();
     let (_, out) = call(&client, "get_plan", json!({"plan": plan.id})).await;
-    assert!(out.contains("2. Form") && out.contains("did not send yet"), "{out}");
+    assert!(out.contains("[card 2] Form") && out.contains("did not send yet"), "{out}");
     svc.ask_plan_changes(&Actor::Human, plan.id, &draft).unwrap();
     let (e, out, data) = call_full(&client, "get_plan", json!({"plan": plan.id})).await;
     assert_eq!((&data["human_comment"], &data["tasks"][0]["left_out"]), (&json!("Good"), &json!(true)));
-    let page = json!({"position": 2, "card": 2, "title": "Page", "waits_on": [1], "description": "The page",
+    let page = json!({"card": 2, "title": "Page", "waits_on": [1], "description": "The page",
         "changed_by_human": true, "human_comment": "Add a test"});
     assert_eq!(data["tasks"][1], page);
-    assert_eq!(data["tasks"][2], json!({"position": 3, "card": 3, "title": "Mine", "added_by_human": true}));
+    assert_eq!(data["tasks"][2], json!({"card": 3, "title": "Mine", "added_by_human": true}));
     for text in [
         "goal: Add a login\nHUMAN COMMENT on the plan: Good",
-        "1. Schema [card 1] P1 #db (the human left this task out",
+        "[card 1] Schema P1 #db (the human left this task out",
         "- Write it",
-        "2. Page [card 2] waits_on:1 (changed by the human)\nThe page\nHUMAN COMMENT: Add a test",
-        "3. Mine [card 3] (added by the human)",
+        "[card 2] Page waits_on:1 (changed by the human)\nThe page\nHUMAN COMMENT: Add a test",
+        "[card 3] Mine (added by the human)",
     ] {
         assert!(!e && out.contains(text), "{text}: {out}");
     }
-    let bad = json!({"plan": plan.id, "tasks": [{"title": "A", "was": 4}]});
+    let bad = json!({"plan": plan.id, "tasks": [{"title": "A", "card": 9}]});
     let (e, out) = call(&client, "propose_plan", bad).await;
-    assert!(e && out.contains("task 1: was 4"), "{out}");
-    let next = json!({"plan": plan.id, "summary": "Use JWT", "tasks": [{"title": "Page and test", "was": 2}]});
+    assert!(e && out.contains("has no card 9"), "{out}");
+    let next = json!({"plan": plan.id, "summary": "Use JWT", "tasks": [{"title": "Page and test", "card": 2}]});
     assert!(!call(&client, "propose_plan", next).await.0);
     assert_eq!(svc.plan(plan.id).unwrap().changes().1, [0, 2]);
     // The board has no card before the approval.
@@ -1767,7 +1772,7 @@ async fn propose_plan_sends_a_draft() {
     assert_eq!(data["task"]["plan"].get("goal_cut"), None);
     assert_eq!(data["task"]["plan"]["message"], "This is context: do only this task.");
     let (_, out) = call(&client, "get_plan", json!({"plan": plan.id})).await;
-    assert!(out.contains("[approved]") && out.contains("\ndecisions: Use JWT\n\n1. Page and test"), "{out}");
+    assert!(out.contains("[approved]") && out.contains("\ndecisions: Use JWT\n\n[card 2] Page and test"), "{out}");
     let long = svc.start_plan(&Actor::Human, "api", &"g".repeat(1001), AgentChoice::of("claude")).unwrap();
     svc.propose_plan(&Actor::Agent("claude".into()), long.id, None, &items).unwrap();
     svc.approve_plan(&Actor::Human, long.id, "", &items, Status::Todo, false).unwrap();
@@ -1868,7 +1873,7 @@ async fn an_approved_plan_accepts_proposals_from_its_worker_and_planner() {
     let planner = Actor::Agent("planner".into());
     let plan = svc.start_plan(&Actor::Human, "api", "Add a login", AgentChoice::of(planner.name())).unwrap();
     let items = ["Source", "Target"].map(|title| kartaro_core::PlanItem { title: title.into(), ..Default::default() });
-    svc.propose_plan(&planner, plan.id, None, &items).unwrap();
+    let items = svc.propose_plan(&planner, plan.id, None, &items).unwrap().items;
     let cards = svc.approve_plan(&Actor::Human, plan.id, "", &items, Status::Todo, false).unwrap();
     assert_eq!(svc.next_task("worker", project.id, "").unwrap().unwrap().id, cards[0].id);
     let connect = |name: &'static str| {
@@ -1880,9 +1885,9 @@ async fn an_approved_plan_accepts_proposals_from_its_worker_and_planner() {
             ClientConfig::new(ClientCapabilities::default(), Implementation::new(name, "1")).serve(b).await.unwrap()
         }
     };
-    let args = json!({"plan": plan.id, "source": cards[0].reference, "reason": "Split the work", "operations": [
-        {"op": "create", "card": {"title": "Test", "waits_on": [cards[0].reference]}},
-        {"op": "change", "reference": cards[1].reference, "card": {"title": "Form", "waits_on": [1]}}
+    let args = json!({"plan": plan.id, "id": cards[0].reference, "reason": "Split the work", "operations": [
+        {"op": "create", "key": "new:1", "title": "Test", "waits_on": [1]},
+        {"op": "change", "card": 2, "title": "Form", "waits_on": ["new:1"]}
     ]});
     let outsider = connect("outsider").await;
     assert!(call(&outsider, "propose_plan_change", args.clone()).await.0);
@@ -1912,7 +1917,7 @@ async fn an_approved_plan_accepts_proposals_from_its_worker_and_planner() {
         &client,
         "propose_plan_change",
         json!({"plan": plan.id, "reason": "Remove the form",
-        "operations": [{"op": "remove", "reference": cards[1].reference}]}),
+        "operations": [{"op": "remove", "card": 2}]}),
     )
     .await;
     assert!(!err, "{text}");
@@ -1950,13 +1955,34 @@ async fn tool_schemas_and_unknown_fields() {
             size += bytes;
         }
     }
-    assert!(size < 11_500, "the other tools have {size} bytes");
+    assert!(size < 12_500, "the other tools have {size} bytes");
     for t in &tools {
         let text = json!(t.input_schema).to_string();
         for word in ["$schema", "anyOf", "null", "\"format\"", "\"default\"", "16384"] {
             assert!(!text.contains(word), "{}: {word} in {text}", t.name);
         }
     }
+    // One name and one type for each field, and each long text says its limit (M-d20261230-12).
+    let mut types = std::collections::HashMap::new();
+    for t in &tools {
+        let root = json!(t.input_schema);
+        let objects = root["$defs"].as_object().into_iter().flat_map(|d| d.values()).chain([&root]);
+        for (name, field) in objects.filter_map(|o| o["properties"].as_object()).flatten() {
+            assert!(!["was", "reference", "source", "waits_on_new"].contains(&name.as_str()), "{}: {name}", t.name);
+            if ["card", "key", "steps", "member", "priority", "summary"].contains(&name.as_str()) {
+                let kind = field["type"].clone();
+                assert_eq!(*types.entry(name.clone()).or_insert_with(|| kind.clone()), kind, "{}: {name}", t.name);
+            }
+            if ["title", "description", "comment", "summary", "goal", "reason"].contains(&name.as_str())
+                && field["type"] == "string"
+                && name != "description"
+            {
+                let help = field["description"].as_str().unwrap_or_default();
+                assert!(help.contains("16 KiB"), "{}: {name} has no limit", t.name);
+            }
+        }
+    }
+
     // A client can still send null for an optional field.
     let (e, out) = call(&client, "list_tasks", json!({"project": "api", "query": null, "limit": null})).await;
     assert!(!e && out == "no tasks", "{out}");
@@ -2616,8 +2642,8 @@ async fn the_reviewer_and_the_planner_of_a_draft_send_their_results() {
     assert!(out.contains("Split it") && out.contains("Too large"), "{out}");
     step(&mut svc);
     let operations = json!([
-        {"card": 1, "title": "Tables", "priority": "P1"},
-        {"title": "Page", "waits_on": [1]},
+        {"op": "change", "card": 1, "title": "Tables", "priority": "P1"},
+        {"op": "create", "title": "Page", "waits_on": [1]},
     ]);
     let replies = json!([{"card": 1, "comment": "Done"}]);
     let args = json!({"plan": plan, "operations": operations, "replies": replies, "summary": "Two"});
@@ -2626,6 +2652,13 @@ async fn the_reviewer_and_the_planner_of_a_draft_send_their_results() {
 
     // The planner asks and the human answers.
     let questions = json!([{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]);
+    for (args, text) in [
+        (json!({"plan": plan, "id": "api#1", "questions": questions}), "not both"),
+        (json!({"plan": plan, "run": 1, "questions": questions}), "run is for"),
+    ] {
+        let (e, out) = call(&client, "ask_human", args).await;
+        assert!(e && out.contains(text), "{out}");
+    }
     let (_, out) = call(&client, "ask_human", json!({"plan": plan, "questions": questions, "timeout_s": 1})).await;
     assert!(out.contains("wait_for_decision"), "{out}");
     svc.answer_plan(plan, &[Answer { selected: vec!["B".into()], other: None }]).unwrap();

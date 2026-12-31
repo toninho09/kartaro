@@ -26,6 +26,7 @@ Index: [code.md](../code.md). The review of the code of a plan is a different st
 - `approve` ends the loop. Its comments stay for the human.
 - At the last round with `changes`, the draft shows that the reviewer did not approve it. The human can approve it.
 - Each card of a draft has a number that stays the same between drafts. The comments use it.
+  A new card never gets the number of a removed card, also after the approval (P-d20261230-15).
 - The reviewer continues one conversation between the rounds. A plan from a conversation gets the requests there.
 - The cost of the reviewer counts for the plan.
 
@@ -69,5 +70,4 @@ Arguments: `plan`, `verdict` (`approve` or `changes`), `comment`, `points` (`car
 ### `revise_draft`
 
 The answer of the planner to a review. Arguments: `plan`, `operations`, `replies` (`card`, `comment`), `summary`.
-An operation with no `card` adds a card. With `card` it changes that card, or removes it with `remove`.
-`waits_on` has card numbers, and `waits_on_new` has positions of the new cards of the call.
+The operations are the ones of `propose_plan_change` ([operations](../../mcp/format.md#operations-of-a-plan)).

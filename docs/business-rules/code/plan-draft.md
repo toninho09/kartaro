@@ -60,10 +60,10 @@ Index: [code.md](../code.md).
 | The conversation has a plan with a draft | `plan <n> of this conversation has a draft: call propose_plan with plan <n> to change it` |
 | The plan is in a different state | `plan <n> is <state>` |
 | The draft has no card or too many | `a plan has 1 to 50 tasks` |
-| A position does not exist | `task <n>: waits_on <x> is not a position in the plan` |
+| `waits_on` names a card or a key that is not in the call | `task <n>: waits_on <x> is not a task of the call` |
 | The cards wait for each other | `these tasks wait in a cycle: <positions>` |
-| The decisions are too long | `summary is larger than 4 KiB` |
-| `was` does not exist in the last draft | `task <n>: was <x> is not a position in the last draft` |
+| The decisions are too long | `summary is larger than 16 KiB` |
+| `card` does not exist in the last draft | `task <n>: plan <id> has no card <x>` |
 | An agent starts, changes, approves, discards, archives or unarchives a plan | `only the human can start, change, approve, discard or archive a plan` |
 | Archive a plan that is archived | `plan <n> is already archived` |
 | Archive a plan that is not approved | `plan <n> is <state>; only an approved plan can be archived` |

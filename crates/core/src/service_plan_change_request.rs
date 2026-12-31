@@ -30,7 +30,7 @@ impl PlanChangeRequest {
     pub(crate) fn prompt(&self) -> String {
         let mut text = format!(
             "The human requests changes to approved plan {}. Read it with get_plan. Send the changes with \
-             propose_plan_change without a source card. Do not use propose_plan or edit the cards directly.\n\nRequest: {}",
+             propose_plan_change without id. Do not use propose_plan or edit the cards directly.\n\nRequest: {}",
             self.plan, self.text,
         );
         if !self.refusal.is_empty() {

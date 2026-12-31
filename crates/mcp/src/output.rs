@@ -815,7 +815,7 @@ impl From<&ChangesSince> for ChangesOut {
     }
 }
 
-/// One task of a plan. Its place in the list, from 1, is the position for `was` and `waits_on`.
+/// One task of a plan.
 #[derive(Serialize, JsonSchema)]
 pub struct PlanTaskOut {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -824,9 +824,7 @@ pub struct PlanTaskOut {
     pub status: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub can_change: Option<bool>,
-    #[schemars(with = "i64")]
-    pub position: usize,
-    /// The stable number of the card, for review_plan and revise_draft.
+    /// The stable number of the task, for `card` and `waits_on`.
     pub card: i64,
     pub title: String,
     /// The name of the member of the team that does the task.
@@ -843,8 +841,7 @@ pub struct PlanTaskOut {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[schemars(with = "Vec<i64>")]
-    pub waits_on: Vec<usize>,
+    pub waits_on: Vec<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "String")]
     pub description: Option<String>,
@@ -960,14 +957,13 @@ impl PlanOut {
                         reference: target.map(|t| t.reference.clone()),
                         status: target.map(|t| t.status.as_str().to_string()),
                         can_change: target.map(|t| t.can_change),
-                        position: i + 1,
                         card: d.item.id,
                         title: d.item.title.clone(),
                         member: format::member_name(team, d.item.member).map(str::to_string),
                         reviewers: wf.choice_names(d.item.reviewers.as_ref(), team),
                         priority: priority(d.item.priority),
                         tags: d.item.tags.clone(),
-                        waits_on: d.item.waits_on.clone(),
+                        waits_on: format::card_numbers(&draft, &d.item.waits_on),
                         description: filled(&d.item.description),
                         steps: d.item.steps.clone(),
                         left_out: d.skip,

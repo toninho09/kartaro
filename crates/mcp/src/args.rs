@@ -67,7 +67,7 @@ impl From<VerdictArg> for Verdict {
 // decisions (M-28)
 #[serde(deny_unknown_fields)]
 pub struct RememberArgs {
-    /// One decision or rule. Say when it applies.
+    /// One decision or rule. Say when it applies. Max 1000 characters. A project keeps 8 KiB of notes and 20 that wait.
     #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
     pub note: String,
     /// Default: the current repo.
@@ -84,7 +84,7 @@ pub struct MemoryArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MyMemoryArgs {
-    /// The text of a new note.
+    /// The text of a new note. Max 1000 characters.
     #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
     pub add: Option<String>,
     /// The new text of a note.
@@ -97,6 +97,7 @@ pub struct MyMemoryArgs {
 #[serde(deny_unknown_fields)]
 pub struct NoteChangeArg {
     pub id: i64,
+    /// Max 1000 characters.
     #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
     pub note: String,
 }
@@ -146,7 +147,7 @@ pub struct DetailArgs {
 pub struct LogArgs {
     #[serde(alias = "task")]
     pub id: String,
-    /// One short line of work, for example `make check: ok`.
+    /// One short line of work, for example `make check: ok`. Max 16 KiB.
     #[schemars(length(min = 1))]
     pub text: String,
 }
@@ -154,10 +155,13 @@ pub struct LogArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateArgs {
+    /// Max 16 KiB.
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub title: String,
+    /// Max 16 KiB.
     #[schemars(length(max = MAX_TEXT_BYTES))]
     pub description: Option<String>,
+    /// Max 64 bytes each.
     pub tags: Option<Vec<String>>,
     /// P0 (highest) to P3. Default P2.
     pub priority: Option<String>,
@@ -165,7 +169,9 @@ pub struct CreateArgs {
     pub status: Option<CreateStatusArg>,
     /// The task IDs that must finish first.
     pub waits_on: Option<Vec<String>>,
-    #[schemars(length(max = MAX_STEPS))]
+    /// Max 500.
+    #[schemars(length(max = MAX_STEPS), schema_with = "steps")]
+    #[serde(default)]
     pub steps: Option<Vec<StepArg>>,
     /// The ID of the parent task.
     pub parent: Option<String>,
@@ -178,10 +184,10 @@ pub struct CreateArgs {
 pub struct PlanArgs {
     /// The number of the plan from your prompt or from start_plan.
     pub plan: i64,
-    /// The decisions and the limits that all the tasks must follow, at most 4 KiB. Default: the last text.
-    #[schemars(length(max = MAX_SUMMARY_BYTES))]
+    /// The decisions and the limits that all the tasks must follow. Max 16 KiB. Default: the last text.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub summary: Option<String>,
-    /// The whole plan, in the order of the work.
+    /// The whole plan, in the order of the work. Max 50.
     #[schemars(length(min = 1, max = MAX_PLAN_ITEMS))]
     pub tasks: Vec<PlanTaskArg>,
 }
@@ -190,20 +196,28 @@ pub struct PlanArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlanTaskArg {
+    /// The card number from get_plan of a task that stays. Absent: a new task.
+    pub card: Option<i64>,
+    /// For a new task that another task waits for, for example `new:1`.
+    pub key: Option<String>,
+    /// Max 16 KiB.
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub title: String,
-    /// Markdown: what to do and how to check it.
+    /// Markdown: what to do and how to check it. Max 16 KiB.
     #[schemars(length(max = MAX_TEXT_BYTES))]
     pub description: Option<String>,
+    /// Max 64 bytes each.
     pub tags: Option<Vec<String>>,
     /// P0 (highest) to P3. Default P2.
     pub priority: Option<String>,
-    #[schemars(length(max = MAX_STEPS))]
-    pub steps: Option<Vec<String>>,
-    /// The positions in this list, from 1, of the tasks that must finish first.
-    pub waits_on: Option<Vec<usize>>,
-    /// The position of this task in the last draft or in get_plan. Absent for a new task.
-    pub was: Option<usize>,
+    /// Max 500.
+    #[schemars(length(max = MAX_STEPS), schema_with = "steps")]
+    #[serde(default)]
+    pub steps: Option<Vec<StepArg>>,
+    /// The tasks that must finish first: card numbers or keys.
+    #[schemars(schema_with = "dependencies")]
+    #[serde(default)]
+    pub waits_on: Option<Vec<DepArg>>,
     /// The name of a member of the team that fits this task. Only with a team.
     pub member: Option<String>,
     /// The exact reviewers of this task: names of reviewers of the project and of members. Absent: the task
@@ -211,83 +225,170 @@ pub struct PlanTaskArg {
     pub reviewers: Option<Vec<String>>,
 }
 
+/// A card number or the key of a new card.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum DepArg {
+    Card(i64),
+    New(String),
+}
+
+impl From<DepArg> for PlanDep {
+    fn from(d: DepArg) -> Self {
+        match d {
+            DepArg::Card(card) => Self::Card(card),
+            DepArg::New(key) => Self::New(key),
+        }
+    }
+}
+
+fn dependencies(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "array", "items": {"type": ["integer", "string"]}})
+}
+
+fn steps(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"type": "array", "maxItems": MAX_STEPS, "items": {
+        "type": ["string", "object"], "properties": {"text": {"type": "string"}, "done": {"type": "boolean"}}
+    }})
+}
+
+fn texts(steps: Vec<StepArg>) -> Vec<String> {
+    steps.into_iter().map(|s| Step::from(s).text).collect()
+}
+
+impl PlanTaskArg {
+    pub(super) fn into_task(self, svc: &Service, plan: i64) -> Result<PlanOp, Error> {
+        OpFields {
+            title: Some(self.title),
+            description: self.description,
+            tags: self.tags,
+            priority: self.priority,
+            steps: self.steps,
+            waits_on: self.waits_on,
+            member: self.member,
+            reviewers: self.reviewers,
+        }
+        .op(svc, plan, self.card, self.key)
+    }
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ProposePlanChangeArgs {
     pub plan: i64,
     /// The reference of the card you work on. Only the planner can omit it.
-    pub source: Option<String>,
+    #[serde(alias = "task")]
+    pub id: Option<String>,
+    /// Max 16 KiB.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub reason: String,
-    pub operations: Vec<PlanChangeOpArg>,
+    pub operations: Vec<PlanOpArg>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub enum PlanChangeOpArg {
-    Change { reference: String, card: PlanChangeCardArg },
-    Remove { reference: String },
-    Create { card: PlanChangeCardArg },
+#[derive(Clone, Copy, PartialEq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum OpArg {
+    Create,
+    Change,
+    Remove,
 }
 
+/// Creates, changes or removes one task. `change`: an absent field keeps its value, an empty one clears it.
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct PlanChangeCardArg {
-    pub title: String,
+pub struct PlanOpArg {
+    pub op: OpArg,
+    /// `change` and `remove`: the card number from get_plan.
+    pub card: Option<i64>,
+    /// `create`: a name for waits_on, for example `new:1`.
+    pub key: Option<String>,
+    /// Necessary for `create`. Max 16 KiB.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
+    pub title: Option<String>,
+    /// Max 16 KiB.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub description: Option<String>,
+    /// Max 64 bytes each.
     pub tags: Option<Vec<String>>,
-    pub steps: Option<Vec<String>>,
-    /// P0 to P3. Omit for no priority.
+    /// P0 (highest) to P3.
     pub priority: Option<String>,
-    /// A card reference or a position among create operations, from 1.
-    #[schemars(schema_with = "plan_change_dependencies")]
-    pub waits_on: Option<Vec<PlanChangeDependencyArg>>,
+    /// Max 500.
+    #[schemars(length(max = MAX_STEPS), schema_with = "steps")]
+    #[serde(default)]
+    pub steps: Option<Vec<StepArg>>,
+    /// The tasks that must finish first: card numbers or keys.
+    #[schemars(schema_with = "dependencies")]
+    #[serde(default)]
+    pub waits_on: Option<Vec<DepArg>>,
+    /// The name of a member of the team.
     pub member: Option<String>,
+    /// Names of reviewers of the project and of members. Empty: no agent reviews it.
     pub reviewers: Option<Vec<String>>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(untagged)]
-pub enum PlanChangeDependencyArg {
-    Card(String),
-    New(usize),
-}
-
-fn plan_change_dependencies(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    schemars::json_schema!({"type": "array", "items": {"type": ["string", "integer"]}})
-}
-
-impl PlanChangeCardArg {
-    pub(super) fn into_card(self, svc: &Service, plan: i64) -> Result<kartaro_core::PlanChangeCard, Error> {
-        use kartaro_core::PlanChangeDependency;
-        Ok(kartaro_core::PlanChangeCard {
+impl PlanOpArg {
+    pub(super) fn into_operation(self, svc: &Service, plan: i64) -> Result<PlanOp, Error> {
+        let bad = |text: &str| Err(Error::Invalid(text.into()));
+        match (self.op, self.card) {
+            (OpArg::Create, Some(_)) => return bad("`create` takes no card: the board gives the number"),
+            (OpArg::Change | OpArg::Remove, None) => return bad("`change` and `remove` need a card"),
+            _ => {}
+        }
+        let fields = OpFields {
             title: self.title,
-            description: self.description.unwrap_or_default(),
-            tags: self.tags.unwrap_or_default(),
-            steps: self.steps.unwrap_or_default(),
-            priority: self.priority.as_deref().map(parse_priority).transpose()?,
-            waits_on: self
-                .waits_on
-                .unwrap_or_default()
-                .into_iter()
-                .map(|d| match d {
-                    PlanChangeDependencyArg::Card(reference) => PlanChangeDependency::Card(reference),
-                    PlanChangeDependencyArg::New(position) => PlanChangeDependency::New(position),
-                })
-                .collect(),
-            member: self.member.as_deref().map(|name| svc.plan_member(plan, name)).transpose()?,
-            reviewers: self.reviewers.as_deref().map(|names| svc.plan_reviewers(plan, names)).transpose()?,
+            description: self.description,
+            tags: self.tags,
+            priority: self.priority,
+            steps: self.steps,
+            waits_on: self.waits_on,
+            member: self.member,
+            reviewers: self.reviewers,
+        };
+        let mut op = fields.op(svc, plan, self.card, self.key)?;
+        op.remove = self.op == OpArg::Remove;
+        Ok(op)
+    }
+}
+
+/// The fields that the tools of a plan share.
+struct OpFields {
+    title: Option<String>,
+    description: Option<String>,
+    tags: Option<Vec<String>>,
+    priority: Option<String>,
+    steps: Option<Vec<StepArg>>,
+    waits_on: Option<Vec<DepArg>>,
+    member: Option<String>,
+    reviewers: Option<Vec<String>>,
+}
+
+impl OpFields {
+    fn op(self, svc: &Service, plan: i64, card: Option<i64>, key: Option<String>) -> Result<PlanOp, Error> {
+        let member = |name: String| match name.trim() {
+            "" => Ok(None),
+            name => svc.plan_member(plan, name).map(Some),
+        };
+        Ok(PlanOp {
+            card,
+            key,
+            remove: false,
+            title: self.title,
+            description: self.description,
+            tags: self.tags,
+            priority: self.priority.as_deref().map(priority).transpose()?,
+            steps: self.steps.map(texts),
+            waits_on: self.waits_on.map(|deps| deps.into_iter().map(PlanDep::from).collect()),
+            member: self.member.map(member).transpose()?,
+            reviewers: self.reviewers.map(|names| svc.plan_reviewers(plan, &names)).transpose()?,
         })
     }
 }
 
-impl PlanChangeOpArg {
-    pub(super) fn into_operation(self, svc: &Service, plan: i64) -> Result<kartaro_core::PlanChangeOp, Error> {
-        use kartaro_core::PlanChangeOp;
-        Ok(match self {
-            Self::Change { reference, card } => PlanChangeOp::Change { reference, card: card.into_card(svc, plan)? },
-            Self::Remove { reference } => PlanChangeOp::Remove { reference },
-            Self::Create { card } => PlanChangeOp::Create { card: card.into_card(svc, plan)? },
-        })
+/// An empty text is no priority.
+pub(super) fn priority(text: &str) -> Result<Option<u8>, Error> {
+    match text.trim() {
+        "" => Ok(None),
+        p => parse_priority(p).map(Some),
     }
 }
 
@@ -296,7 +397,7 @@ impl PlanChangeOpArg {
 pub struct ReviewPlanArgs {
     pub plan: i64,
     pub verdict: VerdictArg,
-    /// About the whole plan.
+    /// About the whole plan. Max 16 KiB. `changes` needs it or points.
     #[schemars(length(max = MAX_TEXT_BYTES))]
     pub comment: Option<String>,
     /// About one task each.
@@ -309,6 +410,7 @@ pub struct ReviewPlanArgs {
 pub struct CardPointArg {
     /// The card number from get_plan.
     pub card: i64,
+    /// Max 16 KiB.
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub comment: String,
 }
@@ -324,57 +426,12 @@ impl From<CardPointArg> for kartaro_core::CardPoint {
 pub struct ReviseDraftArgs {
     pub plan: i64,
     /// The changes. Empty when you keep all the tasks.
-    pub operations: Option<Vec<DraftOpArg>>,
+    pub operations: Option<Vec<PlanOpArg>>,
     /// Your answers to the comments of the reviewer.
     pub replies: Option<Vec<CardPointArg>>,
-    /// Default: the last text.
-    #[schemars(length(max = MAX_SUMMARY_BYTES))]
+    /// Max 16 KiB. Default: the last text.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
     pub summary: Option<String>,
-}
-
-/// Changes, removes or adds one task. A field that is absent does not change.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct DraftOpArg {
-    /// The card number from get_plan. Absent: a new task.
-    pub card: Option<i64>,
-    pub remove: Option<bool>,
-    pub title: Option<String>,
-    pub description: Option<String>,
-    pub tags: Option<Vec<String>>,
-    pub priority: Option<String>,
-    pub steps: Option<Vec<String>>,
-    /// The card numbers of the tasks that must finish first.
-    pub waits_on: Option<Vec<i64>>,
-    /// The new tasks that must finish first: the position among the new tasks of this call, from 1.
-    pub waits_on_new: Option<Vec<usize>>,
-    pub member: Option<String>,
-    pub reviewers: Option<Vec<String>>,
-}
-
-impl DraftOpArg {
-    pub(super) fn into_operation(self, svc: &Service, plan: i64) -> Result<kartaro_core::PlanOp, Error> {
-        let member = self.member.as_deref().filter(|n| !n.trim().is_empty());
-        Ok(kartaro_core::PlanOp {
-            card: self.card,
-            remove: self.remove.unwrap_or_default(),
-            title: self.title,
-            description: self.description,
-            tags: self.tags,
-            priority: self
-                .priority
-                .as_deref()
-                .map(str::trim)
-                .filter(|p| !p.is_empty())
-                .map(parse_priority)
-                .transpose()?,
-            steps: self.steps,
-            waits_on: self.waits_on,
-            waits_on_new: self.waits_on_new.unwrap_or_default(),
-            member: member.map(|name| svc.plan_member(plan, name)).transpose()?,
-            reviewers: self.reviewers.map(|names| svc.plan_reviewers(plan, &names)).transpose()?,
-        })
-    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -388,41 +445,33 @@ pub struct GetPlanArgs {
 #[serde(deny_unknown_fields)]
 pub struct StartPlanArgs {
     /// What the human wants, with the decisions of this conversation. The human reads it, and each task shows it.
+    /// Max 16 KiB.
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub goal: String,
 }
 
-/// One step of the checklist of a task.
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct StepArg {
-    pub text: String,
-    #[serde(default)]
-    pub done: bool,
+/// One step of the checklist of a task: a text, or a text with its state.
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub enum StepArg {
+    Text(String),
+    State(StepState),
 }
 
-pub(super) fn plan_item(arg: PlanTaskArg) -> Result<PlanItem, String> {
-    let priority = match arg.priority.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(p) => Some(parse_priority(p).map_err(err)?),
-    };
-    Ok(PlanItem {
-        id: 0,
-        title: arg.title,
-        description: arg.description.unwrap_or_default(),
-        tags: arg.tags.unwrap_or_default(),
-        priority,
-        steps: arg.steps.unwrap_or_default(),
-        waits_on: arg.waits_on.unwrap_or_default(),
-        was: arg.was,
-        member: None,
-        reviewers: None,
-    })
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StepState {
+    text: String,
+    #[serde(default)]
+    done: bool,
 }
 
 impl From<StepArg> for Step {
     fn from(s: StepArg) -> Self {
-        Step { text: s.text, done: s.done }
+        match s {
+            StepArg::Text(text) => Step { text, done: false },
+            StepArg::State(s) => Step { text: s.text, done: s.done },
+        }
     }
 }
 
@@ -436,22 +485,25 @@ pub struct UpdateArgs {
     /// Max 16 KiB.
     #[schemars(length(max = MAX_TEXT_BYTES))]
     pub comment: Option<String>,
+    /// Max 16 KiB.
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub title: Option<String>,
+    /// Max 16 KiB.
     #[schemars(length(max = MAX_TEXT_BYTES))]
     pub description: Option<String>,
-    /// Replaces all tags.
+    /// Replaces all tags. Max 64 bytes each.
     pub tags: Option<Vec<String>>,
-    /// P0..P3, or `none`.
+    /// P0..P3. An empty text removes it.
     pub priority: Option<String>,
     /// Replaces all dependencies.
     pub waits_on: Option<Vec<String>>,
-    /// Replaces the whole checklist.
-    #[schemars(length(max = MAX_STEPS))]
+    /// Replaces the whole checklist. Max 500.
+    #[schemars(length(max = MAX_STEPS), schema_with = "steps")]
+    #[serde(default)]
     pub steps: Option<Vec<StepArg>>,
     /// An empty text removes the parent.
     pub parent: Option<String>,
-    /// Local file paths to add, max 10 MB each.
+    /// Local file paths to add. Max 10 MB each.
     pub attachments: Option<Vec<String>>,
     /// The content of the attachments of an agent in a sandbox (M-41). Only the relay gives it.
     #[schemars(skip)]
@@ -608,6 +660,7 @@ pub struct PointArg {
     #[schemars(range(min = 1))]
     pub end_line: Option<i64>,
     pub severity: SeverityArg,
+    /// Max 16 KiB.
     #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
     pub text: String,
 }
@@ -634,8 +687,10 @@ pub struct ReviewArgs {
     // decisions (M-c159)
     #[serde(alias = "decision")]
     pub verdict: VerdictArg,
-    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
-    pub comment: String,
+    /// Max 16 KiB. `changes` needs it or points.
+    #[schemars(length(max = MAX_TEXT_BYTES))]
+    pub comment: Option<String>,
+    /// Max 200. A point has at most 50 lines.
     #[schemars(length(max = MAX_NOTES))]
     pub points: Option<Vec<PointArg>>,
     /// The number of your run, from your prompt. Necessary when the card has more than one reviewer at work.
@@ -650,6 +705,7 @@ pub struct AskArgs {
     pub id: Option<String>,
     /// The plan, when you are its planner.
     pub plan: Option<i64>,
+    /// 1 to 4.
     #[schemars(length(min = 1, max = MAX_QUESTIONS))]
     pub questions: Vec<QuestionArg>,
     pub run: Option<i64>,
@@ -661,6 +717,7 @@ pub struct AskArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AskChatArgs {
+    /// 1 to 4.
     #[schemars(length(min = 1, max = MAX_QUESTIONS))]
     pub questions: Vec<QuestionArg>,
     /// Seconds. 0 waits with no limit. Default 120.
@@ -681,13 +738,13 @@ pub struct WaitChatArgs {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QuestionArg {
-    /// A short label, for example "Auth".
+    /// A short label, for example "Auth". Max 12 characters.
     #[schemars(length(max = MAX_HEADER_CHARS))]
     pub header: Option<String>,
     /// The complete question, with the context needed to decide.
     #[schemars(length(min = 1))]
     pub question: String,
-    /// The clear choices, your recommended one first. The human can always type another answer.
+    /// Max 4 clear choices, your recommended one first. The human can always type another answer.
     #[schemars(length(max = MAX_OPTIONS))]
     pub options: Option<Vec<OptionArg>>,
     pub multi_select: Option<bool>,

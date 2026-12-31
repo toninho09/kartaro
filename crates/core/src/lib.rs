@@ -66,7 +66,7 @@ pub use service::{
     RequestOf, RequestStart, RevertSource, ReviewHistory, ReviewNote, ReviewerWarning, SendResult, Service, StorageUse,
     TalkAnswer, TalkQuestion, WorkOwner, answer_note, memory_text, review_note,
 };
-pub use service::{CardPoint, DraftReview, DraftReviewSettings, DraftReviewState, PlanOp, PlanQuestion};
+pub use service::{CardPoint, DraftReview, DraftReviewSettings, DraftReviewState, PlanDep, PlanOp, PlanQuestion};
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{
     AgentQuality, AgentUsage, CardCost, CostKind, DraftEstimate, EstimateRange, PlanCost, ProjectCosts, Spent,
