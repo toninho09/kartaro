@@ -162,9 +162,10 @@ impl Policy {
     }
 }
 
-/// The policy of an agent of the CLI `agent` that works in `run_dir`. `writable` and `hidden` are added to
-/// the defaults. `allowed` removes default secrets, each one as `~/` and an entry of `SECRETS`. In a git repository, it makes the protected files of git that do not exist.
-// decisions (A-35, A-44)
+/// The policy of an agent of the CLI `agent` that works in `run_dir`. `writable` and `hidden` are added
+/// to the defaults. `hidden` carries the files of the programs that the project blocks (A-44). `allowed`
+/// removes default secrets, each one as `~/` and an entry of `SECRETS`. In a git repository, it makes the
+/// protected files of git that do not exist (A-35).
 pub fn policy(
     run_dir: &Path,
     agent: &str,

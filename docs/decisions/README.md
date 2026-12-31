@@ -22,7 +22,7 @@ The ID is the group prefix and a number: `A-27`, `M-41`, `T-19`. A new ADR uses 
 ## File format
 
 ```markdown
-# A-48: Title of the decision
+# <ID>: Title of the decision
 
 Status: proposed
 Date: 2026-12-30

@@ -2,7 +2,8 @@
 //! The GUI, the MCP server and the CLI use only this crate to read and write.
 //! Doc: docs/architecture/crates.md
 
-// decisions (A-31)
+// The source files with more than 1,000 lines are child modules, one for each subject. A child starts
+// with `use super::*` (A-31).
 pub mod acp;
 pub mod alert;
 pub mod backup;

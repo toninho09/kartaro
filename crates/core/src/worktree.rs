@@ -62,7 +62,6 @@ pub(crate) fn base_commit(repo: &Path, base: &str) -> Option<String> {
 }
 
 /// The git folder that all the worktrees of a repository share.
-// decisions (A-32)
 pub(crate) fn git_dir(dir: &Path) -> Option<PathBuf> {
     let path = git(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
     std::fs::canonicalize(path.trim()).ok()
@@ -217,7 +216,7 @@ pub fn remove(folder: &Path) -> Result<(), Error> {
     let main = git(folder, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .ok_or_else(|| Error::Invalid(format!("{} is not a git worktree", folder.display())))?;
     let main = Path::new(main.trim());
-    // The git config of the user can hide the new files from this check.
+    // The git config of the user can hide the new files from this check (A-32).
     let config = "status.showUntrackedFiles=normal";
     unlock(main, folder);
     let removed = run(main, &["-c", config, "worktree", "remove", &folder.to_string_lossy()]).map(|_| ());
