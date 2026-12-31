@@ -1,5 +1,5 @@
 //! The rules of the schedules: who changes them, when they start and when they skip a start.
-//! Doc: docs/business-rules/projects/general.md
+//! Doc: docs/business-rules.md
 
 use jiff::tz::TimeZone;
 

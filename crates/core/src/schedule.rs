@@ -1,6 +1,6 @@
 //! The schedules of a project: the types, and the times when a schedule starts.
 //! `service_schedule.rs` has the rules.
-//! Doc: docs/business-rules/projects/general.md
+//! Doc: docs/business-rules.md
 
 pub use jiff::civil::{Date, DateTime, Time, Weekday};
 pub use jiff::tz::TimeZone;

@@ -1,5 +1,5 @@
 //! The changes of a task.
-//! Doc: docs/business-rules/tasks/details.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 

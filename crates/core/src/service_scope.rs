@@ -2,7 +2,7 @@
 //!
 //! The limit is in a temporary table of the connection. The functions that find a project, a card or a
 //! plan read it, so a new method of `Service` that uses them has the limit too.
-//! Doc: docs/business-rules/projects/services.md
+//! Doc: docs/business-rules.md
 
 use rusqlite::{Connection, OptionalExtension};
 

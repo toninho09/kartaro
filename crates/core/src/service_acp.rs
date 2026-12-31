@@ -1,5 +1,5 @@
 //! The ACP conversations: what the human sends to the agent, and what the agent asks.
-//! Doc: docs/business-rules/workflow/acp.md
+//! Doc: docs/business-rules.md
 
 use super::service_session::record_session;
 use super::*;

@@ -4,7 +4,7 @@ Index: [agents.md](../agents.md).
 
 ## Plan with an agent
 
-**Review by an agent** ([rules](../../business-rules/code/plan-review.md)). The goal dialog has "Review the draft with an agent", the reviewer and the rounds.
+**Review by an agent** ([rules](../../business-rules.md)). The goal dialog has "Review the draft with an agent", the reviewer and the rounds.
 On the page of the draft (`review.rs`):
 
 - One line above the stages shows the state: the round, the verdict with "See the review", or the reason of a stop.

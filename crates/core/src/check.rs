@@ -1,5 +1,5 @@
 //! The check of a project: a shell command that an agent move to review must pass.
-//! Doc: docs/business-rules/code/check.md
+//! Doc: docs/business-rules.md
 
 use std::ffi::OsStr;
 use std::io::Read;

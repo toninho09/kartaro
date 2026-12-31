@@ -1,5 +1,5 @@
 //! The choice of the autonomy of a project: in "New project" and on the page Workflow.
-//! Doc: docs/business-rules/workflow/autonomy.md
+//! Doc: docs/business-rules.md
 
 use gpui::prelude::*;
 use gpui::{AnyElement, Context, FontWeight, Window, div};

@@ -334,7 +334,7 @@ With the sandbox on:
 - An agent writes in the state folders of its CLI and in the caches. Some files there run later with no sandbox.
 - An agent can change or delete other local branches of the repository (see below).
 - The code of an agent that you run is not in the sandbox (see below).
-- Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture/sandbox-ways-out.md#ways-out-of-the-sandbox)).
+- Some ways out stay open, for example with `agy`, `copilot` and `junie` (see [Ways out of the sandbox](architecture/sandbox.md#ways-out-of-the-sandbox)).
 
 To turn it on, open "Project settings" → "Sandbox", or run `kartaro project sandbox <key> on`. A change applies to the next start of an agent. An agent that runs does not change. When the sandbox cannot start, the agent does not start. `kartaro doctor` shows why.
 

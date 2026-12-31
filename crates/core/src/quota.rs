@@ -1,7 +1,7 @@
 //! The usage limit of the agent CLIs. Claude Code, Codex, Pi and OpenCode 2 save it in
 //! the conversation. Antigravity CLI, Gemini CLI and Cursor CLI only print it. A text that Kartaro
 //! does not know is not a limit: then the run fails as before.
-//! Doc: docs/business-rules/workflow/runs.md
+//! Doc: docs/business-rules.md
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;

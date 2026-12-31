@@ -1,6 +1,6 @@
 //! The questions of an agent in ACP: a form (`elicitation/create`), or a permission request whose
 //! options are the answers.
-//! Doc: docs/business-rules/workflow/acp.md
+//! Doc: docs/business-rules.md
 
 use serde_json::{Map, Value, json};
 

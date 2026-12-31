@@ -1,5 +1,5 @@
 //! The requests to GitHub and GitHub Enterprise Server.
-//! Doc: docs/business-rules/projects/services.md
+//! Doc: docs/business-rules.md
 
 use serde_json::{Value, json};
 

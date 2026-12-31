@@ -59,7 +59,7 @@ Sidebar "New project", the guide "Getting started" or the empty state button ope
   "Create project" creates the project and links the folder in one transaction, with the same rule as Settings → "Link repository folder…".
   When the link fails (for example the repository is in another project), the GUI creates no project and shows the error.
 - **Folder with no git**: when the folder has no git or no commits, a warning below it tells that the agents work in the folder, one at a time, with no diff, merge or revert.
-  "Initialize repository" makes the first commit ([rules](../../business-rules/projects/services.md#27-first-commit-of-a-folder)).
+  "Initialize repository" makes the first commit ([rules](../../business-rules.md#projects)).
   - With no file for the commit, Kartaro makes an empty commit at once.
   - With files, the dialog shows them in place of the form: the alerts on top (possible secret, large file, generated folder), then the number of files and the list, with "Back" and "Create first commit".
     The list draws 200 files and tells how many more there are.

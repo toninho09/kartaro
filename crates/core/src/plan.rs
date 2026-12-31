@@ -1,5 +1,5 @@
 //! The plan of an agent: a list of draft cards that the human approves.
-//! Doc: docs/business-rules/code/plan.md
+//! Doc: docs/business-rules.md
 
 use serde::{Deserialize, Serialize};
 

@@ -3,7 +3,7 @@
 //! Kartaro calls `gh api` or `glab api`. Thus the official CLI keeps the login, the proxy and the
 //! certificates, and Kartaro saves no token. This module runs the CLI. `github` and `gitlab` make the
 //! requests and read the JSON.
-//! Doc: docs/business-rules/projects/services.md
+//! Doc: docs/business-rules.md
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

@@ -1,6 +1,6 @@
 //! The process that sends the alerts: `kartaro alert-exec`. A command can take 30 s, so the sends
 //! do not run in a step of the dispatcher.
-//! Doc: docs/business-rules/projects/alerts.md
+//! Doc: docs/business-rules.md
 
 use std::sync::mpsc;
 

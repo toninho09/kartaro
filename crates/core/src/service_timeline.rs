@@ -1,5 +1,5 @@
 //! The read of the timelines of the cards of the plans and of one card.
-//! Doc: docs/business-rules/workflow/review.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::timeline::{CardTimeline, StatusChange, card_timeline};

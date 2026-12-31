@@ -73,7 +73,7 @@ Index: [settings.md](../settings.md).
     A workflow rule that uses a hidden agent continues to use it.
     The column "Skip permissions" has one checkbox for each agent that has such an option (`skip_permissions` in `config.toml`, off by default).
     A click saves it.
-    The fields continue to show the command without the option ([the options](../../business-rules/workflow/chats.md#skip-the-permissions)).
+    The fields continue to show the command without the option ([the options](../../business-rules.md#workflow)).
   - **Stop and clean up**: "Warn when quiet for" (5, 15, 30 or 60 min, or "Never", default 15 min, `quiet_minutes`), "Force stop after" (5, 10, 30 or 60 s, default 10 s, `stop_grace_s`) and "Delete stashed changes after" (1, 7 or 30 days, or "Never", default 7 days, `merge_stash_days`).
     `config.toml` also permits other values.
 - **Prompts**: the texts that Kartaro gives to the agents.

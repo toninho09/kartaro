@@ -1,5 +1,5 @@
 //! The disk space of the data folder and the cleanup of old content.
-//! Doc: docs/business-rules/projects/services.md
+//! Doc: docs/business-rules.md
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

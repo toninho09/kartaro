@@ -34,7 +34,7 @@ Open dependencies stay in `waits_on` as references only.
 Each result gives the reference, the title and up to two comments of the author of the card.
 `Work summary` is the last comment of the author before its first code round.
 `Last comment` comes after it, when the author wrote another comment later.
-The rule is in [lifecycle.md](../business-rules/tasks/lifecycle.md#6-dependencies-waits_on).
+The rule is in [business-rules.md](../business-rules.md#tasks).
 
 ```
 finished dependencies:

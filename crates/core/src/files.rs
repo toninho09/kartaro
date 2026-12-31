@@ -1,6 +1,6 @@
 //! The files of the folder of a conversation: the list for `@`, its search, and the `@path`
 //! mentions of a message.
-//! Doc: docs/business-rules/workflow/acp.md
+//! Doc: docs/business-rules.md
 
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;

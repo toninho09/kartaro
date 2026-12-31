@@ -1,6 +1,6 @@
 //! The time, the tokens and the cost of the agents. The numbers come from the files of the
 //! CLIs, which Kartaro only reads. A file that Kartaro cannot read gives no numbers.
-//! Doc: docs/business-rules/workflow/chats.md
+//! Doc: docs/business-rules.md
 
 use std::cmp::Ordering;
 use std::collections::HashMap;

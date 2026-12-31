@@ -1,5 +1,5 @@
 //! The process of one run: `kartaro run-exec`.
-//! Doc: docs/business-rules/workflow/runs.md
+//! Doc: docs/business-rules.md
 
 use super::acp::talk;
 use super::*;

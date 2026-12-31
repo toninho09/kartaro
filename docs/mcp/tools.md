@@ -130,7 +130,7 @@ No card is created before the human approves.
 
 ### `review_plan` and `revise_draft`
 
-The tools of the [review of a plan draft](../business-rules/code/plan-review.md#tools).
+The tools of the [review of a plan draft](../business-rules.md#code-merge-plans-requests).
 
 ### `propose_plan_change`
 

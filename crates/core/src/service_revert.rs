@@ -1,5 +1,5 @@
 //! The business rules of the revert of a merged card and of a merged plan.
-//! Doc: docs/business-rules/code/queue-revert.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::merge::Merged;

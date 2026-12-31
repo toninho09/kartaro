@@ -1,5 +1,5 @@
 //! The reads of the board: the lists, the inbox and the activity.
-//! Doc: docs/business-rules/tasks/details.md
+//! Doc: docs/business-rules.md
 
 use super::service_session::{SPENT_COLUMNS, spent_row};
 use super::*;

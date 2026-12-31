@@ -1,5 +1,5 @@
 //! The work of the members of a team, with its cost and its quality.
-//! Doc: docs/business-rules/projects/team.md
+//! Doc: docs/business-rules.md
 
 use super::service_session::{SPENT_COLUMNS, spent_row};
 use super::service_team::find_member;

@@ -1,5 +1,5 @@
 //! The conversations of a project with no card. The row in `agent_sessions` is its own owner.
-//! Doc: docs/business-rules/workflow/chats.md
+//! Doc: docs/business-rules.md
 
 use super::service_memory::memory_text;
 use super::service_plan::load_plans;

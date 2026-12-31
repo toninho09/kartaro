@@ -1,5 +1,5 @@
 //! The events, the task history and the wait for a change.
-//! Doc: docs/business-rules/tasks/lifecycle.md
+//! Doc: docs/business-rules.md
 
 use super::*;
 use crate::journal::{self, Level};
