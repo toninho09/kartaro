@@ -1,6 +1,5 @@
 //! The business rules of the workflow: which cards start an agent, and when a run ends.
 //! Doc: docs/business-rules.md
-//! Doc: docs/business-rules.md
 
 use super::service_reviewers::{Round, parse_choice, present_reviewers, round_choice, round_of};
 use super::*;

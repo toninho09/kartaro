@@ -1,6 +1,5 @@
 //! The reviewers of one card: the checks of the choice, its text and the read for the GUI.
 //! Doc: docs/business-rules.md
-//! Doc: docs/business-rules.md
 
 use super::service_team::{Member, active_team};
 use super::service_workflow::load_workflow;
