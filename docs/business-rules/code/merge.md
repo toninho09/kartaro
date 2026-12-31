@@ -9,7 +9,11 @@ A card in `review` with a branch of the workflow can merge when a human approves
 `crates/core/src/service_merge.rs` has the rules.
 
 - The human selects the target branch and the type: a merge commit or a squash.
-  The project keeps the last choice.
+  The project keeps the last target.
+  The method and the deletion of the branch are options of the project (P-d20261231-2, `Workflow::merge_kind` and `Workflow::delete_branch`).
+  They are the first values of the dialogs and the rule of an automatic merge.
+  A change in one merge does not change the project.
+- A card that merges two branches has one target: see [merge-card.md](merge-card.md).
 - `git merge-tree` calculates the result with no change to a folder.
   It needs git 2.38 or newer.
   With a conflict, nothing changes.
@@ -66,7 +70,7 @@ A card in `review` with a branch of the workflow can merge when a human approves
 
 **Conflict before review** (P-c138).
 `crates/core/src/dispatch.rs` calls `merge::preview_card` before the first review run of a round.
-It uses `Service::automatic_target` or the branch of a shared plan.
+It uses the fixed target of the card, `Service::automatic_target` or the branch of a shared plan.
 The check is outside the transactions of `Service`.
 On a conflict, `Service::return_conflict` uses the common return path of `Service::return_merge`: it cancels queued or active review runs with the reason `the card left review`, adds the comment and the history `not merged: <reason>`, and moves the card to `todo`.
 A git error goes to the journal and does not block the review.

@@ -816,3 +816,59 @@ done
     assert_eq!(std::fs::read_to_string(dir.join("calls")).unwrap(), "new\nprompt\nresume\nprompt\nresume\nprompt\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A planner with no ACP runs headless. The end of its process ends the request (P-c149).
+#[cfg(unix)]
+#[test]
+fn an_approved_plan_request_runs_a_headless_agent() {
+    let dir = std::env::temp_dir().join(format!("kartaro-plan-change-headless-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("agent.sh"), "printf '%s' \"$*\" > prompt.tmp && mv prompt.tmp prompt\n").unwrap();
+    let mut config = Config::default();
+    config.agent_defaults.insert("claude".into(), crate::config::AgentDefaults { acp: false, ..Default::default() });
+    let headless = format!("/bin/sh {} {{prompt}}", dir.join("agent.sh").display());
+    config.agent_commands.insert("claude".into(), crate::config::AgentCommands { headless, ..Default::default() });
+    let mut svc = Service::open(&dir.join("kartaro.db")).unwrap();
+    svc.create_project("api", "API").unwrap();
+    let dispatcher = Dispatcher::new(dir.clone(), "true".into(), false, None);
+    let plan = svc.start_plan(&Actor::Human, "api", "Goal", AgentChoice::of("claude")).unwrap().id;
+    let items = [crate::plan::PlanItem { title: "Keep this card".into(), ..Default::default() }];
+    svc.propose_plan(&Actor::agent("claude").unwrap(), plan, None, &items).unwrap();
+    svc.approve_plan(&Actor::Human, plan, "", &items, crate::Status::Todo, false).unwrap();
+    let request = |svc: &mut Service| {
+        svc.request_plan_change(&Actor::Human, plan, "Check the plan").unwrap();
+        dispatcher.start_plan_changes(svc, &config, "api").unwrap();
+        let request = svc.plan_change_request(plan).unwrap().unwrap();
+        (request.state, request.error)
+    };
+
+    let (state, error) = request(&mut svc);
+    assert_eq!(
+        (state, error.as_str()),
+        (crate::PlanChangeRequestState::Failed, "the repository folder does not exist")
+    );
+
+    svc.link_repo("api", "path:/nowhere", Some(&dir)).unwrap();
+    let (state, error) = request(&mut svc);
+    assert_eq!((state, error.as_str()), (crate::PlanChangeRequestState::Running, ""));
+    let mut session = svc.last_session(SessionOwner::Plan(plan)).unwrap().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !dir.join("prompt").exists() {
+        assert!(Instant::now() < end, "the agent did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // The agent started. Do not wait for the time that a new process has to save its ID.
+    session.started_at = 0;
+    while svc.plan_change_request(plan).unwrap().unwrap().state == crate::PlanChangeRequestState::Running {
+        assert!(Instant::now() < end, "the request did not end");
+        std::thread::sleep(Duration::from_millis(20));
+        settle_session(&mut svc, &dir, &session).unwrap();
+    }
+    let ended = svc.plan_change_request(plan).unwrap().unwrap();
+    assert_eq!(ended.state, crate::PlanChangeRequestState::Failed);
+    assert!(ended.error.contains("without a proposal"), "{ended:?}");
+    let prompt = std::fs::read_to_string(dir.join("prompt")).unwrap();
+    assert!(prompt.contains("Request: Check the plan"), "{prompt}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

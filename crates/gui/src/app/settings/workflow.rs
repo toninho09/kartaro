@@ -13,6 +13,7 @@ use gpui_component::{ActiveTheme, Disableable, Icon, IconName, Sizable, h_flex, 
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::config::RunMode;
 use kartaro_core::journal::OrLog;
+use kartaro_core::merge::MergeKind;
 use kartaro_core::workflow::ESCALATION_ROUNDS_RANGE;
 use kartaro_core::{
     Actor, AgentChoice, Autonomy, Concurrency, DRAFT_ROUNDS_RANGE, PARALLEL_RANGE, ROUNDS_RANGE, RUNS_RANGE, Route,
@@ -966,6 +967,7 @@ impl KartaroApp {
             let text = "A new worktree starts here. A card waits until the code of its dependencies is here.";
             setting_block("Base branch", Some(text), h_flex().child(menu), cx)
         });
+        let merge_options = (wf.concurrency == Concurrency::Worktree).then(|| self.merge_options(cx));
         let reserve = {
             let picker = &self.workflow_form.reserve_picker;
             picker.update(cx, |picker, cx| picker.sync(&wf.reserve, None, Some(&p.key), cx));
@@ -1009,6 +1011,7 @@ impl KartaroApp {
             [
                 Some(self.concurrency_cards(cx)),
                 base,
+                merge_options,
                 Some(h_flex().gap_4().py_3().items_start().children(steppers).into_any_element()),
                 Some(reserve),
                 Some(escalation),
@@ -1020,6 +1023,38 @@ impl KartaroApp {
         groups.push(settings_group(Icon::new(Lucide::Gauge), "Limits", limits, cx));
         groups.push(self.draft_review_group(&p.key, cx));
         page(groups)
+    }
+
+    /// The method of the merge and the deletion of the branch after it (P-d20261231-2).
+    fn merge_options(&self, cx: &mut Context<Self>) -> AnyElement {
+        let wf = &self.workflow_form.saved;
+        let names = [(MergeKind::Merge, "Merge commit"), (MergeKind::Squash, "Squash")];
+        let name = names.iter().find(|(kind, _)| *kind == wf.merge_kind).map_or("", |(_, name)| name);
+        let method = option_menu(
+            "merge-method",
+            Lucide::GitMerge,
+            name.into(),
+            names.map(|(kind, name)| (name.to_string(), kind.as_str().to_string())).into(),
+            wf.merge_kind.as_str().into(),
+            |this, value, _, cx| {
+                let squash = value == MergeKind::Squash.as_str();
+                let kind = if squash { MergeKind::Squash } else { MergeKind::Merge };
+                this.change_workflow(|wf| wf.merge_kind = kind, cx);
+            },
+            cx,
+        );
+        let delete =
+            Switch::new("delete-branch").checked(wf.delete_branch).on_click(cx.listener(|this, on: &bool, _, cx| {
+                let on = *on;
+                this.change_workflow(|wf| wf.delete_branch = on, cx);
+            }));
+        let method_text = "The first value of the merge dialog, and the method of an automatic merge.";
+        let delete_text = "Deletes the branch of the card or the plan when its worktree closes. You can change it \
+                           for one merge.";
+        v_flex()
+            .child(setting_row("Merge method", Some(method_text), method, cx))
+            .child(setting_row("Delete the branch after the merge", Some(delete_text), delete, cx))
+            .into_any_element()
     }
 
     /// The automatic review of the drafts of the plans (P-d20261230-11).

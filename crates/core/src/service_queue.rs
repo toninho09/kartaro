@@ -113,12 +113,12 @@ pub(super) fn approver(name: &str) -> Actor {
 }
 
 /// The merge order of a card of a plan that shares one branch (P-152).
-fn plan_card_order(task: &Task, branch: &str, commit: &str) -> MergeOrder {
+fn plan_card_order(task: &Task, branch: &str, commit: &str, delete_branch: bool) -> MergeOrder {
     MergeOrder {
         target: branch.into(),
         kind: MergeKind::Merge,
         message: crate::merge::message(&task.title, &task.reference),
-        delete_branch: true,
+        delete_branch,
         branch_commit: commit.into(),
     }
 }
@@ -162,7 +162,8 @@ impl Service {
         if load_queue(&tx, "t.id = ?1", task.id)?.iter().any(|q| q.working) {
             return Err(Error::Invalid(format!("a merge of {} works already", task.reference)));
         }
-        let order = plan_card_order(&task, &branch, commit.as_ref());
+        let wf = service_workflow::load_workflow(&tx, task.project_id)?;
+        let order = plan_card_order(&task, &branch, commit.as_ref(), wf.delete_branch);
         insert_merge_order(&tx, &task, &order, "")?;
         tx.commit()?;
         Ok(())

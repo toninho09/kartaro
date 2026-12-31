@@ -29,13 +29,12 @@ impl MergeKind {
     }
 }
 
-/// The last choice of a project in the merge dialog.
+/// The last target of a project in the merge dialog.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MergePrefs {
     /// Empty = the current branch of the repository.
     pub target: String,
-    pub kind: MergeKind,
 }
 
 /// What a merge brings to the target.

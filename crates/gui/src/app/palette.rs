@@ -49,6 +49,8 @@ pub(crate) enum Cmd {
     NewTerminal,
     /// "Plan with agent…" for the current project (G-111).
     Plan,
+    /// "Merge branches…" for the current project (P-d20261231).
+    MergeBranches,
     /// The tab "Plans" of the current project (P-38).
     Plans,
     /// The page "Conversations" of the current project, with the fields of a new one (P-89).
@@ -126,6 +128,7 @@ impl Cmd {
             Cmd::Costs => gpui_kit_assets::IconName::Coins.into(),
             Cmd::Team => gpui_kit_assets::IconName::Users.into(),
             Cmd::Plan => gpui_kit_assets::IconName::ListOrdered.into(),
+            Cmd::MergeBranches => gpui_kit_assets::IconName::GitMerge.into(),
             Cmd::NewCard => IconName::Plus.into(),
             Cmd::Release => gpui_kit_assets::IconName::CornerUpLeft.into(),
             Cmd::ToggleHuman => IconName::User.into(),
@@ -257,6 +260,7 @@ impl KartaroApp {
                     self.open_plan_goal(&key, window, cx);
                 }
             }
+            Cmd::MergeBranches => self.open_merge_branches(window, cx),
             Cmd::Plans => {
                 self.hide_terminal(cx);
                 self.show_plans(None, cx);
@@ -392,6 +396,7 @@ impl KartaroApp {
         if let Some(p) = self.project() {
             project.push((format!("Plans of {}", p.name), Cmd::Plans));
             project.push((format!("Plan with agent in {}", p.name), Cmd::Plan));
+            project.push((format!("Merge branches in {}", p.name), Cmd::MergeBranches));
             project.push((format!("Conversations of {}", p.name), Cmd::Chats));
             project.push((format!("New conversation in {}", p.name), Cmd::Chats));
             project.push((format!("Team of {}", p.name), Cmd::Team));

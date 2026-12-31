@@ -40,6 +40,11 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn a_program_keeps_its_terminal() {
+        assert!(!leave_console());
+    }
+
+    #[test]
     fn a_tree_starts_and_stops() {
         let mut child = spawn_tree(Command::new("/bin/sh").args(["-c", "sleep 30; true"])).unwrap();
         let id = child.id();

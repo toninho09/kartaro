@@ -727,13 +727,13 @@ fn a_card_with_a_conflict_goes_to_an_agent_and_its_merge_reverts() {
     assert_eq!((card.title.as_str(), card.status), ("Revert api#1: a", Status::Todo));
     assert!(card.description.contains(&format!("This reverts commit {}.", merged.commit)));
     assert_eq!(s.can_revert("api#1").unwrap_err().to_string(), format!("{} already reverts it", card.reference));
-    assert_eq!(s.revert_target(&card.reference).unwrap().as_deref(), Some("main"));
+    assert_eq!(s.card_target(&card.reference).unwrap().unwrap().branch, "main");
     resolve(&mut s, &mut d, &repo, &card.reference, "one\n");
     let task = s.task_detail("api#1").unwrap();
     assert_eq!(task.task.status, Status::Backlog);
     assert!(task.comment_list.last().unwrap().body.starts_with(&format!("Reverted by {}", card.reference)));
     assert!(merge::branch_commit(&repo, "kartaro/api-1").is_none());
-    assert_eq!(s.revert_target(&card.reference).unwrap(), None);
+    assert_eq!(s.card_target(&card.reference).unwrap(), None);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

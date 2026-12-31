@@ -75,6 +75,7 @@ fn load_plan_merges(conn: &Connection) -> Result<Vec<PlanMerge>, Error> {
                 target: r.get(2)?,
                 kind: if kind == MergeKind::Squash.as_str() { MergeKind::Squash } else { MergeKind::Merge },
                 message: r.get(4)?,
+                // `merge_plan` reads the option of the project at the end of the merge.
                 delete_branch: true,
                 branch_commit: r.get(5)?,
             },

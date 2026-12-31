@@ -297,7 +297,7 @@ impl Dispatcher {
         let Some(repo) = svc.repo_path(key)? else { return Ok(false) };
         let target = match svc.shared_plan_branch_of(&candidate.reference)? {
             Some(branch) => branch,
-            None => svc.automatic_target(key, svc.task(&candidate.reference)?.plan)?,
+            None => svc.automatic_target(key, svc.card_base(candidate.task_id)?)?,
         };
         let pair = (
             merge::branch_commit(&repo, &card.branch).unwrap_or_default(),

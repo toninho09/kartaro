@@ -9,7 +9,8 @@ Index: [code.md](../code.md).
 `crates/core/src/dispatch/merges.rs` is the process `kartaro merge-exec <key>`.
 
 - A human adds and removes a card (`queue_merge`, `unqueue_merge`).
-  The dispatcher adds a card that the reviewer approved in an automatic project (P-84): the target is the target branch of its plan (P-d20261230), the base branch, or the open branch of the repository, and the type is the last one of the project.
+  The dispatcher adds a card that the reviewer approved in an automatic project (P-84): the target is the target branch of its plan (P-d20261230), the base branch, or the open branch of the repository, and the type and the deletion of the branch are the options of the project (P-d20261231-2).
+  A revert card and a merge card use their own target.
   For a plan with many agents, see **Plan with many agents** (P-152).
   No tool of an agent merges.
   The card must be able to merge.

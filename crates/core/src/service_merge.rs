@@ -116,12 +116,18 @@ pub(super) fn shared_plan_branch(conn: &Connection, task_id: i64) -> Result<Opti
     Ok(name.map(|name| crate::worktree::branch(&name)))
 }
 
-/// An error when a card of a plan with one branch has another target or a squash (P-152).
+/// An error when a card with a fixed target (a revert card, a merge card or a card of a plan with one branch,
+/// P-152) has another target, or a squash that it cannot have.
 pub(super) fn check_shared_order(conn: &Connection, task: &Task, target: &str, kind: MergeKind) -> Result<(), Error> {
-    if let Some(branch) = service_revert::revert_card_target(conn, task.id)?
-        && target != branch
-    {
-        return Err(Error::Invalid(format!("{} reverts code and merges into {branch}", task.reference)));
+    if let Some(fixed) = service_merge_card::card_target(conn, task.id)? {
+        let (reference, branch) = (&task.reference, &fixed.branch);
+        if target != branch {
+            let what = if fixed.merge_commit { "merges only" } else { "reverts code and merges" };
+            return Err(Error::Invalid(format!("{reference} {what} into {branch}")));
+        }
+        if fixed.merge_commit && kind != MergeKind::Merge {
+            return Err(Error::Invalid(format!("{reference} merges into {branch} with a merge commit")));
+        }
     }
     let Some(branch) = shared_plan_branch(conn, task.id)? else { return Ok(()) };
     if target != branch {
@@ -259,7 +265,7 @@ pub(super) fn insert_merge(
 }
 
 pub(super) fn save_prefs(tx: &Transaction, project_id: i64, merged: &Merged) -> Result<(), Error> {
-    let prefs = MergePrefs { target: merged.target.clone(), kind: merged.kind };
+    let prefs = MergePrefs { target: merged.target.clone() };
     let prefs = serde_json::to_string(&prefs).map_err(|e| Error::Invalid(e.to_string()))?;
     tx.execute("UPDATE projects SET merge_prefs = ?1 WHERE id = ?2", params![prefs, project_id])?;
     Ok(())
@@ -288,11 +294,10 @@ impl Service {
         )
     }
 
-    /// The target of an automatic merge: the base branch, or the current
-    /// branch (P-84). The plan `plan` can have its own target (P-d20261230).
-    pub(crate) fn automatic_target(&self, key: &str, plan: Option<i64>) -> Result<String, Error> {
+    /// The target of an automatic merge (P-84): `base`, or the current branch when it is empty. `base` comes
+    /// from `card_base` or `plan_base`.
+    pub(crate) fn automatic_target(&self, key: &str, base: String) -> Result<String, Error> {
         let repo = self.repo_path(key)?.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
-        let base = plan.map_or_else(|| Ok(self.workflow(key)?.base_branch), |id| self.plan_base(id))?;
         Ok(if base.is_empty() { crate::merge::current_branch(&repo).unwrap_or_default() } else { base })
     }
 
@@ -371,7 +376,7 @@ impl Service {
         Ok(self.conn.query_row(&sql, [id], |r| r.get(0)).optional()?)
     }
 
-    /// The last choice of the project in the merge dialog.
+    /// The last target of the project in the merge dialog.
     pub fn merge_prefs(&self, key: &str) -> Result<MergePrefs, Error> {
         let id = find_project(&self.conn, key)?.id;
         let text: String = self.conn.query_row("SELECT merge_prefs FROM projects WHERE id = ?1", [id], |r| r.get(0))?;
@@ -406,7 +411,8 @@ impl Service {
         check_shared_order(&tx, &task, &merged.target, merged.kind)?;
         let ts = now();
         insert_merge(&tx, task.id, actor, merged, delete_branch, ts)?;
-        if shared_plan_branch(&tx, task.id)?.is_none() {
+        // A fixed target is not the last target of the project.
+        if shared_plan_branch(&tx, task.id)?.is_none() && service_merge_card::card_target(&tx, task.id)?.is_none() {
             save_prefs(&tx, task.project_id, merged)?;
         }
         if let Actor::Agent(agent) = actor
@@ -423,6 +429,7 @@ impl Service {
         let aside = service_revert::apply_revert_card(&tx, &task, merged)?;
         tx.commit()?;
         self.set_aside_reverted(&task, aside)?;
+        self.delete_merged_source(task.id)?;
         Ok(task)
     }
 

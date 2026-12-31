@@ -50,6 +50,7 @@ The section "Plans" of Workflow has "Review the draft with an agent", the review
   See [rule 22](../../business-rules/projects/general.md#22-memory-of-a-project).
 - **Workflow** (project settings, G-103, G-105): the rules that start agents when cards move ([rule 19](../../business-rules/workflow/rules.md#19-workflow)).
   See [Workflow](../agents/workflow.md#workflow).
+  In **Limits**, "Worktrees" shows **Base branch**, **Merge method** ("Merge commit" or "Squash") and **Delete the branch after the merge** (P-d20261231-2).
   In **Limits**, use **Escalation agent** to select a CLI, model and effort.
   Select **None: off** to turn escalation off.
   When an agent is selected, set **Requests for changes** (1 to 20, default 2).

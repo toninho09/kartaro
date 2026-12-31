@@ -132,7 +132,7 @@ The merges of the cards (P-34).
 `delete_branch` = 1 until the dispatcher deletes the branch or finds a newer commit.
 `new_commit` = 1 when the merge made a new commit; 0 when the target already had the code and for merges before migration 48 (P-77).
 `revert_commit` is the commit of the revert; empty = not reverted.
-Migration 26 added this table and `projects.merge_prefs` (JSON: the last target and type).
+Migration 26 added this table and `projects.merge_prefs` (JSON: the last target; the type before migration 94).
 Migration 48 added `new_commit` and `revert_commit` (P-77).
 
 ### `project_notes`

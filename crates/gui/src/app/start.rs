@@ -351,6 +351,7 @@ impl KartaroApp {
             review_progress: HashMap::new(),
             other_runs: Vec::new(),
             merge_form: None,
+            merge_branches_form: None,
             revert_form: None,
             request_form: None,
             issues_form: None,
@@ -660,6 +661,7 @@ impl KartaroApp {
                         this.open_plan_goal(&key, window, cx);
                     }
                 }
+                "merge-branches" => this.open_merge_branches(window, cx),
                 "issues" => {
                     if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
                         this.open_issues(&key, window, cx);

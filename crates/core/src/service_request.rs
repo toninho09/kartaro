@@ -514,6 +514,9 @@ impl Service {
         let (project, task) = owner(&tx, &find(&tx, id)?)?;
         record(&tx, "request.updated", project, task)?;
         tx.commit()?;
+        if let Some(task) = task {
+            self.delete_merged_source(task)?;
+        }
         Ok(())
     }
 

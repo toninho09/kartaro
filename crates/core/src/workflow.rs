@@ -10,6 +10,7 @@ use crate::Error;
 use crate::Member;
 use crate::Task;
 use crate::config::RunMode;
+use crate::merge::MergeKind;
 use crate::prompts::PromptKind;
 use crate::session::AgentSession;
 
@@ -384,6 +385,10 @@ pub struct Workflow {
     pub review_since: i64,
     /// The branch that a new worktree starts at. Empty = the current branch of the repository.
     pub base_branch: String,
+    /// The first value of the merge dialogs and the method of an automatic merge (P-d20261231-2).
+    pub merge_kind: MergeKind,
+    /// Deletes the branch of a card or a plan after its merge. The merge dialogs can change it for one merge.
+    pub delete_branch: bool,
     /// The agents for some cards. The first one that matches wins (P-41).
     pub routes: Vec<Route>,
     /// Does the work of an agent that is at its usage limit (P-95). An empty agent = wait for the reset.
@@ -429,6 +434,8 @@ impl Default for Workflow {
             draft_reviewer: CardReviewers { project: Some(vec![0]), members: Vec::new() },
             draft_review_rounds: DRAFT_ROUNDS,
             base_branch: String::new(),
+            merge_kind: MergeKind::Merge,
+            delete_branch: true,
             routes: Vec::new(),
             reserve: AgentChoice::default(),
             escalation: AgentChoice::default(),

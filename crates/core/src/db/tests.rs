@@ -459,3 +459,30 @@ fn migration_86_moves_the_check_command_to_the_list() {
         .unwrap();
     assert_eq!(options, ["stop", "stop"]);
 }
+
+#[test]
+fn migration_94_keeps_the_last_merge_method() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    for sql in &MIGRATIONS[..93] {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.pragma_update(None, "user_version", 93).unwrap();
+    let rows = [
+        ("{}", r#"{"target":"main","kind":"squash"}"#),
+        (r#"{"max_runs":3}"#, r#"{"target":"main","kind":"merge"}"#),
+        ("{}", "{}"),
+        ("bad", r#"{"kind":"squash"}"#),
+        (r#"{"max_runs":3}"#, "bad"),
+    ];
+    for (i, (workflow, prefs)) in rows.iter().enumerate() {
+        let sql = "INSERT INTO projects (key, name, position, workflow, merge_prefs) VALUES (?1, 'x', ?1, ?2, ?3)";
+        conn.execute(sql, rusqlite::params![i as i64, workflow, prefs]).unwrap();
+    }
+    migrate(&mut conn, |_| ()).unwrap();
+    let mut stmt = conn.prepare("SELECT workflow FROM projects ORDER BY id").unwrap();
+    let texts: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(serde_json::from_str::<crate::Workflow>(&texts[0]).unwrap().merge_kind, crate::merge::MergeKind::Squash);
+    for (text, (old, _)) in texts.iter().zip(rows).skip(1) {
+        assert_eq!(text, old);
+    }
+}

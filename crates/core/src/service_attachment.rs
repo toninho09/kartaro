@@ -260,6 +260,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_attachment_needs_a_name_and_has_a_size_limit() {
+        let error = |name: &str, bytes: &[u8]| check_attachment(name, bytes).unwrap_err().to_string();
+        assert_eq!(check_attachment(" a.txt ", b"x").unwrap(), "a.txt");
+        assert_eq!(error("  ", b"x"), "attachment name cannot be empty");
+        assert_eq!(error("a.txt", &vec![0; MAX_ATTACHMENT_BYTES + 1]), "attachment is larger than 10 MB");
+        assert!(check_attachment("a.txt", &vec![0; MAX_ATTACHMENT_BYTES]).is_ok());
+    }
+
+    #[test]
     fn the_extension_gives_the_mime_type() {
         for (names, mime) in [
             ("a.png", "image/png"),

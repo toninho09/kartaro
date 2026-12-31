@@ -226,8 +226,9 @@ fn a_squash_finishes_the_card_and_starts_the_next() {
     s.update_task(&Actor::Human, "api#1", to(Status::Review)).unwrap();
     s.finish_merge(&Actor::Human, "api#1", &merged, true).unwrap();
     assert_eq!(s.old_branches().unwrap().len(), 1);
-    let prefs = s.merge_prefs("api").unwrap();
-    assert_eq!((prefs.target.as_str(), prefs.kind), ("main", MergeKind::Squash));
+    assert_eq!(s.merge_prefs("api").unwrap().target, "main");
+    // The method of one merge does not change the option of the project (P-d20261231-2).
+    assert_eq!(s.workflow("api").unwrap().merge_kind, MergeKind::Merge);
     let changes = s.task_detail("api#1").unwrap().changes;
     assert!(changes.iter().any(|c| c.field == "merge" && c.new_value.starts_with("main (squash, ")));
 
@@ -1385,6 +1386,8 @@ fn a_card_of_a_plan_with_many_agents_merges_into_the_branch_of_the_plan() {
         concurrency: Concurrency::Worktree,
         max_parallel: 9,
         base_branch: "main".into(),
+        // A card of the plan has a merge commit all the same.
+        merge_kind: MergeKind::Squash,
         ..Default::default()
     };
     s.set_workflow(&Actor::Human, "api", wf).unwrap();
@@ -1394,7 +1397,7 @@ fn a_card_of_a_plan_with_many_agents_merges_into_the_branch_of_the_plan() {
     s.approve_plan(&Actor::Human, id, "", &items, Status::Todo, false).unwrap();
     rusqlite::Connection::open(dir.join("kartaro.db"))
         .unwrap()
-        .execute("UPDATE projects SET merge_prefs = '{\"target\":\"main\",\"kind\":\"squash\"}' WHERE key = 'api'", [])
+        .execute("UPDATE projects SET merge_prefs = '{\"target\":\"main\"}' WHERE key = 'api'", [])
         .unwrap();
     let mut d = dispatch::Dispatcher::new(dir.clone(), platform::posix_program("true"), true, None);
     let config = config::Config::default();
@@ -1432,8 +1435,7 @@ fn a_card_of_a_plan_with_many_agents_merges_into_the_branch_of_the_plan() {
     assert_eq!(last.target, plan_branch);
     assert!(merge::branch_commit(&repo, &plan_branch).is_some());
     assert!(!std::fs::read_to_string(repo.join("a")).unwrap().contains("one-from-1"));
-    let prefs = s.merge_prefs("api").unwrap();
-    assert_eq!((prefs.target.as_str(), prefs.kind), ("main", MergeKind::Squash));
+    assert_eq!(s.merge_prefs("api").unwrap().target, "main");
     let body = s.task_detail("api#2").unwrap().comment_list.pop().unwrap().body;
     assert!(body.contains(&format!("`{plan_branch}`")), "{body}");
     assert!(body.contains("`kartaro/api-2`"), "{body}");

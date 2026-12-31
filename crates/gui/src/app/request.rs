@@ -50,6 +50,8 @@ pub(super) struct RequestForm {
     default_branch: Option<String>,
     draft: bool,
     squash: bool,
+    /// The code merges only with a merge commit (P-d20261231).
+    merge_commit: bool,
     /// `None` while git calculates.
     preview: Option<Result<Preview, String>>,
     failed: Option<CheckOutcome>,
@@ -147,9 +149,15 @@ impl KartaroApp {
             return self.error("The repository folder does not exist.", cx);
         };
         let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
+        // A revert card or a merge card has one target. A squash loses the merge of a merge card.
+        let fixed = match of {
+            RequestOf::Card(_) => self.svc.card_target(&reference).or_log("read.card_target").flatten(),
+            RequestOf::Plan(_) => None,
+        };
+        let merge_commit = fixed.as_ref().is_some_and(|f| f.merge_commit);
         let target = match of {
             RequestOf::Plan(id) => self.plan_target(id),
-            RequestOf::Card(_) => None,
+            RequestOf::Card(_) => fixed.as_ref().map(|f| f.branch.clone()),
         };
         let base = target.unwrap_or_else(|| wf.base_branch.clone());
         let title = cx.new(|cx| InputState::new(window, cx).default_value(start.title.clone()));
@@ -194,7 +202,8 @@ impl KartaroApp {
             project,
             reference,
             draft: settings.draft,
-            squash: settings.squash,
+            squash: settings.squash && !merge_commit,
+            merge_commit,
             start,
             repo: repo.clone(),
             first: [title.read(cx).value(), SharedString::default()],
@@ -210,7 +219,7 @@ impl KartaroApp {
             plan_final_review,
         });
         let work = cx.background_executor().spawn(async move {
-            let targets = merge::targets(&repo);
+            let targets = fixed.map_or_else(|| merge::targets(&repo), |fixed| vec![fixed.branch]);
             let default = request::default_branch(&repo, &settings.remote);
             let base = if base.is_empty() { default.clone().unwrap_or_default() } else { base };
             let target = opened.unwrap_or_else(|| merge::default_target(&targets, &base, merge::current_branch(&repo)));
@@ -525,7 +534,7 @@ impl KartaroApp {
                         .gap_4()
                         .child(toggle("request-draft", "Draft", form.draft, |f, on| f.draft = on))
                         // On GitHub, the person who merges selects it.
-                        .when(gitlab, |d| {
+                        .when(gitlab && !form.merge_commit, |d| {
                             d.child(toggle("request-squash", "Squash the commits", form.squash, |f, on| f.squash = on))
                         }),
                 )

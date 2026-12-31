@@ -57,14 +57,14 @@ pub use run::ToolProfile;
 pub use schedule::{CardTemplate, Schedule, ScheduleAction, ScheduleDraft, ScheduleRun, ScheduleState, Timing};
 pub use service::ProjectSandbox;
 pub use service::{
-    AcpRequest, AcpRequestKind, AlertSettings, CardBranch, CardMerge, CardRequest, CardRevert, CheckCommand, Cleanup,
-    DestinationState, Digest, DigestItem, EffectiveReviewers, ImportedIssue, IssueLink, LEASE_SECS, LastDelivery,
-    MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS, MAX_PENDING_NOTES, MAX_USE_FOR_CHARS,
-    MEMORY_RULE, Member, MemberDraft, MemberNote, MemberUses, MemberWork, MemberWorks, MergeOrder, Note, NoteAction,
-    NoteChange, OldBranch, PlanChange, PlanChangeCard, PlanChangeDependency, PlanChangeOp, PlanChangeRequest,
-    PlanChangeRequestState, PlanChangeState, PlanChangeTarget, PlanRevert, PlanUpdate, QueuedAlert, QueuedMerge,
-    RequestOf, RequestStart, RevertSource, ReviewHistory, ReviewNote, ReviewerWarning, SendResult, Service, StorageUse,
-    TalkAnswer, TalkQuestion, WorkOwner, answer_note, memory_text, review_note,
+    AcpRequest, AcpRequestKind, AlertSettings, CardBranch, CardMerge, CardRequest, CardRevert, CardTarget,
+    CheckCommand, Cleanup, DestinationState, Digest, DigestItem, EffectiveReviewers, ImportedIssue, IssueLink,
+    LEASE_SECS, LastDelivery, MAX_GUIDELINE_BYTES, MAX_MEMBER_NAME_CHARS, MAX_MEMORY_BYTES, MAX_NOTE_CHARS,
+    MAX_PENDING_NOTES, MAX_USE_FOR_CHARS, MEMORY_RULE, Member, MemberDraft, MemberNote, MemberUses, MemberWork,
+    MemberWorks, MergeOrder, Note, NoteAction, NoteChange, OldBranch, PlanChange, PlanChangeCard, PlanChangeDependency,
+    PlanChangeOp, PlanChangeRequest, PlanChangeRequestState, PlanChangeState, PlanChangeTarget, PlanRevert, PlanUpdate,
+    QueuedAlert, QueuedMerge, RequestOf, RequestStart, RevertSource, ReviewHistory, ReviewNote, ReviewerWarning,
+    SendResult, Service, StorageUse, TalkAnswer, TalkQuestion, WorkOwner, answer_note, memory_text, review_note,
 };
 pub use service::{CardPoint, DraftReview, DraftReviewSettings, DraftReviewState, PlanDep, PlanOp, PlanQuestion};
 pub use session::{AgentSession, SessionOwner};

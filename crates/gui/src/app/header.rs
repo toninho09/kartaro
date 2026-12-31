@@ -263,14 +263,22 @@ impl KartaroApp {
                                     .small()
                                     .menu_accessibility_label("More ways to create cards")
                                     .dropdown_menu(move |menu, _, _| {
-                                        let weak = weak.clone();
+                                        let (card, merge) = (weak.clone(), weak.clone());
                                         menu.item(PopupMenuItem::new("New card").icon(IconName::Plus).on_click(
                                             move |_, window, cx| {
-                                                let _ = weak.update(cx, |this, cx| {
+                                                let _ = card.update(cx, |this, cx| {
                                                     this.open_new_card(Status::Todo, None, window, cx)
                                                 });
                                             },
                                         ))
+                                        .item(
+                                            PopupMenuItem::new("Merge branches…").icon(Lucide::GitMerge).on_click(
+                                                move |_, window, cx| {
+                                                    let _ = merge
+                                                        .update(cx, |this, cx| this.open_merge_branches(window, cx));
+                                                },
+                                            ),
+                                        )
                                     }),
                             )
                         },

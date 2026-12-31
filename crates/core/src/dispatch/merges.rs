@@ -107,7 +107,8 @@ fn merge_plan(svc: &mut Service, home: &Path, q: &PlanMerge) -> Result<(), Error
     journal::info("merge.end", &q.name(), format!("{end:?}"));
     match end {
         End::Merged(merged) => {
-            svc.finish_approved_plan_merge(&q.actor(), q.plan_id, &merged, q.order.delete_branch)?;
+            let delete = svc.workflow(&q.project)?.delete_branch;
+            svc.finish_approved_plan_merge(&q.actor(), q.plan_id, &merged, delete)?;
         }
         End::Conflict(p) => {
             let text = merge::conflict_comment("the plan", &q.order.target, &p.conflicts);
@@ -135,16 +136,24 @@ pub(super) fn approve_cards(svc: &mut Service, key: &str) -> Result<(), Error> {
         let order = match svc.shared_plan_branch_of(&a.reference)? {
             Some(target) => {
                 let commit = seen_commit(svc, key, &branch.branch, a.commit.clone())?;
-                MergeOrder { target, kind: MergeKind::Merge, message, delete_branch: true, branch_commit: commit }
+                let delete_branch = svc.workflow(key)?.delete_branch;
+                MergeOrder { target, kind: MergeKind::Merge, message, delete_branch, branch_commit: commit }
             }
-            None => approved_order(svc, key, svc.task(&a.reference)?.plan, &branch.branch, a.commit.clone(), message)?,
+            None => {
+                let base = svc.card_base(svc.task(&a.reference)?.id)?;
+                let mut order = approved_order(svc, key, base, &branch.branch, a.commit.clone(), message)?;
+                if svc.card_target(&a.reference)?.is_some_and(|t| t.merge_commit) {
+                    order.kind = MergeKind::Merge;
+                }
+                order
+            }
         };
         svc.queue_approval(&a, &order)?;
     }
     for p in svc.auto_plans(key)? {
         let title: String = p.goal.lines().next().unwrap_or_default().chars().take(PLAN_TITLE_CHARS).collect();
         let message = merge::message(&title, &format!("plan {}", p.plan_id));
-        let order = approved_order(svc, key, Some(p.plan_id), &p.branch, p.commit, message)?;
+        let order = approved_order(svc, key, svc.plan_base(p.plan_id)?, &p.branch, p.commit, message)?;
         svc.queue_plan_merge(p.plan_id, &order)?;
     }
     Ok(())
@@ -153,19 +162,20 @@ pub(super) fn approve_cards(svc: &mut Service, key: &str) -> Result<(), Error> {
 /// The part of the goal of a plan in the commit message.
 const PLAN_TITLE_CHARS: usize = 72;
 
-/// The merge of an automatic approval: into the base branch or the target of `plan`, with the last type of
-/// the project. `commit` is the code that the reviewer read. Newer code does not merge.
+/// The merge of an automatic approval: into `base`, with the method and the deletion of the
+/// branch that the project selects. `commit` is the code that the reviewer read. Newer code does not merge.
 fn approved_order(
     svc: &Service,
     key: &str,
-    plan: Option<i64>,
+    base: String,
     branch: &str,
     commit: Option<String>,
     message: String,
 ) -> Result<MergeOrder, Error> {
-    let target = svc.automatic_target(key, plan)?;
+    let target = svc.automatic_target(key, base)?;
+    let wf = svc.workflow(key)?;
     let branch_commit = seen_commit(svc, key, branch, commit)?;
-    Ok(MergeOrder { target, kind: svc.merge_prefs(key)?.kind, message, delete_branch: true, branch_commit })
+    Ok(MergeOrder { target, kind: wf.merge_kind, message, delete_branch: wf.delete_branch, branch_commit })
 }
 
 /// The commit of the branch that the reviewer saw. Newer code does not merge.

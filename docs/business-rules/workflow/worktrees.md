@@ -9,6 +9,7 @@ New plans with many agents in a project with worktrees use one branch for the pl
 `Service::approve_plan` sets `plans.shared_branch = 1`.
 Plans approved before this change keep the old flow.
 A new branch starts at the base branch of the workflow (`base_branch`; empty = the `HEAD` of the repository).
+The branch of a merge card or a revert card starts at the target of the card (P-d20261231).
 Kartaro saves the name of that branch in the git config of the repository, `branch.<name>.kartaroBase`, for the diff of the card (P-155).
 "Run agent" uses the same folder and branch (P-149).
 A card of a plan with many agents (P-152) starts at the branch of the plan, `kartaro/<key>-plan<id>`.
@@ -17,7 +18,7 @@ When a card of the plan needs the code of the base branch, the dispatcher merges
 A conflict saves its files in the plan and shows them in the cause; it does not block the merge queue (P-149).
 The branch of the plan has no worktree.
 When the card is in `done` or `archived` and the process ended, Kartaro removes the folder.
-The branch stays, unless a merge asked for its deletion (rule 20).
+The branch stays, unless a merge asked for its deletion (rule 20, P-d20261231-2).
 A folder with changes that have no commit stays, and the work log gets one line.
 The files that git ignores (for example `.env`) go away with the folder.
 

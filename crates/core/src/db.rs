@@ -976,6 +976,22 @@ CREATE TABLE plan_questions (
 "#,
     // 92: the highest card number that a plan used (P-d20261230-15).
     "ALTER TABLE plans ADD COLUMN last_card INTEGER NOT NULL DEFAULT 0;",
+    // 93: a card whose agent merges the branch `source` into `target` (P-d20261231).
+    r#"
+CREATE TABLE merge_cards (
+    task_id       INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+    source        TEXT NOT NULL,
+    target        TEXT NOT NULL,
+    delete_source INTEGER NOT NULL DEFAULT 0
+);
+"#,
+    // 94: the merge method is an option of the project (P-d20261231-2). It starts with the last one that the
+    // project used.
+    r#"
+UPDATE projects SET workflow = json_set(workflow, '$.merge_kind', 'squash')
+WHERE CASE WHEN json_valid(workflow) AND json_valid(merge_prefs)
+      THEN json_extract(merge_prefs, '$.kind') = 'squash' END;
+"#,
 ];
 
 /// The version of the schema that this program writes.

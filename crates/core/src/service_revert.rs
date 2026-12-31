@@ -496,11 +496,6 @@ impl Service {
         Ok(task)
     }
 
-    /// The branch that a revert card must merge into. `None`: not a revert card.
-    pub fn revert_target(&self, reference: &str) -> Result<Option<String>, Error> {
-        revert_card_target(&self.conn, find_task(&self.conn, reference)?.id)
-    }
-
     /// Renames the old branches after the merge of a revert card. The merge is saved, so an error is
     /// only a comment on the card.
     pub(super) fn set_aside_reverted(&mut self, task: &Task, aside: Option<SetAside>) -> Result<(), Error> {

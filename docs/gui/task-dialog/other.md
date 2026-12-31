@@ -32,7 +32,9 @@ It opens a dialog:
 - The branch, the target (a menu of the local branches), and a summary: commits, files and lines, or the files with a conflict.
   For a plan, a warning shows when the final review is not approved (P-154).
   The human can continue anyway.
-- The type ("Merge commit" or "Squash"), the commit message, and "Delete the branch" (on).
+- The type ("Merge commit" or "Squash"), the commit message, and "Delete the branch".
+  The type and the deletion start with the options of the project (P-d20261231-2).
+  A revert card or a merge card has only its own target, and a merge card does not show the type (P-d20261231).
 - "Add to queue" (P-67) approves the card and closes the dialog.
   The queue merges it after the cards before it.
 - "Approve without merge" only moves the card.
@@ -47,7 +49,7 @@ It opens a dialog:
 - A warning when the target is not the base of the next worktrees.
 
 Git runs on a background thread.
-The base branch is in Settings of the project → Workflow → Limits, when "Worktrees" is selected.
+The base branch, the merge method and the deletion of the branch are in Settings of the project → Workflow → Limits, when "Worktrees" is selected.
 
 ### Merge queue (P-67)
 
@@ -63,6 +65,22 @@ The base branch is in Settings of the project → Workflow → Limits, when "Wor
   Its tooltip has the place in the queue, "Merging into…", or why the card did not merge (red).
 - The task dialog shows the same text with "Remove from queue".
 - A notification tells when a card did not merge.
+
+## Merge branches dialog (P-d20261231, G-d20261231)
+
+`crates/gui/src/app/merge_branches.rs`.
+Open it with "Merge branches…" in the menu of the arrow beside "Plan with agent", or with the palette.
+It makes a [merge card](../../business-rules/code/merge-card.md).
+
+- The source and the target: menus of the local branches.
+  The first target is the base branch of the project.
+  The first source is the open branch of the repository, when it is not the target.
+- "Delete the source branch after the merge" (off).
+- "Create card" makes the card in `todo`.
+  An error shows in the dialog.
+- A note tells if the workflow starts the agent.
+- With no repository folder, the settings of the project open.
+  Without "Worktrees", an error tells where to select it, and the dialog does not open.
 
 ## Pull request dialog (P-92, G-164)
 

@@ -362,6 +362,7 @@ impl KartaroApp {
         self.project_subs.clear();
         self.group_edit = None;
         self.merge_form = None;
+        self.merge_branches_form = None;
         self.revert_form = None;
         self.request_form = None;
         self.issues_form = None;

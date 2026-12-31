@@ -69,6 +69,8 @@ mod service_forge;
 mod service_memory;
 #[path = "service_merge.rs"]
 mod service_merge;
+#[path = "service_merge_card.rs"]
+mod service_merge_card;
 #[path = "service_plan.rs"]
 mod service_plan;
 #[path = "service_plan_change.rs"]
@@ -126,6 +128,7 @@ pub use service_memory::{
     memory_text, review_note,
 };
 pub use service_merge::{CardBranch, CardMerge, CheckCommand, OldBranch, PlanUpdate};
+pub use service_merge_card::CardTarget;
 pub use service_project::ProjectSandbox;
 pub(crate) use service_project::full_path;
 use service_project::*;

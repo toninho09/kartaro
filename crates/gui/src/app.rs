@@ -31,6 +31,7 @@ mod issues;
 mod members;
 mod memory;
 mod merge;
+mod merge_branches;
 mod merge_queue;
 mod overview;
 pub(crate) mod palette;
@@ -347,6 +348,7 @@ pub struct KartaroApp {
     /// The active runs that `board_runs` does not have: the other reviewers that work on a card.
     other_runs: Vec<kartaro_core::Run>,
     merge_form: Option<merge::MergeForm>,
+    merge_branches_form: Option<merge_branches::MergeBranchesForm>,
     revert_form: Option<revert::RevertForm>,
     request_form: Option<request::RequestForm>,
     issues_form: Option<issues::IssuesForm>,

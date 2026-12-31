@@ -1006,11 +1006,11 @@ impl Service {
         Ok(plan.base_branch(&self.workflow(&plan.project)?).to_string())
     }
 
-    /// The base branch of a card: the target of its revert, else the target of its plan, else the base
+    /// The base branch of a card: the target of its revert or its merge of branches, else the target of its plan, else the base
     /// branch of the project.
     pub(crate) fn card_base(&self, task_id: i64) -> Result<String, Error> {
-        if let Some(target) = service_revert::revert_card_target(&self.conn, task_id)? {
-            return Ok(target);
+        if let Some(target) = service_merge_card::card_target(&self.conn, task_id)? {
+            return Ok(target.branch);
         }
         let sql = "SELECT l.target_branch FROM tasks t JOIN plans l ON l.id = t.plan_id \
                    WHERE t.id = ?1 AND l.target_branch <> ''";

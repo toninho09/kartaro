@@ -19,6 +19,7 @@ The keyboard and the palette are shortcuts.
 | Change the "My tasks" query | Settings → "My tasks" query field, then "Save". |
 | Set the Quick add shortcut | Settings → "Quick add" shortcut field, then "Save". |
 | Add a card | "+" on a column, or "New card" in the menu of the arrow beside "Plan with agent": the New card dialog. |
+| Merge a branch into another | "Merge branches…" in the menu of the arrow beside "Plan with agent": the Merge branches dialog. |
 | Open a task | Click the card (a plain click also clears the selection). |
 | See the activity of the agents | Bell in the header, to the right of `⌘K`. |
 | Select several cards | Cmd-click a card to add or remove it. Shift-click a card selects the range in the column from the cursor. Press `x` to add or remove the focused card. `Esc` or "×" in the selection bar clears the selection. |
@@ -128,6 +129,7 @@ The palette does not show a command that changes nothing: the current status, th
 - Plans of `<project>` (P-38), and Settings of `<project>` (G-102).
 - Conversations of `<project>`, and New conversation in `<project>` (P-89).
 - Schedules of `<project>`, and New schedule in `<project>` (P-47).
+- Merge branches in `<project>` (P-d20261231).
 - New card.
 - Undo last change.
 - Toggle `agents_can_finish` of the current project.

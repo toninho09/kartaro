@@ -125,6 +125,7 @@ impl KartaroApp {
         let Some(Some(repo)) = self.svc.repo_path(&project).or_log("read.repo_path") else {
             return self.error("The repository folder does not exist.", cx);
         };
+        let wf = self.svc.workflow(&project).or_log("read.workflow").unwrap_or_default();
         let prefs = self.svc.merge_prefs(&project).or_log("read.merge_prefs").unwrap_or_default();
         let spec = DialogSpec {
             width: QUEUE_W,
@@ -139,8 +140,8 @@ impl KartaroApp {
             cards,
             targets: Vec::new(),
             target: String::new(),
-            kind: prefs.kind,
-            delete_branch: true,
+            kind: wf.merge_kind,
+            delete_branch: wf.delete_branch,
         });
         let work = cx.background_executor().spawn(async move { read_branches(&repo, &branches) });
         cx.spawn(async move |this, cx| {

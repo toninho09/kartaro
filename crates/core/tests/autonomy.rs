@@ -119,6 +119,13 @@ impl Bench {
         dispatch::exec_merges(&mut self.s, &self.dir, "api").unwrap();
     }
 
+    /// Sets the merge options of the project (P-d20261231-2).
+    fn merge_options(&mut self, kind: merge::MergeKind, delete: bool) {
+        let mut wf = self.s.workflow("api").unwrap();
+        (wf.merge_kind, wf.delete_branch) = (kind, delete);
+        self.s.set_workflow(&Actor::Human, "api", wf).unwrap();
+    }
+
     /// All rules are headless and use claude.
     fn headless_claude(&mut self) {
         let mut wf = self.s.workflow("api").unwrap();
@@ -1117,12 +1124,12 @@ fn an_automatic_project_merges_the_cards_of_a_plan_into_the_plan_branch() {
     assert!(!b.repo.join("f1").exists() && !b.repo.join("f2").exists());
     let prefs = b.s.merge_prefs("api").unwrap();
     assert_ne!(prefs.target, plan_branch);
-    // The plan merges into the base branch with the type of the project.
-    rusqlite::Connection::open(b.dir.join("kartaro.db"))
-        .unwrap()
-        .execute("UPDATE projects SET merge_prefs = '{\"target\":\"main\",\"kind\":\"squash\"}' WHERE key = 'api'", [])
-        .unwrap();
+    // The plan merges into the base branch with the method of the project, and keeps its branch.
+    b.merge_options(merge::MergeKind::Squash, false);
     b.merge();
+    assert_eq!(git(&b.repo, &["log", "-1", "--format=%P", "main"]).split(' ').count(), 1);
+    b.tick();
+    assert!(merge::branch_commit(&b.repo, &plan_branch).is_some());
     assert_eq!(std::fs::read_to_string(b.repo.join("f1")).unwrap(), "x\n");
     assert_eq!(std::fs::read_to_string(b.repo.join("f2")).unwrap(), "x\n");
     for n in [1, 2] {
@@ -1687,4 +1694,49 @@ fn a_new_card_after_the_approval_starts_a_new_review() {
     let new = b.s.active_runs().unwrap().into_iter().find(|r| r.reference == "api#2").unwrap();
     assert_ne!(new.id, old.id);
     assert_eq!(b.s.plan_review_state(id).unwrap(), PlanReviewState::InProgress);
+}
+
+/// The automatic merge of a card uses the options of the project (P-d20261231-2).
+#[test]
+fn an_automatic_merge_uses_the_method_and_the_deletion_of_the_project() {
+    for (name, kind, delete, parents) in
+        [("options-on", merge::MergeKind::Merge, true, 2), ("options-off", merge::MergeKind::Squash, false, 1)]
+    {
+        let mut b = Bench::new(name, Autonomy::Automatic);
+        b.merge_options(kind, delete);
+        let card = b.card("a");
+        b.work(&card, "f", "x\n");
+        b.verdict(&card, Verdict::Approve);
+        b.merge();
+        assert_eq!(b.status(&card), Status::Done);
+        assert_eq!(git(&b.repo, &["log", "-1", "--format=%P", "main"]).split(' ').count(), parents);
+        b.tick();
+        assert_eq!(merge::branch_commit(&b.repo, "kartaro/api-1").is_none(), delete);
+    }
+}
+
+/// A merge card in an automatic project merges into its own target, not into the base branch, and always
+/// with a merge commit (P-d20261231).
+#[test]
+fn an_automatic_merge_card_merges_into_its_target() {
+    let mut b = Bench::new("merge-card", Autonomy::Automatic);
+    b.merge_options(merge::MergeKind::Squash, true);
+    git(&b.repo, &["branch", "dev"]);
+    git(&b.repo, &["checkout", "-q", "-b", "feat"]);
+    commit(&b.repo, "f", "x\n");
+    git(&b.repo, &["checkout", "-q", "main"]);
+    // The base branch has a conflict with the source. The target has none, so the review starts.
+    commit(&b.repo, "f", "main\n");
+    let card = b.s.create_merge_card(&Actor::Human, "api", "feat", "dev", true).unwrap().reference;
+    b.tick();
+    let folder = PathBuf::from(b.last_run(&card).folder.unwrap());
+    git(&folder, &["merge", "-q", "--no-ff", "-m", "merge", "feat"]);
+    b.work(&card, "g", "y\n");
+    b.verdict(&card, Verdict::Approve);
+    b.merge();
+    assert_eq!(b.status(&card), Status::Done);
+    assert_eq!(b.s.last_merge("api", 1).unwrap().unwrap().target, "dev");
+    assert_eq!(git(&b.repo, &["log", "-1", "--format=%P", "dev"]).split(' ').count(), 2);
+    assert_eq!(git(&b.repo, &["show", "dev:f"]), "x");
+    assert!(merge::branch_commit(&b.repo, "feat").is_none());
 }

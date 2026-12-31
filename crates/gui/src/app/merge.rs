@@ -19,8 +19,8 @@ use kartaro_core::journal::{self, OrLog};
 use kartaro_core::merge::{self, MergeKind, Preview};
 use kartaro_core::merge_check::{self, Outcome, Request};
 use kartaro_core::{
-    Actor, CardBranch, CheckList, Concurrency, MergeOrder, PlanReviewState, RequestOf, RuleKind, Service, Status,
-    TaskUpdate, db,
+    Actor, CardBranch, CardTarget, CheckList, Concurrency, MergeOrder, PlanReviewState, RequestOf, RuleKind, Service,
+    Status, TaskUpdate, db,
 };
 
 use super::dialogs::{DialogSpec, PendingDiscard};
@@ -83,6 +83,8 @@ pub(super) struct MergeForm {
     /// The branches that can be the target.
     targets: Vec<String>,
     target: String,
+    /// The only target of a revert card or a merge card.
+    fixed: Option<CardTarget>,
     kind: MergeKind,
     pub(super) message: Entity<InputState>,
     /// The text that Kartaro put in `message`.
@@ -283,13 +285,17 @@ impl KartaroApp {
             wf.base_branch = target;
         }
         // A revert card merges only into the target of its revert, which can be the branch of a plan.
-        let revert_target = match of {
-            MergeOf::Card(_) => self.svc.revert_target(&reference).or_log("read.revert_target").flatten(),
+        // A merge card has one target too, and only a merge commit.
+        let fixed = match of {
+            MergeOf::Card(_) => self.svc.card_target(&reference).or_log("read.card_target").flatten(),
             MergeOf::Plan(_) => None,
         };
-        if let Some(target) = &revert_target {
-            prefs.target = target.clone();
-            wf.base_branch = target.clone();
+        if let Some(fixed) = &fixed {
+            prefs.target = fixed.branch.clone();
+            wf.base_branch = fixed.branch.clone();
+            if fixed.merge_commit {
+                wf.merge_kind = MergeKind::Merge;
+            }
         }
         let checks = checks_of(&self.svc, of, &reference)
             .or_log("read.check_for_merge")
@@ -332,10 +338,11 @@ impl KartaroApp {
             card,
             targets: Vec::new(),
             target: String::new(),
-            kind: prefs.kind,
+            fixed,
+            kind: wf.merge_kind,
             first_message: message.read(cx).value(),
             message,
-            delete_branch: true,
+            delete_branch: wf.delete_branch,
             base: None,
             changes_rule: match of {
                 MergeOf::Card(_) => wf.rule(RuleKind::Changes).enabled,
@@ -363,10 +370,7 @@ impl KartaroApp {
             let (targets, current, new_folder) = work.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(form) = this.merge_form.as_mut().filter(|f| Arc::ptr_eq(&f.stop, &stop)) else { return };
-                let mut targets = targets;
-                if let Some(target) = revert_target.filter(|t| !targets.contains(t)) {
-                    targets.push(target);
-                }
+                let targets = form.fixed.as_ref().map_or(targets, |fixed| vec![fixed.branch.clone()]);
                 form.target = merge::default_target(&targets, &prefs.target, current.clone());
                 form.targets = targets;
                 form.new_folder = new_folder;
@@ -849,7 +853,9 @@ impl KartaroApp {
             .children(review_warning)
             .child(summary)
             .children(other_base)
-            .child(v_flex().gap_1p5().child(section_label("Type", cx)).child(kind).child(small(kind_text.into())))
+            .when(!form.fixed.as_ref().is_some_and(|f| f.merge_commit), |d| {
+                d.child(v_flex().gap_1p5().child(section_label("Type", cx)).child(kind).child(small(kind_text.into())))
+            })
             .child(
                 v_flex().gap_1p5().child(section_label("Commit message", cx)).child(Input::new(&form.message).small()),
             )
