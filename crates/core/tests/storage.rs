@@ -143,7 +143,7 @@ fn deletes_free_files_and_the_files_of_ended_agents() {
     // A script that still runs, with no lock and no new file.
     let running = home.old_file("runs/api-3-1.sh");
     let started = home.0.join("runs/api-3-1.started");
-    std::fs::write(&running, format!("touch {}\nsleep 30\n:\n", started.display())).unwrap();
+    std::fs::write(&running, format!("touch '{}'\nsleep 30\n:\n", started.display())).unwrap();
     let old = SystemTime::now() - Duration::from_secs(7200);
     std::fs::File::options().write(true).open(&running).unwrap().set_modified(old).unwrap();
     let mut child = std::process::Command::new(kartaro_core::platform::posix_program("sh"))

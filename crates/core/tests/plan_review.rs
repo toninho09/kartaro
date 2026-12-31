@@ -76,16 +76,22 @@ fn the_planner_starts_with_no_terminal_and_starts_again_with_the_answer() {
     s.ask_plan_question("claude", plan, &[question]).unwrap();
     assert!(s.wait_for_plan_answer(plan, Some(std::time::Duration::ZERO)).unwrap().is_none());
     s.answer_plan(plan, &[Answer { selected: vec![], other: Some("The first".into()) }]).unwrap();
-    // The first planner ends, then a step starts it again with the answer.
-    for _ in 0..3 {
+    // The first planner ends, then a step starts it again with the answer. The end of its process takes
+    // some time, so the steps go on until the new script has the answer.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
         let tick = dispatcher(&dir).tick(&mut s, &config);
         assert!(tick.errors.is_empty(), "{:?}", tick.errors);
+        let script = std::fs::read_dir(dir.join("runs"))
+            .unwrap()
+            .filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok())
+            .collect::<String>();
+        if script.contains("The first") {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{script}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    let script = std::fs::read_dir(dir.join("runs"))
-        .unwrap()
-        .filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok())
-        .collect::<String>();
-    assert!(script.contains("The first"), "{script}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -1127,6 +1127,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "the shell of Windows has no exit by a signal")]
     fn a_real_failure_has_priority_over_a_command_that_cannot_run() {
         for mode in [crate::CheckMode::Sequential, crate::CheckMode::Parallel] {
             let dir = list_dir("run-all-priority");
