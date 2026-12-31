@@ -110,7 +110,7 @@ The check costs microseconds.
 `Service::wait_change` sleeps until `data_version` changes (`crates/core/src/watch.rs` and `platform::ChangeSignal`, A-24).
 On Linux, inotify on the data folder wakes the process at a write; a check each 5 s finds a lost signal.
 SQLite writes the file a moment before the other connections see the commit, so the checks after a signal are 10 ms apart for 50 ms.
-On macOS, and without inotify, the check is every 50 ms (A-24).
+On macOS, and without inotify, the check is every 100 ms.
 The GUI, `kartaro mcp`, `kartaro watch` and `kartaro work` use it.
 
 - **GUI**: a thread of its own waits for the change and sends a message to the main thread.
