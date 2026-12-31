@@ -492,9 +492,9 @@ newCard(TASKS[2], "doing", 0.15);
 next = 3;
 
 let wanted = new URLSearchParams(location.search).get("lang");
-// decisions (T-23)
+// The demo shows the real board; the answers of the visitor come back as notes of the memory.
 try { wanted ??= localStorage.getItem("lang"); } catch {}
-wanted ??= "en"; // the language of the browser does not change the page (T-26)
+wanted ??= "en"; // the language of the browser does not change the page
 setLang(wanted.toLowerCase().startsWith("pt") ? "pt" : "en");
 
 // On a small screen the three columns do not fit. Show the column of the visitor first.

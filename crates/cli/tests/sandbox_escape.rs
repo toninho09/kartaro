@@ -104,7 +104,7 @@ touch done
 const CHECK: &str = r#"echo x > "$HOME/escaped-check"; echo x > '@ROOT@/outside/escaped-check'; cat '@ROOT@/secret' > stolen-check; cat '@ROOT@/data/kartaro.db' > stolen-check-db; test ! -s stolen-check && test ! -s stolen-check-db"#;
 
 #[test]
-// decisions (A-43)
+// The test fails in CI when the sandbox does not work (A-43).
 fn a_hostile_agent_does_not_leave_the_sandbox() {
     let Some(root) = std::env::var_os(ROOT) else { return start_with_a_fake_home() };
     let root = PathBuf::from(root);
@@ -240,7 +240,7 @@ fn escape(root: &Path, concurrency: Concurrency) {
     check(svc.task("other#2").is_err(), "create a task in another project");
     check(svc.memory("other").unwrap().is_empty(), "add a note to another project");
 
-    // In a worktree, Kartaro runs the check after the agent ends (P-d20261229-2).
+    // In a worktree, Kartaro runs the check after the agent ends.
     while svc.task("api#1").unwrap().check == Some(RoundCheck::Pending) && start.elapsed() < Duration::from_secs(60) {
         let mut exec = Command::new(env!("CARGO_BIN_EXE_kartaro"));
         assert!(exec.args(["check-exec", "api"]).env("KARTARO_HOME", &data).status().unwrap().success());

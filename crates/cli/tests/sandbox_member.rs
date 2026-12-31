@@ -1,4 +1,4 @@
-//! An agent in the sandbox gets the variable of its member (P-133). Without a working sandbox, the test
+//! An agent in the sandbox gets the variable of its member. Without a working sandbox, the test
 //! says that it skips. On CI it fails.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used)]
