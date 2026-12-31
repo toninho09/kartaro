@@ -52,15 +52,19 @@ A linked repository keeps its local folder (A-21).
 8. **Projects**. An archived project leaves the lists; new tasks give `project '<key>' is archived`.
    An archive with open questions, reviews or runs needs a confirmation.
    `delete_project` with tasks: `project '<key>' has tasks; delete the tasks first`; `agents cannot delete projects`.
-   A paused project gives no new task. Icon, color and instructions are human-only.
+   A paused project gives no new task. Only a human pauses or resumes: `agents cannot pause or resume a project`.
+   Icon, color and instructions are human-only: `agents cannot change the project instructions`;
+   more than 8 KiB gives `the project instructions are larger than 8 KiB`.
 22. **Memory of a project**. Short notes that every agent reads. Suggestion with `remember`;
    only the human accepts, changes or deletes. Errors: `the note is empty`, `a note has at most 1000 characters`,
    `the memory has this note already`;
    `the memory is full (8 KiB); delete or shorten a note`; `only the human can change the memory; suggest a note`.
+   With 20 suggestions, `20 notes wait for the human; do not suggest more now`;
+   a discarded text gives `the human discarded this note; do not suggest it again`.
 23. **Schedules**. Create a card or run a headless agent. Times: one time, week days, 1–8760 hours, or cron.
    More than 5 minutes late: once with `catch_up`, else `skipped`; an overlap needs `overlap`.
    Only a human changes them: `agents cannot change the schedules`.
-24. **Storage**. `clean_up` (human only) deletes old archived cards, unused files, and old run files.
+24. **Storage**. `clean_up` deletes old archived cards, unused files, and old run files. Only a human: `agents cannot clean up`.
    Keeps the last 5000 events; the service log limits its own size (A-29); backups keep cards 7 days (A-34).
 25. **While you were away**. `digest` lists finished cards, failures, and cost.
 26. **Git server**. GitHub or GitLab through `gh api`/`glab api`; no token saved. Only the human changes the settings.
@@ -70,16 +74,20 @@ A linked repository keeps its local folder (A-21).
    card to `done`; a failed CI, changes or a conflict marks the card and can send it to the agent.
    `the plan has the pull request`. A server merge cannot revert in Kartaro.
 27. **First commit**. `start` runs `git init` and one commit only after the user confirms; it fails unchanged on a bad folder.
+   An empty prompt gives `the prompt cannot be empty`; without git, `git is not installed; install git and try again`.
 28. **Sandbox** (A-38, A-39). Off by default; only a human changes it. It wraps every agent, check and setup command (A-41).
    The MCP server of the agent is limited to its project: `this agent can only use the project <key>` (M-42).
    On macOS, Codex uses its own sandbox (A-45). No sandbox, no start. Paths are absolute or `~`, no `..`, never `/` or above the home.
    Secrets are hidden; the human can allow one; the human can block programs (A-44).
 29. **External alerts**. Off by default. Destinations: `command`, `telegram`, `slack`, `ntfy`; each mutes events on its own.
    Tokens live in `secrets.toml`. The queue holds one alert per event key; 3 attempts, 1 minute apart.
-30. **Team**. A member is an agent preset: name (max 40: `a name has at most 40 characters`), "when to use" (200), guideline (8 KiB).
+30. **Team**. A member is an agent preset: name (max 40: `a name has at most 40 characters`; empty: `the name is empty`),
+   "when to use" (max 200: `"when to use" has at most 200 characters`), guideline (max 8 KiB: `a guideline has at most 8 KiB`).
    Only the human changes it: `only the human can change the team`.
    The archive removes all uses; the runs keep the member. Member memory: its agent writes all notes.
    `the team has an active member with the name '…'`; `the member is archived; restore it first`.
+   `this member does not exist anymore`; `the reserve agent cannot be a member of the team`.
+   Note errors: `this note is of another member`; `this note does not exist anymore`.
 
 ## Workflow
 
