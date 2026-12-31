@@ -31,8 +31,8 @@ Index: [architecture.md](../architecture.md).
 The CLI and the MCP server talk to the running GUI through a Unix socket: `$KARTARO_HOME/gui.sock` (A-16).
 The protocol is request and reply, one text line each way per connection: the client writes one line and reads one line.
 `open <reference>` opens the task dialog; the reply is `ok` or the error text.
-`focus` gives the reference of the open task dialog, or an empty line when no task dialog is open (M-12).
-`show` comes from a second GUI process, that quits at once: the first GUI brings its window to the front and replies `ok` (G-65).
+`focus` gives the reference of the open task dialog, or an empty line when no task dialog is open.
+`show` comes from a second GUI process, that quits at once: the first GUI brings its window to the front and replies `ok`.
 The GUI handles each connection in its own thread.
 There is no server process: when the socket does not accept a connection, the CLI starts `kartaro` with no arguments and tries for 5 s, and the MCP `focus` tool replies `no card open`.
 
@@ -54,13 +54,13 @@ Each write adds rows to `events` with an increasing `seq`.
 Kinds:
 `project.created`, `project.updated`, `project.paused`, `project.wip_limit`, `project.deleted`, `task.created`, `task.moved`, `task.updated`, `task.heartbeat`, `task.log`, `task.deleted`, `seen`, `comment.added`, `comment.updated`, `comment.deleted`, `attachment.added`, `attachment.deleted`, `database.restored`.
 
-`seen` is the event of `mark_seen`: the human saw the changes of the agents on a task (G-43).
+`seen` is the event of `mark_seen`: the human saw the changes of the agents on a task.
 
-- `Service::last_seq()` returns the newest `seq`.
+- `Service::last_seq` returns the newest `seq`.
 - `Service::events_since(seq)` returns the events after `seq`.
   It returns `None` when the cursor is older than the oldest kept event.
   Then the reader must read everything again.
-- `Service::prune_events()` keeps the last 5,000 events (`EVENT_RETENTION`).
+- `Service::prune_events` keeps the last 5,000 events (`EVENT_RETENTION`).
   The GUI and `kartaro mcp` call it at start.
 - Each event stores `project_key` (migration 16), the key of the project at event time.
   A `project.deleted` event keeps the key after the project row is removed.
@@ -80,7 +80,7 @@ The copies do not contain `files/`.
 
 All the Kartaro processes write `logs/kartaro.log` in the data folder (A-29, `crates/core/src/journal.rs`).
 It is not in the database: it also has the errors of the database, and a line does not wake the processes that wait for a change.
-"Settings → Log" shows it (G-128).
+"Settings → Log" shows it.
 
 One line has the time, the level, the source (`gui`, `mcp` or `cli`), the process ID, the operation, the card or project, and the text, with a tab between them.
 
@@ -115,13 +115,13 @@ The GUI, `kartaro mcp`, `kartaro watch` and `kartaro work` use it.
 
 - **GUI**: a thread of its own waits for the change and sends a message to the main thread.
   Two reads are 50 ms apart or more.
-  Without a change, a message comes each 5 s for the sound of an expired lease (G-42).
+  Without a change, a message comes each 5 s for the sound of an expired lease.
   When it changes, the GUI reads `events_since(cursor)`, sends notifications, and reloads the visible data.
-  After a write (its own, or of another process), the GUI reads the new events again for the board (G-66).
+  After a write (its own, or of another process), the GUI reads the new events again for the board.
   When the view is one project with no filter and each event is of one task, the GUI loads only the tasks of
   the events (`task_by_id`) and puts their cards in the columns.
   Each other change reads the full board.
-  After its own writes, the GUI moves its cursor to `last_seq()`.
+  After its own writes, the GUI moves its cursor to `last_seq`.
   So it does not notify the user about the user's own actions.
 - **MCP `ask_human` and `wait_for_decision`**: open their own connection in `spawn_blocking` and wait for a change until the answer comes or the timeout ends.
   Other tools of the same server keep working.
@@ -141,7 +141,7 @@ The GUI, `kartaro mcp`, `kartaro watch` and `kartaro work` use it.
 
 ## HTTP client
 
-`crates/core/src/http.rs` sends the requests of the integrations with `ureq` and `rustls` (P-117).
+`crates/core/src/http.rs` sends the requests of the integrations with `ureq` and `rustls`.
 Its callers are in `integrations/`.
 
 - The calls block.
