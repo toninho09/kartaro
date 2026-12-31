@@ -11,14 +11,28 @@ KHOME ?= /tmp/kartaro-dev-$(notdir $(CURDIR))
 N ?= 5000
 
 CARGO_SHORT := --quiet --message-format short
-.PHONY: help check fmt fmt-check platform-check migration-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions docs-check docs-for
+.PHONY: help check check-lite static fmt fmt-check platform-check migration-check lint deny test test-core test-mcp test-cli test-gui build release run timing seed perf shot docs-shots landing-images coverage clean decisions docs-check docs-for
 
 help: ## Show the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
+# Test files that start many processes (git, agents, sandbox). `make check-lite` does not build or run them.
+# A new test file is in `make check-lite` until you add its name here.
+SLOW_TESTS := acp alerts autonomy cli merge request revert sandbox sandbox_check sandbox_escape sandbox_mcp \
+  sandbox_member sandbox_start workflow
+LITE_TESTS = unit $(filter-out $(SLOW_TESTS),$(sort $(basename $(notdir $(wildcard crates/*/tests/*.rs)))))
+
 # decisions (T-05)
-check: fmt-check platform-check migration-check docs-check lint test ## Run all checks (format, platform code, migrations, docs, clippy, tests). Run before you finish.
+check: static test ## Run all checks (format, platform code, migrations, docs, clippy, all tests). Run before a commit.
 	@echo "check: ok"
+
+# decisions (T-d20261230-2)
+check-lite: static ## The checks of `make check` without the slow test files (SLOW_TESTS). Run while you work.
+	@FILE="$(LITE_TESTS)" scripts/test.sh --workspace
+	@echo "check-lite: ok (run 'make check' before a commit)"
+
+static: ## Format, platform code, migrations, docs and clippy, at the same time
+	@$(MAKE) --no-print-directory -j5 fmt-check platform-check migration-check docs-check lint
 
 fmt: ## Format the code
 	@cargo fmt --all && echo "fmt: ok"

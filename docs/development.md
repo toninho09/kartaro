@@ -38,6 +38,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+The checks before the tests run at the same time (`make static`).
+
+`make check-lite` is for the time when you work. It runs the same checks, but not the test files in `SLOW_TESTS` of the `Makefile` (T-d20261230-2). These files start many processes: git, agents, the sandbox. A new test file is in `make check-lite`. When the file starts many processes, add its name to `SLOW_TESTS`.
+
 Clippy uses its default rules and the rules of `[workspace.lints.clippy]` in `Cargo.toml` (T-17):
 
 | Rule | It finds |
@@ -71,7 +75,7 @@ The target fails when no test agrees with the filters.
 1. Write the code. Run `cargo check -q -p kartaro-core` to see only the build errors.
 2. Run the one test of your change: `make test-core FILE=merge TEST=squash`.
 3. Run the file of your area: `make test-core FILE=merge`.
-4. Run the target of the crate: `make test-core`.
+4. Run `make check-lite`. When you change the merge, the workflow, an agent or the sandbox, also run the test file of that area.
 5. Run `make check` one time, before you finish.
 
 Times after a change in `crates/core/src/service.rs`, build included (Mac with 8 cores, 2026-12-28, approximate):
@@ -82,7 +86,8 @@ Times after a change in `crates/core/src/service.rs`, build included (Mac with 8
 | `make lint` | 6 s |
 | `make test-mcp FILE=mcp` | 8 s |
 | `make test-cli FILE=cli` | 17 s |
-| `make check` | 70 s |
+| `make check-lite` | 32 s, or 14 s with no change (2026-12-30) |
+| `make check` | 70 to 100 s (97 s on 2026-12-30, with other programs in use) |
 
 - Give `FILE` when you know the file. With `TEST` alone, cargo builds all the test files of the crate.
 - Test a rule in `core` when you can. A CLI test also builds the GUI.

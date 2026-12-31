@@ -9,7 +9,8 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 
 | Task | Command |
 |---|---|
-| All checks (run before you finish) | `make check` |
+| All checks (run before you finish and before a commit) | `make check` |
+| The checks without the slow test files (run while you work) | `make check-lite` |
 | Format | `make fmt` |
 | Fast tests while you work on one crate | `make test-core`, `make test-mcp`, `make test-cli`, `make test-gui` |
 | One test file, or one test | `make test-core FILE=merge`, `make test-core FILE=merge TEST=squash` (`FILE=unit`: the tests in `src/`) |
@@ -26,7 +27,7 @@ Use `make`, not raw `cargo`. The targets print one line on success and only the 
 
 `make test-core` and `make test-mcp` do not build GPUI. `make test-cli` builds the binary, thus the GUI. Use the fast targets first. Run `make check` at the end.
 
-While you work, run only the test of your change, with `FILE` and `TEST` (about 5 s, build included). Then run the file, then the crate. `make check` takes about 70 s: run it one time, at the end. Tips and times: `docs/development.md`, "Fast development loop".
+While you work, run only the test of your change, with `FILE` and `TEST` (about 5 s, build included). Then run the file, then `make check-lite` (about 30 s). It does not run the tests with many processes (git, agents, sandbox): run their file when you change that code. `make check` takes 70 to 100 s: run it one time, at the end. Tips and times: `docs/development.md`, "Fast development loop".
 
 ## Context budget
 
