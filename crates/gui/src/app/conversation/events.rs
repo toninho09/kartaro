@@ -9,7 +9,7 @@ use std::path::Path;
 use kartaro_core::config::TalkDetail;
 use kartaro_core::schedule::{TimeZone, local_text};
 use kartaro_core::usage::count;
-use kartaro_core::{Answer, Question};
+use kartaro_core::{Answer, Question, WAKE_PREFIX};
 use serde_json::Value;
 
 /// The longest text of a tool call that the view keeps.
@@ -117,6 +117,15 @@ impl Log {
             }
             _ => None,
         }
+    }
+
+    /// `true` when Kartaro sent the last message, not the human.
+    pub fn woken(&self) -> bool {
+        let last = self.items.iter().rev().find_map(|i| match i {
+            Item::User(text) => Some(text),
+            _ => None,
+        });
+        last.is_some_and(|text| text.starts_with(WAKE_PREFIX))
     }
 
     /// All the options of the agent. A new model makes the model that answered old.

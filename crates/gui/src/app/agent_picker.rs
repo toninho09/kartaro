@@ -57,6 +57,8 @@ pub(super) struct AgentPicker {
     pub(super) choice: AgentChoice,
     /// The menu also shows the members of the project.
     team: bool,
+    /// `false`: only the model and the effort.
+    profiles: bool,
     /// The mode of the run, when it is known. Some CLIs take an effort in one mode only.
     mode: Option<RunMode>,
     /// The project of the profiles. `None` = the home folder.
@@ -126,6 +128,7 @@ impl AgentPicker {
                 menu,
                 choice: AgentChoice::default(),
                 team: false,
+                profiles: true,
                 mode: None,
                 project: None,
                 folder: PathBuf::new(),
@@ -140,6 +143,13 @@ impl AgentPicker {
     pub(super) fn with_team(menu: AgentMenu, window: &mut Window, cx: &mut Context<KartaroApp>) -> Entity<Self> {
         let picker = Self::new(menu, window, cx);
         picker.update(cx, |p, _| p.team = true);
+        picker
+    }
+
+    /// A picker of a CLI, a model and an effort, with no profile.
+    pub(super) fn of_models(window: &mut Window, cx: &mut Context<KartaroApp>) -> Entity<Self> {
+        let picker = Self::new(AgentMenu::Agents, window, cx);
+        picker.update(cx, |p, _| p.profiles = false);
         picker
     }
 
@@ -514,6 +524,7 @@ impl Render for AgentPicker {
         let shown: Vec<AgentOption> = [AgentOption::Profile, AgentOption::Model, AgentOption::Effort]
             .into_iter()
             .filter(|o| !agent.is_empty() && config.takes(&agent, *o, self.mode))
+            .filter(|o| self.profiles || *o != AgentOption::Profile)
             .collect();
         let only_headless = !agent.is_empty()
             && !shown.contains(&AgentOption::Effort)

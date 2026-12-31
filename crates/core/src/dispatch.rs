@@ -26,6 +26,7 @@ use crate::{
 mod acp;
 mod alerts;
 mod checks;
+mod coordinator;
 mod draft_review;
 mod exec;
 mod logs;
@@ -149,6 +150,7 @@ impl Dispatcher {
             tick.check("pull requests", &project.key, self.start_requests(svc, &project.key));
             tick.check("plan changes", &project.key, self.start_plan_changes(svc, config, &project.key));
             tick.check("plan reviews", &project.key, self.start_draft_reviews(svc, config, &project.key));
+            tick.check("coordinator", &project.key, self.run_coordinator(svc, config, &project.key));
             let result = self.start_project(svc, config, &project.key, &mut tick.started);
             tick.check("project", &project.key, result);
         }
@@ -782,6 +784,7 @@ fn settle_session(svc: &mut Service, home: &Path, s: &AgentSession) -> Result<()
     if s.acp && talks {
         // A new process needs a moment to take its lock.
         if !alive(runs, &acp::talk_stem(s.id)) && crate::now() - s.started_at > TALK_START_SECS {
+            svc.fail_coordinator(s.id, None)?;
             acp::finish(svc, home, s, None)?;
             svc.end_draft_review_agent(s.id, "the agent process stopped", None)?;
             if let SessionOwner::Plan(id) = s.owner

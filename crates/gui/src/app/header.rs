@@ -161,6 +161,7 @@ impl KartaroApp {
         let (chats, team) = (self.chats_open(), self.team_open());
         let can_add = self.project().is_some();
         let selecting = !self.selection.is_empty();
+        let coordinator = matches!(self.scope, Some(Scope::Project(_))).then(|| self.coordinator_mark(cx)).flatten();
         let query = self.search.read(cx).value().to_string();
         let terms = kartaro_core::filter::terms(&query);
         let count_color = cx.theme().muted_foreground;
@@ -191,6 +192,7 @@ impl KartaroApp {
             .gap_2()
             .child(mark)
             .child(div().min_w_0().max_w(px(200.)).truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+            .children(coordinator)
             .child(div().flex_1())
             .when(plans, |d| {
                 d.child(

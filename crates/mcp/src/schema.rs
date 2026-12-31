@@ -75,6 +75,9 @@ pub fn talk_router(board: Option<ToolProfile>, tools: TalkTools) -> ToolRouter<K
     if tools.plan {
         router += KartaroMcp::plan_router();
     }
+    if tools.coordinator {
+        router += KartaroMcp::coordinator_router();
+    }
     small_tools(router)
 }
 

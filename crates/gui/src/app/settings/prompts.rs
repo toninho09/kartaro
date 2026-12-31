@@ -46,6 +46,10 @@ fn describe(kind: PromptKind) -> (&'static str, &'static str) {
             "Plan with agent",
             "{goal} is your goal, {plan} is the number of the plan, {project} is the project. The agent must call propose_plan.",
         ),
+        PromptKind::Coordinator => (
+            "Coordinator",
+            "For the agent of the autonomous mode, at the start of each conversation. {project} is the project. The options, the notes and the state of the board come after it.",
+        ),
     }
 }
 
@@ -54,7 +58,7 @@ impl KartaroApp {
         use PromptKind::*;
         let general = self.prompt_rows(&[Task], cx);
         let workflow = self.prompt_rows(&[Work, Changes, Review, Resume, Continue], cx);
-        let plan = self.prompt_rows(&[Plan, DraftReview, PlanChanges, PlanContinue], cx);
+        let plan = self.prompt_rows(&[Plan, DraftReview, PlanChanges, PlanContinue, Coordinator], cx);
         let mut groups = vec![
             self.render_restore_prompts(cx),
             hint(

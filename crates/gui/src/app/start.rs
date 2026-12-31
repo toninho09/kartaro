@@ -399,6 +399,9 @@ impl KartaroApp {
             schedule_form: None,
             costs: Default::default(),
             chats: Default::default(),
+            coordinator: coordinator::CoordinatorView::new(window, cx),
+            held: Default::default(),
+            held_merges: HashSet::new(),
             window_active: window.is_window_active(),
             card_costs: HashMap::new(),
             alerts: Default::default(),
@@ -681,6 +684,19 @@ impl KartaroApp {
                     let key = this.project().map(|p| p.key.clone());
                     let last = key.and_then(|key| this.svc.chats(&key).ok()?.first().map(|s| s.id));
                     this.show_chats(last, window, cx);
+                }
+                "coordinator" | "coordinator-memory" | "coordinator-decisions" => {
+                    this.show_coordinator(window, cx);
+                    this.set_coordinator_tab(match target.as_str() {
+                        "coordinator-memory" => coordinator::CoordinatorTab::Memory,
+                        "coordinator-decisions" => coordinator::CoordinatorTab::Decisions,
+                        _ => coordinator::CoordinatorTab::Conversation,
+                    });
+                }
+                "coordinator-start" => {
+                    if let Some(key) = this.projects.first().map(|p| p.key.clone()) {
+                        this.open_coordinator_start(&key, window, cx);
+                    }
                 }
                 "plans" => this.show_plans(None, cx),
                 "schedules-month" => {

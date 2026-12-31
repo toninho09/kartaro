@@ -6,9 +6,9 @@
 //! Doc: docs/mcp/replies.md
 
 use kartaro_core::{
-    Answer, CardView, ChangesSince, Comment, CommentKind, DependencyComment, DependencyResult, MAX_CHANGES_BYTES,
-    Member, MemberNote, Note, Plan, Project, Question, ReviewHistory, RoundCheck, Status, Step, TalkAnswer, Task,
-    TaskChange, WaitEnd, WorkLogEntry, Workflow, now,
+    AllowedModel, Answer, CardView, ChangesSince, Comment, CommentKind, DependencyComment, DependencyResult,
+    MAX_CHANGES_BYTES, Member, MemberOutcome, Note, Plan, Project, Question, ReviewHistory, RoundCheck, Status, Step,
+    TalkAnswer, Task, TaskChange, WaitEnd, WorkLogEntry, Workflow, now,
 };
 use rmcp::ErrorData;
 use rmcp::handler::server::tool::IntoCallToolResult;
@@ -701,7 +701,57 @@ impl MemoryOut {
     }
 }
 
-/// The memory of a member of a team.
+/// The reply of `manage_member`.
+#[derive(Serialize, JsonSchema)]
+pub struct TeamChangeOut {
+    /// The ID of the member that changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "i64")]
+    pub member: Option<i64>,
+    /// The question that the human must confirm first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "i64")]
+    pub question: Option<i64>,
+    pub team: Vec<TeamMemberOut>,
+    /// The permitted models, with the highest effort.
+    pub models: Vec<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct TeamMemberOut {
+    pub id: i64,
+    pub name: String,
+    pub use_for: String,
+    /// The command, the model and the effort.
+    pub agent: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub reserve: String,
+}
+
+impl TeamChangeOut {
+    pub fn new(outcome: Option<MemberOutcome>, team: &[Member], models: &[AllowedModel]) -> Self {
+        let (member, question) = match outcome {
+            Some(MemberOutcome::Done(id)) => (Some(id), None),
+            Some(MemberOutcome::Asked(id)) => (None, Some(id)),
+            None => (None, None),
+        };
+        let team = team.iter().map(|m| TeamMemberOut {
+            id: m.id,
+            name: m.name.clone(),
+            use_for: m.use_for.clone(),
+            agent: format::choice(&m.choice),
+            reserve: format::choice(&m.reserve),
+        });
+        TeamChangeOut {
+            member,
+            question,
+            team: team.collect(),
+            models: models.iter().map(AllowedModel::text).collect(),
+        }
+    }
+}
+
+/// The own memory of an agent: a member of a team or the coordinator.
 #[derive(Serialize, JsonSchema)]
 pub struct MyMemoryOut {
     pub notes: Vec<MyNoteOut>,
@@ -714,8 +764,8 @@ pub struct MyNoteOut {
 }
 
 impl MyMemoryOut {
-    pub fn new(notes: &[MemberNote]) -> Self {
-        MyMemoryOut { notes: notes.iter().map(|n| MyNoteOut { id: n.id, note: n.body.clone() }).collect() }
+    pub fn new(notes: &[(i64, String)]) -> Self {
+        MyMemoryOut { notes: notes.iter().map(|(id, note)| MyNoteOut { id: *id, note: note.clone() }).collect() }
     }
 }
 

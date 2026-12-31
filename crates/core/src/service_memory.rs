@@ -73,6 +73,27 @@ pub(super) fn check_note(notes: &[(i64, &str, bool)], id: Option<i64>, body: &st
     Ok(())
 }
 
+/// Adds a note to the memory of a project. A pending note waits for the human.
+pub(super) fn insert_note(
+    tx: &Transaction,
+    project: &Project,
+    body: &str,
+    author: &str,
+    pending: bool,
+) -> Result<(), Error> {
+    let body = body.trim();
+    check_note(&texts(&load_notes(tx, "n.project_id = ?1", project.id)?), None, body, pending)?;
+    // Also an accepted note: the human does not want this text.
+    if author != HUMAN && discarded(tx, project.id)?.iter().any(|old| old == body) {
+        return Err(Error::Invalid("the human discarded this note; do not suggest it again".into()));
+    }
+    tx.execute(
+        "INSERT INTO project_notes (project_id, body, author, pending, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![project.id, body, author, pending, now()],
+    )?;
+    record(tx, "project.memory", project.id, None)
+}
+
 fn need_human(actor: &Actor) -> Result<(), Error> {
     match actor {
         Actor::Human => Ok(()),
@@ -122,18 +143,8 @@ impl Service {
             Actor::Human => (HUMAN, false),
             Actor::Agent(name) => (name.as_str(), true),
         };
-        let body = body.trim();
         let tx = self.write()?;
-        let project = find_project(&tx, key)?;
-        check_note(&texts(&load_notes(&tx, "n.project_id = ?1", project.id)?), None, body, pending)?;
-        if pending && discarded(&tx, project.id)?.iter().any(|old| old == body) {
-            return Err(Error::Invalid("the human discarded this note; do not suggest it again".into()));
-        }
-        tx.execute(
-            "INSERT INTO project_notes (project_id, body, author, pending, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![project.id, body, author, pending, now()],
-        )?;
-        record(&tx, "project.memory", project.id, None)?;
+        insert_note(&tx, &find_project(&tx, key)?, body, author, pending)?;
         tx.commit()?;
         Ok(())
     }

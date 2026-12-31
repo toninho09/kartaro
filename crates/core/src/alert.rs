@@ -111,6 +111,12 @@ pub mod notice {
         format!("Plan {plan} in {project} reached its budget")
     }
 
+    pub const COORDINATOR_STOPPED: &str = "It failed three times. Open its conversation and start a new one";
+
+    pub fn coordinator_stopped_title(project: &str) -> String {
+        format!("The coordinator of {project} stopped")
+    }
+
     pub fn budget_title(project: &str) -> String {
         format!("{project} reached its budget of today")
     }

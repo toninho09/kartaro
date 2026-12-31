@@ -127,6 +127,10 @@ pub(crate) struct Talk<'a> {
     lines: Receiver<String>,
     events: File,
     events_file: PathBuf,
+    /// The error of the last turn, when the conversation continues after it.
+    turn_error: Option<String>,
+    /// How full the conversation is, 0 to 100. `None`: the agent did not tell it.
+    context: Option<i64>,
     limits: Limits<'a>,
     skip: bool,
     next: i64,
@@ -177,6 +181,8 @@ impl<'a> Talk<'a> {
             lines,
             events: platform::open_log(events)?,
             events_file: events.to_path_buf(),
+            turn_error: None,
+            context: None,
             limits,
             skip,
             next: 0,
@@ -326,21 +332,24 @@ impl<'a> Talk<'a> {
             if let Some(text) = message.take_if(|m| self.is_command(m)) {
                 // A command goes first: only the context of the member goes with it, after it. The context of the
                 // project, the news and the hint wait for a normal message.
-                message_id = None;
-                self.turn("", &text, &std::mem::take(&mut member), "")?;
+                let id = message_id.take();
+                let after = std::mem::take(&mut member);
+                self.measured_turn(id, |talk| talk.turn("", &text, &after, ""))?;
                 idle = Instant::now();
             } else if let Some(text) = message.take() {
                 let news = self.svc.take_chat_news(self.row).map_err(failed)?;
                 let before = [std::mem::take(&mut member), std::mem::take(&mut context), news];
                 let before = before.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
                 let hint = std::mem::take(&mut hint);
-                if let Some(id) = message_id.take()
-                    && self.svc.is_plan_change_message(id).map_err(failed)?
-                {
-                    self.plan_change_turn(id, &before, &text, hint)?;
-                } else {
-                    self.turn(&before, &text, "", hint)?;
-                }
+                let id = message_id.take();
+                let change = match id {
+                    Some(id) => self.svc.is_plan_change_message(id).map_err(failed)?.then_some(id),
+                    None => None,
+                };
+                self.measured_turn(id, |talk| match change {
+                    Some(id) => talk.plan_change_turn(id, &before, &text, hint),
+                    None => talk.turn(&before, &text, "", hint),
+                })?;
                 idle = Instant::now();
             }
             self.svc.set_talk_turn(self.row, "idle").map_err(failed)?;
@@ -387,26 +396,48 @@ impl<'a> Talk<'a> {
             self.svc.finish_plan_change_message(id, None).map_err(failed)?;
             return result;
         }
-        let stores = crate::session::Stores::from_env();
-        let events = self.events_file.clone();
-        let read = || {
-            let mut usage = crate::usage::read(&stores, &s.agent, &s.session).unwrap_or_default();
-            usage.cost = usage.cost.or_else(|| last_cost(&events));
-            usage
-        };
         let start = Instant::now();
-        let before = read();
+        let before = self.usage(&s);
         let result = self.turn(context, text, "", hint);
-        let after = read();
-        let usage = crate::usage::Usage {
-            input: (after.input - before.input).max(0),
-            output: (after.output - before.output).max(0),
-            cache_read: (after.cache_read - before.cache_read).max(0),
-            cache_write: (after.cache_write - before.cache_write).max(0),
-            cost: after.cost.map(|cost| (cost - before.cost.unwrap_or_default()).max(0.0)),
-        };
+        let usage = self.usage(&s).since(&before);
         self.svc.finish_plan_change_message(id, Some((start.elapsed().as_secs() as i64, usage))).map_err(failed)?;
         result
+    }
+
+    /// The use of the conversation `s` until now.
+    fn usage(&self, s: &crate::AgentSession) -> crate::usage::Usage {
+        let stores = crate::session::Stores::from_env();
+        let mut usage = crate::usage::read(&stores, &s.agent, &s.session).unwrap_or_default();
+        usage.cost = usage.cost.or_else(|| last_cost(&self.events_file));
+        usage
+    }
+
+    /// Runs one turn. The coordinator of a project saves the use and the end of each turn; `message` started it.
+    fn measured_turn(
+        &mut self,
+        message: Option<i64>,
+        turn: impl FnOnce(&mut Self) -> Result<(), End>,
+    ) -> Result<(), End> {
+        self.turn_error = None;
+        if !self.svc.is_coordinator_chat(self.row).map_err(failed)? {
+            return turn(self);
+        }
+        let s = self.svc.session(self.row).map_err(failed)?;
+        let start = Instant::now();
+        let before = self.usage(&s);
+        // The process that fails here saves the failure at its end.
+        turn(self)?;
+        let error = self.turn_error.take();
+        let stores = crate::session::Stores::from_env();
+        let until = crate::quota::limit_until(&stores, &s.agent, &s.session, error.as_deref().unwrap_or_default());
+        let end = crate::service::TurnEnd {
+            secs: start.elapsed().as_secs() as i64,
+            usage: self.usage(&s).since(&before),
+            context: self.context,
+            failed: error.is_some(),
+            until,
+        };
+        self.svc.end_coordinator_turn(self.row, message, &end).map_err(failed)
     }
 
     /// The message starts with `/` and the name of a command that the agent has.
@@ -472,6 +503,7 @@ impl<'a> Talk<'a> {
             }
             Err(End::Failed(e)) if !self.limits.fail && !self.died => {
                 self.event(json!({"kind": "error", "text": e}));
+                self.turn_error = Some(e);
             }
             Err(end) => return Err(end),
         }
@@ -526,6 +558,9 @@ impl<'a> Talk<'a> {
         match (method, message.get("id")) {
             ("session/update", _) => {
                 let update = &message["params"]["update"];
+                if let (Some(used), Some(size @ 1..)) = (update["used"].as_i64(), update["size"].as_i64()) {
+                    self.context = Some(used * 100 / size);
+                }
                 let commands = command_names(update);
                 // A replay sends the old messages again, but the list of commands is the current one.
                 if !self.replay || commands.is_some() {

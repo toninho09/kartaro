@@ -72,6 +72,11 @@ fn cases(plan: i64) -> Vec<(&'static str, Case)> {
         ("ask_in_chat", Own("the conversation of the agent")),
         ("wait_for_chat_answer", Own("the conversation of the agent")),
         ("start_plan", Own("the project of the conversation of the agent")),
+        ("decide_plan", Own("the project of the coordinator, checked by `authority`")),
+        ("answer_question", Own("the project of the coordinator, checked by `authority`")),
+        ("steer_task", Own("the project of the coordinator, checked by `authority`")),
+        ("manage_member", Own("the project of the coordinator, checked by `authority`")),
+        ("coordinator_memory", Own("the project of the coordinator, checked by `authority`")),
     ]
 }
 
@@ -101,7 +106,9 @@ async fn each_tool_stays_in_the_project_of_the_agent() {
         (result.is_error == Some(true), text)
     };
 
-    let all = schema::talk_router(Some(Default::default()), TalkTools { questions: true, plan: true }).list_all();
+    let all =
+        schema::talk_router(Some(Default::default()), TalkTools { questions: true, plan: true, coordinator: true })
+            .list_all();
     let all: BTreeSet<String> = all.iter().map(|t| t.name.to_string()).collect();
     let cases = cases(plan);
     let covered: BTreeSet<String> = cases.iter().map(|(tool, _)| tool.to_string()).collect();

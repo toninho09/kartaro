@@ -60,6 +60,7 @@ A CLI that removes the variables of its MCP servers, such as Codex with no sandb
 
 ## Server instructions
 
+The conversation of the coordinator also gets the instructions of its [tools](coordinator.md).
 Each profile has its own instructions, with only the tools of the profile (`crates/mcp/src/lib.rs`).
 For `all`, the handshake sends:
 

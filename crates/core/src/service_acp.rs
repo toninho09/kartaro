@@ -137,6 +137,9 @@ impl Service {
             return Err(Error::Invalid("the agent closes because it was idle; send the message again".into()));
         }
         add(&tx, session, kind, text)?;
+        if kind == AcpRequestKind::Message {
+            service_coordinator_wake::keep_message(&tx, session, text)?;
+        }
         tx.commit()?;
         Ok(())
     }

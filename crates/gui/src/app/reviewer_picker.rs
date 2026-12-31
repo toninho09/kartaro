@@ -275,6 +275,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
             archived_at: None,
+            created_by: String::new(),
         }
     }
 

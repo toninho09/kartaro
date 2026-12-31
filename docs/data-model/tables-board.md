@@ -8,7 +8,7 @@ Index: [data-model.md](../data-model.md).
 
 Columns: `id`, `key` UNIQUE, `name`, `position`, `agents_can_finish`, `next_number`, `archived`, `paused`, `wip_limit`,
 `icon`, `color`, `setup_command`, `setup_timeout_s`, `instructions`, `workflow`,
-`forge`, `sandbox`, `check_mode`, `check_on_failure`
+`forge`, `sandbox`, `check_mode`, `check_on_failure`, `coordinator`
 
 `workflow` is the JSON of the rules and limits, `{}` = all off (migration 25).
 It also has the reviewers: `review_name`, `extra_reviewers`, `review_order` and `last_reviewer_id`; a JSON with no such field has one reviewer.
@@ -23,6 +23,7 @@ The ordered check commands are in `project_checks` (migration 86).
 `check_on_failure` is `stop` (the default) or `run-all` (migration 88).
 `instructions` is the text of the project that the prompts of the agents get; empty = none, maximum 8 KiB (migration 46).
 `sandbox` is the JSON of the sandbox choice: `on`, `writable`, `hidden`, `allowed`, `blocked`; `{}` = off with no extra paths (migration 58, A-38).
+`coordinator` is the JSON of the options of the autonomous mode, `{}` = off (migration 95, M-43).
 `workflow` also has the escalation agent: `escalation` (the agent, empty = off) and `escalation_rounds` (1 to 20, default 2).
 
 ### `project_checks`

@@ -75,6 +75,14 @@ impl PlanChangeOp {
             Self::Create { .. } => None,
         }
     }
+
+    /// The new fields of the card. A removed card has none.
+    pub(super) fn card(&self) -> Option<&PlanChangeCard> {
+        match self {
+            Self::Change { card, .. } | Self::Create { card } => Some(card),
+            Self::Remove { .. } => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -87,7 +95,7 @@ pub enum PlanChangeState {
 }
 
 impl PlanChangeState {
-    fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
             Self::Approved => "approved",
@@ -477,6 +485,52 @@ pub(super) fn cancel_for_deleted(tx: &Transaction) -> Result<(), Error> {
     Ok(())
 }
 
+/// Applies or refuses the pending proposal of a plan, in the transaction `tx`. Does not commit.
+pub(super) fn answer_change_tx(
+    tx: &Transaction,
+    id: i64,
+    revision: i64,
+    comment: &str,
+    approve: bool,
+) -> Result<(), Error> {
+    check_comment(comment)?;
+    let plan = approved_plan(tx, id)?;
+    let change = load_change(tx, id)?
+        .filter(|p| p.state == PlanChangeState::Pending && p.revision == revision)
+        .ok_or_else(|| Error::Invalid(format!("plan {id} has no pending proposal at revision {revision}")))?;
+    let comment = comment.trim();
+    if approve {
+        let stale: Option<String> = tx
+            .query_row(
+                "SELECT reference FROM plan_change_cards WHERE plan_id = ?1 AND stale = 1 ORDER BY task_id LIMIT 1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(reference) = stale {
+            return Err(Error::Invalid(format!("{reference} changed since the proposal was sent")));
+        }
+        let affected = affected_cards(tx, id, &change.operations)?;
+        resolve(tx, id, PlanChangeState::Approved, comment)?;
+        apply(tx, &plan, &change.operations, &affected)?;
+        tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [id])?;
+        service_plan_review::plan_changed(tx, id)?;
+    } else {
+        tx.execute(
+            "INSERT INTO plan_change_refusals (plan_id, task_id, comment)
+                 SELECT c.plan_id, t.id, ?2 FROM plan_changes c JOIN tasks t ON t.id = c.source_id
+                 JOIN projects p ON p.id = t.project_id WHERE c.plan_id = ?1 AND t.plan_id = c.plan_id
+                 AND c.source = p.key || '#' || t.number
+                 ON CONFLICT(plan_id, task_id) DO UPDATE SET comment = excluded.comment",
+            params![id, comment],
+        )?;
+        resolve(tx, id, PlanChangeState::Refused, comment)?;
+        service_plan_review::maybe_start_review(tx, &plan)?;
+    }
+    record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)?;
+    Ok(())
+}
+
 impl Service {
     /// Reads the cards of an approved plan and whether a proposal can change them.
     pub fn plan_change_targets(&self, id: i64) -> Result<Vec<PlanChangeTarget>, Error> {
@@ -593,6 +647,9 @@ impl Service {
         }
         if source_id.is_none() {
             tx.execute("UPDATE plan_change_requests SET submitted = 1 WHERE plan_id = ?1 AND state = 'running'", [id])?;
+            if service_coordinator::own_change_needs_review(&tx, &plan)? {
+                service_draft_review::review_change(&tx, &plan, revision)?;
+            }
         }
         record(&tx, "plan.changed", find_project(&tx, &plan.project)?.id, None)?;
         tx.commit()?;
@@ -618,42 +675,10 @@ impl Service {
         approve: bool,
     ) -> Result<(), Error> {
         need_human(actor)?;
-        check_comment(comment)?;
         let tx = self.write()?;
-        let plan = approved_plan(&tx, id)?;
-        let change = load_change(&tx, id)?
-            .filter(|p| p.state == PlanChangeState::Pending && p.revision == revision)
-            .ok_or_else(|| Error::Invalid(format!("plan {id} has no pending proposal at revision {revision}")))?;
-        let comment = comment.trim();
-        if approve {
-            let stale: Option<String> = tx
-                .query_row(
-                    "SELECT reference FROM plan_change_cards WHERE plan_id = ?1 AND stale = 1 ORDER BY task_id LIMIT 1",
-                    [id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(reference) = stale {
-                return Err(Error::Invalid(format!("{reference} changed since the proposal was sent")));
-            }
-            let affected = affected_cards(&tx, id, &change.operations)?;
-            resolve(&tx, id, PlanChangeState::Approved, comment)?;
-            apply(&tx, &plan, &change.operations, &affected)?;
-            tx.execute("DELETE FROM plan_merges WHERE plan_id = ?1", [id])?;
-            service_plan_review::plan_changed(&tx, id)?;
-        } else {
-            tx.execute(
-                "INSERT INTO plan_change_refusals (plan_id, task_id, comment)
-                 SELECT c.plan_id, t.id, ?2 FROM plan_changes c JOIN tasks t ON t.id = c.source_id
-                 JOIN projects p ON p.id = t.project_id WHERE c.plan_id = ?1 AND t.plan_id = c.plan_id
-                 AND c.source = p.key || '#' || t.number
-                 ON CONFLICT(plan_id, task_id) DO UPDATE SET comment = excluded.comment",
-                params![id, comment],
-            )?;
-            resolve(&tx, id, PlanChangeState::Refused, comment)?;
-            service_plan_review::maybe_start_review(&tx, &plan)?;
-        }
-        record(&tx, "plan.changed", find_project(&tx, &plan.project)?.id, None)?;
+        // The human is faster than the reviewer.
+        service_draft_review::cancel(&tx, id)?;
+        answer_change_tx(&tx, id, revision, comment, approve)?;
         tx.commit()?;
         Ok(())
     }

@@ -85,6 +85,8 @@ pub struct DraftReview {
     pub started_at: i64,
     /// A round that waits, for example for a usage limit, starts after this time.
     pub resume_at: i64,
+    /// The review is of this revision of a proposal for an approved plan. `None`: of the draft.
+    pub change: Option<i64>,
 }
 
 /// A task that another task of the same call waits for.
@@ -164,7 +166,7 @@ pub struct PlanQuestion {
 }
 
 const COLUMNS: &str = "r.id, r.plan_id, r.revision, r.round, r.reviewer, r.state, r.verdict, \
-    r.comment, r.points, r.replies, r.error, r.session_id, r.claimed_at, r.resume_at";
+    r.comment, r.points, r.replies, r.error, r.session_id, r.claimed_at, r.resume_at, r.change_revision";
 
 fn json_of<T: serde::de::DeserializeOwned>(r: &rusqlite::Row, i: usize) -> rusqlite::Result<T> {
     serde_json::from_str(&r.get::<_, String>(i)?)
@@ -187,6 +189,7 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<DraftReview> {
         session: r.get(11)?,
         started_at: r.get(12)?,
         resume_at: r.get(13)?,
+        change: r.get(14)?,
     })
 }
 
@@ -276,6 +279,36 @@ pub(super) fn open_loop(tx: &Transaction, plan: &Plan) -> Result<(), Error> {
 fn active(conn: &Connection, plan: i64) -> Result<Option<DraftReview>, Error> {
     let sql = format!("SELECT {COLUMNS} FROM draft_reviews r WHERE r.plan_id = ?1 AND {ACTIVE} ORDER BY r.id DESC");
     Ok(conn.query_row(&sql, [plan], row).optional()?)
+}
+
+/// Sends the proposal `revision` of the coordinator to the reviewer of the drafts. After too many refused
+/// proposals it waits for the human.
+pub(super) fn review_change(tx: &Transaction, plan: &Plan, revision: i64) -> Result<(), Error> {
+    cancel(tx, plan.id)?;
+    let refused: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM draft_reviews WHERE plan_id = ?1 AND change_revision IS NOT NULL AND verdict = 'changes' \
+         AND id > (SELECT COALESCE(MAX(id), 0) FROM draft_reviews WHERE plan_id = ?1 AND verdict = 'approve')",
+        [plan.id],
+        |r| r.get(0),
+    )?;
+    if refused >= rounds(tx, plan)? {
+        return Ok(());
+    }
+    let reviewer = match settings(tx, plan.id)? {
+        Some(s) => s.reviewer,
+        None => load_workflow(tx, find_project(tx, &plan.project)?.id)?.draft_reviewer,
+    };
+    let id = insert(tx, plan.id, plan.revision, refused + 1, &reviewer)?;
+    tx.execute("UPDATE draft_reviews SET change_revision = ?2 WHERE id = ?1", params![id, revision])?;
+    Ok(())
+}
+
+/// The verdict of the last review of the draft `revision`.
+pub(super) fn draft_verdict(conn: &Connection, plan: i64, revision: i64) -> Result<Option<Verdict>, Error> {
+    let sql = "SELECT verdict FROM draft_reviews WHERE plan_id = ?1 AND revision = ?2 AND change_revision IS NULL \
+               AND state = 'done' ORDER BY id DESC LIMIT 1";
+    let verdict: Option<Option<String>> = conn.query_row(sql, [plan, revision], |r| r.get(0)).optional()?;
+    Ok(verdict.flatten().and_then(|v| Verdict::parse(&v).ok()))
 }
 
 /// Refuses a write on the draft while a review runs.
@@ -433,6 +466,20 @@ impl Service {
         check_points(&plan, points)?;
         if verdict == Verdict::Changes && comment.is_empty() && points.is_empty() {
             return Err(Error::Invalid("`changes` needs a comment".into()));
+        }
+        if let Some(revision) = review.change {
+            tx.execute(
+                "UPDATE draft_reviews SET state = 'done', verdict = ?2, comment = ?3, points = ?4 WHERE id = ?1",
+                params![review.id, verdict.as_str(), comment, text(&points)?],
+            )?;
+            // The planner reads one text: the comment and the points of the cards.
+            let points = points.iter().map(|p| format!("card {}: {}", p.card, p.comment));
+            let all = Some(comment.to_string()).filter(|c| !c.is_empty()).into_iter().chain(points);
+            let all = Some(all.collect::<Vec<_>>().join("\n")).filter(|t| !t.is_empty());
+            let all = all.unwrap_or_else(|| "The reviewer approved the proposal.".into());
+            service_plan_change::answer_change_tx(&tx, plan.id, revision, &all, verdict == Verdict::Approve)?;
+            tx.commit()?;
+            return Ok(());
         }
         let revise = verdict == Verdict::Changes && review.round < rounds(&tx, &plan)?;
         let next = if revise { "revise" } else { "done" };
@@ -748,7 +795,7 @@ fn question_row(r: &rusqlite::Row) -> rusqlite::Result<PlanQuestion> {
     })
 }
 
-fn open_question(conn: &Connection, plan: i64) -> Result<Option<PlanQuestion>, Error> {
+pub(super) fn open_question(conn: &Connection, plan: i64) -> Result<Option<PlanQuestion>, Error> {
     let sql = "SELECT id, plan_id, questions, answers FROM plan_questions WHERE plan_id = ?1 AND answers IS NULL";
     Ok(conn.query_row(sql, [plan], question_row).optional()?)
 }

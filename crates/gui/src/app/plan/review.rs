@@ -718,6 +718,7 @@ mod tests {
             session: None,
             started_at: 0,
             resume_at: 0,
+            change: None,
         }
     }
 

@@ -125,7 +125,7 @@ pub(super) fn option_menu(
     label: String,
     options: Vec<(String, String)>,
     current: String,
-    on_pick: fn(&mut KartaroApp, String, &mut Window, &mut Context<KartaroApp>),
+    on_pick: impl Fn(&mut KartaroApp, String, &mut Window, &mut Context<KartaroApp>) + Clone + 'static,
     cx: &mut Context<KartaroApp>,
 ) -> AnyElement {
     let weak = cx.entity().downgrade();
@@ -142,7 +142,7 @@ pub(super) fn option_menu(
         .dropdown_menu(move |menu, _, _| {
             let mut menu = menu.scrollable(true).max_h(px(320.));
             for (label, value) in options.clone() {
-                let weak = weak.clone();
+                let (weak, on_pick) = (weak.clone(), on_pick.clone());
                 let item = PopupMenuItem::new(label).checked(value == current);
                 menu = menu.item(item.on_click(move |_, window, cx| {
                     let _ = weak.update(cx, |this, cx| on_pick(this, value.clone(), window, cx));

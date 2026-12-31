@@ -41,12 +41,14 @@ pub struct Member {
     pub updated_at: i64,
     /// `None` = the member is active.
     pub archived_at: Option<i64>,
+    /// The coordinator that made the member. Empty = the human.
+    pub created_by: String,
 }
 
 fn load_members(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Member>, Error> {
     let mut stmt = conn.prepare_cached(&format!(
         "SELECT m.id, p.key, m.name, m.use_for, m.agent, m.model, m.effort, m.profile, m.guideline, \
-         m.created_at, m.updated_at, m.archived_at, m.reserve \
+         m.created_at, m.updated_at, m.archived_at, m.reserve, m.created_by \
          FROM team_members m JOIN projects p ON p.id = m.project_id WHERE {tail} ORDER BY m.id"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -72,6 +74,7 @@ fn load_members(conn: &Connection, tail: &str, id: i64) -> Result<Vec<Member>, E
                 })?,
                 None => AgentChoice::default(),
             },
+            created_by: r.get(13)?,
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -267,6 +270,80 @@ fn need_human(actor: &Actor) -> Result<(), Error> {
     }
 }
 
+/// Adds a member, in the transaction `tx`. Does not commit. `created_by` is empty for the human.
+pub(super) fn create_member_tx(
+    tx: &Transaction,
+    key: &str,
+    draft: MemberDraft,
+    created_by: &str,
+) -> Result<i64, Error> {
+    let MemberDraft { name, use_for, choice, reserve, guideline } = clean(draft)?;
+    let project = find_project(tx, key)?.id;
+    check_name(tx, project, None, &name)?;
+    tx.execute(
+            "INSERT INTO team_members \
+             (project_id, name, use_for, agent, model, effort, profile, guideline, created_at, updated_at, reserve, created_by) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10, ?11)",
+            params![
+                project,
+                name,
+                use_for,
+                choice.agent,
+                choice.model,
+                choice.effort,
+                choice.profile,
+                guideline,
+                now(),
+                reserve_json(&reserve)?,
+                created_by
+            ],
+        )?;
+    let id = tx.last_insert_rowid();
+    record(tx, "project.team", project, None)?;
+    Ok(id)
+}
+
+/// The body of `update_member`, in the transaction `tx`. Does not commit.
+pub(super) fn update_member_tx(tx: &Transaction, id: i64, draft: MemberDraft) -> Result<(), Error> {
+    let MemberDraft { name, use_for, choice, reserve, guideline } = clean(draft)?;
+    let (member, project) = find_member(tx, id)?;
+    // The name of an archived member is free for the active members.
+    if member.archived_at.is_none() {
+        check_name(tx, project, Some(id), &name)?;
+    }
+    tx.execute(
+        "UPDATE team_members SET name = ?1, use_for = ?2, agent = ?3, model = ?4, effort = ?5, profile = ?6, \
+             guideline = ?7, updated_at = ?8, reserve = ?10 WHERE id = ?9",
+        params![
+            name,
+            use_for,
+            choice.agent,
+            choice.model,
+            choice.effort,
+            choice.profile,
+            guideline,
+            now(),
+            id,
+            reserve_json(&reserve)?
+        ],
+    )?;
+    record(tx, "project.team", project, None)?;
+    Ok(())
+}
+
+/// The body of `archive_member`, in the transaction `tx`. Does not commit.
+pub(super) fn archive_member_tx(tx: &Transaction, actor: &Actor, id: i64) -> Result<(), Error> {
+    let (member, project) = find_member(tx, id)?;
+    if member.archived_at.is_some() {
+        return Ok(());
+    }
+    clear_uses(tx, actor, project, &member)?;
+    let sql = "UPDATE team_members SET archived_at = ?1, updated_at = ?1 WHERE id = ?2 AND archived_at IS NULL";
+    tx.execute(sql, params![now(), id])?;
+    record(tx, "project.team", project, None)?;
+    Ok(())
+}
+
 impl Service {
     /// The active members of a project, oldest first.
     pub fn team(&self, key: &str) -> Result<Vec<Member>, Error> {
@@ -365,29 +442,8 @@ impl Service {
     /// Adds a member to the team of a project. Returns its ID.
     pub fn create_member(&mut self, actor: &Actor, key: &str, draft: MemberDraft) -> Result<i64, Error> {
         need_human(actor)?;
-        let MemberDraft { name, use_for, choice, reserve, guideline } = clean(draft)?;
         let tx = self.write()?;
-        let project = find_project(&tx, key)?.id;
-        check_name(&tx, project, None, &name)?;
-        tx.execute(
-            "INSERT INTO team_members \
-             (project_id, name, use_for, agent, model, effort, profile, guideline, created_at, updated_at, reserve) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9, ?10)",
-            params![
-                project,
-                name,
-                use_for,
-                choice.agent,
-                choice.model,
-                choice.effort,
-                choice.profile,
-                guideline,
-                now(),
-                reserve_json(&reserve)?
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        record(&tx, "project.team", project, None)?;
+        let id = create_member_tx(&tx, key, draft, "")?;
         tx.commit()?;
         Ok(id)
     }
@@ -395,30 +451,8 @@ impl Service {
     /// Changes all the texts of a member.
     pub fn update_member(&mut self, actor: &Actor, id: i64, draft: MemberDraft) -> Result<(), Error> {
         need_human(actor)?;
-        let MemberDraft { name, use_for, choice, reserve, guideline } = clean(draft)?;
         let tx = self.write()?;
-        let (member, project) = find_member(&tx, id)?;
-        // The name of an archived member is free for the active members.
-        if member.archived_at.is_none() {
-            check_name(&tx, project, Some(id), &name)?;
-        }
-        tx.execute(
-            "UPDATE team_members SET name = ?1, use_for = ?2, agent = ?3, model = ?4, effort = ?5, profile = ?6, \
-             guideline = ?7, updated_at = ?8, reserve = ?10 WHERE id = ?9",
-            params![
-                name,
-                use_for,
-                choice.agent,
-                choice.model,
-                choice.effort,
-                choice.profile,
-                guideline,
-                now(),
-                id,
-                reserve_json(&reserve)?
-            ],
-        )?;
-        record(&tx, "project.team", project, None)?;
+        update_member_tx(&tx, id, draft)?;
         tx.commit()?;
         Ok(())
     }
@@ -427,14 +461,7 @@ impl Service {
     pub fn archive_member(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         need_human(actor)?;
         let tx = self.write()?;
-        let (member, project) = find_member(&tx, id)?;
-        if member.archived_at.is_some() {
-            return Ok(());
-        }
-        clear_uses(&tx, actor, project, &member)?;
-        let sql = "UPDATE team_members SET archived_at = ?1, updated_at = ?1 WHERE id = ?2 AND archived_at IS NULL";
-        tx.execute(sql, params![now(), id])?;
-        record(&tx, "project.team", project, None)?;
+        archive_member_tx(&tx, actor, id)?;
         tx.commit()?;
         Ok(())
     }

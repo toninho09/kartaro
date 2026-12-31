@@ -29,6 +29,17 @@ pub struct Usage {
 }
 
 impl Usage {
+    /// The use after `before`, which is an older use of the same conversation.
+    pub(crate) fn since(&self, before: &Usage) -> Usage {
+        Usage {
+            input: (self.input - before.input).max(0),
+            output: (self.output - before.output).max(0),
+            cache_read: (self.cache_read - before.cache_read).max(0),
+            cache_write: (self.cache_write - before.cache_write).max(0),
+            cost: self.cost.map(|cost| (cost - before.cost.unwrap_or_default()).max(0.0)),
+        }
+    }
+
     fn add(&mut self, other: Usage) {
         self.input += other.input;
         self.output += other.output;

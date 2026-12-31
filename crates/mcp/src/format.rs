@@ -2,9 +2,9 @@
 //! Doc: docs/mcp/replies.md
 
 use kartaro_core::{
-    Answer, CardView, ChangesSince, CodeRound, Comment, CommentKind, DependencyResult, Draft, MAX_CHANGES_BYTES,
-    Member, MemberNote, Note, Plan, PlanContext, ReviewHistory, Status, TalkAnswer, Task, TaskDetail, Workflow, age,
-    lease_expired, memory_text, now, preview, size_text,
+    AgentChoice, AllowedModel, Answer, CardView, ChangesSince, CodeRound, Comment, CommentKind, DependencyResult,
+    Draft, MAX_CHANGES_BYTES, Member, MemberOutcome, Note, Plan, PlanContext, ReviewHistory, Status, Steer, TalkAnswer,
+    Task, TaskDetail, Workflow, age, lease_expired, memory_text, now, preview, size_text,
 };
 use kartaro_core::{DraftReview, PlanQuestion, answer_text};
 use std::fmt::Write;
@@ -43,12 +43,12 @@ pub fn memory(key: &str, notes: &[Note]) -> String {
     memory_text(key, notes)
 }
 
-/// The memory of a member of a team, with the IDs of the notes.
-pub fn my_memory(notes: &[MemberNote]) -> String {
+/// The own memory of an agent, with the IDs of the notes.
+pub fn my_memory(notes: &[(i64, String)]) -> String {
     if notes.is_empty() {
         return "your memory is empty".into();
     }
-    notes.iter().fold("your memory:".into(), |text, note| format!("{text}\n- [{}] {}", note.id, note.body))
+    notes.iter().fold("your memory:".into(), |text, (id, note)| format!("{text}\n- [{id}] {note}"))
 }
 
 /// What the reviewer does with the notes of the earlier reviews.
@@ -503,8 +503,65 @@ pub fn plan_started(id: i64, instructions: &str) -> String {
     format!("plan {id} started: use plan {id} in propose_plan and get_plan\n\n{instructions}")
 }
 
-pub fn plan_change_sent(change: &kartaro_core::PlanChange) -> String {
-    format!("plan {} proposal {} waits for the human", change.plan, change.revision)
+/// `reviewed`: a reviewer agent decides the proposal of the coordinator.
+pub fn plan_change_sent(change: &kartaro_core::PlanChange, reviewed: bool) -> String {
+    let who = if reviewed { "its reviewer" } else { "the human" };
+    format!("plan {} proposal {} waits for {who}", change.plan, change.revision)
+}
+
+pub fn change_decided(plan: i64, revision: i64, approved: bool) -> String {
+    format!("plan {plan} proposal {revision} {}", if approved { "approved" } else { "refused" })
+}
+
+pub fn plan_approved(plan: i64, tasks: &[Task]) -> String {
+    let cards: Vec<_> = tasks.iter().map(|t| t.reference.as_str()).collect();
+    format!("plan {plan} approved: {}. The agents start by themselves; end your turn", cards.join(", "))
+}
+
+pub fn answered(task: &Task) -> String {
+    format!("{} has your answer [{}]", task.reference, task.status.as_str())
+}
+
+pub fn steered(task: &Task, steer: Steer) -> String {
+    let what = match steer {
+        Steer::Retry => "starts again and its agent continues its conversation",
+        Steer::Fresh => "starts again with a new conversation",
+        Steer::Stop => "stopped",
+    };
+    format!("{} {what} [{}]", task.reference, task.status.as_str())
+}
+
+/// The first line of the reply to a note for the project.
+pub fn project_note(saved: bool) -> &'static str {
+    if saved { "saved in the memory of the project\n" } else { "suggested: the human accepts the note\n" }
+}
+
+/// The result of a change of the team, then the team and the permitted models.
+pub fn team_change(outcome: Option<MemberOutcome>, team: &[Member], models: &[AllowedModel]) -> String {
+    let mut s = match outcome {
+        None => String::new(),
+        Some(MemberOutcome::Done(id)) => format!("member {id} saved\n"),
+        Some(MemberOutcome::Asked(id)) => {
+            format!("question {id} has no answer yet: send the same change again with question {id}\n")
+        }
+    };
+    s += if team.is_empty() { "the team has no member" } else { "team:" };
+    for m in team {
+        let _ = write!(s, "\n- [{}] {}: {} ({})", m.id, m.name, m.use_for, choice(&m.choice));
+        if !m.reserve.agent.is_empty() {
+            let _ = write!(s, ", reserve {}", choice(&m.reserve));
+        }
+    }
+    s += "\npermitted models:";
+    for model in models {
+        let _ = write!(s, "\n- {}", model.text());
+    }
+    s
+}
+
+/// The command, the model and the effort of an agent.
+pub fn choice(c: &AgentChoice) -> String {
+    [&c.agent, &c.model, &c.effort].into_iter().filter(|p| !p.is_empty()).cloned().collect::<Vec<_>>().join(" ")
 }
 
 /// The card numbers of the positions in `waits_on`.

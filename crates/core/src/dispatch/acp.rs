@@ -255,6 +255,30 @@ pub fn start_chat(
     Ok(id)
 }
 
+/// Starts a new conversation for the coordinator of `project`. The conversation gets the authority before
+/// its process starts. `text` is the context and the first message.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn start_coordinator(
+    svc: &mut Service,
+    home: &Path,
+    exe: &Path,
+    config: &Config,
+    project: &str,
+    choice: &AgentChoice,
+    folder: &Path,
+    text: (&str, &str),
+    reserve: bool,
+) -> Result<(), Error> {
+    check_command(config, choice)?;
+    let (context, message) = text;
+    let id = svc.open_chat(project, choice, "Coordinator", folder)?;
+    if let Err(e) = svc.switch_coordinator(project, id, reserve) {
+        let s = svc.session(id)?;
+        return cancel_start(svc, &s, e);
+    }
+    launch_chat(svc, home, exe, config, id, choice, ["", context], message)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start_plan_change(
     svc: &mut Service,
@@ -325,6 +349,7 @@ pub fn continue_chat(
     check_message(message)?;
     let s = svc.session(id)?;
     let s = prepare_chat_resume(svc, home, exe, config, s, message)?;
+    svc.keep_chat_message(id, message)?;
     spawn_talk(svc, home, exe, &s)
 }
 
@@ -478,8 +503,14 @@ pub fn exec_talk_with(svc: &mut Service, home: &Path, id: i64, idle: Duration) -
     let limits = Limits { stop: &stop, finished: &finished, one_turn, fail: false, grace, idle_chat };
     let (end, output) = talk(svc, home, owner, limits);
     journal::info("agent.end", "", format!("conversation {id}: {end:?}"));
-    finish(svc, home, &svc.session(id)?, Some(crate::now()))?;
     let failed = matches!(end, End::Failed(_));
+    if failed {
+        // Before `finish`: a coordinator with an ended conversation gives its events to the human.
+        let s = svc.session(id)?;
+        let until = quota::limit_until(&Stores::from_env(), &s.agent, &s.session, &output);
+        svc.fail_coordinator(id, until)?;
+    }
+    finish(svc, home, &svc.session(id)?, Some(crate::now()))?;
     let reason = match end {
         End::Failed(e) => e,
         _ => "the agent ended".into(),

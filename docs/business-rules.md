@@ -96,6 +96,8 @@ A linked repository keeps its local folder (A-21).
    Note errors: `this note is of another member`; `this note does not exist anymore`.
    Saved choices: no agent: `select an agent`; a wrong model, effort or profile: `'…' is not a model name` (`an effort`, `an agent profile`);
    a member of another project: `… is a member of another project`.
+31. **Autonomous mode** (M-43). Off by default. One conversation, the coordinator, gets a part of what "only the human" does in the rules 3, 20, 21, 22 and 30.
+   The options, the limits and what stays with the human: [the coordinator](gui/agents/coordinator.md#authority).
 
 ## Workflow
 

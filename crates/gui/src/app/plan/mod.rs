@@ -22,6 +22,7 @@ mod target;
 mod timeline;
 mod waits;
 
+pub(in crate::app) use page::note;
 pub(in crate::app) use timeline::{ChartRow, Place, chart, period};
 
 use kartaro_core::alert::notice;
@@ -292,7 +293,8 @@ impl KartaroApp {
             .map(|p| {
                 let running = self.svc.draft_review_running(p.id).or_log("read.draft_review").unwrap_or_default();
                 let seen = old.and_then(|old| old.get(&p.id)).copied().unwrap_or_default();
-                (p.id, if running { seen } else { p.revision })
+                // The coordinator approves the draft.
+                (p.id, if running || self.held.plan(p.id) { seen } else { p.revision })
             })
             .collect();
         if let Some(old) = self.plan_revisions.replace(revisions.clone()) {
@@ -301,9 +303,9 @@ impl KartaroApp {
                 self.notify_if(NotificationKind::PlanReady, title, body);
             }
         }
-        let failed = || plans.iter().filter(|p| p.state == PlanState::Failed);
-        let new = self.alerts.failed_plans.update(failed().map(|p| p.id));
-        for p in failed().filter(|p| new.contains(&p.id)) {
+        let failed: Vec<_> = plans.iter().filter(|p| p.state == PlanState::Failed && !self.held.plan(p.id)).collect();
+        let new = self.alerts.failed_plans.update(failed.iter().map(|p| p.id));
+        for p in failed.into_iter().filter(|p| new.contains(&p.id)) {
             let title = notice::plan_failed_title(&p.project);
             self.notify_if(NotificationKind::PlanFailed, title, p.reason.clone());
         }
@@ -352,7 +354,8 @@ impl KartaroApp {
             }
         }
         let key_of = |plan: &Plan, change: &PlanChange| format!("plan_change:{}:{}", plan.id, change.revision);
-        let new = self.alerts.plan_changes.update(pending.iter().map(|(plan, change)| key_of(plan, change)));
+        let shown = pending.iter().filter(|(plan, change)| !self.held.plan_change(plan.id, change.revision));
+        let new = self.alerts.plan_changes.update(shown.map(|(plan, change)| key_of(plan, change)));
         for (plan, change) in pending {
             if new.contains(&key_of(&plan, &change)) {
                 let title = notice::plan_change_title(&plan.project, plan.id);

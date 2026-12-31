@@ -106,6 +106,7 @@ The rules are in [business-rules.md](../../business-rules.md#workflow).
   A pinned one shows only in PINNED.
   When all are pinned, the second label does not show.
   With no pin, the list has no labels.
+- **Coordinator**: the section COORDINATOR is above the others in the [autonomous mode](coordinator.md).
 - **Delete…**: in the right click menu of the row and in the header, only after the end.
   It asks first.
 - When the agent answers and the conversation does not show, Kartaro sends one notification (`conversation_waiting`).

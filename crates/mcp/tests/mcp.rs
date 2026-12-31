@@ -2770,3 +2770,165 @@ async fn get_task_is_short_for_a_long_thread() {
         assert!(e && out.contains(text), "{out}");
     }
 }
+
+/// The tools of the coordinator are only in its conversation, and they do the work of the human.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_coordinator_decides_from_its_conversation() {
+    use kartaro_core::config::{self, AgentCommands, Config};
+    use kartaro_core::*;
+    let root = std::env::temp_dir().join(format!("kartaro-mcp-coordinator-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let repo = root.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.email=a@b.c", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "a"]);
+    // `true` is the program of the conversation, so no agent starts.
+    let program = platform::posix_program("true");
+    let mut config = Config::default();
+    let acp = program.to_string_lossy().into_owned();
+    config.agent_commands.insert("claude".into(), AgentCommands { acp, ..Default::default() });
+    config::save(&root, &config).unwrap();
+    let db = root.join("kartaro.db");
+    let mut svc = Service::open(&db).unwrap();
+    let remote = format!("path:{}", repo.display());
+    svc.create_project_with("api", "API", Some((&remote, Some(&repo))), &AutonomySetup::default()).unwrap();
+    let allowed = AllowedModel { agent: "claude".into(), model: "sonnet".into(), max_effort: "medium".into() };
+    let settings =
+        CoordinatorSettings { agent: AgentChoice::of("claude"), models: vec![allowed], ..Default::default() };
+    let autonomy =
+        AutonomySetup { mode: Autonomy::Automatic, author: "claude".into(), installed: vec!["claude".into()] };
+    let setup = CoordinatorSetup { settings, autonomy, draft_reviewer: None, day_cost_cents: 0, day_tokens: 0 };
+    svc.enable_coordinator(&Actor::Human, "api", setup).unwrap();
+    let mut dispatcher = dispatch::Dispatcher::new(root.clone(), program.clone(), false, None);
+    assert!(dispatcher.tick(&mut svc, &config).errors.is_empty());
+    let chat = svc.coordinator_chat("api").unwrap().unwrap();
+    let connect = async |chat| {
+        let server = KartaroMcp::new(db.clone(), repo.clone()).unwrap().with_chat(chat).unwrap();
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(async move { server.serve(a).await.unwrap().waiting().await.unwrap() });
+        let info = ClientConfig::new(ClientCapabilities::default(), Implementation::new("claude", "1"));
+        info.serve(b).await.unwrap()
+    };
+    let (own, talk) = (connect(None).await, connect(Some(Chat::Only(chat))).await);
+    let own_tools = own.list_all_tools().await.unwrap();
+    assert!(own_tools.iter().all(|t| t.name != "decide_plan"));
+    assert!(talk.peer_info().unwrap().instructions.clone().unwrap().contains("You are the coordinator"));
+
+    // The team, with the permitted models only.
+    let (e, out, data) = call_full(&talk, "manage_member", json!({})).await;
+    assert!(!e && out == "the team has no member\npermitted models:\n- claude sonnet (max medium)", "{out}");
+    assert_eq!(data["models"].as_array().unwrap().len(), 1);
+    let member = |model: &str| {
+        let agent = json!({"command": "claude", "model": model, "effort": "low"});
+        json!({"create": {"name": "Ana", "use_for": "code", "agent": agent, "reserve": agent}, "reason": "needed"})
+    };
+    let (e, out) = call(&talk, "manage_member", member("opus")).await;
+    assert!(e && out.contains("permitted models"), "{out}");
+    let (e, out, data) = call_full(&talk, "manage_member", member("sonnet")).await;
+    let ana = data["member"].as_i64().unwrap();
+    let line = format!("[{ana}] Ana: code (claude sonnet low), reserve claude sonnet low");
+    assert!(!e && out.contains(&line), "{out}");
+    assert_eq!(data["team"][0]["agent"], "claude sonnet low");
+    let two = json!({"archive": ana, "create": member("sonnet")["create"], "reason": "x"});
+    assert!(call(&talk, "manage_member", two).await.0);
+
+    // A plan: the draft, the review, the decision and a proposal.
+    let (_, _, data) = call_full(&talk, "start_plan", json!({"goal": "Add a login"})).await;
+    let plan = data["plan"].as_i64().unwrap();
+    let draft = json!({"plan": plan, "tasks": [{"title": "one", "member": "ana"}]});
+    let (e, out, _) = call_full(&own, "propose_plan", draft).await;
+    assert!(!e, "{out}");
+    let decide = |revision: i64, decision: &str, change: bool| json!({"plan": plan, "revision": revision, "decision": decision, "change": change, "reason": "good"});
+    let revision = svc.plan(plan).unwrap().revision;
+    let (e, out) = call(&talk, "decide_plan", decide(revision, "approve", false)).await;
+    assert!(e && out.contains("review"), "{out}");
+    dispatcher.tick(&mut svc, &config);
+    svc.review_plan(&Actor::Agent("claude".into()), plan, Verdict::Approve, "", &[]).unwrap();
+    let (e, out) = call(&talk, "decide_plan", decide(revision, "refuse", false)).await;
+    assert!(e && out.contains("propose_plan"), "{out}");
+    let (e, out, data) = call_full(&talk, "decide_plan", decide(revision, "approve", false)).await;
+    assert!(!e && out.starts_with(&format!("plan {plan} approved: api#1.")), "{out}");
+    assert_eq!(data["task_count"], 1);
+    let proposal = json!({"plan": plan, "reason": "more", "operations": [{"op": "create", "title": "two"}]});
+    let (e, out, data) = call_full(&own, "propose_plan_change", proposal).await;
+    assert!(!e && out.ends_with("waits for its reviewer"), "{out}");
+    let mut settings = svc.project("api").unwrap().coordinator;
+    settings.changes = ChangeApproval::All;
+    settings.team = TeamPolicy::Suggest;
+    svc.set_coordinator(&Actor::Human, "api", settings).unwrap();
+    let revision = data["revision"].as_i64().unwrap();
+    let (e, out) = call(&talk, "decide_plan", decide(revision, "refuse", true)).await;
+    assert!(!e && out == format!("plan {plan} proposal {revision} refused"), "{out}");
+
+    // A change of the team waits for the human.
+    let archive = async |answer: &'static str| {
+        let (mut svc, db) = (Service::open(&db).unwrap(), db.clone());
+        let last = svc.last_question(chat).unwrap_or(0);
+        let human = tokio::task::spawn_blocking(move || {
+            while svc.last_question(chat).unwrap_or(0) == last {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let id = Service::open(&db).unwrap().last_question(chat).unwrap();
+            svc.answer_question(id, &[Answer { selected: vec![answer.into()], ..Default::default() }]).unwrap();
+        });
+        let reply = call(&talk, "manage_member", json!({"archive": ana, "reason": "old"})).await;
+        human.await.unwrap();
+        reply
+    };
+    let (e, out) = archive("Do not change").await;
+    assert!(e && out.contains("did not confirm"), "{out}");
+    let (e, out) = archive("Confirm").await;
+    assert!(!e && out.starts_with(&format!("member {ana} saved\nthe team has no member")), "{out}");
+
+    // A question of a card, then a new start.
+    let card = NewTask { title: "b".into(), ..Default::default() };
+    let card = svc.create_task(&Actor::Human, "api", card).unwrap().reference;
+    let doing = TaskUpdate { status: Some(Status::Doing), ..Default::default() };
+    svc.update_task(&Actor::Agent("pi".into()), &card, doing).unwrap();
+    let ask = Question { question: "Which color?".into(), ..Default::default() };
+    svc.ask_human("pi", &card, &[ask]).unwrap();
+    let answer = json!({"id": card, "answers": [{"other": "blue"}], "reason": "the goal says it"});
+    let (e, out) = call(&talk, "answer_question", answer).await;
+    assert!(!e && out.starts_with(&format!("{card} has your answer [")), "{out}");
+    let steer = |action: &str| json!({"id": card, "action": action, "guidance": "use blue"});
+    let (e, out) = call(&talk, "steer_task", steer("stop")).await;
+    assert!(e && out.contains("no run that works"), "{out}");
+    let unknown = json!({"id": card, "action": "retry", "guidance": "x", "member": "Bob"});
+    assert!(call(&talk, "steer_task", unknown).await.1.contains("Bob"));
+    for (action, text) in [("retry", "continues its conversation"), ("fresh", "a new conversation")] {
+        let to = TaskUpdate { status: Some(Status::Todo), ..Default::default() };
+        svc.update_task(&Actor::Human, &card, to).unwrap();
+        let (e, out) = call(&talk, "steer_task", steer(action)).await;
+        assert!(!e && out.contains(text), "{out}");
+    }
+
+    // The notes.
+    let (_, out) = call(&talk, "coordinator_memory", json!({})).await;
+    assert_eq!(out, "your memory is empty");
+    let (e, out, data) = call_full(&talk, "coordinator_memory", json!({"add": "goal: login"})).await;
+    let id = data["notes"][0]["id"].as_i64().unwrap();
+    assert!(!e && out == format!("your memory:\n- [{id}] goal: login"), "{out}");
+    let (_, out) = call(&talk, "coordinator_memory", json!({"change": {"id": id, "note": "done"}})).await;
+    assert!(out.ends_with("done"), "{out}");
+    let (_, out) = call(&talk, "coordinator_memory", json!({"add": "use tabs", "project": true})).await;
+    assert!(out.starts_with("saved in the memory of the project"), "{out}");
+    for wrong in [json!({"delete": id, "project": true}), json!({"delete": id, "add": "x"})] {
+        assert!(call(&talk, "coordinator_memory", wrong).await.0);
+    }
+    let (_, out) = call(&talk, "coordinator_memory", json!({"delete": id})).await;
+    assert_eq!(out, "your memory is empty");
+
+    // The switch of the human stops a server that works.
+    let settings = CoordinatorSettings { on: false, ..svc.project("api").unwrap().coordinator };
+    svc.set_coordinator(&Actor::Human, "api", settings).unwrap();
+    let (e, out) = call(&talk, "steer_task", steer("retry")).await;
+    assert!(e && out.contains("the autonomous mode is off"), "{out}");
+    talk.cancel().await.unwrap();
+    own.cancel().await.unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+}

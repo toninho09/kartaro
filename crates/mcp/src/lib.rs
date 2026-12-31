@@ -20,15 +20,17 @@ use std::time::{Duration, Instant};
 use kartaro_core::ToolProfile;
 use kartaro_core::acp::TalkTools;
 use kartaro_core::{
-    Actor, CardRead, CardView, CodeChange, CodeSpec, Error, MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_OPTIONS,
-    MAX_PLAN_ITEMS, MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES, NewTask, PlanDep, PlanOp, Project, Question,
-    QuestionOption, ReviewPoint, RoundCheck, Service, Severity, Status, Step, TalkQuestion, TaskUpdate, Verdict,
-    WaitEnd, check, check_questions, parse_priority, repo,
+    Actor, AgentChoice, Answer, CardRead, CardView, CodeChange, CodeSpec, CoordinatorNoteChange, Error,
+    MAX_HEADER_CHARS, MAX_NOTE_CHARS, MAX_NOTES, MAX_OPTIONS, MAX_PLAN_ITEMS, MAX_QUESTIONS, MAX_STEPS, MAX_TEXT_BYTES,
+    MemberChange, MemberDraft, MemberOutcome, NewTask, PlanDep, PlanOp, Project, Question, QuestionOption, ReviewPoint,
+    RoundCheck, Service, Severity, Status, Steer, Step, TalkAnswer, TalkQuestion, TaskUpdate, Verdict, WaitEnd, check,
+    check_questions, parse_priority, repo,
 };
 use kartaro_core::{gui_client, journal};
 use output::{
     BranchOut, ChatOut, DecisionOut, DetailOut, FocusOut, MemoryOut, MyMemoryOut, NoteSent, PlanOut, PlanSent,
-    PlanStarted, ProjectOut, ProjectsOut, Reply, TaskDone, TaskFull, TaskOut, TaskReply, TasksOut, WaitedOut,
+    PlanStarted, ProjectOut, ProjectsOut, Reply, TaskDone, TaskFull, TaskOut, TaskReply, TasksOut, TeamChangeOut,
+    WaitedOut,
 };
 use rmcp::handler::server::common::schema_for_output;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -48,10 +50,12 @@ mod args;
 mod share;
 
 pub use args::{
-    AskArgs, AskChatArgs, CardPointArg, CodeArg, CreateArgs, CreateStatusArg, DetailArgs, GetPlanArgs, IdArg, ListArgs,
-    LogArgs, MemoryArgs, MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs, PlanOpArg, PlanTaskArg, PointArg,
-    QuestionArg, RememberArgs, ReviewArgs, ReviewPlanArgs, ReviseDraftArgs, SeverityArg, StartPlanArgs, StepArg,
-    UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs, WaitChatArgs, WaitTasksArgs,
+    AnswerArg, AnswerQuestionArgs, AskArgs, AskChatArgs, CardPointArg, CodeArg, CoordinatorMemoryArgs, CreateArgs,
+    CreateStatusArg, DecidePlanArgs, DecisionArg, DetailArgs, GetPlanArgs, IdArg, ListArgs, LogArgs, ManageMemberArgs,
+    MemberAgentArg, MemberArg, MemberEditArg, MemoryArgs, MyMemoryArgs, NextArgs, NoteChangeArg, OptionArg, PlanArgs,
+    PlanOpArg, PlanTaskArg, PointArg, QuestionArg, RememberArgs, ReviewArgs, ReviewPlanArgs, ReviseDraftArgs,
+    SeverityArg, StartPlanArgs, SteerArg, SteerTaskArgs, StepArg, UpdateArgs, UpdateStatusArg, VerdictArg, WaitArgs,
+    WaitChatArgs, WaitTasksArgs,
 };
 use args::{FileArg, ProposePlanChangeArgs};
 use share::Copies;
@@ -198,8 +202,10 @@ impl KartaroMcp {
     pub fn with_chat(self, chat: Option<Chat>) -> Result<KartaroMcp, Error> {
         let Some(chat) = chat else { return Ok(self) };
         let (Chat::Only(id) | Chat::Also(id)) = chat;
-        let session = self.svc.lock().unwrap_or_else(std::sync::PoisonError::into_inner).session(id)?;
-        let tools = TalkTools::of(&session);
+        let tools = {
+            let svc = self.svc.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            TalkTools { coordinator: svc.is_coordinator(id)?, ..TalkTools::of(&svc.session(id)?) }
+        };
         let router = Arc::new(schema::talk_router(matches!(chat, Chat::Also(_)).then_some(self.profile), tools));
         Ok(KartaroMcp { chat: Some(Talk { chat, tools, router }), ..self })
     }
@@ -262,16 +268,20 @@ impl KartaroMcp {
 
     /// Waits for the answer in the conversation, like `wait`.
     async fn wait_chat(&self, question: i64, timeout_s: Option<u64>) -> ToolResult<ChatOut> {
+        let end = self.chat_answer(question, timeout_s).await?;
+        let text = format::chat_answer(question, &end, wait_time(timeout_s).unwrap_or_default().as_secs());
+        let data = ChatOut::new(question, &end, &text);
+        Ok(Reply::new(text, data))
+    }
+
+    async fn chat_answer(&self, question: i64, timeout_s: Option<u64>) -> Result<TalkAnswer, String> {
         let (session, limit, path) = (self.chat_id()?, wait_time(timeout_s), self.db_path.clone());
         let scope = self.scope.clone();
-        let end = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             Self::connection(&path, scope.as_deref())?.wait_for_answer(session, question, limit).map_err(err)
         })
         .await
-        .map_err(|e| format!("error: {e}"))??;
-        let text = format::chat_answer(question, &end, limit.unwrap_or_default().as_secs());
-        let data = ChatOut::new(question, &end, &text);
-        Ok(Reply::new(text, data))
+        .map_err(|e| format!("error: {e}"))?
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut Service) -> Result<T, Error>) -> Result<T, String> {
@@ -794,7 +804,7 @@ impl KartaroMcp {
                 .map(|op| op.into_operation(svc, args.plan))
                 .collect::<Result<Vec<_>, _>>()?;
             let change = svc.propose_plan_ops(&actor, args.plan, args.id.as_deref(), &args.reason, &operations)?;
-            let text = format::plan_change_sent(&change);
+            let text = format::plan_change_sent(&change, svc.draft_review_running(change.plan)?);
             Ok(Reply::new(
                 text.clone(),
                 output::PlanChangeSent { plan: change.plan, revision: change.revision, message: text },
@@ -803,7 +813,7 @@ impl KartaroMcp {
     }
 
     #[tool(
-        description = "Give the verdict of your review of a plan draft. Only when Kartaro started you as the reviewer of the plan. approve: the human decides next. changes: the planner answers.",
+        description = "Give the verdict of your review of a plan draft. Only when Kartaro started you as the reviewer of the plan. approve: the human or the coordinator decides next. changes: the planner answers.",
         output_schema = schema_for_output::<PlanSent>()
     )]
     async fn review_plan(
@@ -997,6 +1007,147 @@ impl KartaroMcp {
     }
 }
 
+/// The tools of the coordinator of a project (M-43). The conversation comes from Kartaro, never from an argument.
+#[tool_router(router = coordinator_router, vis = "pub(crate)")]
+impl KartaroMcp {
+    #[tool(
+        description = "Decide a plan in place of the human. Read it with get_plan first. approve on a draft creates its tasks, and the agents start. On an approved plan, set change to true to approve or refuse the open proposal.",
+        output_schema = schema_for_output::<PlanSent>()
+    )]
+    async fn decide_plan(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<DecidePlanArgs>,
+    ) -> ToolResult<PlanSent> {
+        let (actor, chat) = (Actor::Agent(agent_name(&peer)?), self.chat_id()?);
+        let approve = args.decision == DecisionArg::Approve;
+        self.with(|svc| {
+            let text = if args.change {
+                svc.coordinator_decide_change(&actor, chat, (args.plan, args.revision), approve, &args.reason)?;
+                format::change_decided(args.plan, args.revision, approve)
+            } else if approve {
+                let tasks = svc.coordinator_approve_plan(&actor, chat, args.plan, args.revision, &args.reason)?;
+                format::plan_approved(args.plan, &tasks)
+            } else {
+                return Err(Error::Invalid("to change a draft, send it again with propose_plan".into()));
+            };
+            let task_count = svc.plan(args.plan)?.items.len();
+            Ok(Reply::new(text.clone(), PlanSent { plan: args.plan, task_count, message: text }))
+        })
+    }
+
+    #[tool(
+        description = "Answer the open questions of a task in place of the human. Give one answer for each question, in their order. The agent of the task continues.",
+        output_schema = schema_for_output::<TaskDone>()
+    )]
+    async fn answer_question(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<AnswerQuestionArgs>,
+    ) -> ToolResult<TaskDone> {
+        let (actor, chat) = (Actor::Agent(agent_name(&peer)?), self.chat_id()?);
+        let answers: Vec<Answer> = args.answers.into_iter().map(Answer::from).collect();
+        self.with(|svc| {
+            let task = svc.coordinator_answer(&actor, chat, &args.id, &answers, &args.reason)?;
+            let text = format::answered(&task);
+            Ok(TaskDone::reply(task.reference, text))
+        })
+    }
+
+    #[tool(
+        description = "Move a task that does not go on. retry: its agent continues its conversation. fresh: a new conversation starts. stop: ends the run that works now. The number of new starts has a limit. The agent reads the guidance.",
+        output_schema = schema_for_output::<TaskDone>()
+    )]
+    async fn steer_task(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<SteerTaskArgs>,
+    ) -> ToolResult<TaskDone> {
+        let (actor, chat) = (Actor::Agent(agent_name(&peer)?), self.chat_id()?);
+        let steer = Steer::from(args.action);
+        self.with(|svc| {
+            let key = svc.coordinator_project(chat)?;
+            let member = args.member.map(|name| svc.member_named(&key, &name)).transpose()?;
+            let task = svc.coordinator_steer(&actor, chat, &args.id, steer, (&args.guidance, member))?;
+            let text = format::steered(&task, steer);
+            Ok(TaskDone::reply(task.reference, text))
+        })
+    }
+
+    #[tool(
+        description = "The team of the project. With no argument, it lists the members and the models that you can use. Give create, edit or archive to make one change, with its reason. When the human must confirm, the call waits for the answer. If the reply has a question number, there is no answer yet: send the same change again with question.",
+        output_schema = schema_for_output::<TeamChangeOut>()
+    )]
+    async fn manage_member(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<ManageMemberArgs>,
+    ) -> ToolResult<TeamChangeOut> {
+        let (actor, chat) = (Actor::Agent(agent_name(&peer)?), self.chat_id()?);
+        let change = match (args.create, args.edit, args.archive) {
+            (None, None, None) => None,
+            (Some(draft), None, None) => Some(MemberChange::Create(draft.into())),
+            (None, Some(edit), None) => Some(MemberChange::Edit(edit.id, edit.member.into())),
+            (None, None, Some(id)) => Some(MemberChange::Archive(id)),
+            _ => return Err("error: give only one of create, edit or archive".into()),
+        };
+        let reason = args.reason.unwrap_or_default();
+        let mut outcome = args.question.map(MemberOutcome::Asked);
+        if let Some(change) = &change {
+            if outcome.is_none() {
+                outcome = Some(self.with(|svc| svc.coordinator_member(&actor, chat, change, &reason, None))?);
+            }
+            // Not each agent has a tool that waits for an answer, so this tool waits.
+            if let Some(MemberOutcome::Asked(id)) = outcome
+                && !matches!(self.chat_answer(id, None).await?, TalkAnswer::Timeout)
+            {
+                outcome = Some(self.with(|svc| svc.coordinator_member(&actor, chat, change, &reason, Some(id)))?);
+            }
+        }
+        self.with(|svc| {
+            let project = svc.project(&svc.coordinator_project(chat)?)?;
+            let team = svc.team(&project.key)?;
+            let text = format::team_change(outcome, &team, &project.coordinator.models);
+            Ok(Reply::new(text, TeamChangeOut::new(outcome, &team, &project.coordinator.models)))
+        })
+    }
+
+    #[tool(
+        description = "Your notes for your next conversations: the goals, the decisions and the next steps. With no argument, it lists the notes with their IDs. Give add, change or delete to make one change. With project: true, add writes the note in the memory of the project, which all the agents read.",
+        output_schema = schema_for_output::<MyMemoryOut>()
+    )]
+    async fn coordinator_memory(
+        &self,
+        peer: Peer<RoleServer>,
+        Parameters(args): Parameters<CoordinatorMemoryArgs>,
+    ) -> ToolResult<MyMemoryOut> {
+        let (actor, chat) = (Actor::Agent(agent_name(&peer)?), self.chat_id()?);
+        self.with(|svc| {
+            let key = svc.coordinator_project(chat)?;
+            let mut head = "";
+            let change = match (args.add, args.change, args.delete) {
+                (None, None, None) if !args.project => None,
+                (Some(note), None, None) if args.project => {
+                    let saved = svc.coordinator_project_note(&actor, chat, &note)?;
+                    head = format::project_note(saved);
+                    None
+                }
+                _ if args.project => return Err(Error::Invalid("project: true works only with add".into())),
+                (Some(note), None, None) => Some(CoordinatorNoteChange::Add(note)),
+                (None, Some(change), None) => Some(CoordinatorNoteChange::Edit(change.id, change.note)),
+                (None, None, Some(id)) => Some(CoordinatorNoteChange::Delete(id)),
+                _ => return Err(Error::Invalid("give only one of add, change or delete".into())),
+            };
+            if let Some(change) = change {
+                svc.change_coordinator_notes(&actor, &key, Some(chat), &change)?;
+            }
+            let notes: Vec<(i64, String)> = svc.coordinator_notes(&key)?.into_iter().map(|n| (n.id, n.body)).collect();
+            let text = format!("{head}{}", format::my_memory(&notes));
+            Ok(Reply::new(text, MyMemoryOut::new(&notes)))
+        })
+    }
+}
+
 /// The tool of a member of a team. The member comes from `KARTARO_MEMBER`, never from an argument.
 #[tool_router(router = member_router, vis = "pub(crate)")]
 impl KartaroMcp {
@@ -1022,7 +1173,8 @@ impl KartaroMcp {
                 (None, None, Some(id)) => svc.delete_member_note(&actor, member, id)?,
                 _ => return Err(Error::Invalid("give only one of add, change or delete".into())),
             }
-            let notes = svc.active_member_notes(member)?;
+            let notes: Vec<(i64, String)> =
+                svc.active_member_notes(member)?.into_iter().map(|n| (n.id, n.body)).collect();
             Ok(Reply::new(format::my_memory(&notes), MyMemoryOut::new(&notes)))
         })
     }
@@ -1138,6 +1290,7 @@ const CHAT_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. W
 const NO_PROPOSE_PLAN: &str =
     "If you have no propose_plan tool, ask the human to connect Kartaro in Settings → Agents.";
 const PLAN_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. When they ask for a plan or for a set of tasks in Kartaro, call start_plan first. It gives the number for propose_plan.";
+const COORDINATOR_INSTRUCTIONS: &str = "You are the coordinator of the project. Decide with decide_plan, answer_question, steer_task and manage_member, and keep your notes with coordinator_memory. The human can stop your authority at any time: a refused call means that the human decides.";
 
 #[tool_handler(router = self.router())]
 impl rmcp::ServerHandler for KartaroMcp {
@@ -1157,6 +1310,9 @@ impl rmcp::ServerHandler for KartaroMcp {
         }
         if self.chat.as_ref().is_some_and(|t| t.tools.plan) {
             parts.push(PLAN_INSTRUCTIONS);
+        }
+        if self.chat.as_ref().is_some_and(|t| t.tools.coordinator) {
+            parts.push(COORDINATOR_INSTRUCTIONS);
         }
         let text = parts.join(" ");
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())

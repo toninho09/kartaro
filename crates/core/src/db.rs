@@ -992,6 +992,69 @@ UPDATE projects SET workflow = json_set(workflow, '$.merge_kind', 'squash')
 WHERE CASE WHEN json_valid(workflow) AND json_valid(merge_prefs)
       THEN json_extract(merge_prefs, '$.kind') = 'squash' END;
 "#,
+    // 95: the autonomous mode. `coordinator_state.session_id` is the only conversation with the
+    // authority. `hold_merge` = the merge into the base branch waits for the human.
+    // `team_members.created_by` = '' for the human. `draft_reviews.change_revision` = the review is of
+    // this proposal, not of the draft. `talk_spend` has one row for each turn of a coordinator.
+    r#"
+ALTER TABLE projects ADD COLUMN coordinator TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE plans ADD COLUMN hold_merge INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN hold_merge INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE team_members ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE draft_reviews ADD COLUMN change_revision INTEGER;
+CREATE TABLE coordinator_state (
+    project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    session_id INTEGER REFERENCES agent_sessions(id) ON DELETE SET NULL,
+    step       TEXT NOT NULL DEFAULT '',
+    failures   INTEGER NOT NULL DEFAULT 0,
+    resume_at  INTEGER,
+    message_id INTEGER,
+    reserve    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE coordinator_notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    body       TEXT NOT NULL,
+    author     TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX coordinator_notes_project ON coordinator_notes(project_id);
+CREATE TABLE coordinator_log (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    session_id INTEGER REFERENCES agent_sessions(id) ON DELETE SET NULL,
+    task_id    INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    action     TEXT NOT NULL,
+    reference  TEXT NOT NULL,
+    reason     TEXT NOT NULL,
+    change_id  INTEGER,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX coordinator_log_project ON coordinator_log(project_id);
+CREATE INDEX coordinator_log_task ON coordinator_log(task_id) WHERE task_id IS NOT NULL;
+CREATE TABLE coordinator_inbox (
+    project_id   INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    key          TEXT NOT NULL,
+    body         TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    delivered_at INTEGER,
+    message_id   INTEGER,
+    handled_at   INTEGER,
+    PRIMARY KEY (project_id, key)
+);
+CREATE TABLE talk_spend (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id  INTEGER NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+    work_secs   INTEGER,
+    input       INTEGER,
+    output      INTEGER,
+    cache_read  INTEGER,
+    cache_write INTEGER,
+    cost        REAL,
+    created_at  INTEGER NOT NULL
+);
+CREATE INDEX talk_spend_session ON talk_spend(session_id);
+"#,
 ];
 
 /// The version of the schema that this program writes.

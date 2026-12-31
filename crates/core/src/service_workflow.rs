@@ -202,13 +202,79 @@ pub(super) fn last_human_entry(conn: &Connection, task_id: i64) -> Result<i64, E
     )?)
 }
 
-/// The review rounds with the verdict `changes` after the last move by the human, as `(entry, round)`. The
+/// The status change where the runs, the rounds and the checks of a card start to count: the last move by the
+/// human, or the last new start by the coordinator. The budget counts from `last_human_entry`.
+pub(super) fn limit_entry(conn: &Connection, task_id: i64) -> Result<i64, Error> {
+    let steer: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(change_id), 0) FROM coordinator_log WHERE task_id = ?1 AND action IN ('retry', 'fresh')",
+        [task_id],
+        |r| r.get(0),
+    )?;
+    Ok(steer.max(last_human_entry(conn, task_id)?))
+}
+
+/// Starts the agent of a card again after a failure or a limit. Returns the status change where the limits
+/// start again. `fresh`: with a new conversation.
+pub(super) fn restart_card(tx: &Transaction, actor: &Actor, task: &Task, fresh: Option<&Config>) -> Result<i64, Error> {
+    let runs = load_runs(tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
+    let (entry, from) = last_entry(tx, task.id)?;
+    let again = runs.iter().find(|r| {
+        let waits = r.state == RunState::Queued && r.resume_at.is_some();
+        (waits || matches!(r.state, RunState::Failed | RunState::Cancelled))
+            && is_latest(&runs, r.id)
+            && (r.rule == RuleKind::Review) == (task.status == Status::Review)
+            && (r.entry == entry || task.status == Status::Doing)
+    });
+    if let Some(run) = again {
+        retry_run_tx(tx, actor, run.id, fresh)?;
+        return Ok(entry);
+    }
+    if runs.iter().any(|r| r.state.active()) {
+        return Err(Error::Invalid(format!("{} has a run that works; stop it first", task.reference)));
+    }
+    if fresh.is_some()
+        && let Some(s) = service_session::author_session(tx, task.id)?
+    {
+        service_session::close_sessions(tx, s.owner)?;
+    }
+    match task.status {
+        Status::Review => {
+            move_by_workflow(tx, task, Status::Todo, actor)?;
+        }
+        // The card stays in its column. The same old status keeps the rule of the next run.
+        Status::Todo => {
+            let from = from.unwrap_or_else(|| Status::Todo.as_str().into());
+            record_change(tx, task.id, "status", &from, Status::Todo.as_str(), actor, now())?;
+            record(tx, "task.moved", task.project_id, Some(task.id))?;
+        }
+        status => {
+            return Err(Error::Invalid(format!(
+                "{} is in {}; it has no run to start again",
+                task.reference,
+                status.as_str()
+            )));
+        }
+    }
+    Ok(last_entry(tx, task.id)?.0)
+}
+
+/// Stops the active runs of a card.
+pub(super) fn stop_card(tx: &Transaction, task: &Task, why: &str) -> Result<(), Error> {
+    let runs = load_runs(tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", task.id)?;
+    let active: Vec<i64> = runs.iter().filter(|r| r.state.active()).map(|r| r.id).collect();
+    if active.is_empty() {
+        return Err(Error::Invalid(format!("{} has no run that works", task.reference)));
+    }
+    active.into_iter().try_for_each(|id| cancel_run_tx(tx, id, why))
+}
+
+/// The review rounds with the verdict `changes` after the last start of the limits, as `(entry, round)`. The
 /// count starts again at a move by the human. `runs` are all the runs of the card.
 fn changes_rounds(conn: &Connection, task_id: i64, runs: &[Run]) -> Result<HashSet<(i64, i64)>, Error> {
-    let human = last_human_entry(conn, task_id)?;
+    let start = limit_entry(conn, task_id)?;
     Ok(runs
         .iter()
-        .filter(|r| r.verdict == Some(Verdict::Changes) && r.entry >= human)
+        .filter(|r| r.verdict == Some(Verdict::Changes) && r.entry >= start)
         .map(|r| (r.entry, r.round))
         .collect())
 }
@@ -547,7 +613,8 @@ fn candidates(
                 (kept, mode, choice, limit) = (None, own_mode, reserve, None);
             }
             let human = last_human_entry(conn, task.id)?;
-            let count = runs.iter().filter(|r| r.entry >= human).count() as i64;
+            let start = limit_entry(conn, task.id)?;
+            let count = runs.iter().filter(|r| r.entry >= start).count() as i64;
             let author = kind != RuleKind::Review;
             let check = service_check::obstacle(conn, &task)?;
             // The limits do not stop a run that the human started again.
@@ -1162,6 +1229,63 @@ fn check_review_points(points: &[ReviewPoint]) -> Result<(), Error> {
             return Err(Error::Invalid(format!("a line note quotes at most {MAX_NOTE_LINES} lines")));
         }
     }
+    Ok(())
+}
+
+/// The body of `retry_run`, in the transaction `tx`. Does not commit.
+pub(super) fn retry_run_tx(tx: &Transaction, actor: &Actor, id: i64, fresh: Option<&Config>) -> Result<(), Error> {
+    let run = find_run(tx, id)?;
+    let task = load_task(tx, run.task_id)?;
+    let runs = load_runs(tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", run.task_id)?;
+    let latest = is_latest(&runs, id);
+    let waits = run.state == RunState::Queued && run.resume_at.is_some();
+    if !(waits || matches!(run.state, RunState::Failed | RunState::Cancelled)) || !latest {
+        return Err(Error::Invalid("only the latest run can start again, after it failed".into()));
+    }
+    let fits = match run.rule {
+        RuleKind::Review => task.status == Status::Review,
+        _ => matches!(task.status, Status::Todo | Status::Doing),
+    };
+    if !fits || (task.status != Status::Doing && last_entry(tx, task.id)?.0 != run.entry) {
+        return Err(Error::Invalid(format!("{} moved after the run; move the card to start it again", task.reference)));
+    }
+    let mut limit = run.choice.limit_key();
+    if let Some(config) = fresh {
+        let choice = if run.rule == RuleKind::Review {
+            service_session::close_sessions(tx, SessionOwner::Run(id))?;
+            None
+        } else {
+            let wf = load_workflow(tx, task.project_id)?;
+            let escalation = should_escalate(tx, &task, &wf, run.rule, &runs)?;
+            let choice =
+                if escalation { wf.escalation.clone() } else { new_choice(tx, &task, &wf, run.rule, Some(id))? };
+            let choice = expand(tx, choice)?;
+            tx.execute("UPDATE runs SET escalation = ?1 WHERE id = ?2", params![escalation, id])?;
+            let mode = config.run_mode(&choice, wf.rule(run.rule).mode);
+            Some(save_choice(tx, &run, choice, mode, config, actor)?)
+        };
+        limit = choice.map_or_else(|| run.choice.limit_key(), |c| c.limit_key());
+    }
+    tx.execute("UPDATE runs SET resume_at = NULL WHERE id = ?1", [id])?;
+    tx.execute("DELETE FROM agent_limits WHERE agent = ?1", [limit])?;
+    set_state(tx, &run, RunState::Queued, "")?;
+    Ok(())
+}
+
+/// Stops a run with the reason `why`, in the transaction `tx`. Does not commit.
+pub(super) fn cancel_run_tx(tx: &Transaction, id: i64, why: &str) -> Result<(), Error> {
+    let run = find_run(tx, id)?;
+    if !run.state.active() {
+        return Err(Error::Invalid("the run ended already".into()));
+    }
+    // The work of the card can be complete while the process still runs.
+    let state = match next_state(tx, &run, false, "")? {
+        Some((RunState::Done, _)) => RunState::Done,
+        _ => RunState::Cancelled,
+    };
+    set_state(tx, &run, state, why)?;
+    keep_slot(tx, &run)?;
+    close_round(tx, run.task_id, None)?;
     Ok(())
 }
 
@@ -1797,44 +1921,7 @@ impl Service {
     pub fn retry_run(&mut self, actor: &Actor, id: i64, fresh: Option<&Config>) -> Result<(), Error> {
         human_only(actor)?;
         let tx = self.write()?;
-        let run = find_run(&tx, id)?;
-        let task = load_task(&tx, run.task_id)?;
-        let runs = load_runs(&tx, "WHERE r.task_id = ?1 ORDER BY r.id DESC", run.task_id)?;
-        let latest = is_latest(&runs, id);
-        let waits = run.state == RunState::Queued && run.resume_at.is_some();
-        if !(waits || matches!(run.state, RunState::Failed | RunState::Cancelled)) || !latest {
-            return Err(Error::Invalid("only the latest run can start again, after it failed".into()));
-        }
-        let fits = match run.rule {
-            RuleKind::Review => task.status == Status::Review,
-            _ => matches!(task.status, Status::Todo | Status::Doing),
-        };
-        if !fits || (task.status != Status::Doing && last_entry(&tx, task.id)?.0 != run.entry) {
-            return Err(Error::Invalid(format!(
-                "{} moved after the run; move the card to start it again",
-                task.reference
-            )));
-        }
-        let mut limit = run.choice.limit_key();
-        if let Some(config) = fresh {
-            let choice = if run.rule == RuleKind::Review {
-                service_session::close_sessions(&tx, SessionOwner::Run(id))?;
-                None
-            } else {
-                let wf = load_workflow(&tx, task.project_id)?;
-                let escalation = should_escalate(&tx, &task, &wf, run.rule, &runs)?;
-                let choice =
-                    if escalation { wf.escalation.clone() } else { new_choice(&tx, &task, &wf, run.rule, Some(id))? };
-                let choice = expand(&tx, choice)?;
-                tx.execute("UPDATE runs SET escalation = ?1 WHERE id = ?2", params![escalation, id])?;
-                let mode = config.run_mode(&choice, wf.rule(run.rule).mode);
-                Some(save_choice(&tx, &run, choice, mode, config, actor)?)
-            };
-            limit = choice.map_or_else(|| run.choice.limit_key(), |c| c.limit_key());
-        }
-        tx.execute("UPDATE runs SET resume_at = NULL WHERE id = ?1", [id])?;
-        tx.execute("DELETE FROM agent_limits WHERE agent = ?1", [limit])?;
-        set_state(&tx, &run, RunState::Queued, "")?;
+        retry_run_tx(&tx, actor, id, fresh)?;
         tx.commit()?;
         Ok(())
     }
@@ -1843,18 +1930,7 @@ impl Service {
     pub fn cancel_run(&mut self, actor: &Actor, id: i64) -> Result<(), Error> {
         human_only(actor)?;
         let tx = self.write()?;
-        let run = find_run(&tx, id)?;
-        if !run.state.active() {
-            return Err(Error::Invalid("the run ended already".into()));
-        }
-        // The work of the card can be complete while the process still runs.
-        let state = match next_state(&tx, &run, false, "")? {
-            Some((RunState::Done, _)) => RunState::Done,
-            _ => RunState::Cancelled,
-        };
-        set_state(&tx, &run, state, "stopped by the human")?;
-        keep_slot(&tx, &run)?;
-        close_round(&tx, run.task_id, None)?;
+        cancel_run_tx(&tx, id, "stopped by the human")?;
         tx.commit()?;
         Ok(())
     }

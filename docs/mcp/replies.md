@@ -20,9 +20,12 @@ Each reply has two forms of the same data:
 | `create_task`, `update_task`, `review_task` | `task` (task line) |
 | `get_memory` | `project`, `notes`, `message?` |
 | `my_memory` | `notes`: `id`, `note` |
+| `coordinator_memory` | as `my_memory` |
+| `answer_question`, `steer_task` | `task` (task line) |
+| `manage_member` | `member?`, `question?`, `team` (`id`, `name`, `use_for`, `agent`, `reserve?`), `models` |
 | `get_plan` | `id`, `project`, `state`, `goal`, `decisions?`, `decisions_changed_by_human?`, `human_comment?`, `waits_on_plans?`, `tasks`, `unsent_changes?`, `proposal?` |
 | `propose_plan_change` | `plan`, `revision`, `message` |
-| `propose_plan` | `plan`, `task_count`, `message` |
+| `propose_plan`, `decide_plan` | `plan`, `task_count`, `message` |
 | `ask_human`, `wait_for_decision` | `id`, `outcome` (`answered`, `timeout`, `left`, `no_question`), `answered_by?`, `answers?` (`header?`, `question`, `selected`, `other?`), `message?` |
 | `ask_in_chat`, `wait_for_chat_answer` | `question`, `outcome` (`answered`, `declined`, `cancelled`, `timeout`), `answers?`, `message?` |
 | `wait_for_tasks` | `tasks`: `id`, `from`, `to?`, `timeout?` |

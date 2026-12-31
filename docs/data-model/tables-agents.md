@@ -167,3 +167,42 @@ Columns: `id`, `member_id`, `note_id`, `actor`, `action`, `old_body` NULL, `new_
 The history of the memory of a member (migration 67).
 `action`: `add`, `change` or `delete`.
 The rows stay, because Kartaro deletes the old rows of `events`.
+
+### `coordinator_state`
+
+Columns: `project_id`, `session_id` NULL, `step`, `message_id` NULL, `failures`, `resume_at` NULL, `reserve`
+
+The coordinator of a project (migration 95).
+`session_id` is the conversation with the authority.
+`step`: empty, `full`, `notes`, `start`, `switch`, `reserve` or `stopped`: the next step to a new conversation.
+`message_id` is the message that asks for the notes.
+`resume_at` is the end of the usage limit.
+`reserve` = 1 while the reserve agent is the coordinator.
+
+### `coordinator_notes`
+
+Columns: `id`, `project_id`, `body`, `author`, `created_at`
+
+The memory of the coordinator (migration 95).
+
+### `coordinator_log`
+
+Columns: `id`, `project_id`, `session_id` NULL, `task_id` NULL, `action`, `reference`, `reason`, `change_id` NULL, `created_at`
+
+The decisions of the coordinator (migration 95).
+`action` = `message` keeps a message of the human for the next conversation.
+`change_id` is the `task_changes.id` of a new start: the limits of the card count from it.
+
+### `coordinator_inbox`
+
+Columns: `project_id`, `key`, `body`, `created_at`, `delivered_at` NULL, `message_id` NULL, `handled_at` NULL
+
+The open events for the coordinator (migration 95).
+`handled_at` = the turn ended, and the event goes to the human.
+Kartaro deletes the row when the state of the board changes.
+
+### `talk_spend`
+
+Columns: `id`, `session_id`, `work_secs`, `input`, `output`, `cache_read`, `cache_write`, `cost`, `created_at`
+
+The use of each turn of a coordinator, for the day budget (migration 95).

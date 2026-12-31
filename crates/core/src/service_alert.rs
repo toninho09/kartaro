@@ -140,14 +140,14 @@ impl Config {
 }
 
 /// One event or state of the board that can send an alert.
-struct Found {
-    key: String,
-    kind: AlertKind,
-    project: String,
-    task_id: Option<i64>,
-    title: String,
-    body: String,
-    mark: i64,
+pub(super) struct Found {
+    pub key: String,
+    pub kind: AlertKind,
+    pub project: String,
+    pub task_id: Option<i64>,
+    pub title: String,
+    pub body: String,
+    pub mark: i64,
 }
 
 /// What one collect writes.
@@ -367,6 +367,9 @@ impl Service {
                     &[&queued.alert.project],
                 ),
             },
+            AlertKind::AgentFailed if queued.key.starts_with("coordinator:") => {
+                Ok(self.escalated_events()?.iter().any(|f| f.key == queued.key))
+            }
             AlertKind::AgentFailed => Ok(self.failed_runs()?.iter().any(|f| f.key == queued.key)),
             AlertKind::CardStopped => Ok(self.stopped_cards()?.iter().any(|f| f.key == queued.key)),
             AlertKind::DayBudget => Ok(self.spent_budgets()?.iter().any(|f| f.key == queued.key)),
@@ -403,6 +406,15 @@ impl Service {
         states.extend(self.waiting_talks()?);
         states.extend(self.plan_states()?);
         states.extend(self.failed_schedules()?);
+        states.extend(self.escalated_events()?);
+        // The coordinator works on these events. They come back here when it does not solve them.
+        let held = self.held_events()?;
+        let is_held = |f: &Found| match f.kind {
+            AlertKind::Question | AlertKind::MergeFailed | AlertKind::AgentFailed | AlertKind::CardStopped => {
+                f.task_id.is_some_and(|id| held.cards.contains(&id))
+            }
+            _ => held.has(&f.key),
+        };
         let current: HashSet<String> = states.iter().map(|f| f.key.clone()).collect();
 
         let mut stmt = self.conn.prepare_cached(
@@ -429,7 +441,7 @@ impl Service {
 
         let archived: HashSet<String> = self.list_archived_projects()?.into_iter().map(|p| p.key).collect();
         for found in states.into_iter().chain(self.event_alerts(&events)?) {
-            if known.contains(&found.key) {
+            if known.contains(&found.key) || is_held(&found) {
                 continue;
             }
             let send = !first && !archived.contains(&found.project);
@@ -506,8 +518,45 @@ impl Service {
         Ok(found)
     }
 
+    /// The events that the coordinator of a project did not solve, and the coordinators that stopped.
+    fn escalated_events(&self) -> Result<Vec<Found>, Error> {
+        let mut found = Vec::new();
+        for (key, id) in self.escalated_cards()? {
+            let Some(t) = self.task_by_id(id)? else { continue };
+            let question = key.starts_with("question");
+            let (kind, title, body) = if question {
+                let body = notice::question_text(&load_comments(&self.conn, id)?, &t.title);
+                (AlertKind::Question, notice::waiting_title(&t), body)
+            } else {
+                (AlertKind::MergeFailed, notice::not_merged_title(&t.reference), t.title.clone())
+            };
+            let mark = self.status_entry(id)?;
+            found.push(Found {
+                key: format!("coordinator:{key}"),
+                kind,
+                title,
+                body,
+                mark,
+                task_id: Some(id),
+                project: t.project,
+            });
+        }
+        for (project, chat) in self.stopped_coordinators()? {
+            found.push(Found {
+                key: format!("coordinator:{project}:{chat}"),
+                kind: AlertKind::AgentFailed,
+                title: notice::coordinator_stopped_title(&project),
+                body: notice::COORDINATOR_STOPPED.into(),
+                mark: chat,
+                task_id: None,
+                project,
+            });
+        }
+        Ok(found)
+    }
+
     /// The ID of the last status change of a card. 0: the card did not move.
-    fn status_entry(&self, task_id: i64) -> Result<i64, Error> {
+    pub(super) fn status_entry(&self, task_id: i64) -> Result<i64, Error> {
         Ok(self.conn.query_row(
             "SELECT COALESCE(MAX(id), 0) FROM task_changes WHERE task_id = ?1 AND field = 'status'",
             [task_id],
@@ -575,7 +624,7 @@ impl Service {
         Ok(self.spent_plan_budgets()?.into_iter().map(|f| (f.key, f.title, f.body)).collect())
     }
 
-    fn pending_plan_changes(&self) -> Result<Vec<Found>, Error> {
+    pub(super) fn pending_plan_changes(&self) -> Result<Vec<Found>, Error> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT c.plan_id, c.revision, p.key, c.reason, t.id FROM plan_changes c JOIN plans l ON l.id = c.plan_id
              JOIN projects p ON p.id = l.project_id LEFT JOIN tasks t ON t.id = c.source_id
@@ -638,11 +687,12 @@ impl Service {
     }
 
     /// The ACP conversations that wait for the human: a permission, a question or a message. A
-    /// chat of a project sends none. A question or a review of the card covers its conversation.
+    /// chat of a project sends none, but the one of the coordinator does. A question or a review of the card covers its conversation.
     fn waiting_talks(&self) -> Result<Vec<Found>, Error> {
         let mut found = Vec::new();
         for s in self.open_talks()? {
             let task_id = match s.owner {
+                SessionOwner::Chat(id) if self.is_coordinator(id)? => None,
                 SessionOwner::Chat(_) => continue,
                 SessionOwner::Task(id) => Some(id),
                 SessionOwner::Run(id) => Some(self.run(id)?.task_id),
@@ -694,7 +744,7 @@ impl Service {
 
     /// The drafts that wait for the human and the plans that failed. It has the archived projects too, so
     /// that a project that comes back sends nothing old.
-    fn plan_states(&self) -> Result<Vec<Found>, Error> {
+    pub(super) fn plan_states(&self) -> Result<Vec<Found>, Error> {
         let mut found = Vec::new();
         for p in load_plans(&self.conn, "l.id > ?1 AND l.state IN ('planning', 'ready', 'failed') ORDER BY l.id", 0)? {
             if let Some(q) = self.open_plan_question(p.id)? {

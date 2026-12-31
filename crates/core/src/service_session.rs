@@ -164,9 +164,12 @@ pub(super) fn day_budget(conn: &Connection, project_id: i64, wf: &Workflow) -> R
     let tz = local_zone();
     let midnight = hour_start(local_date(now(), &tz), 0, &tz);
     let mut stmt = conn.prepare_cached(&format!(
-        "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.project_id = ?1 AND s.created_at >= ?2"
+        "SELECT {SPENT_COLUMNS} FROM agent_sessions s WHERE s.project_id = ?1 AND s.created_at >= ?2 \
+         AND NOT EXISTS (SELECT 1 FROM talk_spend t WHERE t.session_id = s.id)"
     ))?;
-    let spent = stmt.query_row([project_id, midnight], spent_row)?;
+    let mut spent = stmt.query_row([project_id, midnight], spent_row)?;
+    // The conversation of a coordinator can go on for days, so each of its turns counts on its own day.
+    spent.add(&service_coordinator_wake::turns_spent(conn, project_id, midnight)?);
     Ok(spent.over(wf.day_cost_cents, wf.day_tokens).map(|over| format!("day budget ({over})")))
 }
 

@@ -53,6 +53,10 @@ mod service_check;
 mod service_code;
 #[path = "service_comment.rs"]
 mod service_comment;
+#[path = "service_coordinator.rs"]
+mod service_coordinator;
+#[path = "service_coordinator_wake.rs"]
+mod service_coordinator_wake;
 #[path = "service_draft_review.rs"]
 mod service_draft_review;
 pub use service_draft_review::{
@@ -119,6 +123,11 @@ use service_attachment::*;
 pub(crate) use service_check::PendingCheck;
 use service_code::*;
 use service_comment::*;
+pub use service_coordinator::{
+    CoordinatorDecision, CoordinatorNote, CoordinatorNoteChange, CoordinatorSetup, MemberChange, MemberOutcome, Steer,
+};
+pub use service_coordinator_wake::{CoordinatorStatus, HeldEvents, WAKE_PREFIX};
+pub(crate) use service_coordinator_wake::{CoordinatorWork, TurnEnd};
 pub use service_digest::{Digest, DigestItem};
 use service_event::*;
 pub use service_forge::{ImportedIssue, IssueLink};
@@ -288,6 +297,9 @@ fn create_task_tx(tx: &Transaction, actor: &Actor, project_key: &str, new: NewTa
         ],
     )?;
     let id = tx.last_insert_rowid();
+    if matches!(actor, Actor::Agent(_)) && service_coordinator::holds_merge(&project) {
+        tx.execute("UPDATE tasks SET hold_merge = 1 WHERE id = ?1", [id])?;
+    }
     for tag in &tags {
         tx.execute("INSERT INTO task_tags (task_id, tag) VALUES (?1, ?2)", params![id, tag])?;
     }

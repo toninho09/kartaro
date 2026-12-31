@@ -454,6 +454,162 @@ pub struct StartPlanArgs {
     pub goal: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionArg {
+    Approve,
+    Refuse,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DecidePlanArgs {
+    pub plan: i64,
+    /// The revision of the draft or of the proposal that you read with get_plan.
+    pub revision: i64,
+    pub decision: DecisionArg,
+    /// true: decide the open proposal of an approved plan.
+    #[serde(default)]
+    pub change: bool,
+    /// Why. The human reads it. Max 16 KiB.
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
+    pub reason: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerQuestionArgs {
+    /// For example `api#12`.
+    pub id: String,
+    pub answers: Vec<AnswerArg>,
+    /// Where the answer comes from. The human reads it. Max 16 KiB.
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
+    pub reason: String,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AnswerArg {
+    /// The labels of the options.
+    #[serde(default)]
+    pub selected: Vec<String>,
+    /// Your own text.
+    pub other: Option<String>,
+}
+
+impl From<AnswerArg> for Answer {
+    fn from(a: AnswerArg) -> Self {
+        Self { selected: a.selected, other: a.other }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SteerArg {
+    Retry,
+    Fresh,
+    Stop,
+}
+
+impl From<SteerArg> for Steer {
+    fn from(s: SteerArg) -> Self {
+        match s {
+            SteerArg::Retry => Self::Retry,
+            SteerArg::Fresh => Self::Fresh,
+            SteerArg::Stop => Self::Stop,
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SteerTaskArgs {
+    /// For example `api#12`.
+    pub id: String,
+    pub action: SteerArg,
+    /// What the agent must do in a different way. It becomes a comment on the task. Max 16 KiB.
+    #[schemars(length(min = 1, max = MAX_TEXT_BYTES))]
+    pub guidance: String,
+    /// The name of the member that does the task from now on.
+    pub member: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ManageMemberArgs {
+    pub create: Option<MemberArg>,
+    pub edit: Option<MemberEditArg>,
+    /// The ID of the member.
+    pub archive: Option<i64>,
+    /// Why. Mandatory for a change. The human reads it.
+    pub reason: Option<String>,
+    /// The question of the same change, from the reply of an earlier call.
+    pub question: Option<i64>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemberEditArg {
+    pub id: i64,
+    /// All the fields. They replace the old ones.
+    pub member: MemberArg,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemberArg {
+    pub name: String,
+    /// When to use the member.
+    pub use_for: String,
+    pub agent: MemberAgentArg,
+    /// Works while `agent` is at its usage limit.
+    pub reserve: Option<MemberAgentArg>,
+    /// How the member works, for each of its tasks.
+    pub guideline: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MemberAgentArg {
+    /// The command, for example `claude`.
+    pub command: String,
+    pub model: String,
+    pub effort: Option<String>,
+}
+
+impl From<MemberAgentArg> for AgentChoice {
+    fn from(a: MemberAgentArg) -> Self {
+        Self { model: a.model, effort: a.effort.unwrap_or_default(), ..Self::of(&a.command) }
+    }
+}
+
+impl From<MemberArg> for MemberDraft {
+    fn from(m: MemberArg) -> Self {
+        Self {
+            name: m.name,
+            use_for: m.use_for,
+            choice: m.agent.into(),
+            reserve: m.reserve.map(Into::into).unwrap_or_default(),
+            guideline: m.guideline.unwrap_or_default(),
+        }
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CoordinatorMemoryArgs {
+    /// The text of a new note. Max 1000 characters.
+    #[schemars(length(min = 1, max = MAX_NOTE_CHARS))]
+    pub add: Option<String>,
+    /// The new text of a note.
+    pub change: Option<NoteChangeArg>,
+    /// The ID of the note to delete.
+    pub delete: Option<i64>,
+    /// true: `add` writes in the memory of the project.
+    #[serde(default)]
+    pub project: bool,
+}
+
 /// One step of the checklist of a task: a text, or a text with its state.
 #[derive(Deserialize)]
 #[serde(untagged)]

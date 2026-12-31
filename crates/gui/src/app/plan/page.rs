@@ -1147,7 +1147,7 @@ pub(super) fn badge(text: impl Into<gpui::SharedString>, color: Hsla, cx: &gpui:
         .child(text.into())
 }
 
-pub(super) fn note(
+pub(in crate::app) fn note(
     icon: impl Into<Icon>,
     color: Hsla,
     text: impl Into<gpui::SharedString>,

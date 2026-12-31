@@ -43,6 +43,8 @@ pub struct TalkTools {
     pub questions: bool,
     /// `start_plan`, only in a conversation of a project. The other agents have a task or a plan already.
     pub plan: bool,
+    /// The tools that decide in place of the human (M-43). The board knows the coordinator, not the session.
+    pub coordinator: bool,
 }
 
 impl TalkTools {
@@ -50,6 +52,7 @@ impl TalkTools {
         Self {
             questions: matches!(Asks::of(&s.agent), Asks::Server | Asks::Env),
             plan: matches!(s.owner, SessionOwner::Chat(_)),
+            coordinator: false,
         }
     }
 

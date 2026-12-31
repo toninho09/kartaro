@@ -228,6 +228,9 @@ impl KartaroApp {
                         d.child(badge("Finished", theme::hex(theme::GREEN), cx))
                     })
                     .when(p.plan.same_agent, |d| d.child(badge("Same agent", muted, cx)))
+                    .when(p.merge.is_some() && p.plan.hold_merge, |d| {
+                        d.child(badge("Waits for your merge", theme::question_color(), cx))
+                    })
                     .when_some(p.branch.clone(), |d, branch| {
                         d.child(div().text_xs().text_color(muted).child(format!("Branch: {branch}")))
                     })

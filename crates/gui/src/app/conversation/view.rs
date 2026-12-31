@@ -12,7 +12,7 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, h_flex, v_flex};
 use gpui_kit_assets::IconName as Lucide;
 use kartaro_core::acp;
 use kartaro_core::schedule::local_zone;
-use kartaro_core::{AcpRequest, AcpRequestKind, TalkQuestion, now};
+use kartaro_core::{AcpRequest, AcpRequestKind, TalkQuestion, WAKE_PREFIX, now};
 
 use super::Conversation;
 use super::events::{Item, Part, Tool, summary};
@@ -168,7 +168,7 @@ impl Conversation {
                 let note = note.map(|n| div().text_xs().text_color(muted).child(n));
                 v_flex().gap_2().children(rows).children(note).into_any_element()
             }
-            Item::User(text) => div()
+            Item::User(text) if !text.starts_with(WAKE_PREFIX) => div()
                 .px_3()
                 .py_2()
                 .rounded(radius)
@@ -177,9 +177,10 @@ impl Conversation {
                 .child(markdown(("talk-user", ix), text.clone()))
                 .into_any_element(),
             Item::Agent(text) => div().text_sm().child(markdown(("talk-agent", ix), text.clone())).into_any_element(),
-            Item::Thought(text) | Item::Context(text) => {
+            Item::Thought(text) | Item::Context(text) | Item::User(text) => {
                 let (icon, label) = match item {
                     Item::Context(_) => (Lucide::BookOpen, "Instructions and memory of the project"),
+                    Item::User(_) => (Lucide::Kanban, "Message of Kartaro"),
                     _ => (Lucide::Brain, "Thinking"),
                 };
                 let open = self.open.contains(&ix);

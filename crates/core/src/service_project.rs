@@ -40,7 +40,8 @@ pub(super) const PROJECT_COLUMNS: &str = "p.id, p.key, p.name, p.agents_can_fini
      p.archived, p.paused, p.wip_limit, p.icon, p.color, \
      (SELECT json_group_array(json_object('command', command, 'timeout_s', timeout_s)) \
       FROM (SELECT command, timeout_s FROM project_checks WHERE project_id = p.id ORDER BY position)), \
-     p.setup_command, p.setup_timeout_s, p.instructions, p.sandbox, p.check_mode, p.check_on_failure";
+     p.setup_command, p.setup_timeout_s, p.instructions, p.sandbox, p.check_mode, p.check_on_failure, \
+     p.coordinator";
 
 pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
     Ok(Project {
@@ -73,6 +74,8 @@ pub(super) fn project_row(r: &Row) -> rusqlite::Result<Project> {
             "run-all" => CheckOnFailure::RunAll,
             _ => CheckOnFailure::Stop,
         },
+        // A text that is not valid turns the mode off: the human keeps the control.
+        coordinator: serde_json::from_str(&r.get::<_, String>(18)?).unwrap_or_default(),
     })
 }
 

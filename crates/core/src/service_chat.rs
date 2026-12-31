@@ -67,6 +67,14 @@ impl Service {
         Ok(text.trim().to_string())
     }
 
+    /// Keeps a message of the human that starts the ended conversation `id` again.
+    pub(crate) fn keep_chat_message(&mut self, id: i64, text: &str) -> Result<(), Error> {
+        let tx = self.write()?;
+        service_coordinator_wake::keep_message(&tx, id, text)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// The agent of the ended conversation `id` starts again.
     pub(crate) fn reopen_chat(&mut self, id: i64) -> Result<(), Error> {
         let tx = self.write()?;
@@ -150,6 +158,13 @@ impl Service {
         }
         let s = self.last_session(SessionOwner::Chat(id))?.filter(|s| s.owner == SessionOwner::Chat(id));
         s.ok_or_else(|| Error::NotFound(format!("no conversation {id}")))?;
+        // The next event wakes this conversation.
+        if self.is_coordinator(id)? {
+            return Err(Error::Invalid(
+                "the coordinator uses this conversation; start a new context or turn the autonomous mode off first"
+                    .into(),
+            ));
+        }
         let tx = self.write()?;
         let changed = tx
             .execute("UPDATE agent_sessions SET closed = 1, title = '' WHERE id = ?1 AND ended_at IS NOT NULL", [id])?;

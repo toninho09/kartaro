@@ -306,11 +306,14 @@ impl KartaroApp {
         self.agent_approvals = self.svc.agent_approvals().or_log("read.agent_approvals").unwrap_or_default();
         self.review_progress = self.svc.review_progress().or_log("read.review_progress").unwrap_or_default();
         self.merge_queue = self.svc.merge_queue().or_log("read.merge_queue").unwrap_or_default();
+        self.held_merges = self.svc.held_merges().or_log("read.held_merges").unwrap_or_default();
         self.reload_requests();
         let Some(runs) = self.svc.board_runs().or_log("read.board_runs") else { return };
-        let failed: HashSet<i64> = runs.iter().filter(|r| r.state == RunState::Failed).map(|r| r.id).collect();
+        // A run that the coordinator works on is news when the coordinator does not solve it.
+        let is_failed = |r: &&Run| r.state == RunState::Failed && !self.held.cards.contains(&r.task_id);
+        let failed: HashSet<i64> = runs.iter().filter(is_failed).map(|r| r.id).collect();
         if let Some(old) = self.failed_runs.replace(failed) {
-            for run in runs.iter().filter(|r| r.state == RunState::Failed && !old.contains(&r.id)) {
+            for run in runs.iter().filter(is_failed).filter(|r| !old.contains(&r.id)) {
                 let title = notice::failed_title(&run.choice.agent, &run.reference);
                 self.notify_if(NotificationKind::AgentFailed, title, run.reason.clone());
             }
@@ -367,13 +370,16 @@ impl KartaroApp {
             mark.tooltip(tooltip_text(tip)).child(text)
         });
         let seal = self.agent_approvals.get(&task_id).map(|agents| {
-            let tip = match progress {
+            let mut tip = match progress {
                 Some(list) => {
                     let names = list.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
                     format!("Approved by the reviewers {names}")
                 }
                 None => format!("Approved by the reviewer {}", agents.join(", ")),
             };
+            if self.held_merges.contains(&task_id) {
+                tip += ". Waits for your merge";
+            }
             let green = theme::hex(theme::GREEN);
             let icon = Icon::new(Lucide::BadgeCheck).small().text_color(theme::text_color(green, cx));
             let mark = div().id(("card-approval", task_id as u64)).flex_none().p(px(2.)).rounded(px(4.));

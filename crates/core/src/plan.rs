@@ -221,6 +221,8 @@ pub struct Plan {
     pub token_limit: Option<i64>,
     /// The branch where the plan starts and merges. Empty: the base branch of the project.
     pub target_branch: String,
+    /// The merge into the base branch waits for the human, also when an agent approved the cards (M-43).
+    pub hold_merge: bool,
 }
 
 impl Plan {

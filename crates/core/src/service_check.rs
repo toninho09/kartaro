@@ -96,14 +96,14 @@ pub(super) fn obstacle(conn: &Connection, task: &Task) -> Result<Option<(String,
     })
 }
 
-/// The failed checks after the last passed check and the last move by the human.
+/// The failed checks after the last passed check and the last start of the limits.
 fn failures(conn: &Connection, task_id: i64) -> Result<i64, Error> {
-    let human = service_workflow::last_human_entry(conn, task_id)?;
+    let start = service_workflow::limit_entry(conn, task_id)?;
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM task_changes WHERE task_id = ?1 AND field = 'check' AND id > MAX(?2, \
          (SELECT COALESCE(MAX(id), 0) FROM task_changes WHERE task_id = ?1 AND field = 'check' \
           AND new_value LIKE ?3 || '%'))",
-        params![task_id, human, PASSED],
+        params![task_id, start, PASSED],
         |r| r.get(0),
     )?)
 }

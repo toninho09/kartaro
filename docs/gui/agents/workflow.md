@@ -11,6 +11,7 @@ The page Workflow of the settings has these parts (`settings/workflow.rs`, `sett
   When cards are ready, it asks before it starts agents.
   No card is selected when the values are "Custom".
   With "Automatic", a note names the agents that can stop to ask for permissions, with a button for "Skip permissions".
+- **Autonomous mode** (`app/coordinator/`): the switch and the options of the [coordinator](coordinator.md).
 - **Diagram**: the columns Todo, Doing, Review and Done.
   Each agent is in the column that starts it: "Author" (new card) and "Changes" (back from Review) in Todo, "Reviewer" in Review.
   Doing shows the number of authors that work, "Reviewer" shows its own number.

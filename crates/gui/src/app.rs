@@ -16,6 +16,7 @@ mod board;
 mod chats;
 mod code;
 mod conversation;
+mod coordinator;
 mod copy;
 mod costs;
 mod detail;
@@ -431,6 +432,11 @@ pub struct KartaroApp {
     costs: costs::CostsView,
     /// The page "Conversations".
     chats: chats::ChatsView,
+    coordinator: coordinator::CoordinatorView,
+    /// The events that the coordinators work on. They send no notification.
+    held: kartaro_core::HeldEvents,
+    /// The approved cards whose merge waits for the human.
+    held_merges: HashSet<i64>,
     window_active: bool,
     /// The use of the agents of each card, by task ID.
     card_costs: HashMap<i64, kartaro_core::Spent>,

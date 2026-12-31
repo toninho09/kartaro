@@ -172,6 +172,7 @@ impl KartaroApp {
         self.workflow_form.saved = saved;
         let cards = key.and_then(|key| self.svc.count_route_cards(&key).or_log("read.count_route_cards"));
         self.workflow_form.route_cards = cards.unwrap_or_default();
+        self.reload_coordinator_options();
     }
 
     /// `true` when a prompt of a stage or the tag of a new route is not saved.
@@ -206,6 +207,7 @@ impl KartaroApp {
             self.show_limit(limit, window, cx);
         }
         self.clear_route(window, cx);
+        self.reset_coordinator_model(cx);
         self.select_stage(RuleKind::Work, cx);
     }
 
@@ -911,6 +913,7 @@ impl KartaroApp {
             ));
         }
         groups.push(self.autonomy_group(p.agents_can_finish, cx));
+        groups.push(self.coordinator_group(cx));
         groups.push(self.flow_diagram(&p.key, cx));
         groups.push(self.stage_panel(cx));
         groups.push(self.routes_group(cx));
@@ -1103,7 +1106,7 @@ struct Stepper {
 }
 
 /// A line of text on a color, with its action on the right.
-fn banner(icon: Icon, text: String, action: impl IntoElement, color: Hsla) -> AnyElement {
+pub(in crate::app) fn banner(icon: Icon, text: String, action: impl IntoElement, color: Hsla) -> AnyElement {
     h_flex()
         .gap_3()
         .px_3()

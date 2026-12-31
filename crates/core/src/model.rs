@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::Error;
+use crate::coordinator::CoordinatorSettings;
 use crate::schedule::Date;
 use crate::usage::Spent;
 use crate::workflow::{AgentChoice, CardReviewers};
@@ -288,6 +289,9 @@ pub struct Project {
     /// The sandbox of the agents of the project (A-38).
     #[serde(skip_serializing_if = "SandboxSettings::is_default")]
     pub sandbox: SandboxSettings,
+    /// The autonomous mode of the project (M-43).
+    #[serde(skip_serializing_if = "CoordinatorSettings::is_default")]
+    pub coordinator: CoordinatorSettings,
 }
 
 /// The sandbox choice of a project. A path is absolute or starts with `~`.

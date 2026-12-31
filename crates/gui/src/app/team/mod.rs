@@ -25,6 +25,7 @@ use crate::theme;
 use crate::theme::px;
 use form::MemberForm;
 use memory::MemberMemory;
+pub(super) use memory::who;
 
 /// The number of works in "Recent work".
 const RECENT: usize = 20;

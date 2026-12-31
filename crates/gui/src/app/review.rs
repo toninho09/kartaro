@@ -105,7 +105,8 @@ impl KartaroApp {
             (Some(agents), progress) => {
                 let names = progress.map(|list| list.iter().map(|r| r.name.clone()).collect::<Vec<_>>());
                 let names = names.unwrap_or_else(|| agents.clone()).join(", ");
-                (format!("Approved by {names}"), theme::text_color(theme::hex(theme::GREEN), cx))
+                let held = if self.held_merges.contains(&task_id) { ". Waits for your merge" } else { "" };
+                (format!("Approved by {names}{held}"), theme::text_color(theme::hex(theme::GREEN), cx))
             }
             (None, Some(list)) => {
                 (format!("{} of {} approved", approved_count(list), list.len()), cx.theme().muted_foreground)

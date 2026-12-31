@@ -57,10 +57,21 @@ impl Dispatcher {
         // A round with no verdict needs the reviewer. The other rounds need the planner.
         if review.verdict.is_none() {
             let reviewer = svc.draft_reviewer(review)?;
-            let prompt = config
+            let mut prompt = config
                 .prompt(PromptKind::DraftReview)
                 .replace("{goal}", &plan.goal)
                 .replace("{plan}", &plan.id.to_string());
+            if let Some(revision) = review.change {
+                prompt = format!(
+                    "Plan {id} is approved, and its cards exist. The planner proposes a change: \
+                     revision {revision} of the proposal. Call get_plan with plan {id} and read the proposal. Review only \
+                     the proposal: does it help the goal, and are the changed cards correct and complete? Do not change \
+                     files. Then call review_plan one time: `approve` applies the proposal, and `changes` with a comment \
+                     refuses it.\n\nThe goal of the plan:\n{goal}",
+                    id = plan.id,
+                    goal = plan.goal
+                );
+            }
             let owner = SessionOwner::DraftReview(plan.id);
             let agent = Agent { owner, choice: &reviewer.choice, plan: &plan, prompt };
             return self.start_agent(svc, config, agent, started);

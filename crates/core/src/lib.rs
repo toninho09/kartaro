@@ -11,6 +11,7 @@ pub mod check;
 pub mod config;
 pub mod conflicts;
 pub mod connect;
+pub mod coordinator;
 mod cursor;
 pub mod db;
 pub mod diff;
@@ -49,6 +50,10 @@ pub mod watch;
 pub mod workflow;
 pub mod worktree;
 
+pub use coordinator::{
+    AllowedModel, CONTEXT_RANGE, ChangeApproval, CoordinatorSettings, PlanApproval, QuestionPolicy, STEERS_RANGE,
+    TeamPolicy,
+};
 pub use model::*;
 pub use plan::{
     Draft, DraftItem, FinishedPlan, MAX_PLAN_ITEMS, Plan, PlanContext, PlanItem, PlanProgress, PlanReviewState,
@@ -68,6 +73,10 @@ pub use service::{
     SendResult, Service, StorageUse, TalkAnswer, TalkQuestion, WorkOwner, answer_note, memory_text, review_note,
 };
 pub use service::{CardPoint, DraftReview, DraftReviewSettings, DraftReviewState, PlanDep, PlanOp, PlanQuestion};
+pub use service::{
+    CoordinatorDecision, CoordinatorNote, CoordinatorNoteChange, CoordinatorSetup, CoordinatorStatus, HeldEvents,
+    MemberChange, MemberOutcome, Steer, WAKE_PREFIX,
+};
 pub use session::{AgentSession, SessionOwner};
 pub use usage::{
     AgentQuality, AgentUsage, CardCost, CostKind, DraftEstimate, EstimateRange, PlanCost, ProjectCosts, Spent,

@@ -190,6 +190,17 @@ A project can have a team. A member is an agent with a name, a model, a guidelin
    To choose who reviews, use "Reviewers" below "Member": the reviewers of the project and the members of the team. "Apply to all cards" copies the choice to the other cards of the draft.
 3. Follow the team: the page "Team" shows what each member does now and what it cost. Click a member to see its work, its cost and its memory. The member writes notes by itself. You can change or delete each note, and "History" shows each change.
 
+### Talk to one agent only (optional)
+
+In the autonomous mode, one agent, the coordinator, makes the team and the plans, approves them, answers the cards and follows the work. You talk only to it.
+
+1. Open "Project settings", then "Workflow", and turn on "Autonomous mode". Select the agent of the coordinator, the models that it can use and the budget of a day. Click "Turn on".
+   Turn on the sandbox too: without it, an agent that runs commands can pass the limits of the mode.
+2. Open "Conversations" and write your goal to the coordinator. It asks you only what it cannot decide.
+3. Follow the tab "Decisions": it shows each decision and its reason. The tab "Memory" shows what the next conversation will know. You can change it.
+4. Merge the finished plan. The merge into the base branch waits for you, unless you change the option.
+5. "Turn off" stops the authority of the coordinator at once. The cards continue.
+
 ## 5. The work loop
 
 The agent does this:

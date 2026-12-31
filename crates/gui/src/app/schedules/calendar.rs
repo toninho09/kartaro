@@ -144,7 +144,7 @@ fn new_time(day: Date, now: i64) -> Option<i64> {
     }
 }
 
-fn clock(at: i64) -> String {
+pub(in crate::app) fn clock(at: i64) -> String {
     local_text(at, &local_zone()).split_off(11)
 }
 

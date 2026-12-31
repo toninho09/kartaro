@@ -107,6 +107,9 @@ fn take_approval(tx: &Transaction, a: &AutoApproval) -> Result<Option<Task>, Err
     Ok(Some(task).filter(|t| valid && t.status == Status::Review))
 }
 
+/// The end of the reason of a card that only the human can approve.
+pub(super) const FOR_HUMAN: &str = "the card waits for your approval";
+
 impl Service {
     /// The approvals of the reviewer agent that Kartaro finishes now. A card with an agent at work waits.
     pub(crate) fn auto_approvals(&self, key: &str) -> Result<Vec<AutoApproval>, Error> {
@@ -134,12 +137,30 @@ impl Service {
             let (reference, title, branch) = (task.reference, task.title, branches.remove(&task_id));
             // Only the human pushes: the card waits in review. A card of a plan with one branch
             // merges into the branch of the plan, in the local repository.
-            if on_server && branch.is_some() && !shared {
+            let hold = on_server || service_coordinator::card_held(&self.conn, task_id)?;
+            if hold && branch.is_some() && !shared {
                 continue;
             }
             found.push(AutoApproval { run_id, reference, title, agent, branch, commit });
         }
         Ok(found)
+    }
+
+    /// The approved cards whose merge waits for the human, because the coordinator of the project cannot merge.
+    pub fn held_merges(&self) -> Result<HashSet<i64>, Error> {
+        let sql = "SELECT id FROM tasks WHERE hold_merge = ?1 AND status = 'review'";
+        let mut held: HashSet<i64> = column(&self.conn, sql, 1)?.into_iter().collect();
+        if !held.is_empty() {
+            let (approved, branches) = (self.agent_approvals()?, self.review_branches()?);
+            held.retain(|id| approved.contains_key(id) && branches.contains_key(id));
+        }
+        for id in held.clone() {
+            // A card of a plan with one branch merges into that branch.
+            if service_merge::shared_plan_branch(&self.conn, id)?.is_some() {
+                held.remove(&id);
+            }
+        }
+        Ok(held)
     }
 
     /// Moves an approved card to `done`. Its plan merges when all its cards are finished.
@@ -179,7 +200,8 @@ impl Service {
         }
         let ids: Vec<i64> = column(
             &self.conn,
-            "SELECT l.id FROM plans l WHERE l.project_id = ?1 AND l.auto_merge <> '' AND l.archived_at IS NULL \
+            "SELECT l.id FROM plans l WHERE l.project_id = ?1 AND l.auto_merge <> '' AND l.hold_merge = 0 \
+             AND l.archived_at IS NULL \
              AND NOT EXISTS (SELECT 1 FROM plan_merges q WHERE q.plan_id = l.id) ORDER BY l.id",
             project,
         )?;
@@ -305,7 +327,7 @@ impl Service {
             for id in column::<i64>(&self.conn, sql, project.id)? {
                 let task = load_task(&self.conn, id)?;
                 if !self.card_reviews(&task)? {
-                    found.entry(id).or_insert_with(|| "no reviewer; the card waits for your approval".to_string());
+                    found.entry(id).or_insert_with(|| format!("no reviewer; {FOR_HUMAN}"));
                 }
             }
             // An approved card that the dispatcher does not finish.
@@ -318,7 +340,7 @@ impl Service {
                     || queued.iter().any(|q| q.task_id == id)
                     || active.iter().any(|r| r.task_id == id);
                 if task.project_id == project.id && !task.human && !goes_on {
-                    found.entry(id).or_insert_with(|| "approved; the card waits for your approval".to_string());
+                    found.entry(id).or_insert_with(|| format!("approved; {FOR_HUMAN}"));
                 }
             }
         }

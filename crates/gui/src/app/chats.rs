@@ -94,6 +94,7 @@ impl KartaroApp {
             return;
         }
         let Some((project, key)) = self.project().map(|p| (p.id, p.key.clone())) else { return };
+        self.stop_coordinator_wait();
         self.hide_terminal(cx);
         self.show_own_board(cx);
         self.chats.open = Some(project);
@@ -145,6 +146,7 @@ impl KartaroApp {
     }
 
     pub(super) fn reload_chats(&mut self) {
+        self.reload_coordinator();
         let key = self.project().map(|p| p.key.clone());
         self.chats.list = key.and_then(|key| self.svc.chats(&key).or_log("read.chats")).unwrap_or_default();
         // Another window can delete it.
@@ -242,10 +244,12 @@ impl KartaroApp {
         }
         let header = self.render_header(cx);
         // Each section keeps the order by creation. With no pin, the list has no labels.
-        let (pinned, others): (Vec<_>, Vec<_>) = self.chats.list.iter().partition(|s| s.pinned);
+        let coordinator = self.coordinator_chat();
+        let (own, list): (Vec<_>, Vec<_>) = self.chats.list.iter().partition(|s| Some(s.id) == coordinator);
+        let (pinned, others): (Vec<_>, Vec<_>) = list.into_iter().partition(|s| s.pinned);
         let mut rows: Vec<AnyElement> = Vec::new();
-        for (label, chats) in [("PINNED", &pinned), ("CONVERSATIONS", &others)] {
-            if !pinned.is_empty() && !chats.is_empty() {
+        for (label, chats) in [("COORDINATOR", &own), ("PINNED", &pinned), ("CONVERSATIONS", &others)] {
+            if !(own.is_empty() && pinned.is_empty()) && !chats.is_empty() {
                 rows.push(div().px_2().pt_2().pb_1().child(section_label(label, cx)).into_any_element());
             }
             for s in chats {
@@ -253,7 +257,13 @@ impl KartaroApp {
             }
         }
         let talk = self.chat_talk(cx).and_then(|id| self.talk(id, cx));
+        let on_coordinator = coordinator.is_some() && self.chats.shown == coordinator;
+        let waits = self.chats.shown.is_none() && self.waits_for_coordinator();
+        let bar = (on_coordinator || waits).then(|| self.coordinator_bar(cx)).flatten();
+        let page = bar.is_some().then(|| self.coordinator_page(cx)).flatten();
         let content = match talk {
+            _ if page.is_some() => div().size_full().children(page).into_any_element(),
+            None if waits => div().into_any_element(),
             Some(talk) => {
                 let top = self.talk_header(&talk, cx).flex_none().px_4().py_1p5();
                 let plan = self.render_chat_plan(talk.read(cx).session.id, cx);
@@ -266,7 +276,8 @@ impl KartaroApp {
             }
             None => self.render_new_chat(cx),
         };
-        let (new, theme) = (self.chats.shown.is_none(), cx.theme());
+        let content = v_flex().size_full().children(bar).child(div().flex_1().min_h_0().child(content));
+        let (new, theme) = (self.chats.shown.is_none() && !waits, cx.theme());
         let (muted, border) = (theme.muted_foreground, theme.border);
         let button = Button::new("chat-new")
             .icon(IconName::Plus)
@@ -332,6 +343,8 @@ impl KartaroApp {
         let (muted, hover, active) = (theme.muted_foreground, theme.accent, self.chats.shown == Some(id));
         let note = format!("{} · {}", self.agent_name(&s.agent, s.member), age(s.created_at, now()));
         let app = cx.weak_entity();
+        // The next event wakes the coordinator in this conversation.
+        let fixed = running || self.coordinator_chat() == Some(id);
         h_flex()
             .id(("chat-row", key))
             .w_full()
@@ -369,7 +382,7 @@ impl KartaroApp {
                     let _ = pin.update(cx, |this, cx| this.pin_chat(id, !pinned, cx));
                 }))
                 // The agent must end first.
-                .item(PopupMenuItem::new("Delete…").disabled(running).on_click(
+                .item(PopupMenuItem::new("Delete…").disabled(fixed).on_click(
                     move |_, window, cx| {
                         let _ = app.update(cx, |this, cx| this.ask_delete_chat(id, window, cx));
                     },

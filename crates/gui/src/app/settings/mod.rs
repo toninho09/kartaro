@@ -33,12 +33,13 @@ use gpui_component::{ActiveTheme, Icon, IconName, Sizable, WindowExt, h_flex, v_
 use kartaro_core::journal::OrLog;
 
 pub(in crate::app) use agents::{AgentRow, CommandInputs};
+pub(in crate::app) use budget::Limit;
 pub(in crate::app) use log::LogView;
 pub(in crate::app) use project::CheckForm;
 pub(in crate::app) use sandbox::SandboxForm;
 pub(in crate::app) use server::ServerForm;
 pub(in crate::app) use storage::StorageView;
-pub(in crate::app) use workflow::WorkflowForm;
+pub(in crate::app) use workflow::{WorkflowForm, banner};
 
 use super::KartaroApp;
 use crate::theme;
@@ -356,7 +357,7 @@ pub(in crate::app) fn rows(items: impl IntoIterator<Item = AnyElement>, cx: &gpu
 }
 
 /// One setting: the label and a hint on the left, the control on the right.
-fn setting_row(
+pub(in crate::app) fn setting_row(
     label: impl Into<SharedString>,
     hint: Option<&'static str>,
     control: impl IntoElement,
@@ -397,7 +398,7 @@ pub(in crate::app) fn setting_block(
 }
 
 /// A button of a group of choices: primary when it is the current choice.
-fn choice(id: impl Into<ElementId>, label: impl Into<SharedString>, picked: bool) -> Button {
+pub(in crate::app) fn choice(id: impl Into<ElementId>, label: impl Into<SharedString>, picked: bool) -> Button {
     Button::new(id).label(label).small().when(picked, |b| b.primary()).when(!picked, |b| b.outline())
 }
 

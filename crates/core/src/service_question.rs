@@ -13,6 +13,59 @@ const WAIT_SLICE: std::time::Duration = std::time::Duration::from_secs(60);
 /// The time after the last renewal in which the agent can call `wait_for_decision` again.
 const WAIT_GRACE_SECS: i64 = 5 * 60;
 
+/// The body of `answer`, in the transaction `tx`. Does not commit.
+pub(super) fn answer_tx(tx: &Transaction, actor: &Actor, reference: &str, answers: &[Answer]) -> Result<Task, Error> {
+    let task = find_task(tx, reference)?;
+    if task.status != Status::AwaitingHuman {
+        return Err(Error::Invalid(format!("{} does not wait for a decision", task.reference)));
+    }
+    let comments = load_comments(tx, task.id)?;
+    let Some(index) = comments.iter().rposition(|c| c.kind == CommentKind::Question) else {
+        return Err(Error::Invalid(format!("{} has no question", task.reference)));
+    };
+    if answer_of(&comments, comments[index].id).is_some() {
+        return Err(Error::Invalid(format!("{} already has an answer", task.reference)));
+    }
+    let question = &comments[index];
+    let answers = check_answers(&question.questions, answers)?;
+    let body = answer_text(&question.questions, &answers);
+    check_comment(&body)?;
+    let data = serde_json::to_string(&answers).map_err(|e| Error::Invalid(e.to_string()))?;
+    let ts = now();
+    insert_comment(tx, task.id, actor, CommentKind::Answer, &body, Some(data), ts)?;
+    let review = asked_in_review(tx, task.id)?;
+    let to = if review {
+        Status::Review
+    } else if has_worker(tx, task.id, ts)? {
+        Status::Doing
+    } else {
+        Status::Todo
+    };
+    let pos = next_position(tx, task.project_id, to)?;
+    tx.execute(
+        "UPDATE tasks SET status = ?1, position = ?2, updated_at = ?3, waiting_until = 0,
+                              status_at = CASE WHEN ?4 THEN status_at ELSE ?3 END,
+                              owner = CASE WHEN ?1 = 'todo' THEN NULL ELSE owner END,
+                              lease_at = CASE WHEN ?4 THEN lease_at WHEN ?1 = 'todo' OR owner IS NULL THEN NULL
+                                              ELSE ?3 END WHERE id = ?5",
+        params![to.as_str(), pos, ts, review, task.id],
+    )?;
+    record(tx, "comment.added", task.project_id, Some(task.id))?;
+    record_human_move(tx, &task)?;
+    let field = if review { QUESTION_FIELD } else { "status" };
+    record_change(tx, task.id, field, Status::AwaitingHuman.as_str(), to.as_str(), actor, ts)?;
+    if to == Status::Todo && task.owner.is_some() {
+        let old = owner_text(task.owner.as_deref());
+        record_change(tx, task.id, "owner", &old, &owner_text(None), actor, ts)?;
+    }
+    if review {
+        // The verdicts that came during the question apply now.
+        service_workflow::settle_review(tx, task.id)?;
+    }
+    let task = load_task(tx, task.id)?;
+    Ok(task)
+}
+
 impl Service {
     /// The owner agent asks a question. The task moves to `awaiting_human`. The answer returns the card to `doing` with the same owner.
     pub fn ask_human(&mut self, agent: &str, reference: &str, questions: &[Question]) -> Result<Task, Error> {
@@ -91,54 +144,7 @@ impl Service {
     /// `review`. With no agent that waits and no run, the card goes to `todo` with no owner.
     pub fn answer(&mut self, reference: &str, answers: &[Answer]) -> Result<Task, Error> {
         let tx = self.write()?;
-        let task = find_task(&tx, reference)?;
-        if task.status != Status::AwaitingHuman {
-            return Err(Error::Invalid(format!("{} does not wait for a decision", task.reference)));
-        }
-        let comments = load_comments(&tx, task.id)?;
-        let Some(index) = comments.iter().rposition(|c| c.kind == CommentKind::Question) else {
-            return Err(Error::Invalid(format!("{} has no question", task.reference)));
-        };
-        if answer_of(&comments, comments[index].id).is_some() {
-            return Err(Error::Invalid(format!("{} already has an answer", task.reference)));
-        }
-        let question = &comments[index];
-        let answers = check_answers(&question.questions, answers)?;
-        let body = answer_text(&question.questions, &answers);
-        check_comment(&body)?;
-        let data = serde_json::to_string(&answers).map_err(|e| Error::Invalid(e.to_string()))?;
-        let ts = now();
-        insert_comment(&tx, task.id, &Actor::Human, CommentKind::Answer, &body, Some(data), ts)?;
-        let review = asked_in_review(&tx, task.id)?;
-        let to = if review {
-            Status::Review
-        } else if has_worker(&tx, task.id, ts)? {
-            Status::Doing
-        } else {
-            Status::Todo
-        };
-        let pos = next_position(&tx, task.project_id, to)?;
-        tx.execute(
-            "UPDATE tasks SET status = ?1, position = ?2, updated_at = ?3, waiting_until = 0,
-                              status_at = CASE WHEN ?4 THEN status_at ELSE ?3 END,
-                              owner = CASE WHEN ?1 = 'todo' THEN NULL ELSE owner END,
-                              lease_at = CASE WHEN ?4 THEN lease_at WHEN ?1 = 'todo' OR owner IS NULL THEN NULL
-                                              ELSE ?3 END WHERE id = ?5",
-            params![to.as_str(), pos, ts, review, task.id],
-        )?;
-        record(&tx, "comment.added", task.project_id, Some(task.id))?;
-        record_human_move(&tx, &task)?;
-        let field = if review { QUESTION_FIELD } else { "status" };
-        record_change(&tx, task.id, field, Status::AwaitingHuman.as_str(), to.as_str(), &Actor::Human, ts)?;
-        if to == Status::Todo && task.owner.is_some() {
-            let old = owner_text(task.owner.as_deref());
-            record_change(&tx, task.id, "owner", &old, &owner_text(None), &Actor::Human, ts)?;
-        }
-        if review {
-            // The verdicts that came during the question apply now.
-            service_workflow::settle_review(&tx, task.id)?;
-        }
-        let task = load_task(&tx, task.id)?;
+        let task = answer_tx(&tx, &Actor::Human, reference, answers)?;
         tx.commit()?;
         Ok(task)
     }

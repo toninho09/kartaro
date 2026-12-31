@@ -187,6 +187,8 @@ pub(super) enum PendingDiscard {
     Issues(String),
     /// Open "Plan with an agent" for the project.
     PlanGoal(String),
+    /// Open the dialog that turns on the autonomous mode of the project.
+    Coordinator(String),
     /// Open the dialog of a schedule: its ID, or the start of a new one.
     Schedule(Option<i64>, Option<i64>),
     /// Open the dialog of a saved filter from Settings: its name and its query.
@@ -368,6 +370,7 @@ impl KartaroApp {
         self.issues_form = None;
         self.queue_form = None;
         self.goal_form = None;
+        self.close_coordinator_start();
         self.schedule_form = None;
         self.delete_project = None;
         self.column_action = None;
@@ -500,6 +503,11 @@ impl KartaroApp {
             PendingDiscard::PlanGoal(key) => {
                 self.clear_dialog_state();
                 self.open_plan_goal(&key, window, cx);
+            }
+            PendingDiscard::Coordinator(key) => {
+                self.clear_dialog_state();
+                self.open_coordinator_start(&key, window, cx);
+                self.settings_return = true;
             }
             PendingDiscard::Schedule(id, at) => {
                 self.clear_dialog_state();

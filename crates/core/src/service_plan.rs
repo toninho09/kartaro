@@ -33,7 +33,7 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
                 EXISTS (SELECT 1 FROM agent_sessions s WHERE (s.plan_id = l.id OR s.id = l.chat_id) AND s.closed = 0 AND s.session <> '' \
                 AND s.ended_at IS NOT NULL), l.same_agent, l.archived_at IS NOT NULL, {WAITS}, \
                 (SELECT s.id FROM agent_sessions s WHERE s.id = l.chat_id AND s.closed = 0), l.member_id, \
-                l.shared_branch, l.reviewers, l.cost_limit_cents, l.token_limit, l.target_branch, l.last_card \
+                l.shared_branch, l.reviewers, l.cost_limit_cents, l.token_limit, l.target_branch, l.last_card, l.hold_merge \
          FROM plans l JOIN projects p ON p.id = l.project_id WHERE {tail}"
     ))?;
     let rows = stmt.query_map([id], |r| {
@@ -76,6 +76,7 @@ pub(super) fn load_plans(conn: &Connection, tail: &str, id: i64) -> Result<Vec<P
             cost_limit_cents: r.get(24)?,
             token_limit: r.get(25)?,
             target_branch: r.get(26)?,
+            hold_merge: r.get(28)?,
             reviewers: match r.get::<_, Option<String>>(23)? {
                 Some(text) => Some(serde_json::from_str(&text).map_err(|e| {
                     rusqlite::Error::FromSqlConversionFailure(23, rusqlite::types::Type::Text, Box::new(e))
@@ -377,6 +378,96 @@ pub(super) fn add_card_without_change(
     load_task(tx, task.id)
 }
 
+/// The body of `approve_plan_with_budget`, in the transaction `tx`. Does not commit. `repo` is the folder of
+/// the project.
+pub(super) fn approve_plan_tx(
+    tx: &Transaction,
+    actor: &Actor,
+    id: i64,
+    (summary, items): (&str, &[PlanItem]),
+    (status, same_agent): (Status, bool),
+    budget: Option<(Option<i64>, Option<i64>)>,
+    repo: Option<PathBuf>,
+) -> Result<Vec<Task>, Error> {
+    if !matches!(status, Status::Backlog | Status::Todo) {
+        return Err(Error::Invalid("a plan creates cards in backlog or todo".into()));
+    }
+    check_summary(summary)?;
+    let new = new_tasks(items, status)?;
+    let plan = load_plan(tx, id)?;
+    if plan.state != PlanState::Ready {
+        return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
+    }
+    service_draft_review::check_idle(tx, id)?;
+    if let Some((cents, tokens)) = budget {
+        write_plan_budget(tx, id, cents, tokens)?;
+    }
+    let project = find_project(tx, &plan.project)?;
+    let hold = service_coordinator::holds_merge(&project);
+    let project = project.id;
+    let workflow = service_workflow::load_workflow(tx, project)?;
+    let shared_branch = !same_agent && workflow.concurrency == Concurrency::Worktree;
+    tx.execute("UPDATE plans SET shared_branch = ?1, hold_merge = ?2 WHERE id = ?3", params![shared_branch, hold, id])?;
+    let tasks =
+        new.into_iter().map(|new| create_task_tx(tx, actor, &plan.project, new)).collect::<Result<Vec<_>, _>>()?;
+    for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
+        // A member that the human archived after the draft does not stop the approval.
+        let choice = AgentChoice { member: item.member, ..Default::default() };
+        let choice = without_archived(tx, choice)?;
+        if choice.member.is_some() {
+            check_member(tx, project, &choice)?;
+            set_task_agent(tx, task.id, Some(&choice))?;
+        }
+        // An archived member and a removed reviewer stay in the choice and are ignored, as on a card.
+        if let Some(reviewers) = &item.reviewers {
+            for member in &reviewers.members {
+                let choice = AgentChoice { member: Some(*member), ..Default::default() };
+                let choice = without_archived(tx, choice)?;
+                if choice.member.is_some() {
+                    check_member(tx, project, &choice)?;
+                }
+            }
+            check_reviewer_count(tx, project, reviewers).map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
+            set_task_reviewers(tx, task.id, Some(reviewers))?;
+        }
+    }
+    // A card can wait for a later card, so the dependencies come after all the cards.
+    let mut checks = Vec::new();
+    for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
+        tx.execute("UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3", params![id, i as i64 + 1, task.id])?;
+        let mut dep_ids = Vec::new();
+        for n in &item.waits_on {
+            let dep = tasks[n - 1].id;
+            tx.execute(
+                "INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)",
+                params![task.id, dep],
+            )?;
+            dep_ids.push(dep);
+        }
+        checks.push((task.reference.clone(), task.id, dep_ids));
+    }
+    for (reference, task_id, dep_ids) in &checks {
+        if let Some(message) = cycle(tx, reference, *task_id, None, dep_ids, false, None)? {
+            return Err(Error::Invalid(message));
+        }
+    }
+    let tasks = tasks.iter().map(|t| load_task(tx, t.id)).collect::<Result<Vec<_>, _>>()?;
+    tx.execute(
+        "UPDATE plans SET items = ?1, summary = ?2, edits = '', asked = '', previous = '[]', \
+             same_agent = ?4, last_card = ?5 WHERE id = ?3",
+        params![json(&items)?, summary.trim(), id, same_agent, plan.last_card],
+    )?;
+    set_state(tx, &plan, PlanState::Approved, "")?;
+    if workflow.concurrency != Concurrency::Worktree {
+        tx.execute("UPDATE plans SET target_branch = '' WHERE id = ?1", [id])?;
+    } else if !plan.target_branch.is_empty() {
+        // The last step: an error of git leaves the plan a draft.
+        let repo = repo.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
+        crate::worktree::ensure_target(&repo, &plan.target_branch, &workflow.base_branch)?;
+    }
+    Ok(tasks)
+}
+
 impl Service {
     /// Starts a plan. The caller starts the agent. `choice` has the defaults already (`Config::resolve`).
     pub fn start_plan(
@@ -478,7 +569,15 @@ impl Service {
     pub fn plan_prompt(&self, config: &Config, kind: PromptKind, plan: &Plan) -> Result<String, Error> {
         let project = self.project(&plan.project)?;
         let mut text = crate::plan::prompt(config.prompt(kind), plan, &project.instructions);
-        let team = if kind == PromptKind::Plan { self.team(&plan.project)? } else { Vec::new() };
+        let mut team = if kind == PromptKind::Plan { self.team(&plan.project)? } else { Vec::new() };
+        if let Some(chat) = plan.chat
+            && self.is_coordinator(chat)?
+        {
+            // The approval of the coordinator refuses the other members.
+            team.retain(|m| {
+                project.coordinator.check_allowed(&config.resolve(m.choice.clone(), RunMode::Kartaro)).is_ok()
+            });
+        }
         if kind == PromptKind::Plan {
             let wf = self.workflow(&plan.project)?;
             // With the step off, one reviewer and no team, there is nothing to choose.
@@ -518,7 +617,12 @@ impl Service {
 
     /// The ID of the active member `name` of the project of the plan `plan`. The case does not count.
     pub fn plan_member(&self, plan: i64, name: &str) -> Result<i64, Error> {
-        let team = self.team(&self.plan(plan)?.project)?;
+        self.member_named(&self.plan(plan)?.project, name)
+    }
+
+    /// The ID of the active member `name` of the project `key`. The case does not count.
+    pub fn member_named(&self, key: &str, name: &str) -> Result<i64, Error> {
+        let team = self.team(key)?;
         let wanted = name.trim().to_lowercase();
         if let Some(member) = team.iter().find(|m| m.name.to_lowercase() == wanted) {
             return Ok(member.id);
@@ -809,86 +913,9 @@ impl Service {
         budget: Option<(Option<i64>, Option<i64>)>,
     ) -> Result<Vec<Task>, Error> {
         need_human(actor)?;
-        if !matches!(status, Status::Backlog | Status::Todo) {
-            return Err(Error::Invalid("a plan creates cards in backlog or todo".into()));
-        }
-        check_summary(summary)?;
-        let new = new_tasks(items, status)?;
         let repo = self.repo_path(&self.plan(id)?.project)?;
         let tx = self.write()?;
-        let plan = load_plan(&tx, id)?;
-        if plan.state != PlanState::Ready {
-            return Err(Error::Invalid(format!("plan {id} is {}", plan.state.as_str())));
-        }
-        service_draft_review::check_idle(&tx, id)?;
-        if let Some((cents, tokens)) = budget {
-            write_plan_budget(&tx, id, cents, tokens)?;
-        }
-        let project = find_project(&tx, &plan.project)?.id;
-        let workflow = service_workflow::load_workflow(&tx, project)?;
-        let shared_branch = !same_agent && workflow.concurrency == Concurrency::Worktree;
-        tx.execute("UPDATE plans SET shared_branch = ?1 WHERE id = ?2", params![shared_branch, id])?;
-        let tasks =
-            new.into_iter().map(|new| create_task_tx(&tx, actor, &plan.project, new)).collect::<Result<Vec<_>, _>>()?;
-        for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
-            // A member that the human archived after the draft does not stop the approval.
-            let choice = AgentChoice { member: item.member, ..Default::default() };
-            let choice = without_archived(&tx, choice)?;
-            if choice.member.is_some() {
-                check_member(&tx, project, &choice)?;
-                set_task_agent(&tx, task.id, Some(&choice))?;
-            }
-            // An archived member and a removed reviewer stay in the choice and are ignored, as on a card.
-            if let Some(reviewers) = &item.reviewers {
-                for member in &reviewers.members {
-                    let choice = AgentChoice { member: Some(*member), ..Default::default() };
-                    let choice = without_archived(&tx, choice)?;
-                    if choice.member.is_some() {
-                        check_member(&tx, project, &choice)?;
-                    }
-                }
-                check_reviewer_count(&tx, project, reviewers)
-                    .map_err(|e| Error::Invalid(format!("task {}: {e}", i + 1)))?;
-                set_task_reviewers(&tx, task.id, Some(reviewers))?;
-            }
-        }
-        // A card can wait for a later card, so the dependencies come after all the cards.
-        let mut checks = Vec::new();
-        for (i, (task, item)) in tasks.iter().zip(items).enumerate() {
-            tx.execute(
-                "UPDATE tasks SET plan_id = ?1, plan_item = ?2 WHERE id = ?3",
-                params![id, i as i64 + 1, task.id],
-            )?;
-            let mut dep_ids = Vec::new();
-            for n in &item.waits_on {
-                let dep = tasks[n - 1].id;
-                tx.execute(
-                    "INSERT OR IGNORE INTO task_deps (task_id, waits_on_id) VALUES (?1, ?2)",
-                    params![task.id, dep],
-                )?;
-                dep_ids.push(dep);
-            }
-            checks.push((task.reference.clone(), task.id, dep_ids));
-        }
-        for (reference, task_id, dep_ids) in &checks {
-            if let Some(message) = cycle(&tx, reference, *task_id, None, dep_ids, false, None)? {
-                return Err(Error::Invalid(message));
-            }
-        }
-        let tasks = tasks.iter().map(|t| load_task(&tx, t.id)).collect::<Result<Vec<_>, _>>()?;
-        tx.execute(
-            "UPDATE plans SET items = ?1, summary = ?2, edits = '', asked = '', previous = '[]', \
-             same_agent = ?4, last_card = ?5 WHERE id = ?3",
-            params![json(&items)?, summary.trim(), id, same_agent, plan.last_card],
-        )?;
-        set_state(&tx, &plan, PlanState::Approved, "")?;
-        if workflow.concurrency != Concurrency::Worktree {
-            tx.execute("UPDATE plans SET target_branch = '' WHERE id = ?1", [id])?;
-        } else if !plan.target_branch.is_empty() {
-            // The last step: an error of git leaves the plan a draft.
-            let repo = repo.ok_or_else(|| Error::Invalid("the repository folder does not exist".into()))?;
-            crate::worktree::ensure_target(&repo, &plan.target_branch, &workflow.base_branch)?;
-        }
+        let tasks = approve_plan_tx(&tx, actor, id, (summary, items), (status, same_agent), budget, repo)?;
         tx.commit()?;
         Ok(tasks)
     }

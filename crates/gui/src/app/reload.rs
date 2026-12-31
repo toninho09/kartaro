@@ -25,6 +25,7 @@ impl KartaroApp {
             return;
         }
         self.data_version = dv;
+        self.reload_held();
         if self.bench_poll {
             eprintln!("kartaro: change seen at {} us", unix_us());
         }
@@ -37,7 +38,9 @@ impl KartaroApp {
                 for ev in &events {
                     self.cursor_seq = self.cursor_seq.max(ev.seq);
                     if ev.kind == "merge.failed" {
-                        if let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) {
+                        if let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id))
+                            && !self.held.cards.contains(&t.id)
+                        {
                             let title = notice::not_merged_title(&t.reference);
                             self.notify_if(NotificationKind::MergeFailed, title, t.title);
                         }
@@ -54,7 +57,8 @@ impl KartaroApp {
                         continue;
                     }
                     let Some(Ok(Some(t))) = ev.task_id.map(|id| self.svc.task_by_id(id)) else { continue };
-                    if ev.human_move {
+                    // The coordinator works on it. `reload_held` tells when it needs the human.
+                    if ev.human_move || self.held.cards.contains(&t.id) {
                         human_moved.push(t.reference);
                         continue;
                     }
@@ -95,12 +99,37 @@ impl KartaroApp {
         }
     }
 
+    /// Reads the events that the coordinators work on. A question or a merge that a coordinator did not solve
+    /// sends its notification now.
+    fn reload_held(&mut self) {
+        let on = self.projects.iter().any(|p| p.coordinator.on);
+        let new = on.then(|| self.svc.held_events().or_log("read.held_events")).flatten().unwrap_or_default();
+        let old = std::mem::replace(&mut self.held, new);
+        for id in old.cards.difference(&self.held.cards.clone()) {
+            let Some(Some(t)) = self.svc.task_by_id(*id).or_log("read.task") else { continue };
+            if t.status == Status::AwaitingHuman {
+                if !self.is_extra() && self.config.gui.notifies_status(t.status) {
+                    let body = self.first_question(&t.reference, t.title.clone());
+                    notify::send(notice::waiting_title(&t), body);
+                }
+            } else if self
+                .svc
+                .merge_queue()
+                .or_log("read.merge_queue")
+                .is_some_and(|queue| queue.iter().any(|q| q.task_id == *id && !q.reason.is_empty()))
+            {
+                self.notify_if(NotificationKind::MergeFailed, notice::not_merged_title(&t.reference), t.title);
+            }
+        }
+    }
+
     /// Tells the human about the cards of the automatic projects that stopped.
     fn notify_stalled(&mut self) {
         if self.is_extra() {
             return;
         }
-        let Some(cards) = self.svc.stalled_cards().or_log("read.stalled_cards") else { return };
+        let Some(mut cards) = self.svc.stalled_cards().or_log("read.stalled_cards") else { return };
+        cards.retain(|id, _| !self.held.cards.contains(id));
         if let Some(old) = &self.stalled {
             for (id, reason) in cards.iter().filter(|(id, _)| !old.contains(*id)) {
                 if let Some(Some(t)) = self.svc.task_by_id(*id).or_log("read.task") {

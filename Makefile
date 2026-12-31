@@ -18,7 +18,7 @@ help: ## Show the targets
 
 # Test files that start many processes (git, agents, sandbox). `make check-lite` does not build or run them.
 # A new test file is in `make check-lite` until you add its name here.
-SLOW_TESTS := acp alerts autonomy cli merge request revert sandbox sandbox_check sandbox_escape sandbox_mcp \
+SLOW_TESTS := acp alerts autonomy cli coordinator merge request revert sandbox sandbox_check sandbox_escape sandbox_mcp \
   sandbox_member sandbox_start workflow
 LITE_TESTS = unit $(filter-out $(SLOW_TESTS),$(sort $(basename $(notdir $(wildcard crates/*/tests/*.rs)))))
 

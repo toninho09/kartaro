@@ -64,6 +64,10 @@ Migration 89 adds the table `revert_cards`: the cards that revert with a conflic
 Migration 93 adds the table `merge_cards`: `task_id`, `source`, `target` and `delete_source` of a card that merges two branches.
 `delete_source` = 1 until Kartaro tries to delete the source.
 Migration 94 copies the last merge method of a project from `merge_prefs` to `merge_kind` in `projects.workflow`.
+Migration 95 adds the autonomous mode: `projects.coordinator` and the tables `coordinator_*` and `talk_spend`.
+It also adds `plans.hold_merge` and `tasks.hold_merge` (1 = the merge into the base branch waits for the human).
+`team_members.created_by` is the agent that made the member; empty = the human.
+`draft_reviews.change_revision` is the proposal that the review decides; NULL = a review of the draft.
 Migration 66 adds the table `team_members`.
 Migration 67 adds the tables `member_notes` and `member_note_changes`.
 Migration 68 adds `member_id` (NULL = no member) to `tasks`, `runs` and `schedule_runs`.

@@ -63,7 +63,7 @@ impl MemberMemory {
 }
 
 /// Who wrote, for the human.
-fn who(author: &str) -> &str {
+pub(in crate::app) fn who(author: &str) -> &str {
     if author == "human" { "You" } else { author }
 }
 

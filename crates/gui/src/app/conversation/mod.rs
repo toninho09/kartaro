@@ -276,7 +276,8 @@ impl KartaroApp {
                 (t.reference, t.project, t.status, t.title) = (reference, project, status, title);
                 cx.notify();
                 // The end of a turn in a chat does not wait for the human, so it only sends a notification.
-                let answered = t.chat() && worked && !t.visible && t.state() == TerminalState::Idle;
+                // An event of the board started the turn. The events that need the human have their own one.
+                let answered = t.chat() && worked && !t.visible && t.state() == TerminalState::Idle && !t.log.woken();
                 (before, t.needs_human(), answered, (t.title.clone(), t.state_text()))
             });
             if new && !before {
