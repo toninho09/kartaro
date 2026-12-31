@@ -1,4 +1,4 @@
-//! The check of a project (P-29): a shell command that an agent move to review must pass.
+//! The check of a project: a shell command that an agent move to review must pass.
 //! Doc: docs/business-rules/code/check.md
 
 use std::ffi::OsStr;
@@ -75,7 +75,7 @@ impl PipeReader {
 const TWICE: &str =
     "\n\nThe check passed the time limit two times. Kartaro ran it again after the first time, with the same result.";
 
-/// The result of one check command (P-c160).
+/// The result of one check command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandState {
     /// The command ends with exit code 0 in its time limit.
@@ -101,7 +101,7 @@ pub struct CommandResult {
     pub state: CommandState,
     /// The run time, in seconds.
     pub secs: u32,
-    /// The last `TAIL_LINES` lines of the command output (P-c166).
+    /// The last `TAIL_LINES` lines of the command output.
     pub tail: String,
 }
 
@@ -119,13 +119,13 @@ pub struct CheckOutcome {
     pub exit: Option<i32>,
     /// `true` when the time limit stopped the command.
     pub timed_out: bool,
-    /// `true` when the time limit stopped also the second run of the command (P-c156).
+    /// `true` when the time limit stopped also the second run of the command.
     pub timed_out_again: bool,
     /// The run time, in seconds.
     pub secs: u32,
     /// The last `TAIL_LINES` lines of stdout and stderr together.
     pub tail: String,
-    /// The result of each command, in order (P-c160).
+    /// The result of each command, in order.
     pub commands: Vec<CommandResult>,
 }
 
@@ -160,7 +160,7 @@ impl CheckOutcome {
     }
 }
 
-/// The text of a check run for the work log, the reply to the agent and the comment (P-c161).
+/// The text of a check run for the work log, the reply to the agent and the comment.
 /// The text has at most `max` bytes. The command lines stay complete. A cut starts at the output.
 pub fn log_text(outcome: &CheckOutcome, max: usize) -> String {
     let mut head = String::from(if outcome.passed { "check passed" } else { "check failed" });

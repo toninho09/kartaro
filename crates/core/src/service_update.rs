@@ -4,8 +4,7 @@
 use super::*;
 
 impl Service {
-    /// Changes a task and adds an optional comment in one transaction.
-    // decisions (M-20)
+    /// Changes a task and adds an optional comment in one transaction. The owner agent can move its card out of `awaiting_human`; the question stays without an answer.
     pub fn update_task(&mut self, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
         self.update_task_with_files(actor, reference, up, &[])
     }
@@ -14,7 +13,7 @@ impl Service {
     /// as in `update_task`. The read of the tags and the write are in one transaction, so a
     /// change of the tags that starts at the same time is not lost. When the task has the tag
     /// already (or does not have it), the task does not change and no event is recorded.
-    // decisions (G-72)
+    // The Tag action changes one card in one transaction.
     pub fn toggle_tag(&mut self, actor: &Actor, reference: &str, tag: &str, on: bool) -> Result<Task, Error> {
         let mut cleaned = clean_tags(&[tag.to_string()]);
         if cleaned.len() != 1 {
@@ -157,7 +156,7 @@ impl Service {
 }
 
 /// Checks the changes before a write.
-// decisions (P-20, P-21)
+// A `waits_on` change must not make a cycle. The text fields and the tags have size limits.
 fn check_update(up: &TaskUpdate) -> Result<(), Error> {
     if up.is_empty() {
         return Err(Error::Invalid("nothing to change".into()));
@@ -189,9 +188,9 @@ fn check_update(up: &TaskUpdate) -> Result<(), Error> {
 /// The check of an agent move to `review`.
 pub(super) enum NeededCheck {
     No,
-    /// The update needs a passed check before it writes (P-c160): the ordered commands.
+    /// The update needs a passed check before it writes: the ordered commands.
     Now(CheckList),
-    /// Kartaro runs the check after the move (P-d20261229-2).
+    /// Kartaro runs the check after the move.
     Later,
 }
 
@@ -208,7 +207,7 @@ pub(super) fn needed_check(
     }
     // A move that the agent cannot make does not run the check or write in the work log.
     check_agent_move(conn, task, me, Status::Review)?;
-    // An agent move to `review` in a linked project needs new code (M-21). This error comes before
+    // An agent move to `review` in a linked project needs new code. This error comes before
     // the check runs, because a check can take minutes.
     if up.code.is_none() && is_linked(conn, task.project_id)? && !has_fresh_round(conn, task.id)? {
         return Err(Error::Invalid(format!(
@@ -227,7 +226,7 @@ pub(super) fn needed_check(
 }
 
 /// The body of `update_task`, in the transaction `tx`. Does not commit.
-// decisions (A-14, P-49, M-d20261219, P-22)
+// Each changed field writes one row in the history (A-14).
 pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, up: TaskUpdate) -> Result<Task, Error> {
     actor.check()?;
     let task = find_task(tx, reference)?;
@@ -343,8 +342,8 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         owner = Some(me.clone());
     }
 
-    // An agent move to `review` needs new code (M-21) and, in a project with a check command, a
-    // passed check (P-29).
+    // An agent move to `review` needs new code and, in a project with a check command, a
+    // passed check.
     let check = needed_check(tx, actor, &task, &up)?;
     if matches!(check, NeededCheck::Now(..)) && up.check.is_none() {
         return Err(Error::Invalid(format!("{} needs a passed check", task.reference)));
@@ -359,7 +358,7 @@ pub(super) fn update_task_tx(tx: &Transaction, actor: &Actor, reference: &str, u
         None => task.position,
     };
     let status_at = if status != task.status { ts } else { task.status_at };
-    // A write of the owner agent renews the lease (P-15). A task without an owner has no lease.
+    // A write of the owner agent renews the lease. A task without an owner has no lease.
     let lease_at = match (&owner, actor) {
         (None, _) => None,
         (Some(o), Actor::Agent(me)) if o == me => Some(ts),

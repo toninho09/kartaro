@@ -38,7 +38,7 @@ A card of the project still shows the references and the status of linked cards 
 
 ## Tool profiles
 
-A profile selects the board tools of a server (M-d20261230-2). It saves context. It is not a security limit.
+A profile selects the board tools of a server. It saves context. It is not a security limit.
 
 | Profile | Board tools | Agents that Kartaro starts with it |
 |---|---|---|

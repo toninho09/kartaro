@@ -1,4 +1,4 @@
-//! The reviewers of one card (P-142): a button with a menu of check boxes, first the reviewers of the
+//! The reviewers of one card: a button with a menu of check boxes, first the reviewers of the
 //! project, then the members of the team. Each change sends `ReviewersPicked`. The core decides which
 //! reviewers a choice gives (`Workflow::card_reviewers`).
 //! Doc: docs/gui/task-dialog/fields.md
@@ -30,7 +30,6 @@ pub(super) fn single(old: Option<&CardReviewers>, mut new: CardReviewers) -> Car
     new
 }
 
-// decisions (G-191)
 pub(super) struct ReviewerPicker {
     app: WeakEntity<KartaroApp>,
     prefix: &'static str,

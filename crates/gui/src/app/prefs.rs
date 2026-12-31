@@ -19,7 +19,7 @@ impl KartaroApp {
         self.share_config(cx);
     }
 
-    /// Sets the zoom of the interface, in the limits, and saves it in `config.toml` (G-98).
+    /// Sets the zoom of the interface, in the limits, and saves it in `config.toml`.
     pub(super) fn set_zoom(&mut self, percent: u16, cx: &mut Context<Self>) {
         let percent = percent.clamp(*config::ZOOMS.start(), *config::ZOOMS.end());
         if percent == self.config.gui.zoom() {
@@ -58,7 +58,7 @@ impl KartaroApp {
     }
 
     /// Sets the format of the menu bar counters, saves the config and changes the item at once.
-    /// The function reads no database: it uses the cards and the counters in memory (G-75).
+    /// The function reads no database: it uses the cards and the counters in memory.
     pub(super) fn set_menubar_format(&mut self, format: MenuBarFormat, cx: &mut Context<Self>) {
         self.config.gui.menubar_format = format;
         self.save_config(cx);
@@ -72,7 +72,7 @@ impl KartaroApp {
         self.save_config(cx);
     }
 
-    /// Sets how much of the work of the agents the conversations show (G-161).
+    /// Sets how much of the work of the agents the conversations show.
     pub(super) fn set_talk_detail(&mut self, detail: TalkDetail, cx: &mut Context<Self>) {
         self.config.gui.talk_detail = detail;
         self.save_config(cx);
@@ -81,7 +81,7 @@ impl KartaroApp {
     }
 
     /// Sets the menu bar item and the Dock badge from the cards and the counters in memory,
-    /// and the terminals that rang the bell (G-88).
+    /// and the terminals that rang the bell.
     pub(super) fn update_menubar(&self, cx: &mut Context<Self>) {
         if self.is_extra() {
             return;
@@ -94,7 +94,6 @@ impl KartaroApp {
     }
 
     /// Sets the statuses that wait for the user, saves the config and reloads the board.
-    // decisions (G-16)
     pub(super) fn set_waiting_statuses(&mut self, clicked: &[usize], cx: &mut Context<Self>) {
         self.config.gui.waiting_statuses = Status::ALL
             .into_iter()
@@ -107,7 +106,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Adds or removes `status` from the statuses that wait for the user (G-56).
+    /// Adds or removes `status` from the statuses that wait for the user.
     pub(super) fn toggle_waiting_status(&mut self, status: Status, cx: &mut Context<Self>) {
         let mut clicked: Vec<usize> = Status::ALL
             .into_iter()
@@ -124,7 +123,7 @@ impl KartaroApp {
         self.set_waiting_statuses(&clicked, cx);
     }
 
-    /// Adds or removes `status` from the statuses that send a notification (G-154).
+    /// Adds or removes `status` from the statuses that send a notification.
     pub(super) fn toggle_notify_status(&mut self, status: Status, cx: &mut Context<Self>) {
         let old = self.config.gui.notify_statuses();
         let new = Status::ALL.into_iter().filter(|s| old.contains(s) != (*s == status)).collect();
@@ -133,7 +132,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Turns one kind of notification on or off (G-154).
+    /// Turns one kind of notification on or off.
     pub(super) fn set_notification(&mut self, kind: NotificationKind, on: bool, cx: &mut Context<Self>) {
         let muted = &mut self.config.gui.muted_notifications;
         muted.retain(|k| *k != kind);
@@ -152,7 +151,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Shows the hidden column `status` of the current project and saves `config.toml` (G-30).
+    /// Shows the hidden column `status` of the current project and saves `config.toml`.
     pub(super) fn show_column(&mut self, status: Status, cx: &mut Context<Self>) {
         let Some(key) = self.project().map(|p| p.key.clone()) else { return };
         let mut list = self.config.gui.columns_for(&key);
@@ -173,7 +172,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Saves the global Quick add shortcut in `config.toml` and registers it (G-57).
+    /// Saves the global Quick add shortcut in `config.toml` and registers it.
     /// A shortcut that Carbon cannot register is not saved: the old shortcut stays active.
     pub(super) fn set_quick_add(&mut self, shortcut: Option<String>, cx: &mut Context<Self>) {
         let old = self.config.gui.quick_add_shortcut();
@@ -191,7 +190,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// Handles the next key while the Quick add shortcut field waits for the keys (G-57).
+    /// Handles the next key while the Quick add shortcut field waits for the keys.
     /// Returns `true` when the key belongs to the field.
     pub(super) fn on_shortcut_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         if !self.shortcut_recording {
@@ -217,7 +216,7 @@ impl KartaroApp {
     }
 }
 
-/// Adds `status` to `list` at its default position: before the first column that comes after it (G-30).
+/// Adds `status` to `list` at its default position: before the first column that comes after it.
 /// A column that is in the list does not move.
 pub(super) fn add_column(list: &mut Vec<Status>, status: Status) {
     if list.contains(&status) {
@@ -227,12 +226,12 @@ pub(super) fn add_column(list: &mut Vec<Status>, status: Status) {
     list.insert(pos, status);
 }
 
-/// `true` when the modifiers include one that a global shortcut needs (G-57).
+/// `true` when the modifiers include one that a global shortcut needs.
 pub(super) fn has_shortcut_modifier(m: &gpui::Modifiers) -> bool {
     m.platform || m.control || m.alt
 }
 
-/// The `config.toml` text of a keystroke, for example `cmd-shift-k` (G-57). `None` when the
+/// The `config.toml` text of a keystroke, for example `cmd-shift-k`. `None` when the
 /// keystroke cannot be a global shortcut.
 pub(super) fn shortcut_text(keystroke: &Keystroke) -> Option<String> {
     let m = &keystroke.modifiers;

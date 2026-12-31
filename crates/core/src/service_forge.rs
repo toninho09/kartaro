@@ -1,4 +1,4 @@
-//! The git server of a project and the import of its issues (P-90, P-91).
+//! The git server of a project and the import of its issues.
 //! Doc: docs/business-rules/projects/services.md
 //! Doc: docs/business-rules/code/requests.md
 

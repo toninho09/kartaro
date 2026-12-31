@@ -3,9 +3,8 @@
 
 use super::*;
 
-// decisions (G-02, G-22)
 pub fn bindings() -> Vec<KeyBinding> {
-    // A text field in the board (the search of Archived, G-92) gets its keys, not the shortcuts.
+    // A text field in the board (the search of Archived) gets its keys, not the shortcuts.
     let board = Some("Board && !Input");
     let plan = Some("Plan && !Input && !Terminal");
     let mut bindings = vec![
@@ -50,19 +49,19 @@ pub fn bindings() -> Vec<KeyBinding> {
         KeyBinding::new(primary_key!("shift-="), ZoomIn, None),
         KeyBinding::new(primary_key!("-"), ZoomOut, None),
         KeyBinding::new(primary_key!("0"), ZoomReset, None),
-        // A terminal gets escape, tab and shift-tab: vim and the shells need them (G-87).
+        // A terminal gets escape, tab and shift-tab: vim and the shells need them.
         KeyBinding::new("escape", gpui::NoAction, Some("Terminal")),
         // gpui-component binds tab and shift-tab to move the focus. A terminal sends them to
         // the shell, for completion.
         KeyBinding::new("tab", gpui::NoAction, Some("Terminal")),
         KeyBinding::new("shift-tab", gpui::NoAction, Some("Terminal")),
-        // A dialog binds enter to its confirm action. The terminal of a task is in a dialog (G-90).
+        // A dialog binds enter to its confirm action. The terminal of a task is in a dialog.
         KeyBinding::new("enter", gpui::NoAction, Some("Terminal")),
         // gpui-component also binds cmd-c. The terminal copies its own selection.
         KeyBinding::new("cmd-c", gpui::NoAction, Some("Terminal")),
         KeyBinding::new(primary_key!("shift-s"), Screenshot, None),
     ];
-    // The number of a project in the switcher (G-159).
+    // The number of a project in the switcher.
     const NUMBERS: [&str; 9] = [
         primary_key!("1"),
         primary_key!("2"),
@@ -75,7 +74,7 @@ pub fn bindings() -> Vec<KeyBinding> {
         primary_key!("9"),
     ];
     bindings.extend(NUMBERS.iter().enumerate().map(|(i, key)| KeyBinding::new(key, OpenProject(i + 1), None)));
-    // On Linux the shortcuts of the app use ctrl. In a terminal, these keys go to the shell (G-95).
+    // On Linux the shortcuts of the app use ctrl. In a terminal, these keys go to the shell.
     bindings
         .extend(crate::platform::SHELL_KEYS.iter().map(|key| KeyBinding::new(key, gpui::NoAction, Some("Terminal"))));
     bindings

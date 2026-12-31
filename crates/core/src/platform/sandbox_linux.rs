@@ -25,7 +25,7 @@ pub fn sandbox_socket() -> Option<PathBuf> {
     Some(PathBuf::from(SANDBOX_SOCKET)).filter(|path| path.exists())
 }
 
-/// The path in the sandbox of the copies of the attachments, which the MCP server makes (M-43).
+/// The path in the sandbox of the copies of the attachments, which the MCP server makes.
 pub const SANDBOX_FILES: Option<&str> = Some("/dev/kartaro-files");
 
 fn user_folders(var: &impl Fn(&str) -> Option<PathBuf>, home: &Path) -> Vec<PathBuf> {

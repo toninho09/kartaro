@@ -1,4 +1,4 @@
-//! One alert and the command of the user that sends it (P-108).
+//! One alert and the command of the user that sends it.
 //! Doc: docs/business-rules/projects/alerts.md
 
 use std::ffi::OsStr;

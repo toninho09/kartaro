@@ -1,4 +1,4 @@
-//! The page of a plan with cards (P-38): the progress, what needs the user and the stages with the real cards.
+//! The page of a plan with cards: the progress, what needs the user and the stages with the real cards.
 //! Doc: docs/gui/agents/plan-progress.md
 
 use std::collections::HashMap;
@@ -25,7 +25,7 @@ use crate::app::detail::segment;
 use crate::theme;
 use crate::theme::px;
 
-/// The text of the final review state of a plan (P-154).
+/// The text of the final review state of a plan.
 fn review_text(review: PlanReviewState, card_status: Option<Status>) -> &'static str {
     match review {
         PlanReviewState::NoReview => "The final review has not started.",
@@ -95,7 +95,7 @@ fn note_text(details: &CardDetails, t: &Task, now: i64) -> String {
 }
 
 impl KartaroApp {
-    /// Merges the base branch into the branch of a plan with one branch (P-152, P-153).
+    /// Merges the base branch into the branch of a plan with one branch.
     /// The git work runs off the UI thread.
     fn update_plan_from_base(&mut self, id: i64, cx: &mut Context<Self>) {
         if self.plan_updating.is_some() {
@@ -503,7 +503,7 @@ impl KartaroApp {
         h_flex().flex_none().p(px(2.)).rounded(theme.radius).bg(theme.muted).children(buttons)
     }
 
-    /// The cards of each stage on a time axis, with the milestone of the stage (G-185).
+    /// The cards of each stage on a time axis, with the milestone of the stage.
     fn render_plan_timeline(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
         let numbers = stages(&p.plan.agent_draft().items);
         let mut rows = Vec::new();
@@ -559,7 +559,7 @@ impl KartaroApp {
         }
     }
 
-    /// The graph of the dependencies of the cards (G-198).
+    /// The graph of the dependencies of the cards.
     fn render_plan_graph(&self, p: &PlanProgress, cx: &mut Context<Self>) -> AnyElement {
         let graph = PlanGraph::from_progress(p);
         let started = now();

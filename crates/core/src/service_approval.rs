@@ -1,4 +1,4 @@
-//! The automatic approval (P-84): the approval of the reviewer agent finishes a card. The merge queue does
+//! The automatic approval: the approval of the reviewer agent finishes a card. The merge queue does
 //! the merges. No tool of an agent merges: the dispatcher reads the verdicts.
 //! Doc: docs/business-rules/workflow/autonomy.md
 
@@ -131,8 +131,8 @@ impl Service {
             let commit = self.round_commit("t.id = ?1", task_id)?;
             let shared = service_merge::shared_plan_branch(&self.conn, task_id)?.is_some();
             let (reference, title, branch) = (task.reference, task.title, branches.remove(&task_id));
-            // Only the human pushes (P-92): the card waits in review. A card of a plan with one branch
-            // merges into the branch of the plan, in the local repository (P-152).
+            // Only the human pushes: the card waits in review. A card of a plan with one branch
+            // merges into the branch of the plan, in the local repository.
             if on_server && branch.is_some() && !shared {
                 continue;
             }
@@ -267,7 +267,7 @@ impl Service {
     pub fn stalled_cards(&self) -> Result<HashMap<i64, String>, Error> {
         let mut found = HashMap::new();
         for project in self.list_projects()? {
-            // A stopped check needs the human in each project (P-d20261229-2).
+            // A stopped check needs the human in each project.
             found.extend(service_check::stopped_checks(&self.conn, project.id)?);
             if !self.workflow(&project.key)?.auto_approve {
                 continue;
@@ -297,7 +297,7 @@ impl Service {
                 let (id, reason) = row?;
                 found.insert(id, reason);
             }
-            // A card with no reviewer by the choice of the human: no agent approves it (P-143).
+            // A card with no reviewer by the choice of the human: no agent approves it.
             let sql = "SELECT id FROM tasks WHERE project_id = ?1 AND status = 'review' AND human_only = 0 \
                        AND round_reviewers IS NOT NULL \
                        AND NOT EXISTS (SELECT 1 FROM merge_queue q WHERE q.task_id = tasks.id)";
@@ -307,7 +307,7 @@ impl Service {
                     found.entry(id).or_insert_with(|| "no reviewer; the card waits for your approval".to_string());
                 }
             }
-            // An approved card that the dispatcher does not finish (P-123).
+            // An approved card that the dispatcher does not finish.
             let next: HashSet<String> = self.auto_approvals(&project.key)?.into_iter().map(|a| a.reference).collect();
             let queued = service_queue::load_queue(&self.conn, "t.project_id = ?1", project.id)?;
             let active = self.active_runs()?;
@@ -324,12 +324,12 @@ impl Service {
         Ok(found)
     }
 
-    /// `true` for a card in `review` that the reviewer agent approves: the human has no news of it (P-84).
+    /// `true` for a card in `review` that the reviewer agent approves: the human has no news of it.
     pub fn reviews_itself(&self, task: &Task) -> Result<bool, Error> {
         Ok(task.status == Status::Review && !task.human && self.auto_approves(&task.project)?)
     }
 
-    /// `true` when Kartaro approves the cards of the project by itself (P-84).
+    /// `true` when Kartaro approves the cards of the project by itself.
     pub fn auto_approves(&self, key: &str) -> Result<bool, Error> {
         Ok(self.workflow(key)?.auto_approve)
     }

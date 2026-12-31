@@ -1,4 +1,4 @@
-//! The Agents page of Settings: Connect (G-40) and the commands of "Run agent" (G-86, G-89).
+//! The Agents page of Settings: Connect and the commands of "Run agent".
 //! Doc: docs/gui/settings/agents.md
 
 use std::path::PathBuf;
@@ -35,11 +35,11 @@ pub(in crate::app) struct CommandInputs {
     headless: Entity<InputState>,
     /// How to install the ACP adapter, when it is not on the PATH.
     install: Option<&'static str>,
-    /// The state of "Install" (P-81).
+    /// The state of "Install".
     install_result: Option<String>,
 }
 
-/// One row of Settings → Agents (G-40).
+/// One row of Settings → Agents.
 pub(in crate::app) struct AgentRow {
     target: ConnectTarget,
     /// The path of the CLI on PATH, or `None` when it is not found.
@@ -66,7 +66,7 @@ impl AgentRow {
 }
 
 impl KartaroApp {
-    /// One line for each agent CLI, with "Connect" or "Copy command" (G-40). `installed`: only the
+    /// One line for each agent CLI, with "Connect" or "Copy command". `installed`: only the
     /// CLIs on the PATH.
     pub(in crate::app) fn connect_rows(&self, installed: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut connect_rows = Vec::new();
@@ -155,7 +155,7 @@ impl KartaroApp {
         });
         let muted = cx.theme().muted_foreground;
         let column = |text: &'static str| div().flex_1().min_w_0().text_xs().text_color(muted).child(text);
-        // The custom agent is after the known agents. Its row also has "Remove" (G-97), and all the
+        // The custom agent is after the known agents. Its row also has "Remove", and all the
         // rows keep the same width for the buttons, so the columns align.
         let known = config::RUN_AGENTS.len();
         let buttons_w = px(if self.command_inputs.len() > known { 128. } else { 52. });
@@ -336,7 +336,7 @@ impl KartaroApp {
         }))
     }
 
-    /// The agent, and the options of each CLI, when the user selects nothing else (P-44).
+    /// The agent, and the options of each CLI, when the user selects nothing else.
     fn defaults_group(&self, cx: &mut Context<Self>) -> AnyElement {
         let agents = self.default_agent_buttons(self.config.visible_agents(), cx);
         let mut items = vec![
@@ -384,7 +384,7 @@ impl KartaroApp {
         rows(items, cx)
     }
 
-    /// "Use ACP" of a CLI: it opens in a conversation when a stage has no mode of its own (P-80).
+    /// "Use ACP" of a CLI: it opens in a conversation when a stage has no mode of its own.
     fn acp_default(&self, bin: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.config.can_talk(bin) {
             return None;
@@ -403,7 +403,7 @@ impl KartaroApp {
         Some(div().flex_none().child(check).into_any_element())
     }
 
-    /// The missing ACP adapter of an installed CLI: the command, "Copy command" and "Install" (P-81).
+    /// The missing ACP adapter of an installed CLI: the command, "Copy command" and "Install".
     fn acp_install(&self, bin: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         let i = self.command_inputs.iter().position(|c| c.bin == bin)?;
         let command = self.command_inputs[i].install?;
@@ -444,7 +444,7 @@ impl KartaroApp {
         )
     }
 
-    /// Installs the ACP adapter of the CLI at `index` in the background and shows the result (P-81).
+    /// Installs the ACP adapter of the CLI at `index` in the background and shows the result.
     fn install_adapter(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(row) = self.command_inputs.get_mut(index) else { return };
         if row.install_result.as_deref() == Some(INSTALLING) {
@@ -540,7 +540,7 @@ impl KartaroApp {
         commands || differs(&self.custom_agent_input, custom, cx) || list_value(&self.custom_models_input, cx) != models
     }
 
-    /// Loads the "Run agent" command fields: one pair for each agent CLI (G-86).
+    /// Loads the "Run agent" command fields: one pair for each agent CLI.
     pub(in crate::app) fn refresh_command_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let field = |bin: &str, mode: RunMode, window: &mut Window, cx: &mut Context<Self>| {
             let placeholder = config::default_command(bin, mode);
@@ -593,7 +593,7 @@ impl KartaroApp {
         self.custom_agent_input.update(cx, |s, cx| s.set_value(custom, window, cx));
     }
 
-    /// Saves the name of the custom agent and shows its command fields (G-89).
+    /// Saves the name of the custom agent and shows its command fields.
     fn save_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.config.custom_agent = self.custom_agent_input.read(cx).value().trim().to_string();
         self.save_config(cx);
@@ -607,7 +607,7 @@ impl KartaroApp {
         self.ask_delete(heading, note, "Remove", Self::remove_custom_agent, window, cx);
     }
 
-    /// Removes the custom agent and its command fields (G-97).
+    /// Removes the custom agent and its command fields.
     fn remove_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let bin = self.config.custom_agent.clone();
         self.config.remove_custom_agent();
@@ -616,7 +616,7 @@ impl KartaroApp {
         self.notice("Removed the custom agent", cx);
     }
 
-    /// Saves the "Run agent" commands of the CLI at `index` in `config.toml` (G-86).
+    /// Saves the "Run agent" commands of the CLI at `index` in `config.toml`.
     fn save_agent_command(&mut self, index: usize, bin: &str, cx: &mut Context<Self>) {
         let Some(CommandInputs { terminal, acp, headless, .. }) = self.command_inputs.get(index) else { return };
         let commands = AgentCommands {
@@ -633,15 +633,15 @@ impl KartaroApp {
         self.notice(format!("Saved the commands of {bin}"), cx);
     }
 
-    /// Sets the terminal app of "Run agent" and saves `config.toml` (G-86).
+    /// Sets the terminal app of "Run agent" and saves `config.toml`.
     fn set_terminal_app(&mut self, app: TerminalApp, cx: &mut Context<Self>) {
         self.config.gui.terminal_app = app;
         self.save_config(cx);
         cx.notify();
     }
 
-    /// Reads the PATH and the state of the agent CLIs of "Connect" for Settings → Agents (G-40),
-    /// the empty state and the menus (P-74).
+    /// Reads the PATH and the state of the agent CLIs of "Connect" for Settings → Agents,
+    /// the empty state and the menus.
     /// The reads run in the background, because the login shell can take one second or more.
     pub(in crate::app) fn refresh_agents(&mut self, cx: &mut Context<Self>) {
         let exe = connect::kartaro_exe().ok();
@@ -678,7 +678,7 @@ impl KartaroApp {
         .detach();
     }
 
-    /// Runs the registration command of the agent CLI at `index` and shows the result (G-40).
+    /// Runs the registration command of the agent CLI at `index` and shows the result.
     /// The command runs in the background. It uses the path found on the `PATH` of the login shell,
     /// because the `PATH` of a GUI app from the Dock is short.
     fn connect_agent(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -708,7 +708,7 @@ impl KartaroApp {
                 if let Some(row) = this.agents.iter_mut().find(|r| r.target.bin == target.bin) {
                     row.state = connect::state(&target);
                     row.result = Some(result);
-                    // A connected agent shows in the menus (G-156).
+                    // A connected agent shows in the menus.
                     if row.connected() {
                         this.config.unconnected_agents.retain(|b| b != target.bin);
                     }

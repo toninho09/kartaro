@@ -1,4 +1,4 @@
-//! The conversations of the agent CLIs (P-39): the arguments that start or continue one, and the
+//! The conversations of the agent CLIs: the arguments that start or continue one, and the
 //! search for its ID in the files of the CLI. Kartaro only reads these files. They can change with
 //! a new version of the CLI: then the search finds nothing and "Continue" is not available.
 //! Doc: docs/business-rules/workflow/conversations.md
@@ -20,11 +20,11 @@ use crate::{Error, Service, models, platform};
 pub enum SessionOwner {
     Run(i64),
     Plan(i64),
-    /// "Run agent" of a task (P-45).
+    /// "Run agent" of a task.
     Task(i64),
-    /// The agent that a schedule started (P-52).
+    /// The agent that a schedule started.
     Schedule(i64),
-    /// A conversation of a project with no card (P-89). The value is the ID of the conversation itself.
+    /// A conversation of a project with no card. The value is the ID of the conversation itself.
     Chat(i64),
     /// The agent that reviews the draft of a plan.
     DraftReview(i64),
@@ -33,7 +33,7 @@ pub enum SessionOwner {
 /// One conversation of an agent CLI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentSession {
-    /// The member of the team in this conversation, while the member is not archived (P-133).
+    /// The member of the team in this conversation, while the member is not archived.
     pub member: Option<i64>,
     pub id: i64,
     pub owner: SessionOwner,
@@ -46,14 +46,14 @@ pub struct AgentSession {
     /// The ID that the CLI knows. Empty: not known, so the agent cannot continue.
     pub session: String,
     pub folder: PathBuf,
-    /// The branch, when `folder` is the worktree of a "Run agent" (P-149).
+    /// The branch, when `folder` is the worktree of a "Run agent".
     pub branch: Option<String>,
     pub created_at: i64,
     /// The last start of the process.
     pub started_at: i64,
     /// Kartaro does not know the end of the process.
     pub running: bool,
-    /// Kartaro talks to the agent with ACP (P-80).
+    /// Kartaro talks to the agent with ACP.
     pub acp: bool,
     /// The turn of an ACP agent: `working`, or `idle` when it waits for a message. Else empty.
     pub turn: String,
@@ -64,7 +64,7 @@ pub struct AgentSession {
 }
 
 impl AgentSession {
-    /// `true` when an agent in `mode` can find this conversation (P-80).
+    /// `true` when an agent in `mode` can find this conversation.
     pub fn continues_in(&self, mode: RunMode) -> bool {
         let same = self.acp == (mode == RunMode::Acp);
         !self.session.is_empty() && (same || crate::acp::shares_conversations(&self.agent))
@@ -134,7 +134,7 @@ pub fn efforts(agent: &str) -> &'static [&'static str] {
     }
 }
 
-/// The command with the options of `choice` (P-41, P-44). An option replaces the same option of the
+/// The command with the options of `choice`. An option replaces the same option of the
 /// command, or its field, for example `{model}`. An empty option changes nothing. An error is better
 /// than a run with different options.
 pub fn with_choice(template: &str, choice: &AgentChoice) -> Result<String, Error> {
@@ -195,13 +195,13 @@ pub(crate) fn opencode_2(command: &str) -> Result<String, Error> {
         && words.iter().any(|w| matches!(w.as_str(), "--agent" | "--model" | "-m") || w.starts_with("--model="))
     {
         words.insert(1, "mini".into());
-        // `opencode mini` does not have this option, so it asks for permissions (P-79).
+        // `opencode mini` does not have this option, so it asks for permissions.
         words.retain(|w| !skips("opencode", w));
     }
     Ok(words.join(" "))
 }
 
-/// The command for Cursor CLI: the effort is a part of the name of the model, for example `gpt-5.5-high` (P-147).
+/// The command for Cursor CLI: the effort is a part of the name of the model, for example `gpt-5.5-high`.
 /// `names` gives the list of the CLI. In a name with `[...]`, the effort is a parameter.
 fn cursor_effort(command: &str, names: impl Fn() -> Result<Vec<String>, Error>) -> Result<String, Error> {
     let mut words: Vec<String> = command.split(' ').map(String::from).collect();
@@ -230,7 +230,7 @@ fn cursor_effort(command: &str, names: impl Fn() -> Result<Vec<String>, Error>) 
     Ok(words.join(" "))
 }
 
-/// The options that skip the permissions of the CLI (P-79). Kartaro adds the first one. The others
+/// The options that skip the permissions of the CLI. Kartaro adds the first one. The others
 /// have the same result. Pi has no permissions.
 fn skip_arguments(agent: &str) -> &'static [&'static str] {
     match agent {
@@ -252,7 +252,7 @@ pub(crate) fn skips(agent: &str, word: &str) -> bool {
     skip_arguments(agent).contains(&word)
 }
 
-/// The command with the option that skips the permissions (P-79). `None`: the command cannot take it.
+/// The command with the option that skips the permissions. `None`: the command cannot take it.
 pub(crate) fn with_skip(agent: &str, command: &str) -> Option<String> {
     let argument = skip_arguments(agent).first()?;
     let mut words: Vec<&str> = command.trim().split(' ').collect();
@@ -367,7 +367,7 @@ fn opencode_2_resume(command: &str) -> String {
     if mini == command {
         return mini;
     }
-    // `opencode mini` does not have the option that skips the permissions (P-79).
+    // `opencode mini` does not have the option that skips the permissions.
     let words: Vec<&str> = mini.split(' ').filter(|w| !skips("opencode", w)).collect();
     words.join(" ").replacen("{prompt}", "--prompt {prompt}", 1)
 }
@@ -396,7 +396,7 @@ pub(crate) fn can_resume(agent: &str, template: &str, mode: RunMode) -> bool {
     resume_command(agent, template, mode, "id").is_some()
 }
 
-/// The run `run` continues the conversation `s` of the author of the card (P-61). `None`: the
+/// The run `run` continues the conversation `s` of the author of the card. `None`: the
 /// command cannot continue it, and nothing changes.
 pub(crate) fn adopt(
     svc: &mut Service,

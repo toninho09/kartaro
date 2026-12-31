@@ -6,7 +6,7 @@ use crate::connect::ConnectState;
 use crate::workflow::{Autonomy, AutonomySetup, RuleKind, Workflow};
 
 impl Config {
-    /// Removes the custom agent and its commands (G-97). The commands of a known agent stay.
+    /// Removes the custom agent and its commands. The commands of a known agent stay.
     pub fn remove_custom_agent(&mut self) {
         let custom = std::mem::take(&mut self.custom_agent);
         let custom = custom.trim();
@@ -21,7 +21,7 @@ impl Config {
         }
     }
 
-    /// Shows or hides an agent in the lists and the commands (G-104).
+    /// Shows or hides an agent in the lists and the commands.
     pub fn show_agent(&mut self, bin: &str, show: bool) {
         self.hidden_agents.retain(|b| b != bin);
         self.shown_agents.retain(|b| b != bin);
@@ -29,14 +29,14 @@ impl Config {
         list.push(bin.to_string());
     }
 
-    /// `true` when the lists show `bin`: the choice of the user, else only a connected agent (G-156).
+    /// `true` when the lists show `bin`: the choice of the user, else only a connected agent.
     /// The custom agent has no connection that Kartaro knows, so it shows.
     pub fn shows_agent(&self, bin: &str) -> bool {
         let has = |list: &[String]| list.iter().any(|b| b == bin);
         !has(&self.hidden_agents) && (has(&self.shown_agents) || !has(&self.unconnected_agents))
     }
 
-    /// Sets if `bin` runs without permission questions (P-79). The saved commands do not change.
+    /// Sets if `bin` runs without permission questions. The saved commands do not change.
     pub fn set_skip_permissions(&mut self, bin: &str, skip: bool) {
         self.skip_permissions.retain(|b| b != bin);
         if skip {
@@ -44,7 +44,7 @@ impl Config {
         }
     }
 
-    /// `true` when a command of `bin` can take the option that skips the permissions (P-79).
+    /// `true` when a command of `bin` can take the option that skips the permissions.
     pub fn can_skip_permissions(&self, bin: &str) -> bool {
         [RunMode::Kartaro, RunMode::Headless]
             .into_iter()
@@ -56,8 +56,8 @@ impl Config {
         self.command_for(bin, mode).split(' ').any(|w| session::skips(bin, w))
     }
 
-    /// Looks for the known CLIs and the ACP programs in the folders of `path` (P-74, P-88), and reads
-    /// which CLIs are connected (G-156).
+    /// Looks for the known CLIs and the ACP programs in the folders of `path`, and reads
+    /// which CLIs are connected.
     pub fn find_agents(&mut self, path: &str) {
         let missing = RUN_AGENTS.iter().filter(|(bin, _)| connect::find_on_path(bin, path).is_none());
         self.missing_agents = missing.map(|(bin, _)| bin.to_string()).collect();
@@ -71,19 +71,19 @@ impl Config {
         self.missing_adapters = self.all_agents().into_iter().map(|(bin, _)| bin).filter(no_adapter).collect();
     }
 
-    /// `all_agents` without the ones that do not show (G-104, G-156), for Settings.
+    /// `all_agents` without the ones that do not show, for Settings.
     pub fn visible_agents(&self) -> Vec<(String, String)> {
         self.all_agents().into_iter().filter(|(bin, _)| self.shows_agent(bin)).collect()
     }
 
     /// The agents that the menus and the commands show: `visible_agents` without the CLIs that are
-    /// not installed (P-74). A CLI with a command of the user stays: the command can start another file.
+    /// not installed. A CLI with a command of the user stays: the command can start another file.
     pub fn run_agents(&self) -> Vec<(String, String)> {
         let missing = |bin: &String| self.missing_agents.contains(bin) && !self.agent_commands.contains_key(bin);
         self.visible_agents().into_iter().filter(|(bin, _)| !missing(bin)).collect()
     }
 
-    /// The agents of "Run agent": `RUN_AGENTS`, then the custom agent when it is set (G-89).
+    /// The agents of "Run agent": `RUN_AGENTS`, then the custom agent when it is set.
     /// The custom agent has its binary as its name.
     pub fn all_agents(&self) -> Vec<(String, String)> {
         let mut agents: Vec<(String, String)> =
@@ -95,7 +95,7 @@ impl Config {
         agents
     }
 
-    /// The default prompt `kind`: the text of the user, or the text of Kartaro (G-112).
+    /// The default prompt `kind`: the text of the user, or the text of Kartaro.
     pub fn prompt(&self, kind: PromptKind) -> &str {
         self.prompts.get(kind.as_str()).map(|s| s.trim()).filter(|s| !s.is_empty()).unwrap_or(kind.builtin())
     }
@@ -124,8 +124,8 @@ impl Config {
             .to_string()
     }
 
-    /// The CLI that works when the user selects no other one (P-44): the saved one, else the first
-    /// installed one (P-74), else the first visible one. A hidden agent does not count.
+    /// The CLI that works when the user selects no other one: the saved one, else the first
+    /// installed one, else the first visible one. A hidden agent does not count.
     pub fn default_agent(&self) -> String {
         let (visible, installed) = (self.visible_agents(), self.run_agents());
         // The user selected the saved one, so it stays when it is not connected.
@@ -137,7 +137,7 @@ impl Config {
             .map_or_else(|| RUN_AGENTS[0].0.to_string(), |(bin, _)| bin.clone())
     }
 
-    /// Fills the empty parts of `choice` with the defaults (P-44). An agent profile can have its own
+    /// Fills the empty parts of `choice` with the defaults. An agent profile can have its own
     /// model, so a selected profile gets no default. The default profile is only for a choice with no
     /// options. An effort that the CLI cannot take in `mode` goes away.
     pub fn resolve(&self, mut choice: AgentChoice, mode: RunMode) -> AgentChoice {
@@ -148,7 +148,7 @@ impl Config {
             if choice.model.is_empty() && choice.effort.is_empty() {
                 choice.profile = d.profile.clone();
             }
-            // Another model can refuse the default effort (P-148).
+            // Another model can refuse the default effort.
             let effort = if choice.model.is_empty() || choice.model == d.model { d.effort.as_str() } else { "" };
             for (value, default) in [(&mut choice.model, d.model.as_str()), (&mut choice.effort, effort)] {
                 if value.is_empty() {
@@ -177,7 +177,7 @@ impl Config {
         })
     }
 
-    /// The headless command that Kartaro can propose for `bin` (P-75). `None`: Kartaro knows none, or
+    /// The headless command that Kartaro can propose for `bin`. `None`: Kartaro knows none, or
     /// the user has a headless command.
     pub fn proposed_headless(&self, bin: &str) -> Option<&'static str> {
         let saved = self.agent_commands.get(bin).is_some_and(|c| !c.headless.trim().is_empty());
@@ -191,8 +191,8 @@ impl Config {
         }
     }
 
-    /// The command template of `bin` in `mode` (G-86), with the option that skips the permissions
-    /// when the human selected it (P-79).
+    /// The command template of `bin` in `mode`, with the option that skips the permissions
+    /// when the human selected it.
     pub fn command_for(&self, bin: &str, mode: RunMode) -> String {
         let template = self.template(bin, mode);
         // In a conversation, Kartaro answers the permission requests itself.
@@ -202,13 +202,13 @@ impl Config {
         session::with_skip(bin, &template).unwrap_or(template)
     }
 
-    /// A preset with the CLIs of this computer (P-84). `author` is the agent of the stage `work`.
+    /// A preset with the CLIs of this computer. `author` is the agent of the stage `work`.
     pub fn autonomy_setup(&self, mode: Autonomy, author: &AgentChoice) -> AutonomySetup {
         let author = if author.agent.is_empty() { self.default_agent() } else { author.agent.clone() };
         AutonomySetup { mode, author, installed: self.run_agents().into_iter().map(|(bin, _)| bin).collect() }
     }
 
-    /// The agents of the stages of `wf` that can stop to ask for a permission (P-84). Pi has no permissions.
+    /// The agents of the stages of `wf` that can stop to ask for a permission. Pi has no permissions.
     pub fn asking_agents(&self, wf: &Workflow) -> Vec<String> {
         let mut found = Vec::new();
         for kind in RuleKind::ALL {
@@ -223,7 +223,7 @@ impl Config {
         found
     }
 
-    /// The mode of `choice` when a stage has the mode `selected` (P-80). `None`: the default of the agent.
+    /// The mode of `choice` when a stage has the mode `selected`. `None`: the default of the agent.
     pub fn run_mode(&self, choice: &AgentChoice, selected: Option<RunMode>) -> RunMode {
         selected.unwrap_or_else(|| {
             // A conversation cannot use a profile, so a choice with a profile opens in a terminal.
@@ -234,7 +234,7 @@ impl Config {
         })
     }
 
-    /// "Use ACP" of `bin`. It is on until the user turns it off (P-88).
+    /// "Use ACP" of `bin`. It is on until the user turns it off.
     pub fn wants_acp(&self, bin: &str) -> bool {
         self.agent_defaults.get(bin).is_none_or(|d| d.acp)
     }
@@ -287,15 +287,15 @@ impl Config {
     }
 }
 
-/// The options of one agent CLI when the user selects nothing else (P-44). An empty text: the CLI decides.
+/// The options of one agent CLI when the user selects nothing else. An empty text: the CLI decides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AgentDefaults {
     pub profile: String,
     pub model: String,
     pub effort: String,
-    /// The agent opens as an ACP conversation, not in a terminal, when a stage selects no mode (P-80).
-    /// On by default (P-88), so the file has only `false`.
+    /// The agent opens as an ACP conversation, not in a terminal, when a stage selects no mode.
+    /// On by default, so the file has only `false`.
     #[serde(skip_serializing_if = "Clone::clone")]
     pub acp: bool,
     /// The models that the lists show for the custom agent. Kartaro cannot ask its CLI.
@@ -319,7 +319,7 @@ impl Default for AgentDefaults {
     }
 }
 
-/// An option of an agent CLI (P-44).
+/// An option of an agent CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentOption {
     Profile,
@@ -338,7 +338,7 @@ impl AgentOption {
     }
 }
 
-/// The command templates of one agent CLI (G-86). `{prompt}` becomes the quoted prompt.
+/// The command templates of one agent CLI. `{prompt}` becomes the quoted prompt.
 /// An empty text gives the default command.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentCommands {
@@ -346,12 +346,12 @@ pub struct AgentCommands {
     pub terminal: String,
     #[serde(default)]
     pub headless: String,
-    /// The command that starts the agent as an ACP server (P-80). It has no prompt.
+    /// The command that starts the agent as an ACP server. It has no prompt.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub acp: String,
 }
 
-/// The mode of "Run agent" (G-86).
+/// The mode of "Run agent".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RunMode {
@@ -359,9 +359,9 @@ pub enum RunMode {
     Terminal,
     /// The agent runs with no window. Its output goes to a log file.
     Headless,
-    /// The agent runs in a terminal in the Kartaro window (G-87). It uses the terminal command.
+    /// The agent runs in a terminal in the Kartaro window. It uses the terminal command.
     Kartaro,
-    /// Kartaro talks to the agent with the Agent Client Protocol and shows the conversation (P-80).
+    /// Kartaro talks to the agent with the Agent Client Protocol and shows the conversation.
     Acp,
 }
 
@@ -382,8 +382,7 @@ impl RunMode {
     }
 }
 
-/// The agent CLIs of "Run agent": the binary and the name in the UI (G-86, G-89).
-// decisions (G-114)
+/// The agent CLIs of "Run agent": the binary and the name in the UI.
 pub const RUN_AGENTS: [(&str, &str); 11] = [
     ("claude", "Claude Code"),
     ("codex", "Codex"),
@@ -392,17 +391,17 @@ pub const RUN_AGENTS: [(&str, &str); 11] = [
     ("opencode", "OpenCode"),
     ("pi", "Pi"),
     ("cursor-agent", "Cursor CLI"),
-    // The short name `cmd` is the shell of Windows (P-78).
+    // The short name `cmd` is the shell of Windows.
     ("commandcode", "Command Code"),
     ("copilot", "Copilot CLI"),
     ("junie", "Junie"),
     ("grok", "Grok"),
 ];
 
-/// Claude Code with the permissions for the files, git and the tools of Kartaro (P-75).
+/// Claude Code with the permissions for the files, git and the tools of Kartaro.
 const CLAUDE_PERMITTED: &str = r#"claude -p {prompt} --allowedTools "mcp__kartaro" "Edit" "Write" "Bash(git:*)""#;
 
-/// The default command of `bin` in `mode` (G-86). An unknown CLI gets `<bin> {prompt}`.
+/// The default command of `bin` in `mode`. An unknown CLI gets `<bin> {prompt}`.
 pub fn default_command(bin: &str, mode: RunMode) -> String {
     let text = match (bin, mode) {
         ("claude", RunMode::Headless) => "claude -p {prompt}",
@@ -414,17 +413,17 @@ pub fn default_command(bin: &str, mode: RunMode) -> String {
         ("opencode", RunMode::Terminal | RunMode::Kartaro) => "opencode --prompt {prompt}",
         ("opencode", RunMode::Headless) => "opencode run {prompt}",
         ("pi", RunMode::Headless) => "pi -p {prompt}",
-        // Without `--trust`, a headless run stops in each new folder, for example a worktree (P-46).
+        // Without `--trust`, a headless run stops in each new folder, for example a worktree.
         ("cursor-agent", RunMode::Headless) => "cursor-agent -p --trust {prompt}",
         ("commandcode", RunMode::Headless) => "commandcode -p {prompt}",
         ("copilot", RunMode::Terminal | RunMode::Kartaro) => "copilot -i {prompt}",
-        // A headless run cannot ask, so Copilot refuses each tool without a rule, also the board (P-86).
+        // A headless run cannot ask, so Copilot refuses each tool without a rule, also the board.
         ("copilot", RunMode::Headless) => "copilot --allow-tool=kartaro -p {prompt}",
         ("junie", RunMode::Terminal | RunMode::Kartaro) => "junie --prompt {prompt}",
         ("junie", RunMode::Headless) => "junie --task {prompt}",
-        // A headless run cannot ask, so Grok refuses the tools of the board without this rule (P-147).
+        // A headless run cannot ask, so Grok refuses the tools of the board without this rule.
         ("grok", RunMode::Headless) => "grok --allow mcp__kartaro -p {prompt}",
-        // Without `--trust`, Cursor CLI refuses a conversation in each new folder (P-147).
+        // Without `--trust`, Cursor CLI refuses a conversation in each new folder.
         ("cursor-agent", RunMode::Acp) => "cursor-agent acp --trust",
         ("claude", RunMode::Acp) => "claude-agent-acp",
         ("codex", RunMode::Acp) => "codex-acp",
@@ -440,7 +439,7 @@ pub fn default_command(bin: &str, mode: RunMode) -> String {
 }
 
 /// Fills `{project_instructions}` in `template` with `instructions`, and fills the other fields
-/// of each part with `fill` (P-69). It does not fill `instructions` again.
+/// of each part with `fill`. It does not fill `instructions` again.
 pub fn fill_project_instructions(template: &str, instructions: &str, fill: impl Fn(&str) -> String) -> String {
     const FIELD: &str = "{project_instructions}";
     let instructions = instructions.trim();
@@ -453,7 +452,7 @@ pub fn fill_project_instructions(template: &str, instructions: &str, fill: impl 
     template.split(FIELD).map(fill).collect::<Vec<_>>().join(&block)
 }
 
-/// Replaces `{ref}` and `{project_instructions}` in a prompt (G-46, P-69).
+/// Replaces `{ref}` and `{project_instructions}` in a prompt.
 pub fn fill_prompt(template: &str, reference: &str, instructions: &str) -> String {
     fill_project_instructions(template, instructions, |part| part.replace("{ref}", reference))
 }

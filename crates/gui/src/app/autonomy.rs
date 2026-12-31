@@ -1,4 +1,4 @@
-//! The choice of the autonomy of a project (P-84, G-152): in "New project" and on the page Workflow.
+//! The choice of the autonomy of a project: in "New project" and on the page Workflow.
 //! Doc: docs/business-rules/workflow/autonomy.md
 
 use gpui::prelude::*;
@@ -80,7 +80,7 @@ impl KartaroApp {
         let mut wf = wf.clone();
         for kind in kartaro_core::RuleKind::ALL {
             let choice = &mut wf.rule_mut(kind).choice;
-            // A choice of a member has no agent until the core fills it (P-132).
+            // A choice of a member has no agent until the core fills it.
             *choice = self.svc.expand_choice(choice.clone()).unwrap_or_else(|_| choice.clone());
         }
         self.config.asking_agents(&wf).into_iter().partition(|bin| self.config.can_skip_permissions(bin))
@@ -91,7 +91,7 @@ impl KartaroApp {
         bins.iter().map(|bin| self.agent_label(bin)).collect::<Vec<_>>().join(" and ")
     }
 
-    /// Permits all the commands of `bins`, in all the projects (P-79).
+    /// Permits all the commands of `bins`, in all the projects.
     pub(super) fn skip_permissions_of(&mut self, bins: &[String], cx: &mut Context<Self>) {
         for bin in bins {
             self.config.set_skip_permissions(bin, true);

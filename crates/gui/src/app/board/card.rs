@@ -6,7 +6,7 @@ use super::*;
 /// The height of one card row, with the gap below the card. `uniform_list` needs a fixed height.
 const CARD_H: f32 = 112.;
 
-/// The height of the progress line of a card in Doing (G-109).
+/// The height of the progress line of a card in Doing.
 const PROGRESS_H: f32 = 24.;
 
 pub(super) const CARD_GAP: f32 = 8.;
@@ -49,7 +49,7 @@ pub(super) fn card_height(status: Status) -> f32 {
     if status == Status::Doing { CARD_H + PROGRESS_H } else { CARD_H }
 }
 
-/// The text of the progress line: the first open step, else the last line of the work log (G-109).
+/// The text of the progress line: the first open step, else the last line of the work log.
 pub(in crate::app) fn progress_text(t: &Task) -> Option<String> {
     if t.steps.is_empty() {
         let line = t.last_log.as_deref()?.lines().map(str::trim).find(|l| !l.is_empty())?;
@@ -63,7 +63,7 @@ pub(in crate::app) fn progress_text(t: &Task) -> Option<String> {
     })
 }
 
-/// The number of a step of the empty state (G-45).
+/// The number of a step of the empty state.
 pub(in crate::app) fn step_badge(n: u32, _cx: &gpui::App) -> impl IntoElement + use<> {
     let accent = theme::hex(theme::ACCENT);
     div()
@@ -82,7 +82,7 @@ pub(in crate::app) fn step_badge(n: u32, _cx: &gpui::App) -> impl IntoElement + 
         .child(n.to_string())
 }
 
-/// A large icon on a gradient of the accent color, in two rings, for the empty states (G-78).
+/// A large icon on a gradient of the accent color, in two rings, for the empty states.
 pub(in crate::app) fn hero_icon(icon: Icon) -> impl IntoElement {
     let accent = theme::hex(theme::ACCENT);
     let ring = |size: f32, alpha: f32| {
@@ -120,28 +120,28 @@ pub(super) struct CardMarks {
     pub(super) run: Option<gpui::AnyElement>,
     /// The tooltip of the mark that the workflow starts this card next.
     pub(super) next: Option<String>,
-    /// Another card changes the same files (P-59).
+    /// Another card changes the same files.
     pub(super) conflict: Option<gpui::AnyElement>,
-    /// The place in the merge queue (P-67).
+    /// The place in the merge queue.
     pub(super) queue: Option<gpui::AnyElement>,
     /// The start of the work: the active run, else the time the card came into its column.
     pub(super) since: i64,
-    /// The label of "Approve". A card with a branch merges it (P-34) or opens a pull request (P-92).
+    /// The label of "Approve". A card with a branch merges it or opens a pull request.
     pub(super) approve_label: gpui::SharedString,
-    /// The pull request of the card (P-92).
+    /// The pull request of the card.
     pub(super) request: Option<gpui::AnyElement>,
-    /// The reviewer agent approved the card in `review` (G-138).
+    /// The reviewer agent approved the card in `review`.
     pub(super) approval: Option<gpui::AnyElement>,
-    /// The cost of its agents (P-52).
+    /// The cost of its agents.
     pub(super) cost: Option<gpui::AnyElement>,
-    /// The plan of the card (G-179).
+    /// The plan of the card.
     pub(super) plan: Option<gpui::AnyElement>,
-    /// The member of the team of the card (P-138).
+    /// The member of the team of the card.
     pub(super) member: Option<gpui::AnyElement>,
 }
 
 /// One card: ID and priority, the title, then tags and the owner.
-/// A card in `review` has Approve and Request changes buttons (G-31).
+/// A card in `review` has Approve and Request changes buttons.
 pub(super) fn card(
     t: &Task,
     selected: bool,
@@ -186,7 +186,7 @@ pub(super) fn card(
     if t.human {
         meta = meta.child(pill(HUMAN.into(), muted, cx));
     }
-    // A subtask shows its parent (P-30).
+    // A subtask shows its parent.
     if let Some(parent) = &t.parent {
         meta = meta.child(
             h_flex()
@@ -251,7 +251,7 @@ pub(super) fn card(
         .text_color(muted)
         .tooltip(tooltip_text(format!("{in_column_age} in {}", t.status.as_str())))
         .child(in_column_age);
-    // The warning is only for a card in doing (P-15).
+    // The warning is only for a card in doing.
     let no_signal = match (t.status, &t.owner, t.lease_at) {
         (Status::Doing, Some(owner), Some(lease)) if lease_expired(lease, now_ts) => {
             let warning = cx.theme().warning;
@@ -284,7 +284,7 @@ pub(super) fn card(
             .child(div().child(format!("{done}/{}", t.steps.len())))
     });
 
-    // The subtasks (P-30): the finished count and the total.
+    // The subtasks: the finished count and the total.
     let subtasks = (t.children.1 > 0).then(|| {
         let (done, total) = t.children;
         h_flex()
@@ -299,7 +299,7 @@ pub(super) fn card(
             .child(div().child(format!("{done}/{total}")))
     });
 
-    // The size of the latest code round (G-80), and a check mark when its check passed (P-29).
+    // The size of the latest code round, and a check mark when its check passed.
     let checked = t.checked;
     let code = t.code_stat.map(|(added, removed)| {
         let mut text = format!("Code: {added} lines added, {removed} removed");
@@ -354,7 +354,7 @@ pub(super) fn card(
             )
     });
 
-    // The title shows a tooltip with the full text only when two lines cut it (G-41).
+    // The title shows a tooltip with the full text only when two lines cut it.
     let title_truncated = Rc::new(Cell::new(false));
     let title_text: SharedString = crate::app::widgets::plain_title(&t.title).into();
     let title_tooltip = title_text.clone();
@@ -429,7 +429,7 @@ pub(super) fn card(
         .when(!selected, |d| d.hover(move |d| d.border_color(hover_border).shadow(hover_shadow)))
         .cursor_pointer()
         .overflow_hidden()
-        // A card that waits is flat, with a dashed border. Its text keeps its contrast (G-129).
+        // A card that waits is flat, with a dashed border. Its text keeps its contrast.
         .when(blocked, |d| d.border_dashed())
         .relative()
         .when(awaiting, |d| d.child(attention_bar(question)))
@@ -516,7 +516,7 @@ pub(super) fn card(
         )
 }
 
-/// The last line of a card in Doing: a thin bar of the steps, the current step and the time of work (G-109).
+/// The last line of a card in Doing: a thin bar of the steps, the current step and the time of work.
 fn progress_line(t: &Task, since: i64, now: i64, id: &SharedString, cx: &gpui::App) -> impl IntoElement + use<> {
     let muted = cx.theme().muted_foreground;
     let text = progress_text(t);
@@ -560,7 +560,7 @@ fn progress_line(t: &Task, since: i64, now: i64, id: &SharedString, cx: &gpui::A
         )
 }
 
-/// A small rounded label in `color` on a tint of `color`, for tags (G-78).
+/// A small rounded label in `color` on a tint of `color`, for tags.
 pub(in crate::app) fn pill(text: SharedString, color: gpui::Hsla, cx: &gpui::App) -> gpui::Div {
     div()
         .flex_none()
@@ -576,13 +576,13 @@ pub(in crate::app) fn pill(text: SharedString, color: gpui::Hsla, cx: &gpui::App
         .child(div().min_w_0().truncate().child(text))
 }
 
-/// The bar on the left of a card with a question. It is inside the card, away from the round corners (G-133).
+/// The bar on the left of a card with a question. It is inside the card, away from the round corners.
 pub(in crate::app) fn attention_bar(color: gpui::Hsla) -> gpui::Div {
     div().absolute().left(px(4.)).top(px(10.)).bottom(px(10.)).w(px(3.)).rounded_full().bg(color)
 }
 
 impl KartaroApp {
-    /// The mark of the plan of a card: its number. A click opens the progress of the plan (G-179).
+    /// The mark of the plan of a card: its number. A click opens the progress of the plan.
     pub(super) fn plan_mark(&self, t: &Task, base: &str, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let (id, project_id) = (t.plan?, t.project_id);
         // The views of all the projects do not have the goals of all the plans.
@@ -620,7 +620,7 @@ impl KartaroApp {
     }
 }
 
-/// A tag chip of a card, in the color of the tag. A click toggles `tag:<tag>` in the filter box (G-33).
+/// A tag chip of a card, in the color of the tag. A click toggles `tag:<tag>` in the filter box.
 fn tag_chip(base: &SharedString, tag: &str, cx: &mut Context<KartaroApp>) -> gpui::Stateful<gpui::Div> {
     let term = format!("tag:{tag}");
     let color = theme::tag_color(tag);

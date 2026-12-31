@@ -1,4 +1,4 @@
-//! Requests for changes to an approved plan (P-c149).
+//! Requests for changes to an approved plan.
 //! Doc: docs/business-rules/code/plan.md
 
 use super::service_plan::{load_plan, need_human};

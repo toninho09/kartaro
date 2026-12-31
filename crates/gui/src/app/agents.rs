@@ -1,4 +1,4 @@
-//! The "Agents" view (G-110): each agent at work in all the projects, the runs that need the
+//! The "Agents" view: each agent at work in all the projects, the runs that need the
 //! human, the cards in the queue and the last ended runs.
 //! Doc: docs/gui/agents/views.md
 
@@ -48,9 +48,9 @@ pub(super) struct AgentsView {
     output: HashMap<Source, String>,
     /// Wakes the loop of the output when the view opens.
     wake: Option<async_channel::Sender<()>>,
-    /// The headless agents of "Run agent" (G-120). The loop of the output reads them.
+    /// The headless agents of "Run agent". The loop of the output reads them.
     headless: Vec<HeadlessAgent>,
-    /// The runs whose card is complete while the process still works (P-51).
+    /// The runs whose card is complete while the process still works.
     ending: HashSet<i64>,
     /// The index in `USAGE_DAYS`.
     usage_range: usize,
@@ -472,7 +472,7 @@ impl KartaroApp {
         h_flex().flex_1().min_w_0().h_full().min_h_0().justify_center().child(list).into_any_element()
     }
 
-    /// The time, the tokens and the cost of each agent CLI (P-40). `None`: no agent ran in the longest range.
+    /// The time, the tokens and the cost of each agent CLI. `None`: no agent ran in the longest range.
     fn render_usage(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let view = &self.agents_view;
         // With an empty short range, the user can still select the long one.
@@ -591,7 +591,7 @@ impl KartaroApp {
         }
     }
 
-    /// The "Log" and "Stop" buttons of a headless "Run agent" (G-120).
+    /// The "Log" and "Stop" buttons of a headless "Run agent".
     fn headless_buttons(&self, agent: &HeadlessAgent, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (log, agent, pid) = (agent.log(), agent.clone(), agent.pid as u64);
         let log = Button::new(("headless-log", pid))
@@ -676,7 +676,7 @@ pub(super) fn agent_row(row: Row, border: bool, cx: &mut Context<KartaroApp>) ->
                     })))
                 }),
         )
-        // Each cell has a fixed width, so the cells of all the rows are in line (G-133).
+        // Each cell has a fixed width, so the cells of all the rows are in line.
         .child(div().flex_none().w(px(96.)).truncate().text_right().text_xs().text_color(muted).child(row.label))
         .child(h_flex().flex_none().w(px(104.)).map(|d| {
             let id = SharedString::from(format!("{}-agent", row.id));

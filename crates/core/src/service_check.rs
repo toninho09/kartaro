@@ -1,4 +1,4 @@
-//! The check that Kartaro runs after an author of the workflow moved its card to `review` (P-d20261229-2).
+//! The check that Kartaro runs after an author of the workflow moved its card to `review`.
 //! Doc: docs/business-rules/code/check.md
 
 use super::*;
@@ -26,9 +26,9 @@ pub(crate) struct PendingCheck {
     pub card: CardBranch,
     /// The check commands that this check must run.
     pub checks: CheckList,
-    /// The mode of the check list (P-c165).
+    /// The mode of the check list.
     pub check_mode: CheckMode,
-    /// The option for a failed check command (P-c166).
+    /// The option for a failed check command.
     pub check_on_failure: CheckOnFailure,
 }
 
@@ -140,7 +140,7 @@ pub(super) fn failure_log(outcome: &CheckOutcome) -> String {
 }
 
 impl Service {
-    /// The human starts the check again with no agent (P-d20261230-7): on a card in `review` whose check
+    /// The human starts the check again with no agent: on a card in `review` whose check
     /// could not run, and on a card in `todo` after a failed check.
     pub fn rerun_check(&mut self, actor: &Actor, reference: &str) -> Result<Task, Error> {
         if matches!(actor, Actor::Agent(_)) {

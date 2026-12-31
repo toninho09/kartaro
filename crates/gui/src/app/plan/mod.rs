@@ -1,7 +1,7 @@
-//! The plan of an agent (P-35, P-36, G-113): the start of the agent and the items in "Waiting for me".
+//! The plan of an agent: the start of the agent and the items in "Waiting for me".
 //! `goal` is the dialog of the goal. `page` is the page of a draft, with `stages` and `panel`.
-//! `list` is the tab "Plans" of a project, and `progress` the page of a plan with cards (P-38).
-//! `archive` is the archive of a plan. `waits` selects the plans that a plan waits for (P-85).
+//! `list` is the tab "Plans" of a project, and `progress` the page of a plan with cards.
+//! `archive` is the archive of a plan. `waits` selects the plans that a plan waits for.
 //! Doc: docs/gui/agents/plan-draft.md
 //! Doc: docs/gui/agents/plan-progress.md
 
@@ -56,7 +56,7 @@ impl KartaroApp {
         let Some(form) = &self.goal_form else { return };
         let (project, goal) = (form.project.clone(), form.goal.read(cx).value().to_string());
         let mut choice = form.picker.read(cx).choice.clone();
-        // A member brings its preset. The defaults here would replace it with the default agent (P-135).
+        // A member brings its preset. The defaults here would replace it with the default agent.
         if choice.member.is_none() {
             choice = self.config.resolve(choice, RunMode::Kartaro);
         }
@@ -83,7 +83,7 @@ impl KartaroApp {
     /// Opens the agent of the plan in a terminal, on the page of the plan. With `resume`, the agent
     /// continues its conversation.
     fn run_plan(&mut self, plan: &Plan, prompt: PromptKind, resume: bool, window: &mut Window, cx: &mut Context<Self>) {
-        // The main window has the agents and the pages of the plans (G-158).
+        // The main window has the agents and the pages of the plans.
         let of = plan.clone();
         if self.in_main(cx, move |app, window, cx| app.run_plan(&of, prompt, resume, window, cx)) {
             return;
@@ -112,7 +112,7 @@ impl KartaroApp {
         }
     }
 
-    /// Sends the prompt to the conversation that started the plan (P-105). One that ended starts again.
+    /// Sends the prompt to the conversation that started the plan. One that ended starts again.
     fn ask_plan_chat(
         &mut self,
         plan: &Plan,
@@ -182,7 +182,7 @@ impl KartaroApp {
         let template =
             session::prepare(&mut self.svc, owner, agent, &template, mode, &repo, resume, plan.choice.member)
                 .map_err(|e| e.to_string())?;
-        // Only a new conversation gets the context of the member (P-135). A conversation keeps its member.
+        // Only a new conversation gets the context of the member. A conversation keeps its member.
         let text =
             if resume { text } else { self.svc.member_prompt(plan.choice.member, &text).map_err(|e| e.to_string())? };
         let member = self.svc.last_session(owner).map_err(|e| e.to_string())?.and_then(|s| s.member);
@@ -252,8 +252,8 @@ impl KartaroApp {
         }
         let mut running: Vec<i64> =
             self.terminals.iter().map(|t| t.read(cx)).filter(|t| t.running()).filter_map(|t| t.plan).collect();
-        // A plan whose terminal is closing keeps its running mark until all its processes end
-        // (P-40). The wait reads the use of the agent before this fails the plan.
+        // A plan whose terminal is closing keeps its running mark until all its processes end.
+        // The wait reads the use of the agent before this fails the plan.
         running.extend(self.plan_finishing.iter().copied());
         // The dispatcher ends the planner of a plan with a review: it has no terminal.
         let reviewed = |p: &&Plan| self.svc.plan_reviewed(p.id).or_log("read.draft_review").unwrap_or_default();
@@ -476,7 +476,7 @@ impl KartaroApp {
                         .into_any_element()
                 })
                 .collect();
-        // The change proposals of approved plans wait here too (G-c150).
+        // The change proposals of approved plans wait here too.
         for p in &self.approved_plans {
             let Some(change) = self.plan_changes.get(&p.id) else { continue };
             if !self.in_view(&p.project) {

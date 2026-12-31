@@ -1,4 +1,4 @@
-//! Code rounds, the code rule of `review` and line notes (M-21).
+//! Code rounds, the code rule of `review` and line notes.
 
 // Clippy allows `unwrap` in a test, but not in the helper functions of this file.
 #![allow(clippy::unwrap_used)]
@@ -294,7 +294,7 @@ fn review_points_become_line_notes_in_both_verdicts() {
         assert!(review.body.contains("Summary"), "{}", review.body);
         assert!(review.body.contains("missing.rs:8-9"), "{}", review.body);
         assert!(review.body.contains("Not in the diff"), "{}", review.body);
-        // The author closes the note with resolve_notes (P-58).
+        // The author closes the note with resolve_notes.
         let id = note.id;
         if verdict == Verdict::Approve {
             let up = TaskUpdate { resolve_notes: vec![id], ..Default::default() };
@@ -475,11 +475,10 @@ fn agent_move_to_review_needs_a_passed_check() {
     let dir = repo("check");
     let (mut s, t) = setup(true);
     let human = Actor::Human;
-    // The default mode is sequential and the default option for a failure is stop after the migration
-    // (P-c165, P-c166).
+    // The default mode is sequential and the default option for a failure is stop after the migration.
     assert_eq!(s.project("api").unwrap().check_mode, CheckMode::Sequential);
     assert_eq!(s.project("api").unwrap().check_on_failure, CheckOnFailure::Stop);
-    // Only a human sets the check or its mode (P-c160, P-c165, P-c166). Each item has a time limit.
+    // Only a human sets the check or its mode. Each item has a time limit.
     assert!(matches!(
         s.set_check(
             &agent(),
@@ -585,7 +584,7 @@ fn agent_move_to_review_needs_a_passed_check() {
     let other = Actor::Agent("other".into());
     assert!(matches!(s.check_for(&other, &t.reference, &up), Err(Error::Forbidden(_))));
     assert_eq!(s.check_for(&agent(), &t.reference, &to_review(Some(CodeChange::None))).unwrap(), None);
-    // A move without the needed code gives the error before the check runs (M-21).
+    // A move without the needed code gives the error before the check runs.
     let err = s.check_for(&agent(), &t.reference, &to_review(None)).unwrap_err();
     assert!(err.to_string().contains("needs code"), "{err}");
     // No move to review: no check.

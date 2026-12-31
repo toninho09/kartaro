@@ -1,4 +1,4 @@
-//! The section "Timeline" of the task dialog (G-190).
+//! The section "Timeline" of the task dialog.
 //! Doc: docs/gui/task-dialog/activity.md
 
 use gpui::prelude::*;
@@ -12,7 +12,7 @@ use crate::app::plan::{ChartRow, Place, chart, period};
 use crate::app::{KartaroApp, section_label};
 
 impl KartaroApp {
-    /// Reads the timeline of the card of the task dialog. The render runs no SQL (G-67).
+    /// Reads the timeline of the card of the task dialog. The render runs no SQL.
     pub(in crate::app) fn read_card_line(&mut self) {
         let id = self.detail.as_ref().map(|d| d.task.id);
         self.card_line = id.and_then(|id| self.svc.card_timeline(id).or_log("read.card_timeline"));

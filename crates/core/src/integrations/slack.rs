@@ -1,4 +1,4 @@
-//! Slack: the send through an incoming webhook or a bot token, and the channels of a bot (P-120). Each
+//! Slack: the send through an incoming webhook or a bot token, and the channels of a bot. Each
 //! call blocks. The webhook URL and the token are secrets, so no error has them or a text of the service.
 //! Doc: docs/business-rules/projects/alerts.md
 

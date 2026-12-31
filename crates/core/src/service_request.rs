@@ -1,4 +1,4 @@
-//! The business rules of the pull requests and the merge requests (P-92, P-93). `request.rs` has the steps
+//! The business rules of the pull requests and the merge requests. `request.rs` has the steps
 //! of git and of the network.
 //! Doc: docs/business-rules/code/requests.md
 
@@ -167,7 +167,7 @@ pub(super) fn server_merge(conn: &Connection, merge_id: i64) -> Result<Option<St
 }
 
 /// The name of the server in the history. It is not the human, so the limits of the card do not start
-/// again after a return (P-84).
+/// again after a return.
 fn server(settings: &ForgeSettings) -> Actor {
     Actor::Agent(settings.kind.map_or("git server", |k| k.name()).to_lowercase())
 }
@@ -407,7 +407,7 @@ impl Service {
     /// The server merged the request: saves the merge for each card, and moves a card in review or in `todo` to
     /// `done`.
     /// `branch_commit` is the commit of the local branch that the merge has. With `unpushed`, the branch has more
-    /// commits, and a comment tells it (P-102).
+    /// commits, and a comment tells it.
     pub(crate) fn finish_request(
         &mut self,
         id: i64,
@@ -482,7 +482,7 @@ impl Service {
             );
             insert_comment(&tx, card, &actor, CommentKind::Note, &text, None, ts)?;
         }
-        // The cards that fix the request of a plan have no work after its merge, when no agent started (P-103).
+        // The cards that fix the request of a plan have no work after its merge, when no agent started.
         if let (RequestOf::Plan(plan), Some(_)) = (q.of, last) {
             let fixes: Vec<i64> = tx
                 .prepare(

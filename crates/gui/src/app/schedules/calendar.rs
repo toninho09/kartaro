@@ -1,4 +1,4 @@
-//! The calendar of the schedules of a project, by month and by week (G-119).
+//! The calendar of the schedules of a project, by month and by week.
 //! Doc: docs/gui/agents/views.md
 
 use gpui::prelude::*;

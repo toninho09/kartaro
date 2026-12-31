@@ -1,4 +1,4 @@
-//! When each card of a plan was in each phase (P-129).
+//! When each card of a plan was in each phase.
 //! Doc: docs/business-rules/workflow/review.md
 
 use std::cmp::Reverse;
@@ -89,7 +89,7 @@ pub fn milestone<'a>(cards: impl IntoIterator<Item = &'a CardTimeline>) -> Optio
     end.filter(|_| delivered)
 }
 
-/// The bar of a plan on the chart of all the plans (G-186).
+/// The bar of a plan on the chart of all the plans.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlanBar {
     /// The first start of its cards.

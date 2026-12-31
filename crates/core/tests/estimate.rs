@@ -1,4 +1,4 @@
-//! The estimate of a draft plan (P-c146).
+//! The estimate of a draft plan.
 
 #![allow(clippy::unwrap_used)]
 

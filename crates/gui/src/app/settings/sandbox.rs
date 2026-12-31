@@ -1,4 +1,4 @@
-//! The page Sandbox of a project (A-38).
+//! The page Sandbox of a project (A-38). Only a human changes the sandbox of a project.
 //! Doc: docs/gui/settings/project.md
 
 use gpui::prelude::*;
@@ -117,7 +117,7 @@ impl KartaroApp {
             || self.talks.iter().map(|t| t.read(cx)).any(|t| t.session.project == key && t.session.running)
     }
 
-    // decisions (G-174)
+    // The human sets the isolation of the project and sees what it permits.
     pub(super) fn render_sandbox_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(p) = self.edited_project() else { return div().into_any_element() };
         let (key, sandbox) = (p.key.clone(), p.sandbox.clone());

@@ -391,7 +391,7 @@ fn the_reserve_agent_does_the_work_of_a_schedule() {
     // A CLI with a command of the user counts as installed, also on a computer with no Codex.
     let command = crate::config::AgentCommands { headless: "codex exec {prompt}".into(), ..Default::default() };
     config.agent_commands.insert("codex".into(), command);
-    // The choice of the user shows Codex, also on a computer where it is not connected (G-156).
+    // The choice of the user shows Codex, also on a computer where it is not connected.
     config.shown_agents = vec!["codex".into()];
     crate::config::save(&dir, &config).unwrap();
     let action = crate::ScheduleAction::Agent {
@@ -612,7 +612,7 @@ fn last_output_reads_the_end_of_the_log() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// The time of an open question does not count (P-83).
+/// The time of an open question does not count.
 #[cfg(unix)]
 #[test]
 fn a_question_stops_the_time_of_a_conversation() {

@@ -71,7 +71,7 @@ impl KartaroApp {
         .into_any_element()
     }
 
-    /// The "Parent" field (P-30). The ID is a link to the parent task.
+    /// The "Parent" field. The ID is a link to the parent task.
     pub(super) fn parent_field(&self, t: &Task, cx: &mut Context<Self>) -> AnyElement {
         v_flex()
             .w_full()
@@ -81,7 +81,7 @@ impl KartaroApp {
             .into_any_element()
     }
 
-    /// The "Subtasks" field (P-30): a link for each subtask, with its status, and "Add subtask".
+    /// The "Subtasks" field: a link for each subtask, with its status, and "Add subtask".
     pub(super) fn subtasks_field(&self, d: &TaskDetail, cx: &mut Context<Self>) -> AnyElement {
         let reference = d.task.reference.clone();
         let add = Button::new("add-subtask")
@@ -129,7 +129,7 @@ impl KartaroApp {
 }
 
 /// The visible IDs as links. A click opens the task dialog of that task. A status shows as a dot.
-// decisions (G-20)
+// A click opens the dependency, also when that task is not on the board.
 pub(super) fn ref_links<'a>(
     refs: impl IntoIterator<Item = (&'a str, Option<Status>)>,
     cx: &mut Context<KartaroApp>,
@@ -173,7 +173,7 @@ pub(super) fn ref_chip(
 }
 
 /// The plan of the card: its number, its goal and the position of the card. A click opens the plan.
-// decisions (G-178)
+// The human opens the plan of the card with one click.
 pub(super) fn plan_link(
     plan: &PlanContext,
     project_id: i64,
@@ -206,8 +206,8 @@ pub(super) fn plan_link(
         .into_any_element()
 }
 
-/// A property row: an icon and a fixed-width label, then the value (G-78).
-// decisions (G-08)
+/// A property row: an icon and a fixed-width label, then the value.
+// Every action has a button or a field, so the user can do all work with the mouse.
 pub(super) fn property(
     icon: Lucide,
     label: &'static str,
@@ -234,7 +234,7 @@ pub(super) fn property(
         .child(h_flex().flex_1().min_w_0().child(value))
 }
 
-/// The status in a tinted pill: the icon and the name, in the status color (G-78).
+/// The status in a tinted pill: the icon and the name, in the status color.
 pub(super) fn status_pill(status: Status, cx: &App) -> impl IntoElement + use<> {
     let color = theme::status_color(status, cx);
     h_flex()

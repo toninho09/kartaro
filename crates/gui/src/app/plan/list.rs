@@ -1,4 +1,4 @@
-//! The tab "Plans" of a project (P-38): the drafts, the plans in progress and the finished plans.
+//! The tab "Plans" of a project: the drafts, the plans in progress and the finished plans.
 //! Doc: docs/gui/agents/plan-progress.md
 
 use crate::app::widgets::cost_label;
@@ -362,7 +362,7 @@ impl KartaroApp {
 }
 
 /// "#14": the number that the agents use for the plan. It does not shrink beside a long goal.
-// decisions (G-148)
+// The agents say "plan 14", so the human must see the same number.
 pub(super) fn plan_number(id: i64, cx: &gpui::App) -> gpui::Div {
     let theme = cx.theme();
     let mono = theme.mono_font_family.clone();

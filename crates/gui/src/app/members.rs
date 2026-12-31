@@ -1,4 +1,4 @@
-//! The names of the members of the teams (P-138).
+//! The names of the members of the teams.
 //! Doc: docs/gui/agents/views.md
 
 use std::collections::{HashMap, HashSet};
@@ -34,7 +34,7 @@ pub(super) fn warning_line(text: String) -> Div {
 }
 
 impl KartaroApp {
-    /// Reads the members of all the projects and the ones that review. The renders run no SQL (G-67).
+    /// Reads the members of all the projects and the ones that review. The renders run no SQL.
     pub(super) fn reload_members(&mut self) {
         let Some(members) = self.svc.all_members().or_log("read.members") else { return };
         let projects: HashSet<&str> = members.iter().map(|m| m.project.as_str()).collect();
@@ -62,7 +62,7 @@ impl KartaroApp {
         self.members.iter().filter(|m| m.project == project && m.archived_at.is_none()).collect()
     }
 
-    /// The "Member" menu of the header (G-189). The filter text is its only state. `None`: the view is not
+    /// The "Member" menu of the header. The filter text is its only state. `None`: the view is not
     /// the board of a project, or the project has no active member.
     pub(super) fn render_member_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let project = self.board_project()?;
@@ -137,7 +137,7 @@ impl KartaroApp {
         Some(chip.id(id).tooltip(tooltip_text(tooltip)).into_any_element())
     }
 
-    /// The choice with the preset of its member (P-132), from the members that the GUI has.
+    /// The choice with the preset of its member, from the members that the GUI has.
     pub(super) fn member_preset(&self, choice: &AgentChoice) -> AgentChoice {
         match choice.member.and_then(|id| self.member_of(id)) {
             Some(member) if choice.agent.is_empty() => AgentChoice { member: choice.member, ..member.choice.clone() },

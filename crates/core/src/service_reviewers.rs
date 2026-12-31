@@ -1,4 +1,4 @@
-//! The reviewers of one card (P-142): the checks of the choice, its text and the read for the GUI.
+//! The reviewers of one card: the checks of the choice, its text and the read for the GUI.
 //! Doc: docs/business-rules/workflow/rules.md
 //! Doc: docs/business-rules/workflow/review.md
 
@@ -66,7 +66,7 @@ pub(super) fn set_task_reviewers(tx: &Transaction, id: i64, choice: Option<&Card
     Ok(())
 }
 
-/// The reviewers of one review round of a card (P-143).
+/// The reviewers of one review round of a card.
 pub(super) struct Round {
     /// A card that follows the project also has them when the step "Reviewer" is off: a round that
     /// started before keeps them.
@@ -203,7 +203,7 @@ impl Workflow {
 impl Service {
     /// The choice of a card of the plan `plan` from a list of names: reviewers of the project and members.
     /// The case does not count, and a reviewer of the project wins over a member. The list is exact: with
-    /// all the reviewers of the project, it is "all of the project" and the members (P-144).
+    /// all the reviewers of the project, it is "all of the project" and the members.
     pub fn plan_reviewers(&self, plan: i64, names: &[String]) -> Result<CardReviewers, Error> {
         let project = find_project(&self.conn, &self.plan(plan)?.project)?.id;
         let reviewers = load_workflow(&self.conn, project)?.reviewers();
@@ -225,7 +225,7 @@ impl Service {
         Ok(CardReviewers { project: (!all).then_some(ids), members })
     }
 
-    /// Sets the reviewers of the final review of the plan. `None`: follow the project (P-154).
+    /// Sets the reviewers of the final review of the plan. `None`: follow the project.
     pub fn set_plan_reviewers(
         &mut self,
         actor: &Actor,
@@ -250,7 +250,7 @@ impl Service {
         Ok(plan)
     }
 
-    /// The state of the final review of the plan (P-154).
+    /// The state of the final review of the plan.
     pub fn plan_review_state(&self, plan_id: i64) -> Result<PlanReviewState, Error> {
         let plan = self.plan(plan_id)?;
         service_plan_review::review_state(&self.conn, &plan)
@@ -267,7 +267,7 @@ impl Service {
         Ok(active || present_reviewers(&self.conn, &wf, task)?.on)
     }
 
-    /// `true` when two or more reviewers of the card work at the same time (P-124).
+    /// `true` when two or more reviewers of the card work at the same time.
     pub(crate) fn parallel_review(&self, task_id: i64) -> Result<bool, Error> {
         let task = load_task(&self.conn, task_id)?;
         let wf = load_workflow(&self.conn, task.project_id)?;

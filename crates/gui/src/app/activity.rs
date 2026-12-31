@@ -1,4 +1,4 @@
-//! The activity center: the bell in the header and the panel of agent activity (G-44).
+//! The activity center: the bell in the header and the panel of agent activity.
 //! Doc: docs/gui/system/windows-notifications.md
 
 use gpui::prelude::*;
@@ -27,7 +27,7 @@ fn needs_action(a: &ActivityItem) -> bool {
 }
 
 impl KartaroApp {
-    /// The number of items that wait for the human, newer than the last bell opening (G-44). An open panel shows
+    /// The number of items that wait for the human, newer than the last bell opening. An open panel shows
     /// all the items, so they are read.
     pub(super) fn unread_activity(&self) -> usize {
         if self.activity_open {
@@ -36,7 +36,7 @@ impl KartaroApp {
         self.activity.iter().filter(|a| needs_action(a) && self.is_new_activity(a)).count()
     }
 
-    /// `true` when the user did not open the bell of the project after this item (G-159).
+    /// `true` when the user did not open the bell of the project after this item.
     fn is_new_activity(&self, a: &ActivityItem) -> bool {
         self.config.gui.activity_seen(&a.project).is_none_or(|seen| a.created_at > seen)
     }
@@ -69,7 +69,7 @@ impl KartaroApp {
         cx.notify();
     }
 
-    /// The panel under the bell: the last 100 items of the agents, newest first (G-44).
+    /// The panel under the bell: the last 100 items of the agents, newest first.
     pub(super) fn render_activity_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let now_ts = now();
@@ -104,7 +104,7 @@ impl KartaroApp {
                     .cursor_pointer()
                     .text_sm()
                     .hover(|d| d.bg(theme.accent))
-                    // The author avatar, the status of the task and the line (G-78).
+                    // The author avatar, the status of the task and the line.
                     .child(avatar(&item.author, 22., cx))
                     .child(theme::status_icon(item.status, cx).xsmall())
                     .child(

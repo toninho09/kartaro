@@ -1,4 +1,4 @@
-//! The usage limit of the agent CLIs (P-56, P-60). Claude Code, Codex, Pi and OpenCode 2 save it in
+//! The usage limit of the agent CLIs. Claude Code, Codex, Pi and OpenCode 2 save it in
 //! the conversation. Antigravity CLI, Gemini CLI and Cursor CLI only print it. A text that Kartaro
 //! does not know is not a limit: then the run fails as before.
 //! Doc: docs/business-rules/workflow/runs.md
