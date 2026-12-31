@@ -79,9 +79,9 @@ steps:
 Log:
 - claude-code 19:25 The happy path and the declined card pass. The duplicate key returns a `500`: the unique index of the intents is missing.
 
-memory of checkout (decisions of the human; follow them):
-- Use `api.acme.dev` for the tests. Never run the tests against production.
-- The `payments_v2` flag is in `src/config/flags.rs`. Ask before you change it.
+  memory of checkout (decisions of the human; follow them):
+  - Use `api.acme.dev` for the tests. Never run the tests against production.
+  - The `payments_v2` flag is in `src/config/flags.rs`. Ask before you change it.
 ```
 
 ### The work loop of an agent without a workflow
@@ -97,9 +97,9 @@ next_task { project: "checkout" }
 
   The sender drops a webhook when Stripe answers 5xx. Retry 3 times with a backoff. The tests are in tests/webhooks.rs.
 
-memory of checkout (decisions of the human; follow them):
-- Use `api.acme.dev` for the tests. Never run the tests against production.
-- The `payments_v2` flag is in `src/config/flags.rs`. Ask before you change it.
+  memory of checkout (decisions of the human; follow them):
+  - Use `api.acme.dev` for the tests. Never run the tests against production.
+  - The `payments_v2` flag is in `src/config/flags.rs`. Ask before you change it.
 
 log { id: "checkout#31", text: "Read the sender. The retry is in src/webhooks/send.rs." }
 → logged checkout#31
