@@ -1,11 +1,10 @@
 # GUI crate
 
-The GPUI front-end. It renders the board and calls the core `Service`; it holds no business rule.
+The GPUI front-end. It renders the board, the themes and the dialogs of Kartaro.
 
 ## Rules
 
-- Keep the app state, the start, the navigation and the main render in `app.rs`. Put each area (writes, reads, Undo, filter, one view) in its own file in `app/`. One file per area keeps the main file small.
-- Get colors, text colors and agent marks only through the helpers in `theme.rs` (`text_color`, `agent_mark`, `status_color`). Do not hardcode a color in a view: one table per theme keeps the two themes consistent.
-- The two themes live in `themes/kartaro.json` ("Kartaro Light", "Kartaro Dark"); the user selects Light, Dark or System. Add a new color to the theme files, not to view code.
-- Show an error as a toast at the bottom right, not as a bar across the board.
-- Open Settings, New project and task details as modal dialogs. Only one dialog shows at a time: a new dialog closes the open one. The board stays visible behind the dialog.
+- The look follows Linear: dense, thin borders, small icons. The status and priority colors, the accent and the themes live in `theme.rs` and `themes/kartaro.json`; the user selects Light, Dark or System (G-09).
+- Text on a colored base uses `theme::text_color(base, cx)`. A new base color for text needs a line in the `TEXT_COLORS` table in `theme.rs`; a test checks each pair. Icons, bars and tints keep the base color (G-129).
+- Agent marks come from `theme::agent_mark(name)`. A card shows only the mark; the name goes in the tooltip (G-130).
+- The accent color is only for interaction: selection, focus, unread dot, links and the main button. An element that is not for interaction does not use it (G-131).
