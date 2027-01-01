@@ -13,6 +13,7 @@ Arguments: `plan`, `revision`, `decision` (`approve`/`refuse`), `change?`, `reas
 With `change: true`, it approves or refuses the proposal of an approved plan, and `revision` is the revision of the proposal.
 With no `change`, it approves the draft, and the cards start in `todo`.
 To change a draft, send it again with `propose_plan`: a refuse of a draft is an error.
+When the reviewer approved the old draft, the new one goes to the reviewer again.
 An old revision gives `plan <n> is at revision <a>, not <b>; read it again with get_plan`.
 
 ### `answer_question`

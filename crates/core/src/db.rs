@@ -1055,6 +1055,10 @@ CREATE TABLE talk_spend (
 );
 CREATE INDEX talk_spend_session ON talk_spend(session_id);
 "#,
+    // 96: the text of the options that the conversation of the coordinator knows.
+    r#"
+ALTER TABLE coordinator_state ADD COLUMN options TEXT NOT NULL DEFAULT '';
+"#,
 ];
 
 /// The version of the schema that this program writes.

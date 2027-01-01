@@ -114,7 +114,7 @@ impl KartaroApp {
         self.scope == Some(scope) && self.terminal_open.is_none() && self.plan_page.is_none()
     }
 
-    /// The pages of the project: Board, Plans, Conversations, Team, Schedules and Costs. "All projects" has none.
+    /// The pages of the project: Board, Plans, Coordinator (in the autonomous mode), Conversations, Team, Schedules and Costs. "All projects" has none.
     fn render_page_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some((id, cards)) = self.project().map(|p| (p.id, p.open_tasks.max(0) as usize)) else {
             return Vec::new();
@@ -123,11 +123,12 @@ impl KartaroApp {
         let (plans, schedules, costs) =
             (shown && self.plans_open(), shown && self.schedules_open(), shown && self.costs_open());
         let (chats, team) = (shown && self.chats_open(), shown && self.team_open());
+        let coordinator = chats && self.shows_coordinator();
         let plan_page = self.plan_page.is_some() && self.terminal_open.is_none();
         let board = shown && !plans && !schedules && !costs && !chats && !team;
         let muted = cx.theme().muted_foreground;
         let count = |n: usize| (n > 0).then_some((n, muted));
-        let rows: [PageRow; 6] = [
+        let mut rows: Vec<PageRow> = vec![
             ("page-board", "Board", Lucide::Kanban.into(), count(cards), board, Cmd::Project(id)),
             (
                 "page-plans",
@@ -137,7 +138,7 @@ impl KartaroApp {
                 plans || plan_page,
                 Cmd::Plans,
             ),
-            ("page-chats", "Conversations", Lucide::MessageSquare.into(), None, chats, Cmd::Chats),
+            ("page-chats", "Conversations", Lucide::MessageSquare.into(), None, chats && !coordinator, Cmd::Chats),
             ("page-team", "Team", Lucide::Users.into(), None, team, Cmd::Team),
             (
                 "page-schedules",
@@ -149,11 +150,25 @@ impl KartaroApp {
             ),
             ("page-costs", "Costs", Lucide::Coins.into(), None, costs, Cmd::Costs),
         ];
-        let unread = self.chats_unread();
+        if self.coordinator_on() {
+            let icon = Lucide::Compass.into();
+            rows.insert(
+                2,
+                (
+                    "page-coordinator",
+                    "Coordinator",
+                    icon,
+                    count(self.coordinator_pending()),
+                    coordinator,
+                    Cmd::Coordinator,
+                ),
+            );
+        }
+        let (unread, coordinator_unread) = (self.chats_unread(), self.coordinator_unread());
         rows.into_iter()
             .map(|(key, label, icon, count, active, cmd)| {
                 nav_item(key.into(), mark(icon, cx), label.into(), count, active, cmd, cx)
-                    .when(key == "page-chats" && unread, |d| {
+                    .when(key == "page-chats" && unread || key == "page-coordinator" && coordinator_unread, |d| {
                         d.child(div().flex_none().size(px(7.)).rounded_full().bg(theme::hex(theme::ACCENT)))
                     })
                     .into_any_element()

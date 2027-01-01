@@ -13,10 +13,6 @@ pub const STEERS_RANGE: std::ops::RangeInclusive<i64> = 0..=20;
 /// 0 = the context does not start a new conversation.
 pub const CONTEXT_RANGE: std::ops::RangeInclusive<i64> = 0..=95;
 
-/// All the efforts of the CLIs, from the lowest to the highest. The words on one line are equal.
-const EFFORT_ORDER: &[&[&str]] =
-    &[&["none", "off"], &["minimal"], &["low"], &["medium"], &["high"], &["xhigh"], &["max"]];
-
 /// Who approves the draft of a plan.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,21 +60,26 @@ pub enum TeamPolicy {
     Suggest,
 }
 
-/// A model that the coordinator can select.
+/// A model that the coordinator can select, with one effort. The same model can have more than one row.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AllowedModel {
     pub agent: String,
     pub model: String,
-    /// The highest effort. Empty = no limit.
-    #[serde(skip_serializing_if = "String::is_empty")]
-    pub max_effort: String,
+    /// Empty = all the efforts. The first version of the list saved it as `max_effort`.
+    #[serde(alias = "max_effort", skip_serializing_if = "String::is_empty")]
+    pub effort: String,
 }
 
 impl AllowedModel {
     pub fn text(&self) -> String {
-        let effort = if self.max_effort.is_empty() { String::new() } else { format!(" (max {})", self.max_effort) };
-        format!("{} {}{effort}", self.agent, self.model)
+        let effort = if self.effort.is_empty() { "any effort".into() } else { format!("effort {}", self.effort) };
+        format!("{} {} ({effort})", self.agent, self.model)
+    }
+
+    /// `true` when `choice` has the agent, the model and the effort of this row.
+    pub fn is(&self, choice: &AgentChoice) -> bool {
+        self.agent == choice.agent && self.model == choice.model && self.effort == choice.effort
     }
 }
 
@@ -103,6 +104,8 @@ pub struct CoordinatorSettings {
     pub backlog: bool,
     /// The coordinator writes the memory of the project. Off = it suggests notes.
     pub write_memory: bool,
+    /// Only the human starts a new conversation: not a failure, a usage limit or a full context.
+    pub keep_conversation: bool,
     pub context_limit: i64,
 }
 
@@ -121,6 +124,7 @@ impl Default for CoordinatorSettings {
             max_steers: MAX_STEERS,
             backlog: false,
             write_memory: true,
+            keep_conversation: false,
             context_limit: CONTEXT_LIMIT,
         }
     }
@@ -145,18 +149,16 @@ impl CoordinatorSettings {
             return Err(Error::Invalid("the context limit is 0 to 95 percent".into()));
         }
         let mut models: Vec<AllowedModel> = Vec::new();
-        for AllowedModel { agent, model, max_effort } in self.models {
-            let choice = AgentChoice { agent, model, effort: max_effort, ..Default::default() }.checked()?;
+        for AllowedModel { agent, model, effort } in self.models {
+            let choice = AgentChoice { agent, model, effort, ..Default::default() }.checked()?;
             if choice.model.is_empty() {
                 return Err(Error::Invalid(format!("select a model of {} for the permitted list", choice.agent)));
             }
-            if !choice.effort.is_empty() && effort_rank(&choice.effort).is_none() {
-                return Err(Error::Invalid(format!("unknown effort '{}'", choice.effort)));
+            let model = AllowedModel { agent: choice.agent, model: choice.model, effort: choice.effort };
+            if models.contains(&model) {
+                return Err(Error::Invalid(format!("{} is already in the list", model.text())));
             }
-            if models.iter().any(|m| m.agent == choice.agent && m.model == choice.model) {
-                return Err(Error::Invalid(format!("{} {} is in the list two times", choice.agent, choice.model)));
-            }
-            models.push(AllowedModel { agent: choice.agent, model: choice.model, max_effort: choice.effort });
+            models.push(model);
         }
         self.models = models;
         if !self.reserve.agent.is_empty() {
@@ -165,19 +167,13 @@ impl CoordinatorSettings {
         Ok(self)
     }
 
-    /// The first list for a project that uses `choices`: each model one time, with the highest effort in use.
-    /// A choice with no effort, or with an unknown one, gives no limit. Kartaro cannot see the model of a profile.
+    /// The first list for a project that uses `choices`: each model and effort in use, one time.
+    /// Kartaro cannot see the model of a profile.
     pub fn suggested_models(choices: impl IntoIterator<Item = AgentChoice>) -> Vec<AllowedModel> {
         let mut models: Vec<AllowedModel> = Vec::new();
         for c in choices.into_iter().filter(|c| !c.model.is_empty() && c.profile.is_empty()) {
-            let effort = if effort_rank(&c.effort).is_some() { c.effort } else { String::new() };
-            match models.iter_mut().find(|m| m.agent == c.agent && m.model == c.model) {
-                Some(m) if effort.is_empty() => m.max_effort = effort,
-                Some(m) if !m.max_effort.is_empty() && effort_rank(&effort) > effort_rank(&m.max_effort) => {
-                    m.max_effort = effort;
-                }
-                Some(_) => {}
-                None => models.push(AllowedModel { agent: c.agent, model: c.model, max_effort: effort }),
+            if !models.iter().any(|m| m.is(&c)) {
+                models.push(AllowedModel { agent: c.agent, model: c.model, effort: c.effort });
             }
         }
         models
@@ -198,21 +194,22 @@ impl CoordinatorSettings {
         if choice.model.is_empty() {
             return refuse(format!("name a model of {}", choice.agent));
         }
-        let Some(allowed) = self.models.iter().find(|m| m.agent == choice.agent && m.model == choice.model) else {
+        let mut rows = self.models.iter().filter(|m| m.agent == choice.agent && m.model == choice.model).peekable();
+        if rows.peek().is_none() {
             return refuse(format!("{} {} is not in the permitted list", choice.agent, choice.model));
-        };
-        let Some(max) = effort_rank(&allowed.max_effort) else { return Ok(()) };
-        match effort_rank(&choice.effort) {
-            Some(rank) if rank <= max => Ok(()),
-            Some(_) => refuse(format!("the effort {} is too high", choice.effort)),
-            // The default effort of the CLI can be higher than the limit.
-            None => refuse(format!("name an effort of {} {}", choice.agent, choice.model)),
         }
+        if rows.any(|m| m.effort.is_empty() || m.effort == choice.effort) {
+            return Ok(());
+        }
+        if choice.effort.is_empty() {
+            // The CLI then selects its default effort, and Kartaro cannot see which one.
+            return refuse(format!("name an effort of {} {}", choice.agent, choice.model));
+        }
+        refuse(format!(
+            "the effort {} of {} {} is not in the permitted list",
+            choice.effort, choice.agent, choice.model
+        ))
     }
-}
-
-fn effort_rank(effort: &str) -> Option<usize> {
-    EFFORT_ORDER.iter().position(|names| names.contains(&effort))
 }
 
 #[cfg(test)]
@@ -229,28 +226,35 @@ mod tests {
         let list = [
             choice("sonnet", "medium"),
             choice("sonnet", "high"),
-            choice("sonnet", "low"),
+            choice("sonnet", "medium"),
             choice("haiku", "low"),
             choice("haiku", ""),
-            choice("haiku", "high"),
             choice("", "high"),
             profile,
         ];
         let models = CoordinatorSettings::suggested_models(list);
         let text: Vec<_> = models.iter().map(AllowedModel::text).collect();
-        assert_eq!(text, ["claude sonnet (max high)", "claude haiku"]);
+        assert_eq!(
+            text,
+            [
+                "claude sonnet (effort medium)",
+                "claude sonnet (effort high)",
+                "claude haiku (effort low)",
+                "claude haiku (any effort)"
+            ]
+        );
     }
 
     fn settings() -> CoordinatorSettings {
-        let model = |model: &str, max: &str| AllowedModel {
+        let model = |model: &str, effort: &str| AllowedModel {
             agent: "claude".into(),
             model: model.into(),
-            max_effort: max.into(),
+            effort: effort.into(),
         };
         CoordinatorSettings {
             on: true,
             agent: choice("opus", ""),
-            models: vec![model("sonnet", "high"), model("haiku", "")],
+            models: vec![model("sonnet", "low"), model("sonnet", "high"), model("haiku", "")],
             ..Default::default()
         }
     }
@@ -261,17 +265,20 @@ mod tests {
         s.check_allowed(&choice("sonnet", "high")).unwrap();
         s.check_allowed(&choice("sonnet", "low")).unwrap();
         s.check_allowed(&choice("haiku", "")).unwrap();
+        s.check_allowed(&choice("haiku", "max")).unwrap();
         for (bad, why) in [
-            (choice("sonnet", "max"), "too high"),
+            (choice("sonnet", "medium"), "the effort medium of claude sonnet is not in"),
             (choice("sonnet", ""), "name an effort"),
-            (choice("sonnet", "turbo"), "name an effort"),
             (choice("", "low"), "name a model"),
             (choice("opus", "low"), "not in the permitted list"),
             (AgentChoice { profile: "review".into(), ..choice("haiku", "") }, "agent profile"),
         ] {
             let error = s.check_allowed(&bad).unwrap_err().to_string();
             assert!(error.contains(why), "{error}");
-            assert!(error.contains("claude sonnet (max high), claude haiku"), "{error}");
+            assert!(
+                error.contains("claude sonnet (effort low), claude sonnet (effort high), claude haiku (any effort)"),
+                "{error}"
+            );
         }
         let error = CoordinatorSettings::default().check_allowed(&choice("sonnet", "low")).unwrap_err();
         assert!(error.to_string().contains("permitted models: none"));
@@ -289,8 +296,9 @@ mod tests {
         assert!(bad(|s| s.max_steers = 21).contains("0 to 20"));
         assert!(bad(|s| s.context_limit = 96).contains("0 to 95"));
         assert!(bad(|s| s.models[0].model.clear()).contains("select a model"));
-        assert!(bad(|s| s.models[0].max_effort = "turbo".into()).contains("unknown effort"));
-        assert!(bad(|s| s.models[1].model = "sonnet".into()).contains("two times"));
+        assert!(
+            bad(|s| s.models[1].effort = "low".into()).contains("claude sonnet (effort low) is already in the list")
+        );
         assert!(bad(|s| s.reserve = choice("opus", "")).contains("not in the permitted list"));
         // An agent is necessary only when the mode is on.
         CoordinatorSettings::default().checked().unwrap();
@@ -300,6 +308,9 @@ mod tests {
     fn a_saved_text_without_an_option_uses_its_default() {
         let s: CoordinatorSettings = serde_json::from_str(r#"{"on": true}"#).unwrap();
         assert_eq!(s, CoordinatorSettings { on: true, ..Default::default() });
+        let old = r#"{"models": [{"agent": "claude", "model": "sonnet", "max_effort": "high"}]}"#;
+        let old: CoordinatorSettings = serde_json::from_str(old).unwrap();
+        assert_eq!(old.models[0].text(), "claude sonnet (effort high)");
         assert!(serde_json::from_str::<CoordinatorSettings>("{}").unwrap().is_default());
     }
 }

@@ -83,7 +83,7 @@ impl KartaroApp {
     pub(in crate::app) fn reset_coordinator_model(&mut self, cx: &mut Context<Self>) {
         let project = self.coordinator_key();
         let choice = AgentChoice::of(self.config.default_agent());
-        self.coordinator.model.update(cx, |p, cx| p.sync(&choice, None, project.as_deref(), cx));
+        self.coordinator.model.update(cx, |p, cx| p.sync(&choice, Some(RunMode::Kartaro), project.as_deref(), cx));
     }
 
     /// The project of the open dialog, or the one of the settings.
@@ -172,9 +172,9 @@ impl KartaroApp {
         let agent = "It works in a conversation. A change starts with the next context.";
         let mut list = v_flex().gap_1p5();
         for (i, model) in settings.models.iter().enumerate() {
-            let effort = match model.max_effort.as_str() {
-                "" => "all the efforts".to_string(),
-                max => format!("effort up to {max}"),
+            let effort = match model.effort.as_str() {
+                "" => "any effort".to_string(),
+                effort => format!("effort {effort}"),
             };
             let remove = Button::new(("coordinator-model-remove", i)).icon(IconName::Close).ghost().xsmall();
             let remove = remove.tooltip("Remove").on_click(cx.listener(move |this, _, _, cx| {
@@ -182,7 +182,7 @@ impl KartaroApp {
                     |s| {
                         let gone = s.models.remove(i);
                         // The reserve agent must be in the list.
-                        if s.reserve.agent == gone.agent && s.reserve.model == gone.model {
+                        if gone.is(&s.reserve) {
                             s.reserve = AgentChoice::default();
                         }
                     },
@@ -203,22 +203,23 @@ impl KartaroApp {
             list = list.child(div().text_xs().text_color(muted).child(text));
         }
         let add = Button::new("coordinator-model-add").label("Add").outline().small();
+        let add = add.debug_selector(|| "coordinator-model-add".into());
         let add = add.on_click(cx.listener(|this, _, _, cx| {
-            let choice = this.coordinator.model.read(cx).choice.clone();
-            let model = AllowedModel { agent: choice.agent, model: choice.model, max_effort: choice.effort };
-            if this.change_coordinator(|s| s.models.push(model), cx) {
-                this.reset_coordinator_model(cx);
-            }
+            // The fields show the defaults of Settings: the row gets them too. The fields keep their values, so
+            // the same model with another effort needs one change only.
+            let choice = this.config.resolve(this.coordinator.model.read(cx).choice.clone(), RunMode::Kartaro);
+            let model = AllowedModel { agent: choice.agent, model: choice.model, effort: choice.effort };
+            this.change_coordinator(|s| s.models.push(model), cx);
         }));
         let model = div().flex_1().min_w_0().child(self.coordinator.model.clone());
         list = list.child(h_flex().gap_2().child(model).child(add));
-        let models = "The coordinator selects only these for the team, the plans and the cards. The effort is the \
-                      highest one that it can use. Your own choices in the workflow do not change.";
+        let models = "The coordinator selects only these for the team, the plans and the cards. To permit more than \
+                      one effort of a model, add one row for each. Your own choices in the workflow do not change.";
         let none = "None: wait for the reset".to_string();
         let mut options = vec![(none.clone(), String::new())];
         options.extend(settings.models.iter().enumerate().map(|(i, m)| (m.text(), i.to_string())));
         let reserve = &settings.reserve;
-        let current = settings.models.iter().position(|m| m.agent == reserve.agent && m.model == reserve.model);
+        let current = settings.models.iter().position(|m| m.is(reserve));
         let label = current.map_or(none, |i| settings.models[i].text());
         let current = current.map(|i| i.to_string()).unwrap_or_default();
         let menu = option_menu(
@@ -233,7 +234,7 @@ impl KartaroApp {
                         let model = value.parse().ok().and_then(|i: usize| s.models.get(i));
                         s.reserve = model.map_or_else(AgentChoice::default, |m| AgentChoice {
                             model: m.model.clone(),
-                            effort: m.max_effort.clone(),
+                            effort: m.effort.clone(),
                             ..AgentChoice::of(m.agent.clone())
                         });
                     },
@@ -281,6 +282,8 @@ impl KartaroApp {
         let merge = switch("coordinator-merge", s.auto_merge, |s, on| s.auto_merge = on, cx);
         let backlog = switch("coordinator-backlog", s.backlog, |s, on| s.backlog = on, cx);
         let memory = switch("coordinator-memory", s.write_memory, |s, on| s.write_memory = on, cx);
+        let keep = switch("coordinator-keep", s.keep_conversation, |s, on| s.keep_conversation = on, cx);
+        let keep = div().debug_selector(|| "coordinator-keep".into()).child(keep);
         let steers = Number {
             id: "coordinator-steers",
             value: s.max_steers,
@@ -322,6 +325,13 @@ impl KartaroApp {
                 "Write the memory of the project",
                 "Off: it suggests notes, and you accept them.",
                 memory.into_any_element(),
+                cx,
+            ),
+            row(
+                "Keep the same conversation",
+                "On: only you start a new conversation. After an error or a usage limit, the coordinator waits and \
+                 continues in the same one. The reserve agent and the limit below have no effect.",
+                keep.into_any_element(),
                 cx,
             ),
             row(

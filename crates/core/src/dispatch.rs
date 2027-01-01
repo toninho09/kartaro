@@ -364,6 +364,7 @@ impl Dispatcher {
         if busy {
             return Ok(BUSY_PAUSE);
         }
+        let next_at = next_at.into_iter().chain(svc.next_coordinator_try()?).min();
         let next = next_at.map_or(IDLE_PAUSE, |at| Duration::from_secs((at - crate::now()).max(1) as u64));
         let next = self.alert_pause(svc)?.map_or(next, |alert| alert.min(next));
         Ok(next.min(IDLE_PAUSE))

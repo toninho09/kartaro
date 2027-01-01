@@ -47,8 +47,8 @@ fn choice(agent: &str, model: &str, effort: &str) -> AgentChoice {
     AgentChoice { model: model.into(), effort: effort.into(), ..AgentChoice::of(agent) }
 }
 
-fn allowed(agent: &str, model: &str, max: &str) -> AllowedModel {
-    AllowedModel { agent: agent.into(), model: model.into(), max_effort: max.into() }
+fn allowed(agent: &str, model: &str, effort: &str) -> AllowedModel {
+    AllowedModel { agent: agent.into(), model: model.into(), effort: effort.into() }
 }
 
 fn draft(name: &str, choice: AgentChoice) -> MemberDraft {
@@ -109,7 +109,11 @@ impl Bench {
     fn setup() -> CoordinatorSetup {
         let settings = CoordinatorSettings {
             agent: AgentChoice::of("claude"),
-            models: vec![allowed("claude", "sonnet", "medium"), allowed("codex", "gpt", "")],
+            models: vec![
+                allowed("claude", "sonnet", "low"),
+                allowed("claude", "sonnet", "medium"),
+                allowed("codex", "gpt", ""),
+            ],
             ..Default::default()
         };
         let installed = vec!["claude".into(), "codex".into()];
@@ -148,6 +152,20 @@ impl Bench {
     /// The events do not wait for the others anymore.
     fn age_events(&self) {
         self.db().execute("UPDATE coordinator_inbox SET created_at = created_at - 60", []).unwrap();
+    }
+
+    fn status(&self) -> kartaro_core::CoordinatorStatus {
+        self.s.coordinator_status("api").unwrap().unwrap()
+    }
+
+    /// The wait after a failure or a usage limit is over.
+    fn end_wait(&self) {
+        self.db().execute("UPDATE coordinator_state SET resume_at = 1 WHERE resume_at IS NOT NULL", []).unwrap();
+    }
+
+    /// The seconds until the next try.
+    fn retry_wait(&self) -> i64 {
+        self.status().retry_at.expect("a wait") - now()
     }
 
     fn process(&self, id: i64) -> std::thread::JoinHandle<()> {
@@ -309,6 +327,41 @@ fn a_draft_needs_the_reviewer() {
 }
 
 #[test]
+fn a_new_revision_of_an_approved_draft_goes_to_the_reviewer_again() {
+    let (mut b, chat) = Bench::on("revision");
+    let plan = b.plan(chat, Some(Verdict::Approve));
+    let send = |b: &mut Bench| {
+        b.s.propose_plan(&agent(), plan.id, Some("new"), &[item("one"), item("two")]).unwrap();
+        b.s.plan(plan.id).unwrap()
+    };
+    let new = send(&mut b);
+    assert!(b.s.draft_review_running(plan.id).unwrap());
+    denied(b.approve(chat, &new), "review");
+    b.review(plan.id, Verdict::Approve);
+    assert!(event(&mut b, "plan_ready").unwrap().contains(&format!("revision {}", new.revision)));
+    // The reviewer asks for changes in all the rounds: a new revision waits for the human.
+    send(&mut b);
+    for round in 1..=3 {
+        b.review(plan.id, Verdict::Changes);
+        if round < 3 {
+            b.tick();
+            b.s.revise_draft(&agent(), plan.id, &[], &[], Some("new")).unwrap();
+        }
+    }
+    let last = send(&mut b);
+    assert!(!b.s.draft_review_running(plan.id).unwrap());
+    denied(b.approve(chat, &last), "the human decides");
+}
+
+#[test]
+fn the_mode_resumes_a_paused_project() {
+    let mut b = Bench::off("resume-paused");
+    b.s.set_paused(&Actor::Human, "api", true).unwrap();
+    b.s.enable_coordinator(&Actor::Human, "api", Bench::setup()).unwrap();
+    assert!(!b.s.project("api").unwrap().paused);
+}
+
+#[test]
 fn the_options_select_who_approves_a_plan() {
     let (mut b, chat) = Bench::on("plans");
     b.change(|s| s.plans = PlanApproval::Human);
@@ -336,7 +389,10 @@ fn the_coordinator_uses_only_the_permitted_members() {
     };
     denied(act(&mut b, MemberChange::Create(draft("Ana", choice("claude", "", ""))), None), "name a model");
     denied(act(&mut b, MemberChange::Create(draft("Ana", choice("claude", "opus", "low"))), None), "permitted models");
-    denied(act(&mut b, MemberChange::Create(draft("Ana", choice("claude", "sonnet", "high"))), None), "too high");
+    denied(
+        act(&mut b, MemberChange::Create(draft("Ana", choice("claude", "sonnet", "high"))), None),
+        "the effort high",
+    );
     let mut reserve = draft("Ana", choice("codex", "gpt", ""));
     reserve.reserve = choice("claude", "opus", "low");
     denied(act(&mut b, MemberChange::Create(reserve), None), "permitted models");
@@ -615,11 +671,14 @@ fn a_paused_project_and_a_spent_budget_wake_nothing() {
     assert!(b.s.over_day_budget().unwrap().is_empty());
     db.execute("UPDATE talk_spend SET cost = 2.0", []).unwrap();
     assert!(b.s.over_day_budget().unwrap()["api"].contains("day budget"));
+    let over = |b: &Bench| b.s.coordinator_status("api").unwrap().unwrap().over_budget;
+    assert!(over(&b).unwrap().contains("day budget"));
     assert!(b.s.held_events().unwrap().cards.is_empty());
     // The conversation of today has its turns, and its total does not count again.
     db.execute("UPDATE talk_spend SET cost = 0.6", []).unwrap();
     db.execute("UPDATE agent_sessions SET created_at = created_at + 200000, cost = 0.6", []).unwrap();
     assert!(b.s.over_day_budget().unwrap().is_empty());
+    assert_eq!(over(&b), None);
     b.end(chat, process);
 }
 
@@ -662,6 +721,33 @@ fn a_full_conversation_writes_its_notes_and_a_new_one_continues() {
 }
 
 #[test]
+fn an_open_conversation_gets_the_changed_options_one_time() {
+    let (mut b, chat) = Bench::on("options-news");
+    let process = b.process(chat);
+    b.turns(1);
+    let news = |b: &Bench| b.context(chat).matches("the options of the project now").count();
+    let send = |b: &mut Bench, turns| {
+        b.s.send_acp(chat, AcpRequestKind::Message, "go on").unwrap();
+        b.turns(turns);
+    };
+    // The first text has the options.
+    send(&mut b, 2);
+    assert_eq!(news(&b), 0);
+    b.change(|s| s.auto_merge = true);
+    send(&mut b, 3);
+    assert_eq!(news(&b), 1);
+    assert!(b.prompts().contains("merges into the base branch by itself"));
+    send(&mut b, 4);
+    assert_eq!(news(&b), 1);
+    // A change that goes back is not news.
+    b.change(|s| s.auto_merge = false);
+    b.change(|s| s.auto_merge = true);
+    send(&mut b, 5);
+    assert_eq!(news(&b), 1);
+    b.end(chat, process);
+}
+
+#[test]
 fn a_first_turn_above_the_limit_starts_no_new_conversation() {
     let (mut b, chat) = Bench::on("small");
     b.flag("full");
@@ -681,38 +767,181 @@ fn a_first_turn_above_the_limit_starts_no_new_conversation() {
 }
 
 #[test]
-fn three_failures_stop_the_coordinator_and_the_human_starts_it_again() {
+fn four_failures_stop_the_coordinator_and_the_human_starts_it_again() {
     let (mut b, first) = Bench::on("fail");
     b.flag("fail");
     b.alerts();
     let mut chat = first;
-    for turn in 1..=3 {
+    for (turn, wait) in [(1, 30), (2, 120), (3, 600)] {
         let process = b.process(chat);
         b.turns(turn);
-        let start = Instant::now();
-        while b.s.coordinator_status("api").unwrap().unwrap().starting {
-            assert!(start.elapsed() < Duration::from_secs(10));
-            b.tick();
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        if turn == 3 {
-            assert_eq!(b.chat(), chat);
-            b.end(chat, process);
-        } else {
-            process.join().unwrap();
-            assert_ne!(b.chat(), chat);
-            chat = b.chat();
-        }
+        assert!((wait - 5..=wait).contains(&b.retry_wait()), "{}", b.retry_wait());
+        b.tick();
+        assert_eq!(b.chat(), chat, "nothing starts before the end of the wait");
+        assert!(!b.status().starting && !b.status().stopped);
+        b.end_wait();
+        chat = successor(&mut b, chat);
+        process.join().unwrap();
     }
-    assert!(b.s.coordinator_status("api").unwrap().unwrap().stopped);
+    let process = b.process(chat);
+    b.turns(4);
+    b.tick();
+    assert_eq!(b.chat(), chat);
+    b.end(chat, process);
+    assert!(b.status().stopped);
     let task = b.question();
     assert!(!b.s.held_events().unwrap().cards.contains(&task.id));
     let title = "The coordinator of api stopped".to_string();
     assert!(b.alerts().contains(&title));
+    assert_eq!(b.status().pending.len(), 1);
     denied(b.s.renew_coordinator(&agent(), "api"), "only the human");
     b.s.renew_coordinator(&Actor::Human, "api").unwrap();
     b.tick();
-    assert!(b.chat() != chat && !b.s.coordinator_status("api").unwrap().unwrap().stopped);
+    let new = b.chat();
+    assert!(new != chat && !b.status().stopped);
+    // The new conversation has the event that came while the coordinator was stopped.
+    std::fs::remove_file(b.dir.join("fail")).unwrap();
+    assert!(b.status().pending.is_empty());
+    let process = b.process(new);
+    b.turns(5);
+    assert!(b.context(new).contains("Which color?"));
+    b.end(new, process);
+}
+
+#[test]
+fn a_kept_conversation_gets_the_event_again_after_a_failure() {
+    let (mut b, chat) = Bench::on("keep");
+    b.change(|s| s.keep_conversation = true);
+    let process = b.process(chat);
+    b.turns(1);
+    let task = b.question();
+    b.tick();
+    b.age_events();
+    b.flag("fail");
+    b.tick();
+    b.turns(2);
+    assert!((25..=30).contains(&b.retry_wait()));
+    assert_eq!(b.status().pending.len(), 1);
+    // The wait is short, so the human gets no notification yet.
+    assert!(b.s.held_events().unwrap().cards.contains(&task.id));
+    b.tick();
+    assert_eq!(b.prompts().matches("Which color?").count(), 1);
+
+    for (turn, wait) in [(3, 120), (4, 600)] {
+        b.end_wait();
+        b.tick();
+        b.turns(turn);
+        assert!((wait - 5..=wait).contains(&b.retry_wait()));
+    }
+    b.end_wait();
+    b.tick();
+    b.turns(5);
+    assert!(b.status().stopped);
+    assert!(!b.s.held_events().unwrap().cards.contains(&task.id));
+
+    std::fs::remove_file(b.dir.join("fail")).unwrap();
+    denied(b.s.retry_coordinator(&agent(), "api"), "only the human");
+    b.s.retry_coordinator(&Actor::Human, "api").unwrap();
+    b.tick();
+    b.turns(6);
+    assert_eq!(b.chat(), chat);
+    assert_eq!(b.prompts().matches("Which color?").count(), 5);
+    assert!(b.prompts().contains("Continue the work"));
+    assert!(!b.status().stopped && b.status().pending.is_empty());
+    denied(b.s.retry_coordinator(&Actor::Human, "api"), "did not fail");
+    b.end(chat, process);
+}
+
+#[test]
+fn a_kept_conversation_starts_again_after_its_process_dies() {
+    let (mut b, chat) = Bench::on("keep-die");
+    b.change(|s| s.keep_conversation = true);
+    let process = b.process(chat);
+    b.turns(1);
+    b.question();
+    b.tick();
+    b.age_events();
+    b.flag("die");
+    b.tick();
+    process.join().unwrap();
+    std::fs::remove_file(b.dir.join("die")).unwrap();
+    // The end of the process is one failure.
+    b.tick();
+    assert!((25..=30).contains(&b.retry_wait()));
+    // The agent is not installed: this try is the second failure, and it waits too.
+    let config = b.config.clone();
+    b.config.agent_commands.get_mut("claude").unwrap().acp = "kartaro-no-such-agent".into();
+    b.end_wait();
+    let _ = b.d.tick(&mut b.s, &b.config);
+    if b.status().retry_at.is_none() {
+        // The process starts and finds no agent.
+        b.process(chat).join().unwrap();
+    }
+    assert!((115..=120).contains(&b.retry_wait()));
+    b.config = config;
+    b.end_wait();
+    b.tick();
+    assert_eq!(b.chat(), chat);
+    assert!(b.status().pending.is_empty());
+    let process = b.process(chat);
+    b.turns(2);
+    assert!(b.prompts().contains("Which color?"));
+    assert!(b.status().retry_at.is_none());
+    b.end(chat, process);
+}
+
+#[test]
+fn a_kept_conversation_ignores_the_reserve_and_a_full_context() {
+    let mut b = Bench::off("keep-limit");
+    let mut setup = Bench::setup();
+    setup.settings.agent = AgentChoice::of("gemini");
+    setup.settings.reserve = choice("claude", "sonnet", "low");
+    setup.settings.keep_conversation = true;
+    b.s.enable_coordinator(&Actor::Human, "api", setup).unwrap();
+    b.tick();
+    let chat = b.chat();
+    let process = b.process(chat);
+    b.turns(1);
+    b.flag("full");
+    b.s.send_acp(chat, AcpRequestKind::Message, "one").unwrap();
+    b.turns(2);
+    b.tick();
+    assert!(!b.prompts().contains("Update your notes now"));
+
+    b.flag("quota");
+    b.s.send_acp(chat, AcpRequestKind::Message, "two").unwrap();
+    b.turns(3);
+    let status = b.status();
+    assert!(status.resume_at.is_some() && status.retry_at.is_none() && !status.starting);
+    let task = b.question();
+    assert!(!b.s.held_events().unwrap().cards.contains(&task.id));
+    b.tick();
+    std::fs::remove_file(b.dir.join("quota")).unwrap();
+    b.end_wait();
+    b.tick();
+    b.turns(4);
+    assert_eq!(b.chat(), chat);
+    assert!(b.prompts().contains("Which color?"));
+    b.end(chat, process);
+}
+
+#[test]
+fn a_message_that_works_during_the_wait_keeps_the_conversation() {
+    let (mut b, chat) = Bench::on("wait");
+    let process = b.process(chat);
+    b.turns(1);
+    b.flag("fail");
+    b.s.send_acp(chat, AcpRequestKind::Message, "one").unwrap();
+    b.turns(2);
+    assert!(b.status().retry_at.is_some());
+    std::fs::remove_file(b.dir.join("fail")).unwrap();
+    b.s.send_acp(chat, AcpRequestKind::Message, "two").unwrap();
+    b.turns(3);
+    assert!(b.status().retry_at.is_none());
+    b.tick();
+    assert_eq!(b.chat(), chat);
+    assert!(!b.status().starting);
+    b.end(chat, process);
 }
 
 #[test]
@@ -727,6 +956,9 @@ fn a_dead_process_gives_its_events_to_the_new_conversation() {
     b.tick();
     process.join().unwrap();
     std::fs::remove_file(b.dir.join("die")).unwrap();
+    b.tick();
+    assert_eq!(b.chat(), first);
+    b.end_wait();
     b.tick();
     let new = b.chat();
     assert_ne!(new, first);
@@ -765,10 +997,11 @@ fn a_conversation_that_cannot_start_is_a_failure() {
     // The agent does not have this model.
     setup.settings.agent = choice("claude", "opus", "");
     b.s.enable_coordinator(&Actor::Human, "api", setup).unwrap();
-    for _ in 0..3 {
+    for _ in 0..4 {
         b.tick();
         let chat = b.chat();
         b.process(chat).join().unwrap();
+        b.end_wait();
     }
     b.tick();
     assert!(b.s.coordinator_status("api").unwrap().unwrap().stopped);
@@ -950,7 +1183,7 @@ fn the_first_text_of_a_conversation_has_the_options() {
     b.end(first, process);
     let default = b.context(first);
     for text in
-        ["only after its reviewer approves", "claude sonnet (max medium)", "at most 2 times", "Do only the work"]
+        ["only after its reviewer approves", "claude sonnet (effort medium)", "at most 2 times", "Do only the work"]
     {
         assert!(default.contains(text), "{text}: {default}");
     }

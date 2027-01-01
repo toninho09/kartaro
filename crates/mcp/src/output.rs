@@ -713,7 +713,7 @@ pub struct TeamChangeOut {
     #[schemars(with = "i64")]
     pub question: Option<i64>,
     pub team: Vec<TeamMemberOut>,
-    /// The permitted models, with the highest effort.
+    /// The permitted models, each with its effort.
     pub models: Vec<String>,
 }
 

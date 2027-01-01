@@ -70,9 +70,23 @@ impl KartaroApp {
         self.chats.open.is_some_and(|id| self.scope == Some(Scope::Project(id)))
     }
 
-    /// `true` when a conversation of the current project has an answer that the human did not see.
+    /// `true` when a conversation of the current project has an answer that the human did not see. The
+    /// coordinator has its own mark.
     pub(super) fn chats_unread(&self) -> bool {
-        self.chats.list.iter().any(|s| s.unread)
+        self.chats.list.iter().any(|s| s.unread && Some(s.id) != self.coordinator_chat())
+    }
+
+    /// `true` when the coordinator has an answer that the human did not see.
+    pub(super) fn coordinator_unread(&self) -> bool {
+        self.chats.list.iter().any(|s| s.unread && Some(s.id) == self.coordinator_chat())
+    }
+
+    /// `true` when the page "Conversations" shows the coordinator, or waits for its first conversation.
+    pub(super) fn shows_coordinator(&self) -> bool {
+        match self.chats.shown {
+            Some(shown) => Some(shown) == self.coordinator_chat(),
+            None => self.waits_for_coordinator(),
+        }
     }
 
     /// Marks the conversation on the screen as seen, when its window is active.
@@ -257,9 +271,8 @@ impl KartaroApp {
             }
         }
         let talk = self.chat_talk(cx).and_then(|id| self.talk(id, cx));
-        let on_coordinator = coordinator.is_some() && self.chats.shown == coordinator;
         let waits = self.chats.shown.is_none() && self.waits_for_coordinator();
-        let bar = (on_coordinator || waits).then(|| self.coordinator_bar(cx)).flatten();
+        let bar = self.shows_coordinator().then(|| self.coordinator_bar(cx)).flatten();
         let page = bar.is_some().then(|| self.coordinator_page(cx)).flatten();
         let content = match talk {
             _ if page.is_some() => div().size_full().children(page).into_any_element(),

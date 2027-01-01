@@ -99,9 +99,14 @@ impl KartaroApp {
         self.coordinator.status.as_ref()?.chat
     }
 
+    /// `true` when the current project is in the autonomous mode.
+    pub(super) fn coordinator_on(&self) -> bool {
+        self.coordinator.status.is_some()
+    }
+
     /// `true` while the page shows that the first conversation starts.
     pub(super) fn waits_for_coordinator(&self) -> bool {
-        self.coordinator.wait && self.coordinator.status.is_some()
+        self.coordinator.wait && self.coordinator_on()
     }
 
     pub(super) fn set_coordinator_tab(&mut self, tab: CoordinatorTab) {
@@ -141,6 +146,18 @@ impl KartaroApp {
         }
         self.reload_coordinator();
         cx.notify();
+    }
+
+    fn retry_coordinator(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.coordinator.project.clone() else { return };
+        self.write(cx, |svc| svc.retry_coordinator(&Actor::Human, &key));
+        self.reload_coordinator();
+        cx.notify();
+    }
+
+    /// How many events wait for the coordinator of the current project.
+    pub(super) fn coordinator_pending(&self) -> usize {
+        self.coordinator.status.as_ref().map_or(0, |s| s.pending.len())
     }
 
     fn turn_coordinator_off(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -189,9 +206,50 @@ impl KartaroApp {
                 this.turn_coordinator_off(&key, cx);
             }
         }));
+        let again = |cx: &mut Context<Self>| {
+            Button::new("coordinator-again")
+                .label("Try again")
+                .debug_selector(|| "coordinator-again".into())
+                .outline()
+                .xsmall()
+                .tooltip("The coordinator continues in this conversation, with the events that wait")
+                .on_click(cx.listener(|this, _, _, cx| this.retry_coordinator(cx)))
+        };
+        let pending = (!status.pending.is_empty()).then(|| {
+            let label = match status.pending.len() {
+                1 => "1 event waits".to_string(),
+                n => format!("{n} events wait"),
+            };
+            Button::new("coordinator-pending")
+                .icon(IconName::Bell)
+                .label(label)
+                .debug_selector(|| "coordinator-pending".into())
+                .ghost()
+                .xsmall()
+                .tooltip(format!("The coordinator did not get these events:\n{}", status.pending.join("\n")))
+        });
         let why = if status.stopped {
-            let text = "The coordinator failed 3 times and stopped. Read the last error, then start a new context.";
-            Some(note(IconName::TriangleAlert, cx.theme().danger, text, Some(new("coordinator-retry", cx))))
+            let text = "The coordinator failed 4 times and stopped. Read the last error, then try again or start a new \
+                        context.";
+            Some(note(IconName::TriangleAlert, cx.theme().danger, text, [again(cx), new("coordinator-retry", cx)]))
+        } else if let Some(p) = self.project().filter(|p| p.paused) {
+            let key = p.key.clone();
+            let resume = Button::new("coordinator-resume").label("Resume").outline().xsmall();
+            let resume = resume.debug_selector(|| "coordinator-resume".into());
+            let resume = resume.on_click(cx.listener(move |this, _, _, cx| {
+                this.write(cx, |svc| svc.set_paused(&Actor::Human, &key, false));
+            }));
+            let text = "The project is paused. Kartaro starts no card and does not wake the coordinator.";
+            Some(note(IconName::Pause, theme::question_color(), text, Some(resume)))
+        } else if let Some(over) = &status.over_budget {
+            let text = format!(
+                "The project is over its {over}. Kartaro starts no card and does not wake the coordinator until \
+                 tomorrow. You can change the budget in Project settings → Workflow."
+            );
+            Some(note(Lucide::Wallet, theme::question_color(), text, None))
+        } else if let Some(at) = status.retry_at {
+            let text = format!("The last turn failed. The coordinator tries again at {}.", clock(at));
+            Some(note(Lucide::Clock, theme::question_color(), text, Some(again(cx))))
         } else if status.starting {
             let text = "A new conversation starts. It gets the notes and the state of the board.";
             Some(note(IconName::Bot, theme::hex(theme::ACCENT), text, None))
@@ -202,7 +260,7 @@ impl KartaroApp {
             })
         };
         let row = h_flex().px_4().py_1p5().gap_2().justify_between();
-        let row = row.child(h_flex().gap_1().children(tabs));
+        let row = row.child(h_flex().gap_1().children(tabs).children(pending));
         let row = row.child(h_flex().gap_1().child(new("coordinator-new", cx)).child(off));
         Some(v_flex().flex_none().child(row).children(why).into_any_element())
     }

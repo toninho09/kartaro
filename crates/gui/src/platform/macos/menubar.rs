@@ -547,6 +547,11 @@ pub(crate) fn is_valid_shortcut(text: &str) -> bool {
 /// Makes the channel of the Quick add shortcut and registers the shortcut.
 pub(crate) fn quick_add_channel(shortcut: Option<&str>) -> async_channel::Receiver<()> {
     let (tx, rx) = async_channel::unbounded();
+    // The tests of the GUI run at the same time in one process. A new sender drops the one of another test, and
+    // this wakes its app from the wrong thread.
+    if cfg!(test) {
+        return rx;
+    }
     if let Ok(mut guard) = HOTKEY_TX.lock() {
         *guard = Some(tx);
     }

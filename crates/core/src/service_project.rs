@@ -29,6 +29,12 @@ pub(super) fn insert_project(tx: &Transaction, key: &str, name: &str) -> Result<
     Ok(tx.last_insert_rowid())
 }
 
+/// Saves the pause of a project, with its event.
+pub(super) fn write_paused(tx: &Transaction, project: i64, paused: bool) -> Result<(), Error> {
+    tx.execute("UPDATE projects SET paused = ?1 WHERE id = ?2", params![paused, project])?;
+    record(tx, "project.paused", project, None)
+}
+
 /// `true` when the project can have worktrees. A project with no folder gets its repository later.
 pub(super) fn has_git(folder: Option<&Path>) -> bool {
     folder.is_none_or(|dir| !crate::merge::targets(dir).is_empty())
@@ -334,8 +340,7 @@ impl Service {
         }
         let tx = self.write()?;
         let p = find_project(&tx, key)?;
-        tx.execute("UPDATE projects SET paused = ?1 WHERE id = ?2", params![paused, p.id])?;
-        record(&tx, "project.paused", p.id, None)?;
+        write_paused(&tx, p.id, paused)?;
         tx.commit()?;
         Ok(())
     }

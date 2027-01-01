@@ -63,7 +63,7 @@ A linked repository keeps its local folder (A-21).
    more than 8 KiB gives `the project instructions are larger than 8 KiB`.
    A wrong icon or color: `unknown project icon '<name>'`; `unknown project color '<color>'`.
 22. **Memory of a project**. Short notes that every agent reads. Suggestion with `remember`;
-   only the human accepts, changes or deletes. Errors: `the note is empty`, `a note has at most 1000 characters`,
+   only the human accepts, changes or deletes. The coordinator writes with no approval when its option is on. Errors: `the note is empty`, `a note has at most 1000 characters`,
    `the memory has this note already`;
    `the memory is full (8 KiB); delete or shorten a note`; `only the human can change the memory; suggest a note`.
    With 20 suggestions, `20 notes wait for the human; do not suggest more now`;

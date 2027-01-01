@@ -585,8 +585,21 @@ impl KartaroMcp {
         let actor = Actor::Agent(agent_name(&peer)?);
         self.with(|svc| {
             let p = self.project(svc, args.project.as_deref())?;
-            svc.add_note(&actor, &p.key, &args.note)?;
-            let text = format!("the note waits for the human in {}", p.key);
+            // Pi has one server for the board and the conversation, so this tool can know the coordinator.
+            let saved = match self.chat_id() {
+                Ok(chat) if svc.is_coordinator(chat)? && svc.coordinator_project(chat)? == p.key => {
+                    svc.coordinator_project_note(&actor, chat, &args.note)?
+                }
+                _ => {
+                    svc.add_note(&actor, &p.key, &args.note)?;
+                    false
+                }
+            };
+            let text = if saved {
+                format!("saved in the memory of {}", p.key)
+            } else {
+                format!("the note waits for the human in {}", p.key)
+            };
             Ok(Reply::new(text.clone(), NoteSent { project: p.key, message: text }))
         })
     }
@@ -782,7 +795,8 @@ impl KartaroMcp {
                 args.tasks.into_iter().map(|task| task.into_task(svc, args.plan)).collect::<Result<Vec<_>, _>>()?;
             let plan = svc.propose_plan_tasks(&actor, args.plan, args.summary.as_deref(), &tasks)?;
             let task_count = plan.items.len();
-            let text = format!("plan {} has {task_count} tasks and waits for the human", plan.id);
+            let next = if svc.draft_review_running(plan.id)? { "its review" } else { "the human" };
+            let text = format!("plan {} has {task_count} tasks and waits for {next}", plan.id);
             Ok(Reply::new(text.clone(), PlanSent { plan: plan.id, task_count, message: text }))
         })
     }
@@ -1290,7 +1304,7 @@ const CHAT_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. W
 const NO_PROPOSE_PLAN: &str =
     "If you have no propose_plan tool, ask the human to connect Kartaro in Settings → Agents.";
 const PLAN_INSTRUCTIONS: &str = "The human reads this conversation in Kartaro. When they ask for a plan or for a set of tasks in Kartaro, call start_plan first. It gives the number for propose_plan.";
-const COORDINATOR_INSTRUCTIONS: &str = "You are the coordinator of the project. Decide with decide_plan, answer_question, steer_task and manage_member, and keep your notes with coordinator_memory. The human can stop your authority at any time: a refused call means that the human decides.";
+const COORDINATOR_INSTRUCTIONS: &str = "You are the coordinator of the project. Decide with decide_plan, answer_question, steer_task and manage_member, and keep your notes with coordinator_memory. For a note in the memory of the project, use coordinator_memory with project: true, not remember. The human can stop your authority at any time: a refused call means that the human decides.";
 
 #[tool_handler(router = self.router())]
 impl rmcp::ServerHandler for KartaroMcp {

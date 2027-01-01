@@ -13,11 +13,11 @@ impl Dispatcher {
             Some(CoordinatorWork::Start { choice, reserve }) => {
                 let result = self.start_coordinator(svc, config, key, choice, reserve);
                 if result.is_err() {
-                    svc.fail_coordinator_start(key)?;
+                    svc.fail_coordinator_start(key, true)?;
                 }
                 result
             }
-            Some(CoordinatorWork::Send { chat, text, keys }) => self.wake(svc, config, chat, &text, &keys),
+            Some(CoordinatorWork::Send { chat, text, keys }) => self.wake(svc, config, key, chat, &text, &keys),
         }
     }
 
@@ -37,7 +37,15 @@ impl Dispatcher {
         acp::start_coordinator(svc, &self.home, &self.exe, config, key, &choice, &folder, (&context, &message), reserve)
     }
 
-    fn wake(&self, svc: &mut Service, config: &Config, chat: i64, text: &str, keys: &[String]) -> Result<(), Error> {
+    fn wake(
+        &self,
+        svc: &mut Service,
+        config: &Config,
+        key: &str,
+        chat: i64,
+        text: &str,
+        keys: &[String],
+    ) -> Result<(), Error> {
         let s = svc.session(chat)?;
         if s.running {
             return svc.deliver_wake(chat, text, keys, true);
@@ -49,7 +57,7 @@ impl Dispatcher {
         let started = |svc: &mut Service, _: &AgentSession| svc.deliver_wake(chat, text, keys, false);
         let result = acp::resume_chat_for(svc, &self.home, &self.exe, config, s, text, started);
         if result.is_err() {
-            svc.fail_coordinator(chat, None)?;
+            svc.fail_coordinator_start(key, false)?;
         }
         result
     }

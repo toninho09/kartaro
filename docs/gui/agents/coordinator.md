@@ -16,7 +16,8 @@ The switch opens the dialog "Turn on the autonomous mode", which shows all the o
 
 - the worktrees and the preset "Automatic";
 - the review of the plan drafts, with 3 rounds;
-- the day budget, which the dialog asks for; an empty field is no limit.
+- the day budget, which the dialog asks for; an empty field is no limit;
+- the pause: a paused project resumes, and the dialog tells it.
 
 "Turn on" saves all in one transaction, and the dispatcher starts the conversation.
 The mode needs a linked folder with git and a CLI with an ACP command.
@@ -30,7 +31,7 @@ The cards continue with the workflow, and the conversation stays.
 
 | Option | Default | Other values |
 |---|---|---|
-| Permitted models | the models of the workflow and the team | CLI, model and highest effort |
+| Permitted models | the models of the workflow and the team | CLI, model and effort |
 | Reserve agent | none | one of the permitted models |
 | Approve a plan | after the reviewer approves | alone; always the human |
 | Change an approved plan | its own go to the reviewer | decides all; always the human |
@@ -51,12 +52,15 @@ The cards continue with the workflow, and the conversation stays.
 - The human keeps: the budgets, the sandbox, the permissions, the permitted models, the workflow, the push, the pull requests, the reverts, the deletes and the archive of plans.
 - **Plan**: it approves only a plan of its own conversation, at the revision that it read, with no open question.
   With the default, the last review of that revision must have the verdict `approve`.
-  When the rounds end with `changes`, the human decides.
+  A new revision of a draft that the reviewer approved goes to the reviewer again, from round 1.
+  When the rounds end with `changes`, the human decides, also for a later revision.
 - **Proposal**: the reviewer of the drafts decides a proposal of the coordinator: `approve` applies it, `changes` refuses it.
   After as many refused proposals as review rounds, the next one waits for the human.
 - **Permitted models**: the list applies to each member that the coordinator makes, changes, puts in a plan that it approves, or gives a card.
   It also applies to the reserve agent of a member.
-  An empty model, an agent profile and an effort above the limit are errors.
+  Each row permits one effort, and a row with no effort permits all.
+  The same model can have many rows.
+  An empty model, an agent profile and an effort that is not in the list are errors.
   The rules of the workflow and the reviewers of the project do not use the list.
 - **Team**: it does not archive a member that the human made, except with full control.
   With "only suggests", the human confirms each change in the conversation.
@@ -77,9 +81,13 @@ The events are: a question of a card, a card that stopped, a merge that failed, 
 - The texts of other agents are between `<data>` and `</data>`.
 - Kartaro wakes nothing while the project is paused, over its day budget or at the usage limit of the coordinator.
   The human then gets the usual notifications.
+  The conversation shows a note while the project is paused, with the button "Resume", and while it is over its day budget.
 - **Escalation**: while the coordinator works on an event, the human gets no notification.
   When its turn ends and the event is still open, the human gets it.
   "Waiting for me" shows the card all the time, and the human can always answer first.
+- **Events that wait**: the bar of the conversation shows "N events wait" for the events that the coordinator did not get.
+  Its tooltip has their list, and the item "Coordinator" of the sidebar has their count.
+  No event is lost: the next message, or the first message of a new conversation, has all of them.
 
 ## Memory and new context
 
@@ -89,26 +97,47 @@ The human can add, change and delete them in the tab "Memory".
 
 The first message of each conversation has the prompt "Coordinator" (Settings → Prompts), the options, the instructions and the memory of the project, the notes, the open plans, the open events, the last 20 decisions and the last 3 messages of the human.
 
+When the human changes an option, the open conversation gets all the options one time, before its next message.
+
 A new conversation starts:
 
 - when the context is above the limit: Kartaro first asks for the notes.
   The first turn of a conversation does not count, because the next conversation would also be full;
 - when the human clicks "New context";
-- when the conversation fails.
-  After 3 failures one after the other, the coordinator stops and the human gets an alert.
-  "New context" or a message starts it again.
+- when the conversation fails, after a wait.
+  The section [After a failure](#after-a-failure) gives the waits.
 
 The new conversation gets the open plans, and the old one loses its authority.
 At a usage limit, the reserve agent continues in a new conversation.
 With no reserve, or when the reserve is also at its limit, the coordinator waits for the reset.
 The next new conversation uses the main agent again.
 
+With the option "Keep the same conversation", only the human starts a new conversation.
+It is off by default.
+After a failure or a usage limit, the coordinator waits and continues in the same conversation, with the events that it did not finish.
+The reserve agent and the context limit then have no effect.
+
 Each turn counts in the day budget of its own day.
+
+## After a failure
+
+1. The events that the coordinator did not finish wait again.
+2. The coordinator waits 30 seconds after the first failure, 2 minutes after the second and 10 minutes after the third.
+3. Then it continues in a new conversation, or in the same one with "Keep the same conversation".
+4. After the fourth failure one after the other, it stops and the human gets an alert.
+
+- A turn that works sets the count to 0. A usage limit is not a failure, and also sets it to 0.
+- During the wait, the human gets no notification for the events. When the coordinator stops, the human gets them.
+- A message of the human that works during the wait, or after the stop, keeps the conversation.
+- "Try again" continues at once in the same conversation, with the events. It is there during the wait and after the stop.
+- "New context" starts a new conversation, also with the events.
 
 ## Screens
 
 - **Header of a project**: the mark "Autonomous" opens the conversation.
+- **Sidebar**: the item "Coordinator" above "Conversations" opens the conversation.
+  It has a dot when an answer is not seen.
 - **Conversations**: the section COORDINATOR is at the top.
   The conversation has the tabs "Conversation", "Memory" and "Decisions", and the buttons "New context" and "Turn off".
-  The conversation in use has no "Delete…".
+  The conversation in use has no "Delete…", in the menu and in the header.
 - `--open coordinator`, `coordinator-memory`, `coordinator-decisions` and `coordinator-start` show these screens in a screenshot.

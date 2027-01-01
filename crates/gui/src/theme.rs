@@ -110,7 +110,8 @@ gpui_kit_assets::icon_assets!(
         Send,
         BellRing,
         Users,
-        SlidersHorizontal
+        SlidersHorizontal,
+        Compass
     ]
 );
 

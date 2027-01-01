@@ -19,13 +19,16 @@ use crate::workflow::Verdict;
 pub const WAKE_PREFIX: &str = "[Kartaro]";
 /// The events of this time go in one message.
 const WINDOW_SECS: i64 = 10;
-/// After these failures one after the other, the coordinator waits for the human.
-const MAX_FAILURES: i64 = 3;
+/// The wait before each new try, in seconds, for the failures one after the other. The failure after the last
+/// wait stops the coordinator until the human starts it again.
+const RETRY_WAITS: [i64; 3] = [30, 120, 600];
 /// What the first prompt of a conversation has of the past.
 const DECISIONS: i64 = 20;
 const MESSAGES: i64 = 3;
 /// The most characters of a text of another agent or of an old message in a prompt.
 const QUOTE_CHARS: usize = 2000;
+
+const RETRY_PROMPT: &str = "The last turn stopped before its end. Continue the work that you did not finish.";
 
 const NOTES_PROMPT: &str = "This conversation is almost full. Kartaro starts a new one after this turn, and the new \
      conversation knows only your notes and the board. Update your notes now with coordinator_memory: the goals of \
@@ -44,6 +47,9 @@ mod step {
     pub const SWITCH: &str = "switch";
     /// As `SWITCH`, with the reserve agent.
     pub const RESERVE: &str = "reserve";
+    /// Send again to the same conversation after `resume_at`. The human asks for it, or the project keeps its
+    /// conversation.
+    pub const RETRY: &str = "retry";
     /// Too many failures. The human starts it again.
     pub const STOPPED: &str = "stopped";
 }
@@ -82,6 +88,12 @@ pub struct CoordinatorStatus {
     pub stopped: bool,
     /// It waits for the end of a usage limit.
     pub resume_at: Option<i64>,
+    /// It waits for the next try after a failure.
+    pub retry_at: Option<i64>,
+    /// The first line of each event that the coordinator did not get.
+    pub pending: Vec<String>,
+    /// The project is over its budget of today, with the reason. Nothing wakes the coordinator.
+    pub over_budget: Option<String>,
 }
 
 /// A state of the board that needs the coordinator.
@@ -98,6 +110,13 @@ struct State {
     resume_at: Option<i64>,
     message: Option<i64>,
     reserve: bool,
+}
+
+impl State {
+    /// `true` while it waits after a failure. A usage limit sets `failures` to 0.
+    fn waits_to_retry(&self) -> bool {
+        self.failures > 0 && self.resume_at.is_some_and(|at| at > now())
+    }
 }
 
 fn load_state(conn: &Connection, project: i64) -> Result<Option<State>, Error> {
@@ -127,25 +146,31 @@ fn project_of(conn: &Connection, chat: i64) -> Result<Option<i64>, Error> {
     Ok(conn.query_row(sql, [chat], |r| r.get(0)).optional()?)
 }
 
-/// The next step after a failure or a usage limit.
-fn after_failure(conn: &Connection, project: &Project, until: Option<i64>) -> Result<(), Error> {
+/// The next step after a failure or a usage limit. `keep`: the next try uses the same conversation.
+fn after_failure(conn: &Connection, project: &Project, until: Option<i64>, keep: bool) -> Result<(), Error> {
     let Some(state) = load_state(conn, project.id)? else { return Ok(()) };
-    // The new conversation gets the events that the old one did not finish.
+    // The next try gets the events that this one did not finish.
     conn.execute(
         "UPDATE coordinator_inbox SET delivered_at = NULL, message_id = NULL WHERE project_id = ?1 AND handled_at IS NULL",
         [project.id],
     )?;
-    if [step::START, step::SWITCH, step::RESERVE, step::STOPPED].contains(&state.step.as_str()) {
+    // The end of the process can come after the failure of its turn: it is the same failure.
+    if [step::START, step::SWITCH, step::RESERVE, step::RETRY, step::STOPPED].contains(&state.step.as_str()) {
         return Ok(());
     }
+    // With `full` and `notes`, the change to a new conversation is already in progress.
+    let keep = keep && state.step.is_empty();
     let has_reserve = !project.coordinator.reserve.agent.is_empty();
     let (step, failures, resume_at) = match until {
-        Some(_) if has_reserve && !state.reserve => (step::RESERVE, state.failures, None),
+        Some(until) if keep => (step::RETRY, 0, Some(until)),
+        Some(_) if has_reserve && !state.reserve => (step::RESERVE, 0, None),
         // The next conversation goes back to the main agent.
-        Some(until) if state.reserve => (step::SWITCH, state.failures, Some(until)),
-        Some(until) => ("", state.failures, Some(until)),
-        None if state.failures + 1 >= MAX_FAILURES => (step::STOPPED, MAX_FAILURES, None),
-        None => (step::SWITCH, state.failures + 1, None),
+        Some(until) if state.reserve => (step::SWITCH, 0, Some(until)),
+        Some(until) => ("", 0, Some(until)),
+        None => match RETRY_WAITS.get(state.failures as usize) {
+            Some(wait) => (if keep { step::RETRY } else { step::SWITCH }, state.failures + 1, Some(now() + wait)),
+            None => (step::STOPPED, state.failures + 1, None),
+        },
     };
     conn.execute(
         "UPDATE coordinator_state SET step = ?2, failures = ?3, resume_at = ?4, message_id = NULL WHERE project_id = ?1",
@@ -249,7 +274,8 @@ fn options_text(s: &CoordinatorSettings) -> String {
         "Do only the work that the human asks for. Do not start other cards of the Backlog."
     };
     let memory = if s.write_memory {
-        "You can write in the memory of the project."
+        "You write in the memory of the project with no approval: call coordinator_memory with add and project: true. \
+         Do not use remember: its notes wait for the human."
     } else {
         "Your notes for the memory of the project wait for the human."
     };
@@ -259,6 +285,22 @@ fn options_text(s: &CoordinatorSettings) -> String {
         .map(|line| format!("- {line}"))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// The options for the conversation `chat`, when it does not know them. `None`: it knows them, or it is not a
+/// coordinator in use.
+pub(super) fn take_options(tx: &Transaction, chat: i64) -> Result<Option<String>, Error> {
+    let sql = "SELECT p.key, c.options FROM coordinator_state c JOIN projects p ON p.id = c.project_id \
+               WHERE c.session_id = ?1";
+    let found: Option<(String, String)> = tx.query_row(sql, [chat], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let Some((key, known)) = found else { return Ok(None) };
+    let settings = find_project(tx, &key)?.coordinator;
+    let options = options_text(&settings);
+    if !settings.on || options == known {
+        return Ok(None);
+    }
+    tx.execute("UPDATE coordinator_state SET options = ?2 WHERE session_id = ?1", params![chat, options])?;
+    Ok(Some(format!("Kartaro: these are the options of the project now. They replace the old ones.\n{options}")))
 }
 
 /// What the coordinators work on now.
@@ -293,13 +335,26 @@ impl Service {
         if !project.coordinator.on {
             return Ok(None);
         }
-        let state = load_state(&self.conn, project.id)?;
-        Ok(Some(state.map_or_else(CoordinatorStatus::default, |s| CoordinatorStatus {
+        let over_budget = day_budget(&self.conn, project.id, &load_workflow(&self.conn, project.id)?)?;
+        let Some(s) = load_state(&self.conn, project.id)? else {
+            return Ok(Some(CoordinatorStatus { over_budget, ..Default::default() }));
+        };
+        let sql = "SELECT key FROM coordinator_inbox WHERE project_id = ?1 AND delivered_at IS NOT NULL";
+        let delivered: HashSet<String> = column(&self.conn, sql, project.id)?.into_iter().collect();
+        // Not from the inbox: Kartaro writes no event in it while nothing wakes the coordinator.
+        let events = self.wake_events(&project, s.chat)?.into_iter().filter(|e| !delivered.contains(&e.key));
+        let pending = events.map(|e| e.text.lines().next().unwrap_or_default().to_string()).collect();
+        let wait = s.resume_at.filter(|at| *at > now());
+        let (retry_at, resume_at) = if s.waits_to_retry() { (wait, None) } else { (None, wait) };
+        Ok(Some(CoordinatorStatus {
             chat: s.chat,
-            starting: [step::START, step::SWITCH, step::RESERVE].contains(&s.step.as_str()),
+            starting: wait.is_none() && [step::START, step::SWITCH, step::RESERVE].contains(&s.step.as_str()),
             stopped: s.step == step::STOPPED,
-            resume_at: s.resume_at.filter(|at| *at > now()),
-        })))
+            resume_at,
+            retry_at,
+            pending,
+            over_budget,
+        }))
     }
 
     /// The human asks for a new conversation. An open one updates its notes first.
@@ -333,12 +388,46 @@ impl Service {
         Ok(())
     }
 
+    /// The human asks for a new try in the same conversation, after a failure.
+    pub fn retry_coordinator(&mut self, actor: &Actor, key: &str) -> Result<(), Error> {
+        if matches!(actor, Actor::Agent(_)) {
+            return Err(Error::Forbidden("only the human starts the coordinator again".into()));
+        }
+        let tx = self.write()?;
+        let project = find_project(&tx, key)?;
+        if !project.coordinator.on {
+            return Err(Error::Invalid("the autonomous mode is off".into()));
+        }
+        let state = load_state(&tx, project.id)?;
+        let failed = |s: &State| [step::STOPPED, step::RETRY, step::SWITCH].contains(&s.step.as_str());
+        let Some(state) = state.filter(failed) else {
+            return Err(Error::Invalid("the coordinator did not fail".into()));
+        };
+        let next = if state.chat.is_some() { step::RETRY } else { step::START };
+        tx.execute(
+            "UPDATE coordinator_state SET step = ?2, failures = 0, resume_at = NULL WHERE project_id = ?1",
+            params![project.id, next],
+        )?;
+        record(&tx, "coordinator.changed", project.id, None)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The next end of a wait of a coordinator. A wait that ended a moment ago counts: the last step of the
+    /// dispatcher can be before its end.
+    pub(crate) fn next_coordinator_try(&self) -> Result<Option<i64>, Error> {
+        let sql = "SELECT MIN(resume_at) FROM coordinator_state WHERE resume_at > ?1";
+        Ok(self.conn.query_row(sql, [now() - 2], |r| r.get(0))?)
+    }
+
     /// `true` when the events of the project can wake its coordinator now.
     fn coordinator_awake(&self, project: &Project, state: &State) -> Result<bool, Error> {
+        Ok(state.resume_at.is_none_or(|at| at <= now()) && self.coordinator_active(project, state)?)
+    }
+
+    /// `true` when only a wait can keep the coordinator from its events.
+    fn coordinator_active(&self, project: &Project, state: &State) -> Result<bool, Error> {
         if !project.coordinator.on || project.paused || state.step == step::STOPPED {
-            return Ok(false);
-        }
-        if state.resume_at.is_some_and(|at| at > now()) {
             return Ok(false);
         }
         Ok(day_budget(&self.conn, project.id, &load_workflow(&self.conn, project.id)?)?.is_none())
@@ -482,7 +571,13 @@ impl Service {
         let mut held = HeldEvents::default();
         for project in self.list_projects()?.into_iter().filter(|p| p.coordinator.on) {
             let Some(state) = load_state(&self.conn, project.id)? else { continue };
-            if !self.coordinator_awake(&project, &state)? {
+            // The wait after a failure is short. A usage limit can be hours: the human gets the events.
+            let holds = if state.waits_to_retry() {
+                self.coordinator_active(&project, &state)?
+            } else {
+                self.coordinator_awake(&project, &state)?
+            };
+            if !holds {
                 continue;
             }
             let sql = "SELECT key FROM coordinator_inbox WHERE project_id = ?1 AND handled_at IS NOT NULL";
@@ -581,6 +676,17 @@ impl Service {
                 let choice = if reserve { settings.reserve } else { settings.agent };
                 return Ok(Some(CoordinatorWork::Start { choice, reserve }));
             }
+            step::RETRY => {
+                let Some(chat) = state.chat.filter(|_| awake && !busy) else { return Ok(None) };
+                self.sync_inbox(&project, state.chat)?;
+                let (events, _) = self.waiting_events(project.id)?;
+                let mut text = format!("{WAKE_PREFIX} {RETRY_PROMPT}");
+                if !events.is_empty() {
+                    text += &format!("\n\nThe board needs you:\n\n{}", events_text(&events));
+                }
+                let keys = events.into_iter().map(|(key, _)| key).collect();
+                return Ok(Some(CoordinatorWork::Send { chat, text, keys }));
+            }
             // The process ended before the notes: the new conversation reads the old ones.
             step::FULL | step::NOTES if !running => {
                 set_step(&self.conn, project.id, step::START)?;
@@ -629,7 +735,7 @@ impl Service {
     }
 
     /// Marks the events `keys` as sent in the message of a running conversation, or in the first turn of a
-    /// process (`running = false`). With no keys, the message asks for the notes.
+    /// process (`running = false`). In the step `full`, the message asks for the notes.
     pub(crate) fn deliver_wake(&mut self, chat: i64, text: &str, keys: &[String], running: bool) -> Result<(), Error> {
         let tx = self.write()?;
         let Some(project) = project_of(&tx, chat)? else { return Ok(()) };
@@ -645,9 +751,17 @@ impl Service {
                 params![project, key, now(), message],
             )?;
         }
-        if keys.is_empty() {
-            let sql = "UPDATE coordinator_state SET step = ?2, message_id = ?3 WHERE project_id = ?1";
-            tx.execute(sql, params![project, step::NOTES, message])?;
+        match load_state(&tx, project)?.map(|s| s.step).as_deref() {
+            Some(step::FULL) => {
+                let sql = "UPDATE coordinator_state SET step = ?2, message_id = ?3 WHERE project_id = ?1";
+                tx.execute(sql, params![project, step::NOTES, message])?;
+            }
+            // A failure of this try is a new failure.
+            Some(step::RETRY) => {
+                let sql = "UPDATE coordinator_state SET step = '', resume_at = NULL WHERE project_id = ?1";
+                tx.execute(sql, [project])?;
+            }
+            _ => {}
         }
         tx.commit()?;
         Ok(())
@@ -657,12 +771,13 @@ impl Service {
     /// which loses its authority. Call it before the process starts: the MCP server reads the authority.
     pub(crate) fn switch_coordinator(&mut self, key: &str, new: i64, reserve: bool) -> Result<(), Error> {
         let tx = self.write()?;
-        let project = find_project(&tx, key)?.id;
+        let Project { id: project, coordinator, .. } = find_project(&tx, key)?;
         let old = load_state(&tx, project)?.and_then(|s| s.chat);
         tx.execute(
-            "UPDATE coordinator_state SET session_id = ?2, step = '', resume_at = NULL, message_id = NULL, reserve = ?3 \
-             WHERE project_id = ?1",
-            params![project, new, reserve],
+            "UPDATE coordinator_state SET session_id = ?2, step = '', resume_at = NULL, message_id = NULL, reserve = ?3, \
+             options = ?4 WHERE project_id = ?1",
+            // The first text of the conversation has the options.
+            params![project, new, reserve, options_text(&coordinator)],
         )?;
         tx.execute(
             "UPDATE plans SET chat_id = ?1 WHERE chat_id = ?2 AND archived_at IS NULL AND state <> 'discarded'",
@@ -707,7 +822,7 @@ impl Service {
         let key: String = tx.query_row("SELECT key FROM projects WHERE id = ?1", [id], |r| r.get(0))?;
         let project = find_project(&tx, &key)?;
         if turn.failed || turn.until.is_some() {
-            after_failure(&tx, &project, turn.until)?;
+            after_failure(&tx, &project, turn.until, project.coordinator.keep_conversation)?;
         } else if let Some(state) = load_state(&tx, id)? {
             tx.execute(
                 "UPDATE coordinator_inbox SET handled_at = ?3 WHERE project_id = ?1 AND message_id IS ?2 \
@@ -718,12 +833,14 @@ impl Service {
             // When the first turn is above the limit, a new conversation would be too, with no end.
             let first: bool =
                 tx.query_row("SELECT count(*) = 1 FROM talk_spend WHERE session_id = ?1", [chat], |r| r.get(0))?;
-            let full = limit > 0 && !first && turn.context.is_some_and(|used| used >= limit);
+            let keep = project.coordinator.keep_conversation;
+            let full = limit > 0 && !keep && !first && turn.context.is_some_and(|used| used >= limit);
             let next = match state.step.as_str() {
                 step::NOTES if state.message == message => step::START,
                 "" if full => step::FULL,
                 // The human sent a message and the agent works again.
-                step::STOPPED => "",
+                step::STOPPED | step::RETRY => "",
+                step::SWITCH if state.failures > 0 => "",
                 step => step,
             };
             tx.execute(
@@ -741,19 +858,21 @@ impl Service {
         let tx = self.write()?;
         let Some(id) = project_of(&tx, chat)? else { return Ok(()) };
         let key: String = tx.query_row("SELECT key FROM projects WHERE id = ?1", [id], |r| r.get(0))?;
-        after_failure(&tx, &find_project(&tx, &key)?, until)?;
+        let project = find_project(&tx, &key)?;
+        after_failure(&tx, &project, until, project.coordinator.keep_conversation)?;
         record(&tx, "coordinator.changed", id, None)?;
         tx.commit()?;
         Ok(())
     }
 
-    /// The new conversation could not start.
-    pub(crate) fn fail_coordinator_start(&mut self, key: &str) -> Result<(), Error> {
+    /// The process of the coordinator could not start, for a new conversation (`new`) or for the one in use.
+    pub(crate) fn fail_coordinator_start(&mut self, key: &str, new: bool) -> Result<(), Error> {
         let tx = self.write()?;
         let project = find_project(&tx, key)?;
-        // The step is `start` or `switch`, and `after_failure` counts only a failure of a conversation in use.
+        // The step can be `start`, `switch` or `retry`, and `after_failure` counts only a failure of a
+        // conversation in use.
         set_step(&tx, project.id, "")?;
-        after_failure(&tx, &project, None)?;
+        after_failure(&tx, &project, None, !new && project.coordinator.keep_conversation)?;
         record(&tx, "coordinator.changed", project.id, None)?;
         tx.commit()?;
         Ok(())

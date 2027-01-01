@@ -42,7 +42,7 @@ Index: [layout.md](../layout.md).
     A paused project shows a `Pause` icon.
     The "+N other" pill in the question color is the number of things that wait for you in the **other** projects: open questions, plans, notes of the memory and terminals that rang the bell.
   - "Getting started", until the user closes the guide.
-  - The pages of the project: "Board" with the count of the open cards, "Plans" with the plans that are not finished, "Conversations" with a dot when an answer is not seen, and no count, "Team" with no count, "Schedules" with the schedules that are on, and "Costs".
+  - The pages of the project: "Board" with the count of the open cards, "Plans" with the plans that are not finished, "Coordinator" with the events that wait, only in the [autonomous mode](../agents/coordinator.md), "Conversations" with a dot when an answer is not seen, and no count, "Team" with no count, "Schedules" with the schedules that are on, and "Costs".
   - "Waiting for me" with the count of what waits for you in the question color, "To review" with the cards in Review, "My tasks" and "Agents".
     In a project they show only that project.
   - FILTERS: one item for each saved filter with its count.

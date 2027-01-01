@@ -530,7 +530,8 @@ impl Service {
         Ok(plan)
     }
 
-    /// What the human decided about the plans of the conversation `chat`, one time, for its next message.
+    /// What the human decided about the plans of the conversation `chat`, and the options of the coordinator that
+    /// changed, one time, for its next message.
     /// Empty when the agent knows all.
     pub(crate) fn take_chat_news(&mut self, chat: i64) -> Result<String, Error> {
         let tx = self.write()?;
@@ -551,6 +552,7 @@ impl Service {
                 lines.push(format!("Kartaro: the human discarded plan {id}. Do not send a draft for it."));
             }
         }
+        lines.extend(service_coordinator_wake::take_options(&tx, chat)?);
         if !lines.is_empty() {
             tx.execute("UPDATE plans SET chat_news = 0 WHERE chat_id = ?1", [chat])?;
             tx.commit()?;
@@ -677,7 +679,8 @@ impl Service {
         let next = load_plan(&tx, id)?;
         // When the human changed the draft after the request, they first select one of the two drafts.
         let one_draft = next.edits.as_ref().is_none_or(|d| d.revision == next.revision);
-        if first || plan.asked.is_some() && one_draft {
+        let again = plan.asked.is_some() || service_coordinator::own_draft_needs_review(&tx, &plan)?;
+        if first || again && one_draft {
             service_draft_review::open_loop(&tx, &plan)?;
         }
         let plan = load_plan(&tx, id)?;

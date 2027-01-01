@@ -196,7 +196,7 @@ In the autonomous mode, one agent, the coordinator, makes the team and the plans
 
 1. Open "Project settings", then "Workflow", and turn on "Autonomous mode". Select the agent of the coordinator, the models that it can use and the budget of a day. Click "Turn on".
    Turn on the sandbox too: without it, an agent that runs commands can pass the limits of the mode.
-2. Open "Conversations" and write your goal to the coordinator. It asks you only what it cannot decide.
+2. Open "Coordinator" in the sidebar and write your goal to the coordinator. It asks you only what it cannot decide.
 3. Follow the tab "Decisions": it shows each decision and its reason. The tab "Memory" shows what the next conversation will know. You can change it.
 4. Merge the finished plan. The merge into the base branch waits for you, unless you change the option.
 5. "Turn off" stops the authority of the coordinator at once. The cards continue.

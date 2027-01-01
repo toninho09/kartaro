@@ -57,6 +57,8 @@ Arguments: `note`, `project?`
 
 Reply: `the note waits for the human in <key>`.
 Suggests a note for the memory of the project.
+The coordinator uses [`coordinator_memory`](coordinator.md#coordinator_memory) with `project: true`, which writes with no approval.
+When the server knows the conversation of the coordinator (Pi), `remember` does the same: `saved in the memory of <key>`.
 
 ### `get_memory`
 
@@ -123,7 +125,7 @@ In an automatic project, Kartaro then merges the card.
 Arguments: `plan`, `summary?` (the decisions for all the tasks, at most 16 KiB), `tasks` (1–50: `card?`, `key?`, `title`,
 `description?`, `tags?`, `priority?`, `steps?`, `waits_on?`, `member?`, `reviewers?`)
 
-Reply: `plan <id> has <n> tasks and waits for the human`.
+Reply: `plan <id> has <n> tasks and waits for the human`, or `waits for its review` when a reviewer reads the draft first.
 For the agent that the human started with "Plan with agent…", or that has a number from `start_plan`.
 Kartaro does not compare the agent name: the prompt gives the plan number.
 A new call replaces the draft. `card` keeps a task of the last draft; a task with no `card` is new.

@@ -53,6 +53,8 @@ pub(crate) enum Cmd {
     MergeBranches,
     /// The tab "Plans" of the current project.
     Plans,
+    /// The conversation of the coordinator of the current project.
+    Coordinator,
     /// The page "Conversations" of the current project, with the fields of a new one.
     Chats,
     /// The tab "Schedules" of the current project.
@@ -98,6 +100,7 @@ impl Cmd {
                 | Cmd::Terminal(_)
                 | Cmd::NewTerminal
                 | Cmd::Plans
+                | Cmd::Coordinator
                 | Cmd::Chats
                 | Cmd::Schedules
                 | Cmd::Costs
@@ -122,6 +125,7 @@ impl Cmd {
             Cmd::RunAgent(..) => IconName::Bot.into(),
             Cmd::Terminal(_) | Cmd::NewTerminal => gpui_kit_assets::IconName::SquareTerminal.into(),
             Cmd::Plans => gpui_kit_assets::IconName::ListOrdered.into(),
+            Cmd::Coordinator => gpui_kit_assets::IconName::Compass.into(),
             Cmd::Chats => gpui_kit_assets::IconName::MessageSquare.into(),
             Cmd::Schedules | Cmd::NewSchedule => IconName::Calendar.into(),
             Cmd::Issues => gpui_kit_assets::IconName::Download.into(),
@@ -265,6 +269,7 @@ impl KartaroApp {
                 self.hide_terminal(cx);
                 self.show_plans(None, cx);
             }
+            Cmd::Coordinator => self.show_coordinator(window, cx),
             Cmd::Chats => self.show_chats(None, window, cx),
             Cmd::Schedules => {
                 self.hide_terminal(cx);
@@ -397,6 +402,9 @@ impl KartaroApp {
             project.push((format!("Plans of {}", p.name), Cmd::Plans));
             project.push((format!("Plan with agent in {}", p.name), Cmd::Plan));
             project.push((format!("Merge branches in {}", p.name), Cmd::MergeBranches));
+            if p.coordinator.on {
+                project.push((format!("Coordinator of {}", p.name), Cmd::Coordinator));
+            }
             project.push((format!("Conversations of {}", p.name), Cmd::Chats));
             project.push((format!("New conversation in {}", p.name), Cmd::Chats));
             project.push((format!("Team of {}", p.name), Cmd::Team));

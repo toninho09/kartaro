@@ -170,14 +170,16 @@ The rows stay, because Kartaro deletes the old rows of `events`.
 
 ### `coordinator_state`
 
-Columns: `project_id`, `session_id` NULL, `step`, `message_id` NULL, `failures`, `resume_at` NULL, `reserve`
+Columns: `project_id`, `session_id` NULL, `step`, `message_id` NULL, `failures`, `resume_at` NULL, `reserve`, `options`
 
 The coordinator of a project (migration 95).
 `session_id` is the conversation with the authority.
-`step`: empty, `full`, `notes`, `start`, `switch`, `reserve` or `stopped`: the next step to a new conversation.
+`step`: empty, `full`, `notes`, `start`, `switch`, `reserve`, `retry` or `stopped`: the next step of the conversation.
+`retry` sends again to the same conversation.
 `message_id` is the message that asks for the notes.
-`resume_at` is the end of the usage limit.
+`resume_at` is the end of the usage limit, or of the wait after a failure (`failures` > 0).
 `reserve` = 1 while the reserve agent is the coordinator.
+`options` (migration 96) is the text of the options that the conversation knows.
 
 ### `coordinator_notes`
 

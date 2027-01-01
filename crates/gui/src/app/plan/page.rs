@@ -1151,7 +1151,7 @@ pub(in crate::app) fn note(
     icon: impl Into<Icon>,
     color: Hsla,
     text: impl Into<gpui::SharedString>,
-    action: Option<Button>,
+    actions: impl IntoIterator<Item = Button>,
 ) -> AnyElement {
     h_flex()
         .flex_none()
@@ -1161,6 +1161,6 @@ pub(in crate::app) fn note(
         .bg(color.opacity(0.1))
         .child(icon.into().small().text_color(color))
         .child(div().flex_1().min_w_0().text_sm().child(text.into()))
-        .children(action)
+        .children(actions)
         .into_any_element()
 }

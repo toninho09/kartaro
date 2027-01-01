@@ -102,6 +102,10 @@ impl KartaroApp {
         if settings.plans == PlanApproval::Reviewed || settings.changes == ChangeApproval::Others {
             lines.push("An agent reviews the draft of each plan, up to 3 rounds.");
         }
+        let project = self.projects.iter().find(|p| p.key == form.project);
+        if project.is_some_and(|p| p.paused) {
+            lines.push("The project is paused now. Its agents start to work again.");
+        }
         lines.push("The coordinator opens in Conversations.");
         let changes = v_flex().py_2().gap_1().children(lines.into_iter().map(|line| {
             h_flex()
@@ -111,7 +115,7 @@ impl KartaroApp {
                 .child(div().flex_none().text_color(cx.theme().muted_foreground).child("•"))
                 .child(div().flex_1().min_w_0().child(line))
         }));
-        let sandbox = self.projects.iter().any(|p| p.key == form.project && p.sandbox.on);
+        let sandbox = project.is_some_and(|p| p.sandbox.on);
         let mut groups = vec![
             settings_group(Icon::new(IconName::Bot), "Coordinator", rows(agents, cx), cx),
             settings_group(Icon::new(Lucide::SlidersHorizontal), "What it decides", rows(rules, cx), cx),

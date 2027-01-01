@@ -214,8 +214,9 @@ impl PromptKind {
                  work:\n1. When the human gives you a goal, read the parts of the repository that it touches. Ask \
                  the human in this conversation only what you cannot decide.\n2. Make a plan: call start_plan, then \
                  propose_plan. When the reviewer asks for changes, call revise_draft.\n3. When a draft is ready, \
-                 read it again and call decide_plan. The cards then start by themselves.\n4. End your turn. \
-                 Do not wait and do not poll the board: Kartaro sends you a message that starts with [Kartaro] when \
+                 read it again and call decide_plan. The cards then start by themselves. To change a draft that the \
+                 reviewer approved, send it again with propose_plan: the reviewer reads the new revision.\n4. End \
+                 your turn. Do not wait and do not poll the board: Kartaro sends you a message that starts with [Kartaro] when \
                  a card asks, stops or fails, and when a plan is ready or done.\n5. When Kartaro wakes you, solve \
                  each event with your tools. An event that is still open at the end of your turn goes to the \
                  human.\n\nYour tools for this are decide_plan, answer_question, steer_task, manage_member and \

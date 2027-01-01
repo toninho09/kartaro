@@ -2797,7 +2797,7 @@ async fn the_coordinator_decides_from_its_conversation() {
     let mut svc = Service::open(&db).unwrap();
     let remote = format!("path:{}", repo.display());
     svc.create_project_with("api", "API", Some((&remote, Some(&repo))), &AutonomySetup::default()).unwrap();
-    let allowed = AllowedModel { agent: "claude".into(), model: "sonnet".into(), max_effort: "medium".into() };
+    let allowed = AllowedModel { agent: "claude".into(), model: "sonnet".into(), effort: "low".into() };
     let settings =
         CoordinatorSettings { agent: AgentChoice::of("claude"), models: vec![allowed], ..Default::default() };
     let autonomy =
@@ -2821,7 +2821,7 @@ async fn the_coordinator_decides_from_its_conversation() {
 
     // The team, with the permitted models only.
     let (e, out, data) = call_full(&talk, "manage_member", json!({})).await;
-    assert!(!e && out == "the team has no member\npermitted models:\n- claude sonnet (max medium)", "{out}");
+    assert!(!e && out == "the team has no member\npermitted models:\n- claude sonnet (effort low)", "{out}");
     assert_eq!(data["models"].as_array().unwrap().len(), 1);
     let member = |model: &str| {
         let agent = json!({"command": "claude", "model": model, "effort": "low"});
@@ -2842,7 +2842,7 @@ async fn the_coordinator_decides_from_its_conversation() {
     let plan = data["plan"].as_i64().unwrap();
     let draft = json!({"plan": plan, "tasks": [{"title": "one", "member": "ana"}]});
     let (e, out, _) = call_full(&own, "propose_plan", draft).await;
-    assert!(!e, "{out}");
+    assert!(!e && out.ends_with("waits for its review"), "{out}");
     let decide = |revision: i64, decision: &str, change: bool| json!({"plan": plan, "revision": revision, "decision": decision, "change": change, "reason": "good"});
     let revision = svc.plan(plan).unwrap().revision;
     let (e, out) = call(&talk, "decide_plan", decide(revision, "approve", false)).await;
@@ -2917,6 +2917,13 @@ async fn the_coordinator_decides_from_its_conversation() {
     assert!(out.ends_with("done"), "{out}");
     let (_, out) = call(&talk, "coordinator_memory", json!({"add": "use tabs", "project": true})).await;
     assert!(out.starts_with("saved in the memory of the project"), "{out}");
+    // `remember` waits for the human, but not in a server that knows the coordinator.
+    let also = connect(Some(Chat::Also(chat))).await;
+    let (_, out) = call(&also, "remember", json!({"project": "api", "note": "use LF"})).await;
+    assert_eq!(out, "saved in the memory of api");
+    also.cancel().await.unwrap();
+    let (_, out) = call(&own, "remember", json!({"project": "api", "note": "use CRLF"})).await;
+    assert_eq!(out, "the note waits for the human in api");
     for wrong in [json!({"delete": id, "project": true}), json!({"delete": id, "add": "x"})] {
         assert!(call(&talk, "coordinator_memory", wrong).await.0);
     }

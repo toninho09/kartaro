@@ -169,15 +169,25 @@ pub(super) fn holds_merge(project: &Project) -> bool {
     project.coordinator.on && !project.coordinator.auto_merge
 }
 
+/// The options of the coordinator that is the planner of `plan`. `None`: the mode is off, or it has another planner.
+fn planner_settings(conn: &Connection, plan: &crate::plan::Plan) -> Result<Option<CoordinatorSettings>, Error> {
+    let coordinator = find_project(conn, &plan.project)?.coordinator;
+    let Some(chat) = plan.chat.filter(|_| coordinator.on) else { return Ok(None) };
+    let sql = "SELECT EXISTS (SELECT 1 FROM coordinator_state WHERE session_id = ?1)";
+    let own: bool = conn.query_row(sql, [chat], |r| r.get(0))?;
+    Ok(own.then_some(coordinator))
+}
+
 /// `true` when a reviewer decides a proposal of the planner of `plan`: the coordinator is the planner.
 pub(super) fn own_change_needs_review(conn: &Connection, plan: &crate::plan::Plan) -> Result<bool, Error> {
-    let coordinator = find_project(conn, &plan.project)?.coordinator;
-    if !coordinator.on || coordinator.changes != ChangeApproval::Others {
-        return Ok(false);
-    }
-    let Some(chat) = plan.chat else { return Ok(false) };
-    let sql = "SELECT EXISTS (SELECT 1 FROM coordinator_state WHERE session_id = ?1)";
-    Ok(conn.query_row(sql, [chat], |r| r.get(0))?)
+    Ok(planner_settings(conn, plan)?.is_some_and(|s| s.changes == ChangeApproval::Others))
+}
+
+/// `true` when a new draft of `plan` goes to the reviewer again: the coordinator changes a draft that the reviewer
+/// approved. After a last verdict `changes`, the human decides.
+pub(super) fn own_draft_needs_review(conn: &Connection, plan: &crate::plan::Plan) -> Result<bool, Error> {
+    Ok(planner_settings(conn, plan)?.is_some_and(|s| s.plans == PlanApproval::Reviewed)
+        && service_draft_review::draft_verdict(conn, plan.id, plan.revision)? == Some(Verdict::Approve))
 }
 
 /// What the workflow does not have for the autonomous mode.
@@ -300,7 +310,11 @@ impl Service {
         }
         self.check_coordinator_start(key, &settings)?;
         let tx = self.write()?;
-        let project = find_project(&tx, key)?.id;
+        let Project { id: project, paused, .. } = find_project(&tx, key)?;
+        // Nothing wakes the coordinator of a paused project.
+        if paused {
+            service_project::write_paused(&tx, project, false)?;
+        }
         apply_autonomy(&tx, project, &AutonomySetup { mode: Autonomy::Automatic, ..setup.autonomy }, true)?;
         let mut wf = load_workflow(&tx, project)?;
         wf.day_cost_cents = setup.day_cost_cents;

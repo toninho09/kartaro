@@ -460,6 +460,8 @@ impl KartaroApp {
         let (id, running) = (t.id, t.running());
         let (title, text) = (t.title.clone(), t.state_text());
         let (delete, session) = (t.chat() && !running, t.session.id);
+        // The next event wakes the coordinator in this conversation, so it stays.
+        let fixed = delete && self.coordinator_chat() == Some(session);
         let icon = match t.chat() {
             true => chat_icon(t.state(), text, id, cx),
             false => state_icon(t.state(), ("talk-header-state", id), cx),
@@ -472,7 +474,7 @@ impl KartaroApp {
             .child(div().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(div().min_w_0().truncate().text_xs().text_color(cx.theme().muted_foreground).child(text))
             .child(div().flex_1())
-            .child(
+            .children((!fixed).then(|| {
                 Button::new(("talk-close", id))
                     .label(match (running, delete) {
                         (true, _) => "End conversation",
@@ -483,7 +485,7 @@ impl KartaroApp {
                     .small()
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if delete { this.ask_delete_chat(session, window, cx) } else { this.close_talk(id, window, cx) }
-                    })),
-            )
+                    }))
+            }))
     }
 }

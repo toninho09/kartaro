@@ -68,6 +68,7 @@ Migration 95 adds the autonomous mode: `projects.coordinator` and the tables `co
 It also adds `plans.hold_merge` and `tasks.hold_merge` (1 = the merge into the base branch waits for the human).
 `team_members.created_by` is the agent that made the member; empty = the human.
 `draft_reviews.change_revision` is the proposal that the review decides; NULL = a review of the draft.
+Migration 96 adds `coordinator_state.options`: the options that the conversation of the coordinator knows.
 Migration 66 adds the table `team_members`.
 Migration 67 adds the tables `member_notes` and `member_note_changes`.
 Migration 68 adds `member_id` (NULL = no member) to `tasks`, `runs` and `schedule_runs`.
