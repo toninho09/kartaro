@@ -279,7 +279,12 @@ fn set_state(tx: &Transaction, plan: &Plan, state: PlanState, reason: &str) -> R
         "UPDATE plans SET state = ?1, reason = ?2, updated_at = ?3, chat_news = ?5 WHERE id = ?4",
         params![state.as_str(), reason, now(), plan.id, news],
     )?;
-    record(tx, "plan.changed", find_project(tx, &plan.project)?.id, None)
+    let project = find_project(tx, &plan.project)?;
+    // While the agent plans, the plan stays in its conversation: its end makes the plan fail.
+    if state != PlanState::Planning {
+        service_coordinator_wake::hand_over_plan(tx, &project, plan.id)?;
+    }
+    record(tx, "plan.changed", project.id, None)
 }
 
 /// Sets or clears the archive time of a plan and records the event.

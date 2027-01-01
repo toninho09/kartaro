@@ -44,7 +44,7 @@ A time in the past is no limit.
 
 Columns: `id`, `project_id`, `kind`, `run_id` NULL, `plan_id` NULL, `task_id` NULL, `schedule_run_id` NULL, `agent`,
 `session`, `folder`, `branch` NULL, `closed`, `created_at`, `started_at`, `ended_at` NULL, `work_secs` NULL,
-`input` NULL, `output` NULL, `cache_read` NULL, `cache_write` NULL, `cost` NULL, `acp`, `turn`, `unread`, `pinned`
+`input` NULL, `output` NULL, `cache_read` NULL, `cache_write` NULL, `cost` NULL, `acp`, `turn`, `unread`, `pinned`, `coordinator`
 
 The conversations of the agents.
 Each one has a run, a plan, a task ("Run agent", migration 36) or a start of a schedule.
@@ -63,6 +63,7 @@ Migration 30 added this table, migration 31 the use.
 `title` is the title of a conversation of a project; empty for the other kinds (migration 53).
 `unread` = 1: a conversation of a project has an answer that the human did not see (migration 61).
 `pinned` = 1: the human pinned the conversation of a project (migration 62).
+`coordinator` = 1: the conversation is or was the coordinator of its project (migration 97).
 
 ### `acp_requests`
 

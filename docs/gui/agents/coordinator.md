@@ -108,6 +108,8 @@ A new conversation starts:
   The section [After a failure](#after-a-failure) gives the waits.
 
 The new conversation gets the open plans, and the old one loses its authority.
+The human can continue an old conversation, and its agent can start a plan there.
+When that plan gets its first draft or fails, it goes to the conversation in use, which then gets its review, its decision and its events.
 At a usage limit, the reserve agent continues in a new conversation.
 With no reserve, or when the reserve is also at its limit, the coordinator waits for the reset.
 The next new conversation uses the main agent again.

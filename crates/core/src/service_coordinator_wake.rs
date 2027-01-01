@@ -146,6 +146,19 @@ fn project_of(conn: &Connection, chat: i64) -> Result<Option<i64>, Error> {
     Ok(conn.query_row(sql, [chat], |r| r.get(0)).optional()?)
 }
 
+/// Gives the plan `plan` of an old coordinator to the conversation in use, which gets its events. The human can
+/// continue an old conversation, and its agent can start a plan there.
+pub(super) fn hand_over_plan(tx: &Transaction, project: &Project, plan: i64) -> Result<(), Error> {
+    let Some(chat) = load_state(tx, project.id)?.and_then(|s| s.chat).filter(|_| project.coordinator.on) else {
+        return Ok(());
+    };
+    tx.execute(
+        "UPDATE plans SET chat_id = ?1 WHERE id = ?2 AND chat_id IN (SELECT id FROM agent_sessions WHERE coordinator = 1)",
+        [chat, plan],
+    )?;
+    Ok(())
+}
+
 /// The next step after a failure or a usage limit. `keep`: the next try uses the same conversation.
 fn after_failure(conn: &Connection, project: &Project, until: Option<i64>, keep: bool) -> Result<(), Error> {
     let Some(state) = load_state(conn, project.id)? else { return Ok(()) };
@@ -779,6 +792,7 @@ impl Service {
             // The first text of the conversation has the options.
             params![project, new, reserve, options_text(&coordinator)],
         )?;
+        tx.execute("UPDATE agent_sessions SET coordinator = 1 WHERE id = ?1", [new])?;
         tx.execute(
             "UPDATE plans SET chat_id = ?1 WHERE chat_id = ?2 AND archived_at IS NULL AND state <> 'discarded'",
             params![new, old],

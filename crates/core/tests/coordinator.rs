@@ -1130,6 +1130,44 @@ fn a_plan_wakes_the_coordinator_when_it_can_decide() {
 }
 
 #[test]
+fn a_plan_of_an_old_conversation_goes_to_the_coordinator_in_use() {
+    let (mut b, old) = Bench::on("old-plan");
+    let process = b.process(old);
+    b.turns(1);
+    b.end(old, process);
+    b.s.renew_coordinator(&Actor::Human, "api").unwrap();
+    let new = successor(&mut b, old);
+    // The human continues the old conversation.
+    let open = "UPDATE agent_sessions SET ended_at = NULL, turn = 'idle' WHERE id = ?1";
+    b.db().execute(open, [old]).unwrap();
+    let own = b.s.start_chat_plan(&agent(), new, "own").unwrap().id;
+    let plan = b.s.start_chat_plan(&agent(), old, "goal").unwrap();
+    assert_eq!(plan.chat, Some(old), "the old conversation still plans");
+    assert_ne!(plan.id, own);
+    b.s.propose_plan(&agent(), plan.id, None, &[item("one")]).unwrap();
+    b.review(plan.id, Verdict::Approve);
+    let plan = b.s.plan(plan.id).unwrap();
+    assert_eq!(plan.chat, Some(new));
+    assert!(event(&mut b, "plan_ready").unwrap().contains(&format!("plan {}", plan.id)));
+    let tasks = b.approve(new, &plan).unwrap();
+    b.db().execute("UPDATE runs SET state = 'cancelled', ended_at = 1", []).unwrap();
+    b.db().execute("UPDATE tasks SET status = 'done' WHERE plan_id = ?1", [plan.id]).unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert!(event(&mut b, "plan_done").unwrap().contains(&format!("plan {}", plan.id)));
+
+    // A plan that fails goes to the coordinator too.
+    let failed = b.s.start_chat_plan(&agent(), old, "other").unwrap().id;
+    b.s.fail_plan(failed, "no tokens").unwrap();
+    assert_eq!(b.s.plan(failed).unwrap().chat, Some(new));
+    assert!(event(&mut b, "plan_failed").unwrap().contains(&format!("Plan {failed}")));
+
+    // With the mode off, the plan stays in its conversation.
+    b.change(|s| s.on = false);
+    let plan = b.plan(old, None);
+    assert_eq!(plan.chat, Some(old));
+}
+
+#[test]
 fn a_draft_that_fails_or_has_no_review_wakes_the_coordinator() {
     let (mut b, chat) = Bench::on("draft-events");
     let wf = Workflow { draft_review: false, ..b.s.workflow("api").unwrap() };

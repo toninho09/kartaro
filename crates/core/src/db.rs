@@ -1059,6 +1059,13 @@ CREATE INDEX talk_spend_session ON talk_spend(session_id);
     r#"
 ALTER TABLE coordinator_state ADD COLUMN options TEXT NOT NULL DEFAULT '';
 "#,
+    // 97: `coordinator` = 1 for a conversation that is or was the coordinator of its project.
+    r#"
+ALTER TABLE agent_sessions ADD COLUMN coordinator INTEGER NOT NULL DEFAULT 0;
+UPDATE agent_sessions SET coordinator = 1
+WHERE id IN (SELECT session_id FROM coordinator_state UNION SELECT session_id FROM coordinator_log
+             UNION SELECT session_id FROM talk_spend);
+"#,
 ];
 
 /// The version of the schema that this program writes.
